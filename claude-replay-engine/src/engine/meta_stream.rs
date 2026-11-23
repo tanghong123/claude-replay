@@ -484,7 +484,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// of a turn and the first of its id, is an `AccountNotice` block that opens no turn, where a v102
 /// stream holds it as the person's `UserText`, with the turns after it counted one further on;
 /// and a record carries the notice ids committed (`notice_ids`).
-pub const FOLD_VERSION: u16 = 103;
+///
+/// v104: !111 — a `compact_boundary`'s `compactUsage` (the summarization call's real tokens and
+/// credits) folds into the session's per-model tokens and `credits_micro`, where a v103 stream
+/// omitted every compaction from both the token and the money totals.
+pub const FOLD_VERSION: u16 = 104;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
