@@ -137,12 +137,13 @@ pub struct Replayer<'a> {
     /// first copy of a relayed message is the person's. Persisted through the meta stream
     /// (`MetaRecord::notice_ids`) so a resumed fold knows the committed ones.
     notice_ids: std::collections::HashSet<String>,
-    /// The turn a notice joined, by its place in `user_times`, while the client has recorded no
-    /// duration since (#s754): a notice typed between turns starts a client turn of its own, which
-    /// is ours too, so the duration the client writes for it is added to the turn's rather than
-    /// put in its place. Never persisted: a resume starts at a turn's head, and the client closes
-    /// a notice's work before the next one opens.
-    notice_turn: Option<usize>,
+    /// The turn a notice joined, by its place in `user_times`, and when the notice came (#s754),
+    /// until the duration of the notice's own work arrives: a notice typed between turns starts a
+    /// client turn of its own, which is ours too, so that duration is added to the turn's rather
+    /// than put in its place. A notice picked up mid-turn sets none, having no work of its own.
+    /// Never persisted: a resume starts at a turn's head, and the client closes a notice's work
+    /// before the next one opens.
+    notice_turn: Option<(usize, Option<EpochSeconds>)>,
     /// The sessions that wrote to this one, by address (#s355): each peer message's `addr` ->
     /// the name it arrived under, the latest winning. A message this session sends to one of
     /// those addresses names its recipient from here. Persisted through the meta stream
@@ -506,7 +507,11 @@ impl<'a> Replayer<'a> {
                         self.out.push(Block::UserText(text.clone()));
                     }
                 }
-                Message::AccountNotice { text, notice } => {
+                Message::AccountNotice {
+                    text,
+                    notice,
+                    mid_turn,
+                } => {
                     // Delivered like any prompt: a queued copy is popped by the text it was
                     // queued under (#52), whether this arrived as the user record or the pickup.
                     let named = Some(text.trim()).filter(|t| !t.is_empty());
@@ -521,7 +526,9 @@ impl<'a> Replayer<'a> {
                     // Only the first notice with an id is the tool's (#s754); a later copy reads
                     // as the text it is, a prompt like any other.
                     if self.notice_ids.insert(notice.id.clone()) {
-                        self.notice_turn = Some(self.user_times.len());
+                        if !*mid_turn {
+                            self.notice_turn = Some((self.user_times.len(), self.pending_ts));
+                        }
                         self.out.push(Block::AccountNotice {
                             text: text.clone(),
                             notice: (**notice).clone(),
@@ -826,17 +833,24 @@ impl<'a> Replayer<'a> {
                         _ => false,
                     };
                     if !fresh {
-                        // After a notice (#s754) its client turn's time is added to the turn it
-                        // joins. The mark is spent only by an addition: a notice queued as the
-                        // turn ends arrives before that turn's own duration, which sets the slot,
-                        // and the notice's comes after it.
-                        let joined = self.notice_turn == Some(self.user_times.len());
+                        // After a notice (#s754), the duration of its own work is added to the
+                        // turn it joins. Which one that is goes by time: a duration that began
+                        // over a second before the notice is the work it interrupted or followed
+                        // (a notice delivered as the turn ends arrives a few ms ahead of that
+                        // turn's own duration), folded as ever, and the notice's comes next.
+                        let joins = match self.notice_turn {
+                            Some((turn, since)) if turn == self.user_times.len() => !matches!(
+                                (at, since),
+                                (Some(at), Some(since)) if at - (*secs as f64) < since - 1.0
+                            ),
+                            _ => false,
+                        };
+                        if joins {
+                            self.notice_turn = None;
+                        }
                         if let Some(slot) = self.turn_durations.last_mut() {
                             *slot = Some(match *slot {
-                                Some(had) if joined => {
-                                    self.notice_turn = None;
-                                    had + *secs
-                                }
+                                Some(had) if joins => had + *secs,
                                 _ => *secs,
                             });
                         }

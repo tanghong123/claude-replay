@@ -576,7 +576,7 @@ fn push_notice(
     queue: Option<(&mut Vec<QueueItem>, &mut Vec<BlockIndex>)>,
     notice_ids: &mut std::collections::HashSet<String>,
 ) {
-    let Message::AccountNotice { text, notice } = m else {
+    let Message::AccountNotice { text, notice, .. } = m else {
         return;
     };
     if let Some((queue, suppress)) = queue.filter(|_| !text.trim().is_empty()) {
@@ -5061,7 +5061,7 @@ pub(crate) fn decode_line_known(
                 .then(|| {
                     let s = content.as_str()?;
                     let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                    inbox_message(s, text).or_else(|| notice_message(s, text))
+                    inbox_message(s, text).or_else(|| notice_message(s, text, false))
                 })
                 .flatten()
             {
@@ -5307,7 +5307,7 @@ pub(crate) fn decode_line_known(
                     } else if let Some(m) = (!meta && relayable(&v) && a.is_some_and(relayable))
                         .then(|| {
                             let text = || fence_pasted(p).into_owned();
-                            inbox_message(p, text).or_else(|| notice_message(p, text))
+                            inbox_message(p, text).or_else(|| notice_message(p, text, true))
                         })
                         .flatten()
                     {
@@ -6701,7 +6701,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     .then(|| {
                         let s = content.as_str()?;
                         let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                        inbox_message(s, text).or_else(|| notice_message(s, text))
+                        inbox_message(s, text).or_else(|| notice_message(s, text, false))
                     })
                     .flatten()
                 {
@@ -7063,7 +7063,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     .then(|| {
                                         let text = || p.to_string();
                                         inbox_message(raw, text)
-                                            .or_else(|| notice_message(raw, text))
+                                            .or_else(|| notice_message(raw, text, true))
                                     })
                                     .flatten()
                                 {
@@ -7865,12 +7865,13 @@ fn inbox_message(raw: &str, text: impl FnOnce() -> String) -> Option<Message> {
 /// fold makes the tool's notice, carrying the text it would otherwise be (what a queued copy of it
 /// was queued under, #52). The fold takes only the first notice with an id as the tool's. Only a
 /// typed turn and a queued pickup are read (the format's rule 1): a notice inside another
-/// session's message stays that message.
-fn notice_message(raw: &str, text: impl FnOnce() -> String) -> Option<Message> {
+/// session's message stays that message. `mid_turn` says it came as the pickup.
+fn notice_message(raw: &str, text: impl FnOnce() -> String, mid_turn: bool) -> Option<Message> {
     let notice = super::notice::verified(raw)?;
     Some(Message::AccountNotice {
         text: text(),
         notice: Box::new(notice),
+        mid_turn,
     })
 }
 

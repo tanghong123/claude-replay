@@ -163,6 +163,9 @@ pub enum Message {
     AccountNotice {
         text: String,
         notice: Box<crate::model::Notice>,
+        /// Picked up into the turn the agent was running (a `queued_command` pickup): it has no
+        /// client turn of its own, so no duration of its own follows it.
+        mid_turn: bool,
     },
     /// A message from another agent session (#s79): opens a turn like a prompt and becomes a
     /// `PeerText` block, never a `UserText` — the person did not type it. `text` is the message

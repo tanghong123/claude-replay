@@ -376,3 +376,161 @@ fn the_answer_to_a_notice_that_opens_the_session_is_the_sessions() {
         folded.answers
     );
 }
+
+/// Records at exact times, for the cases where milliseconds decide (the re-review of #s754).
+fn user_at(content: &str, ts: &str) -> String {
+    at(
+        json!({"type": "user", "message": {"role": "user", "content": content}}),
+        ts,
+    )
+}
+
+fn answer_at(ts: &str, id: &str) -> String {
+    at(
+        json!({"type": "assistant", "message": {"role": "assistant", "id": id, "model": "claude-opus-4-8",
+            "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 10},
+            "content": [{"type": "text", "text": "ok"}]}}),
+        ts,
+    )
+}
+
+fn took_at(secs: u64, ts: &str) -> String {
+    at(
+        json!({"type": "system", "subtype": "turn_duration", "durationMs": secs * 1000}),
+        ts,
+    )
+}
+
+/// A background job finishing between turns: the agent works on, and no turn opens.
+fn job_done_at(ts: &str) -> String {
+    user_at(
+        "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"sleep\" completed</summary>\n</task-notification>",
+        ts,
+    )
+}
+
+/// The durations a fold gives, cold and resumed anywhere, for `lines` without the ones at `skip`.
+fn durations_without(lines: &[String], skip: &[usize]) -> Vec<Option<u64>> {
+    let kept: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !skip.contains(i))
+        .map(|(_, l)| l.clone())
+        .collect();
+    every_resume_point(&kept).0.durations
+}
+
+/// A turn whose work went on after its end (a background job woke the agent), with a notice queued
+/// meanwhile and delivered as that work ends: the work's own 30 s is folded as ever (it replaces
+/// the 60 s, as it does with no notice), and the notice's 5 s is added to it.
+#[test]
+fn a_notice_queued_while_the_agent_works_on_after_its_turn_adds_only_its_own_time() {
+    claude_notice::install_key_source(zero_key);
+    let n = paste_of(&notice("aa-7-000007"));
+    let queue = |op: &str, ts: &str| {
+        at(
+            json!({"type": "queue-operation", "operation": op, "content": n}),
+            ts,
+        )
+    };
+    let lines = [
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        answer_at("2026-11-29T08:00:59.000Z", "m1"),
+        took_at(60, "2026-11-29T08:01:00.000Z"),
+        job_done_at("2026-11-29T08:02:00.000Z"),
+        queue("enqueue", "2026-11-29T08:02:10.000Z"),
+        answer_at("2026-11-29T08:02:29.000Z", "m2"),
+        queue("dequeue", "2026-11-29T08:02:30.000Z"),
+        user_at(&n, "2026-11-29T08:02:30.002Z"),
+        took_at(30, "2026-11-29T08:02:30.010Z"),
+        answer_at("2026-11-29T08:02:35.000Z", "m3"),
+        took_at(5, "2026-11-29T08:02:35.100Z"),
+        user_at("and the notes", "2026-11-29T08:03:00.000Z"),
+        answer_at("2026-11-29T08:03:07.000Z", "m4"),
+        took_at(7, "2026-11-29T08:03:07.100Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-7-000007"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(35), Some(7)]);
+    assert_eq!(
+        durations_without(&lines, &[4, 6, 7, 9, 10]),
+        [Some(30), Some(7)]
+    );
+}
+
+/// A notice picked up into the running turn has no work of its own, so it changes no duration: a
+/// later wakeup's time replaces the turn's as it does with no notice, and is not added to it.
+#[test]
+fn a_notice_picked_up_mid_turn_changes_no_duration() {
+    claude_notice::install_key_source(zero_key);
+    let p = format!(
+        "<pasted_content id=\"310f\">\n{}\n</pasted_content id=\"310f\">",
+        notice("aa-8-000008")
+    );
+    let pickup = at(
+        json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": p, "commandMode": "prompt",
+            "origin": {"kind": "human"}, "timestamp": "2026-11-29T08:00:20.000Z", "humanTurn": true}}),
+        "2026-11-29T08:00:20.000Z",
+    );
+    let lines = [
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        at(
+            json!({"type": "queue-operation", "operation": "enqueue", "content": p}),
+            "2026-11-29T08:00:10.000Z",
+        ),
+        at(
+            json!({"type": "queue-operation", "operation": "remove", "content": p, "reason": "absorbed_mid_turn"}),
+            "2026-11-29T08:00:20.000Z",
+        ),
+        pickup,
+        answer_at("2026-11-29T08:00:59.000Z", "m1"),
+        took_at(60, "2026-11-29T08:01:00.000Z"),
+        job_done_at("2026-11-29T08:02:00.000Z"),
+        answer_at("2026-11-29T08:02:29.000Z", "m2"),
+        took_at(30, "2026-11-29T08:02:30.000Z"),
+        user_at("and the notes", "2026-11-29T08:03:00.000Z"),
+        answer_at("2026-11-29T08:03:07.000Z", "m3"),
+        took_at(7, "2026-11-29T08:03:07.100Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-8-000008"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(30), Some(7)]);
+    assert_eq!(durations_without(&lines, &[1, 2, 3]), folded.durations);
+}
+
+/// After a turn that recorded no duration (interrupted), a notice typed between turns: its own
+/// 5 s spends the mark on the empty slot, so a later wakeup's 30 s replaces it, as with no notice.
+#[test]
+fn a_notice_after_a_turn_with_no_duration_spends_its_mark_on_its_own_time() {
+    claude_notice::install_key_source(zero_key);
+    let n = paste_of(&notice("aa-9-000009"));
+    let lines = [
+        // A turn the client wrote no duration for (an interrupted one).
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        user_at(&n, "2026-11-29T08:01:00.000Z"),
+        answer_at("2026-11-29T08:01:04.000Z", "m1"),
+        took_at(5, "2026-11-29T08:01:05.000Z"),
+        job_done_at("2026-11-29T08:02:00.000Z"),
+        answer_at("2026-11-29T08:02:29.000Z", "m2"),
+        took_at(30, "2026-11-29T08:02:30.000Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-9-000009"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(30)]);
+    assert_eq!(durations_without(&lines, &[1, 2, 3]), folded.durations);
+}
