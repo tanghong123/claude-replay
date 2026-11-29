@@ -2263,6 +2263,23 @@ const NOOP_WRITES: &str = r#"(function(){
   };
   var copy = function (nodes) { return Array.prototype.map.call(nodes, function (n) { return n.nodeType === 1 ? n.outerHTML : n.textContent; }).join(''); };
   new MutationObserver(function (records) {
+    // An attribute a batch changed and put back (a class taken off to measure and put on again) is
+    // a write that changed nothing too, though each of its records changed something: its first old
+    // value in the batch is the value it ends the batch with.
+    var first = new Map();
+    records.forEach(function (r) {
+      if (r.type !== 'attributes') return;
+      var mine = first.get(r.target) || new Map(); first.set(r.target, mine);
+      var seen = mine.get(r.attributeName);
+      if (seen) seen.count += 1; else mine.set(r.attributeName, { old: r.oldValue, count: 1 });
+    });
+    first.forEach(function (names, t) {
+      names.forEach(function (seen, name) {
+        // The engine's pads, sized and sized back inside one reconcile: #s755 too.
+        if (name === 'style' && t.classList && t.classList.contains('virtual-pad')) return;
+        if (seen.count > 1 && seen.old === t.getAttribute(name)) window.__noops.push(named(t) + ' [' + name + '] (put back)');
+      });
+    });
     // The value after a record is the next record's old value for that target and name, else the
     // value now: so the batch is read from its end.
     var after = new Map(), textAfter = new Map();
@@ -2297,7 +2314,18 @@ const NOOP_WRITES: &str = r#"(function(){
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
     let _serial = serial();
-    let (_m, _b, tab, path) = open(2795, "by-turn-noops", &session(120), true, false, "");
+    let (_m, _b, tab, path) = open_with_tasks(
+        2795,
+        "by-turn-noops",
+        &session(120),
+        true,
+        false,
+        "",
+        &[
+            ("1", "Write the guards", "in_progress"),
+            ("2", "Probe the taps", "pending"),
+        ],
+    );
     harness::until(
         &tab,
         LAID_OUT,
@@ -2353,6 +2381,49 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
     tail(&tab, "a turn the session tails");
     std::thread::sleep(Duration::from_millis(600));
     let quiet = noops(&tab);
+    // Then with the Tasks sheet open, where the probe on iOS lost its taps, and a code box drawn,
+    // whose bar every reconcile paints.
+    tab.find_element("#phonePane-tasks")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorWork')) && !!document.querySelector('#navigatorWork .work-task')",
+        "the Tasks sheet open with its tasks in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    fill(&tab, "fill with the Tasks sheet open");
+    harness::append(
+        &path,
+        &[
+            harness::user_at("a turn that writes a file", &harness::rfc3339_secs_ago(0)),
+            harness::write_tool_at("w1", "/w/guards.py", 8, &harness::rfc3339_secs_ago(0)),
+        ]
+        .concat(),
+    );
+    harness::until(
+        &tab,
+        "!!document.querySelector('.transcript [data-codebox]')",
+        "the tailed turn's code box drawn",
+        Duration::from_secs(10),
+        STATE,
+    );
+    tail(&tab, "a turn after the file");
+    std::thread::sleep(Duration::from_millis(600));
+    let sheet = noops(&tab);
+    tab.find_element("#phonePane-tasks")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "document.getElementById('phonePaneMenu').hidden",
+        "the Tasks sheet closed by its glyph",
+        Duration::from_secs(10),
+        STATE,
+    );
     // Then with a query in the box, whose counts each records change writes again.
     let count = search_on_enter(&tab, "turn");
     fill(&tab, "fill with a query");
@@ -2368,8 +2439,9 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
     }
     assert!(
         all.is_empty(),
-        "every write a fill, a tailed turn or a search over them made changed something ({} before the query, {} in all; the query counted {count:?}): {seen:?}",
+        "every write a fill, a tailed turn or a search over them made changed something ({} before the Tasks sheet, {} before the query, {} in all; the query counted {count:?}): {seen:?}",
         quiet.len(),
+        sheet.len(),
         all.len()
     );
     let violations = harness::eval(&tab, VIOLATIONS);

@@ -539,7 +539,7 @@ function setSessionCopyMenu(open) {
     sessionCopyMenu.classList.toggle("names-crumb", !!words && !whole);
   }
   sessionCopyMenu.classList.toggle("open", open);
-  sessionTitle.setAttribute("aria-expanded", String(open));
+  setAttr(sessionTitle, "aria-expanded", String(open));
 }
 function scheduleSessionCopyClose() {
   clearTimeout(sessionCopyCloseTimer);
@@ -1676,7 +1676,10 @@ function stackOutlineHeads() {
  *  made against the padding the stylesheet actually wants at this width — it is 90px at the
  *  default and 30px under 900px, and hard-coding either would mis-decide at the other. */
 function holdTheHeadsInTheColumn(nav, shut) {
-  nav.classList.remove("heads-tight");
+  // A column not drawn (a phone's, whose panes are the dock's sheets) has nothing to hold, and its
+  // class taken off and put back at every render was a write that changed nothing (#s753).
+  if (!nav.getClientRects().length) return;
+  nav.classList.toggle("heads-tight", false);
   const style = getComputedStyle(nav);
   const top = parseFloat(style.paddingTop) || 0;
   const tail = parseFloat(style.paddingBottom) || 0;
@@ -3140,14 +3143,16 @@ const searchCluster = viewRoot.$(".header-search-cluster");
 // ends it (a Ctrl-click on a Mac is the main button): the menu may keep the release from the page.
 searchCluster.addEventListener("pointerdown", event => {
   if (event.pointerType !== "mouse") return;
-  if (event.button === 0 && event.target === byId("transcriptSearchInput") && !searchCluster.matches(":focus-within, .search-held")) searchCluster.classList.add("search-pressing");
-  searchCluster.classList.add("search-held");
+  if (event.button === 0 && event.target === byId("transcriptSearchInput") && !searchCluster.matches(":focus-within, .search-held")) searchCluster.classList.toggle("search-pressing", true);
+  searchCluster.classList.toggle("search-held", true);
 }, { signal });
-const pressEnded = () => searchCluster.classList.remove("search-pressing");
+// Every press in the page ends here, a finger's too, and `remove` of a class not held still writes
+// the list: a toggle writes only where the class is there (#s753).
+const pressEnded = () => searchCluster.classList.toggle("search-pressing", false);
 for (const type of ["pointerup", "pointercancel", "contextmenu"]) document.addEventListener(type, pressEnded, { capture: true, signal });
 addEventListener("blur", pressEnded, { signal });
 searchCluster.addEventListener("focusin", event => {
-  searchCluster.classList.add("search-held");
+  searchCluster.classList.toggle("search-held", true);
   // The box in use asks for its room now, from the focus (#s624): by /, ⌘F, a click or Tab, the
   // observer's own fit would come a frame after the bar was drawn. No size report of the view's
   // focuses the box (read, not measured).
@@ -3737,12 +3742,12 @@ function paintCodeBars() {
   for (const box of viewport.window.querySelectorAll("[data-codebox]")) {
     const shown = effectiveCode(box.querySelector("[data-code-record]")?.dataset.codeRecord || "");
     // #s8: the step shows only off the default — "0" stays in the DOM, as the classic page's does.
-    const value = box.querySelector("[data-code-size-val]"); if (value) { const step = sizeStepLabel(shown.size); value.textContent = step; value.toggleAttribute("data-default", step === "0"); }
+    const value = box.querySelector("[data-code-size-val]"); if (value) { const step = sizeStepLabel(shown.size); setText(value, step); value.toggleAttribute("data-default", step === "0"); }
     const wrap = box.querySelector("[data-code-wrap]");
     if (wrap) {
-      wrap.setAttribute("aria-pressed", String(shown.wrap));
-      wrap.setAttribute("aria-label", shown.wrap ? "Long lines in this block wrap" : "Long lines in this block scroll");
-      const word = wrap.querySelector("[data-code-wrap-word]"); if (word) word.textContent = shown.wrap ? "long lines wrap" : "long lines scroll";
+      setAttr(wrap, "aria-pressed", String(shown.wrap));
+      setAttr(wrap, "aria-label", shown.wrap ? "Long lines in this block wrap" : "Long lines in this block scroll");
+      setText(wrap.querySelector("[data-code-wrap-word]"), shown.wrap ? "long lines wrap" : "long lines scroll");
     }
   }
 }
@@ -3978,10 +3983,10 @@ function drawOutline(arrangement) {
   const expand = viewRoot.byId("navigatorRailExpand");
   if (expand && !arrangement.phone) {
     const pressed = wanted && arrangement.outline !== "open", blocked = !wanted && !arrangement.outlineCanOpen;
-    expand.setAttribute("aria-pressed", String(pressed));
-    expand.setAttribute("aria-disabled", String(blocked));
-    expand.title = pressed ? "The outline opens when the window has room. Press to keep it folded"
-      : blocked ? "Too narrow to open the outline: widen the window" : "Expand the outline";
+    setAttr(expand, "aria-pressed", String(pressed));
+    setAttr(expand, "aria-disabled", String(blocked));
+    setTitle(expand, pressed ? "The outline opens when the window has room. Press to keep it folded"
+      : blocked ? "Too narrow to open the outline: widen the window" : "Expand the outline");
   }
   placeOutlineGlyphs(arrangement);
 }
