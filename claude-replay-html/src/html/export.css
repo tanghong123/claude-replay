@@ -546,12 +546,18 @@ body.selecting #toolmenu, body.selecting #agentmenu {
   border: 1px solid var(--border); border-left: 3px solid var(--peer);
   border-radius: 4px 10px 10px 4px; background: var(--bg);
 }
-.pturn-h { display: flex; gap: 8px; align-items: baseline; margin: 0 0 6px; font-size: 13px; }
+.pturn-h {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
+  margin: 0 0 6px; padding-right: 26px; font-size: 13px;
+}
 .pturn-glyph { color: var(--peer); font-weight: 700; }
+.pturn-from, .pturn-what, .pturn-mode { min-width: 0; overflow-wrap: anywhere; }
 .pturn-from { color: var(--peer); font-weight: 650; }
 .pturn-what { color: var(--faint); }
 .pturn-mode { color: var(--faint); font-family: var(--mono); font-size: 11.5px; }
-.pturn .ts { position: absolute; top: 10px; right: 40px; }
+.pturn-meta { display: flex; flex-wrap: wrap; gap: 0 8px; margin-left: auto; min-width: 0; max-width: 100%; }
+.pturn-meta:empty { display: none; }
+.pturn-meta .ts { position: static; flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .pturn > .alink { position: absolute; top: 9px; right: 14px; }
 .pturn-body > :last-child { margin-bottom: 0; }
 /* A queued (in-flight) mid-turn prompt not yet picked up — dim, no card chrome, so
