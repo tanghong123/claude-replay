@@ -64,6 +64,9 @@ const USER_INTENT_MS = 320;
 // while the glide carries on in the compositor, so quiet alone is not enough: two reads must agree.
 const STILL_MS = 200;
 const STILL_READ_MS = 50;
+// #s759: how far below the stuck head of its process group a jump lands a record: as far as a phone
+// lands any record below the transcript's top (its `scroll-padding-top`).
+const GROUP_HEAD_GAP = 12;
 
 export class Viewport extends VirtualWindow {
   constructor(scroller, inner, state, actions) {
@@ -440,6 +443,22 @@ export class Viewport extends VirtualWindow {
     return parseFloat(getComputedStyle(this.scroller).scrollPaddingTop) || 18;
   }
 
+  /** Where a jump lands record `recordIndex` of unit `index` (#s759): at `landing`, and inside a
+   *  process group below the group's head, which sticks at the transcript's top whenever the group
+   *  spans it, as it does once a record inside it is landed. At a phone's 12px the 40px head covered
+   *  27px of a one-line record head, the element under its centre the head's own label (measured on
+   *  an iPhone 17 Pro). A search hit keeps the plain landing: its mark is landed after it, below the
+   *  same head (`searchCeiling`, #s267). The head's height is measured, the record's own group's
+   *  where it is drawn and else any group's (one stylesheet draws every head); null where no group's
+   *  head is drawn to measure. */
+  groupLanding(index, recordIndex, reveal) {
+    const landing = this.landing;
+    if (reveal === "search" || this.units[index]?.type !== "process") return landing;
+    const own = this.window.querySelector(`[data-block-index="${recordIndex}"]`)?.closest("[data-process-surface]");
+    const height = (own || this.window).querySelector(".process-surface-headbar")?.getBoundingClientRect().height || 0;
+    return height > 0 ? Math.max(landing, Math.ceil(height) + GROUP_HEAD_GAP) : null;
+  }
+
   jumpToRecord(recordIndex, reveal = "record", pin = undefined) {
     const index = this.units.findIndex(unit => recordIndex >= unit.from && recordIndex <= unit.to);
     // A record the head of a tail-first open still owes is not a place to land (#314): the caller
@@ -459,7 +478,12 @@ export class Viewport extends VirtualWindow {
     // whatever settles under it until the reader moves — the three-pass loop this replaced saw
     // only the heights that existed when it ran. Stamped, as every jump here always was.
     // `pin` is the engine's: "acquire" for a turn step, which keeps following only at the end (#s487).
-    this.jumpTo({ index, block: recordIndex, top: this.landing }, { dirtyFrom: index, intent: true, pin });
+    // Inside a process group it lands below the group's head (#s759); where no head was drawn to
+    // measure, the jump mounts the record's own and lands again below it, the first landing leaving
+    // the pin to the second, as the search walk's refined landing does (framework §4.11).
+    const top = this.groupLanding(index, recordIndex, reveal);
+    this.jumpTo({ index, block: recordIndex, top: top ?? this.landing }, { dirtyFrom: index, intent: true, pin, decide: top == null ? false : undefined });
+    if (top == null) this.jumpTo({ index, block: recordIndex, top: this.groupLanding(index, recordIndex, reveal) ?? this.landing }, { intent: true, pin });
     this.window.querySelector(`[data-block-index="${recordIndex}"]`)?.classList.add("source-flash");
     return true;
   }
