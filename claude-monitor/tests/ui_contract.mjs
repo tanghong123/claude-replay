@@ -2563,7 +2563,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSource, /data-task-key="\$\{escapeText\(String\(task\.id \?\? index\)\)\}" data-task-open="\$\{index\}"/, "a row carries its task's key (#s756)");
   assert.match(viewSource, /tasks\.findIndex\(\(t, i\) => String\(t\.id \?\? i\) === key\)/, "a row the tap's click took out of the page opens the task its key names now (#s756)");
   assert.match(viewSource, /if \(restoreFocus\) taskOpenerNow\(\)\?\.focus\(\);/, "focus returns to the row");
-  assert.match(viewSource, /if \(taskPopoverOpener\?\.isConnected && taskPopoverOpener\.matches\("\[data-task-key\]"\)\) return taskPopoverOpener;/, "…the one it was opened from while that row is in the page");
+  assert.match(viewSource, /if \(taskPopoverOpener\?\.isConnected && taskPopoverOpener\.matches\("\[data-task-key\]"\)\) return taskPopoverOpener;[\s\S]{0,200}row\.dataset\.taskKey === taskPopoverKey/, "…the one it was opened from while that row is in the page, before the row drawn for its task since");
+  assert.match(viewSource, /data-task-find="\$\{escapeText\(key\)\}"/, "the card's Go to the turn names its task by key, not its place in the list (#s756)");
+  assert.match(viewSource, /reset: \(\) => \{ lastRecordCount = -1; closeTaskPopover\(false\);/, "a reset closes an open task card, so focus never goes back to a row of another session (#s756)");
   assert.match(viewSource, /\[\.\.\.rows\]\.find\(row => row\.dataset\.taskKey === taskPopoverKey\)/, "…or to the row drawn for its task since it was opened (#s756)");
   console.log("#60 task details cases passed");
 }
