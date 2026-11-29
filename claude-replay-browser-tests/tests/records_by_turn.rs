@@ -2121,7 +2121,7 @@ fn a_finger_on_the_page_holds_the_transcript_until_its_click() {
 /// #s758: a press holds the session's changes back no longer than 2 s (`TOUCH_HOLD_MAX`), on a timer
 /// of its own: a finger that rests on the dock while a turn is tailed sees the turn drawn about 2 s
 /// after it reached the page, the finger still down, not when the press itself gives up (5 s) or
-/// another change comes.
+/// another change comes; and the next press, once that one is let go, holds again.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
@@ -2168,8 +2168,9 @@ fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
             .unwrap_or_default();
     let came = early["marked"][0].as_f64().unwrap_or(f64::NAN)
         - early["downs"][0].as_f64().unwrap_or(f64::NAN);
+    // 4.5 s from the press (below) less 2.6 s from the page (below): later, and the bounds overlap.
     assert!(
-        came < 1500.0,
+        came < 1900.0,
         "the turn reached the page {came:.0}ms after the press (a slow box): too late to tell the cap from the press giving up: {early}"
     );
     // Drawn by the cap, while the finger is still down: well before the press would give up.
@@ -2202,7 +2203,15 @@ fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
         "no invariant broken"
     );
     // A press after one that reached its cap holds again: the cap ended that press, not the rule.
-    std::thread::sleep(Duration::from_millis(600));
+    // Once the capped press is let go (400ms after a lift with no click), on the page's own clock: a
+    // press before its release would go on with the capped run, which holds nothing.
+    harness::until(
+        &tab,
+        "window.__lifts.length > 0 && performance.now() - window.__lifts[0] > 1200",
+        "the capped press let go",
+        Duration::from_secs(5),
+        stamps,
+    );
     watch_pulls_for(&tab, "a turn held by the next press");
     harness::eval(&tab, "window.__downs = []; window.__lifts = []; addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
     finger(&tab, Some(point));
