@@ -4002,7 +4002,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #372: less the top pad's debt — corrections absorbed during a touch glide shorten the pad, and the
   // model's origin moves up with them so every conversion stays exact.
   assert.match(src, /contentTop\(\) \{\s*\n\s*return this\.topPad\.getBoundingClientRect\(\)\.top - this\.frame\.viewportTop\(\) \+ this\.frame\.scrollTop\(\) - this\.padDebt;/, "where the content the sums describe BEGINS, in the scroller's coordinate");
-  assert.match(src, /this\.topPad\.style\.height = `\$\{pads\.top - this\.padDebt\}px`;/, "#372: …and the top pad is shorter by the same debt");
+  assert.match(src, /const top = `\$\{pads\.top - this\.padDebt\}px`, bottom = `\$\{pads\.bottom\}px`;[\s\S]{0,700}if \(this\.topPad\.style\.height !== top\) this\.topPad\.style\.height = top;/, "#372: …and the top pad is shorter by the same debt (written where it changes, #s755)");
   assert.match(src, /return this\.contentTop\(\) \+ \(this\.prefix\[index\] \|\| 0\);/, "an item's document top is that edge plus the sums before it");
   // #140 step 4: and an offset handed to the sums is measured from the SAME edge. It never was —
   // `scrollTop` went in raw, which is right only when the pads are the first thing in the
@@ -4537,7 +4537,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // MODEL wins — right only because every path that changes the model re-stamps the kept
   // elements (the swap here, `postRender` on the classic page, and `rerender` rebuilds all). A
   // new mutation path must re-stamp too; these pins are where that shows.
-  assert.match(shell, /renderItem\(index\) \{ return this\.stampNeighbours\(renderUnit\(this\.units\[index\], this\.state\), index\); \}/, "a rendered unit is stamped with its neighbours' types");
+  assert.match(shell, /renderItem\(index\) \{\n\s*const root = this\.stampNeighbours\(renderUnit\(this\.units\[index\], this\.state\), index\);\n\s*this\.actions\.drawn\?\.\(root\);\n\s*return root;\n\s*\}/, "a rendered unit is stamped with its neighbours' types, and painted as the window is before the engine compares it (#s755)");
   assert.match(shell, /stampNeighbours\(root, index\) \{\n\s*const prev = this\.units\[index - 1\], next = this\.units\[index \+ 1\];\n(?:\s*\/\/[^\n]*\n)*\s*if \(!prev\) delete root\.dataset\.prevType; else if \(root\.dataset\.prevType !== prev\.type\) root\.dataset\.prevType = prev\.type;\n\s*if \(!next\) delete root\.dataset\.nextType; else if \(root\.dataset\.nextType !== next\.type\) root\.dataset\.nextType = next\.type;/, "the stamps are the neighbours' unit types, cleared at the ends, and written only where they change (#s753)");
   assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
   assert.match(productionCss, /\.virtual-window>\*:has\(\+ \.process-surface\),\.virtual-window>\[data-next-type="process"\]\{margin-bottom:8px\}/, "the bottom margin before a process surface is keyed on the model too");
