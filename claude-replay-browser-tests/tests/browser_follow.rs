@@ -20577,6 +20577,18 @@ fn a_phone_closes_its_pane_sheet_on_a_second_tap_beside_its_glyph() {
         reading["shut"] == true && reading["reading"] == "true",
         "a tap on the pill whose click lands on Aa closes the sheet and opens Aa: {reading}"
     );
+
+    // Aa's menu is the pill's fourth: a tap beside Aa, its click on Aa, closes it, and it stays shut.
+    harness::eval(&tab, &beside("#readingBtn"));
+    let shut = harness::eval(
+        &tab,
+        &format!("new Promise(function(done){{ setTimeout(function(){{ done(JSON.stringify({state})); }}, 400); }})"),
+    );
+    let shut: serde_json::Value = serde_json::from_str(shut.as_str().unwrap_or("null")).unwrap();
+    assert!(
+        shut["reading"] == "false" && shut["shut"] == true,
+        "a tap on the pill whose click lands on Aa closes Aa's open menu, and it stays shut: {shut}"
+    );
 }
 
 /// #313, the owner: "the control of outline pane selection is not usable via fingers … move the
@@ -22901,7 +22913,7 @@ const DOCK_JUMP: &str = "(function(){ var j = document.getElementById('jumpToBot
 /// move it to bottom center for mobile version"; then #s751, Hong on the iOS app upright: "move the
 /// going to the end button to somewhere between the outline glyphs pill and the search pill". On a
 /// phone the jump to the latest is finger-sized and centred in the room between the dock's pill and
-/// the search circle: ON the dock's row where that room holds it with 8px either side, just above
+/// the search circle: ON the dock's row where that room holds it with 6px either side, just above
 /// the dock where it does not (the pill it becomes when new messages arrive below the reader, and
 /// the narrower room write mode's ✎ leaves), and a tap on it follows the tail again. The desktop
 /// keeps its corner.
@@ -22913,7 +22925,7 @@ fn a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search() {
     harness::wheel_scroll(&tab, harness::APP_SCROLLER, "s.scrollTop = 0");
     let placed = |on_row: bool, has_new: bool| {
         let place = if on_row {
-            "Math.abs(g.rowDy) <= 1 && g.clearPill >= 8 && g.clearSearch >= 8"
+            "Math.abs(g.rowDy) <= 1 && g.clearPill >= 6 && g.clearSearch >= 6"
         } else {
             "g.aboveDock >= 4 && g.aboveDock <= 40 && g.left >= 0 && g.right <= g.vw"
         };
@@ -22956,7 +22968,7 @@ fn a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search() {
         "(function(){ var t = document.querySelector('.transcript'); return t.scrollTop + '+' + t.clientHeight + ' of ' + t.scrollHeight; })()",
     );
     // Write mode's ✎ joins the dock after the search, which moves the search left: at 390 the room
-    // left (44px) cannot hold the jump with 8px either side, so it rises above the dock there.
+    // left (44px) cannot hold the jump with 6px either side, so it rises above the dock there.
     harness::eval(&tab, "document.getElementById('writeSwitch').click(); 'ok'");
     harness::until(
         &tab,
@@ -29242,7 +29254,7 @@ fn a_wide_phone_held_sideways_keeps_its_sheets_beside_the_column_and_its_head_wh
     harness::wheel_scroll(&tab, harness::APP_SCROLLER, "s.scrollTop = 0");
     harness::until(
         &tab,
-        &format!("(function(){{ var g = {DOCK_JUMP}; return g.show && Math.abs(g.off) <= 1 && Math.abs(g.rowDy) <= 1 && g.clearPill >= 8 && g.clearSearch >= 8 && ({PHONE_HITTABLE})(document.getElementById('jumpToBottom')); }})()"),
+        &format!("(function(){{ var g = {DOCK_JUMP}; return g.show && Math.abs(g.off) <= 1 && Math.abs(g.rowDy) <= 1 && g.clearPill >= 6 && g.clearSearch >= 6 && ({PHONE_HITTABLE})(document.getElementById('jumpToBottom')); }})()"),
         "the jump to the latest, once the reader has moved up, on the dock's row between the pill and the search",
         Duration::from_secs(10),
         &format!("JSON.stringify({DOCK_JUMP})"),

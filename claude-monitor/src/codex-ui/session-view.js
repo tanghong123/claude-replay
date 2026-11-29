@@ -3510,9 +3510,21 @@ function setPopover(which) {
   if (filter && phoneSearch.matches) { searchBox.classList.add("phone-open"); fitSearchField(); byId("transcriptSearchInput").blur(); }
 }
 readingBtn.onclick = () => setPopover(readingOptions.classList.contains("open") ? null : "reading");
+// #s750: a press on a phone's dock pill itself, beside Aa, is left to its click, which WebKit may move
+// onto Aa (then Aa toggles its menu shut) or onto another glyph or the dim (then the menu closes
+// first), as for the pane glyphs; closing at the press made a click moved onto Aa open it again.
+let readingPillPress = false, readingPillPressAt = 0;
 addEventListener("pointerdown", event => {
-  if (!readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
+  readingPillPress = event.target.id === "dockPill";
+  readingPillPressAt = event.timeStamp;
+  if (!readingPillPress && !readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
 }, { capture: true, signal });
+addEventListener("click", event => {
+  const press = readingPillPress && event.timeStamp - readingPillPressAt < 1000;
+  readingPillPress = false;
+  if (press && !readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
+}, { capture: true, signal });
+addEventListener("pointercancel", () => { readingPillPress = false; }, { capture: true, signal });
 // The filter menu closes on a press outside the search cluster too, as Aa's menu does (#s546): off
 // the phone only the funnel and Escape closed it, so a click into the transcript left it open over
 // what it filters. The query and its marks stay. A phone's open box keeps its own rule (a tap
@@ -5036,8 +5048,10 @@ var phoneDock, placeDockJump;
   // #dockPill at (42,704), the click on #phonePane-turns at (38,700)), which found no sheet open and
   // opened it again. So a press on the pill itself leaves the decision to its click: one WebKit puts
   // on a glyph toggles or swaps there, as a tap on the glyph does, and any other (Aa, the dim beneath)
-  // closes the sheet first, as the press would have.
-  let pillPress = false;
+  // closes the sheet first, as the press would have. Only the click of that tap: a press that never
+  // became one (a finger slid off, a long press) is forgotten after a second, so a later click from a
+  // key or a script is judged as it always was.
+  let pillPress = false, pillPressAt = 0;
   addEventListener("pointerdown", event => {
     if (event.target === paneScrim && (openPane || paneScrim.classList.contains("catching"))) {
       paneScrim.classList.add("catching");
@@ -5045,13 +5059,14 @@ var phoneDock, placeDockJump;
       stopCatching(4000);
     }
     pillPress = event.target === dockPill;
+    pillPressAt = event.timeStamp;
     // A press on the task card's dim is that card's tap, never one beside the sheet: the dim stays,
     // catching, after the touch closed the card until the tap's click (#s510), and a press there is
     // the tap's mouse half, which closed the Tasks sheet under the card (#s703).
     if (!pillPress && openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
   addEventListener("click", event => {
-    const press = pillPress;
+    const press = pillPress && event.timeStamp - pillPressAt < 1000;
     pillPress = false;
     if (press && openPane && taskPopover.hidden && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
@@ -5162,7 +5177,7 @@ var phoneDock, placeDockJump;
   // the pill and the control after it (the search circle), ON the dock's row where that room holds it
   // with 6px either side (the pill's own padding makes it 12 from the last glyph), and just above the
   // dock where it does not, on the same line, so a longer label only lifts it (the "N new messages"
-  // pill; write mode's ✎ on a phone under 402pt). Upright the pill reaches past the session's middle,
+  // pill; write mode's ✎ on a smaller phone). Upright the pill reaches past the session's middle,
   // where #332 had it above the dock. Measured, since the pill's width and what follows it change with
   // a host's controls, write mode and the hold. Where the dock is not drawn (the reply box, a wide
   // phone's pane over the session) or the find pill holds it (the jump steps aside then), the rules'
@@ -5173,8 +5188,9 @@ var phoneDock, placeDockJump;
     if (value) jump.style.setProperty(name, value); else jump.style.removeProperty(name);
   };
   placeDockJump = () => {
-    const home = jump.offsetParent, pill = dockPill.getBoundingClientRect();
-    const next = PHONE.matches && home && pill.width > 0 && getComputedStyle(dock).display !== "none"
+    // Off the phone reader nothing here is read, so a desktop's every records change lays nothing out.
+    const home = PHONE.matches ? jump.offsetParent : null, pill = home ? dockPill.getBoundingClientRect() : null;
+    const next = home && pill.width > 0 && getComputedStyle(dock).display !== "none"
       ? [searchCluster, searchDone, dockCompose].find(node => node.parentNode === dock && node.getClientRects().length) : null;
     if (!next) {
       setJump("--jump-x", "");
@@ -5182,8 +5198,11 @@ var phoneDock, placeDockJump;
       return;
     }
     const room = next.getBoundingClientRect(), row = dock.getBoundingClientRect(), box = home.getBoundingClientRect();
-    const onRow = room.left - pill.right >= jump.offsetWidth + 12 - 0.5;
-    setJump("--jump-x", `${Math.round((pill.right + room.left) / 2 - box.left)}px`);
+    const width = jump.offsetWidth, onRow = room.left - pill.right >= width + 12 - 0.5;
+    // Lifted, a wider label (the "N new messages" pill) is kept 8px inside the session's box, which
+    // a host's narrow pane makes no wider than the pill's own room.
+    const x = Math.min(Math.max((pill.right + room.left) / 2 - box.left, width / 2 + 8), box.width - width / 2 - 8);
+    setJump("--jump-x", `${Math.round(x)}px`);
     setJump("--jump-bottom", `${Math.round(onRow ? box.bottom - (row.top + row.bottom + jump.offsetHeight) / 2 : box.bottom - row.top + 10)}px`);
   };
   new ResizeObserver(place).observe(topbar);

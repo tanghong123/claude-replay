@@ -355,8 +355,8 @@ serve both; while one is open the session DIMS behind it (#s55, `.pane-scrim` un
 dock's icons still switch panes; a tap on the dim closes the sheet and is swallowed, never reaching a
 link beneath — the dim keeps catching until that tap's click, counted from the LIFT, since on Linux the
 harness supplies the click half a second late and a slow phone may too). A pane's glyph tapped again
-closes its sheet and another's swaps it; a press on the pill itself, beside a glyph, leaves that to
-its click, since WebKit moves such a tap's click onto the nearest glyph, and closing at the press made
+closes its sheet and another's swaps it, and so does Aa's for its menu; a press on the pill itself,
+beside a glyph, leaves that to its click, since WebKit moves such a tap's click onto the nearest glyph, and closing at the press made
 that click open the sheet again (#s750, `a_phone_closes_its_pane_sheet_on_a_second_tap_beside_its_glyph`).
 Info hangs at `--phone-top` (the bar's measured bottom) and ends above the dock; the
 dock's sheets (panes, Aa, the filter, the suggestions) rise from `--phone-bottom` (the dock's measured
