@@ -25,6 +25,7 @@ fn monitor_fixture_overrides_inherited_configuration_and_store_paths() {
             "ANTIGRAVITY_CLI_HOME",
             "QODERWORK_DB",
             "QODER_TASKS_ROOT",
+            "AGENT_ACCOUNTS_STATE",
         ] {
             cmd.env(key, "/synthetic/inherited");
         }
@@ -55,6 +56,7 @@ fn monitor_fixture_overrides_inherited_configuration_and_store_paths() {
             "ANTIGRAVITY_CLI_HOME",
             "QODERWORK_DB",
             "QODER_TASKS_ROOT",
+            "AGENT_ACCOUNTS_STATE",
         ] {
             assert!(
                 values.get(key).is_some_and(|p| p.starts_with(&root)),

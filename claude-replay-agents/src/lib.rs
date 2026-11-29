@@ -19,5 +19,7 @@ pub use adapters::{
 pub use agents::claude::discover as claude_discover;
 // #s272: a relayed message's key source, which a binary installs (the fold reads no files).
 pub use agents::claude::inbox as claude_inbox;
+// #s754: an agent-accounts notice's key source, installed the same way.
+pub use agents::claude::notice as claude_notice;
 pub use agents::codex::discover as codex_discover;
 pub use agents::qoderwork::discover as qoderwork_discover;

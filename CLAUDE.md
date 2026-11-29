@@ -1113,7 +1113,23 @@ replaced a shown row about every 39ms, so measured on iOS 27.0 the glyph's tap g
 time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one (the
 last finger's, with two down), the panes' render and the current row's mark only note that they are
 wanted, and the click's dispatch writes what waited, before its own handlers; a mouse or a pen is never
-held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
+held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`). **Nor is the transcript**
+(#s758, `touchRecords`): on iOS 27.0 all 12 taps of 100 the dock lost on a live session filling by
+turn had the transcript's window remounted between touchstart and touchend, and at most 2 of the 88
+that clicked had one there. So under the same hold a records change and a piece of the head wait
+(`updateRecords`, `takeFills`; a still view's release goes back through it, since it can come between
+a lift and its click), and go in on a timer just after the click's handlers, which act on the
+transcript the reader tapped; a run of presses holds them at most 2 s (`TOUCH_HOLD_MAX`, judged by a
+timer of its own, never the clock again) from the first one held, and a press after a capped
+press's release holds again (`a_finger_on_the_page_holds_the_transcript_until_its_click`,
+`a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap`). A
+pane render no records change asks for (the index landing) is still what the click's own dispatch
+writes (`a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it`). So a handler may
+be given a row that write took out of the page, and an index read against the list before the tap: a
+task card is for the task the row's key names now (`data-task-key`; a task gone opens nothing), beside
+the row drawn for it, else beside the list, never at the corner a node out of the page measures at,
+and focus goes back to that row as it closes (#s756,
+`a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
@@ -1665,6 +1681,48 @@ needs nothing: its tabs are each Mac's own monitor, which holds that Mac's key. 
 `tests/relayed_messages.rs` (every resume point, a later poll) and
 `*_shows_a_relayed_message_as_his_card_and_a_copy_as_text`; the browser harness points
 `ARIES_STATE_DIR` into each case's stores, so no case reads this Mac's key.
+
+**A notice agent-accounts types is the tool's, and shown so, only when signed** (#s754, Hong's
+option 2 on #s752: a new format "designed carefully so that it has clean structure for
+agent-monitor to parse and present (instead of relying on hard-coded pattern matching)").
+agent-accounts types a notice into each agent's pane: a move is coming, this session moved, a move
+was called off, no account has room, there is room again. Each is one element,
+`<agent-accounts v="1" kind at id on [from] [to] [until] sig>`, then a headline, notes, quotes
+(`of="draft"` or `of="answering"`) and asks, one line each, then the closing tag. `sig` is the
+first 32 hex digits of HMAC-SHA256 under the Mac's key, `$AGENT_ACCOUNTS_STATE/notice-key`, else
+`~/.local/state/agent-accounts/notice-key`. The contract is agentdev-toolbox's
+`agent-tooling/agent-accounts/docs/notice-format.md` (v1, toolbox 3a088cf), and `agent-accounts
+verify-notice` is its reference check: `agents/claude/notice.rs` is built on the doc's six samples
+and gives its verdict, reason for reason, on 36 cases. The Claude adapter takes one as the tool's
+on a relayed message's terms: it opens the user turn at its first character (a turn that is
+wholly one paste counts from the paste's), or it is a queued pickup's whole prompt (measured on
+Claude Code 2.1.332: the queue's `enqueue`, the `queued_command` pickup, the queue's `remove`
+absorbed mid-turn); its sig verifies; no sub-agent wrote it and its origin is a person's; and its
+id is new to the session (`Replayer::notice_ids`, through the meta stream). A verified one is
+`Block::AccountNotice` (`--json` keeps kind `user` and adds `notice`). It opens no turn: the work
+after it, its duration and its answer speed count toward the turn before. Its own duration is added
+to that turn's, which otherwise keeps the client's last (`NoticeMark`). Which duration is its own
+goes by when the work BEGAN, the duration's time less its milliseconds:
+- work that began before the notice is the work it followed, folded as ever. Claude Code writes
+  that work's duration just before a notice it delivers as the work ends (measured on 2.1.332, a
+  queued `wait`: 28 ms ahead, with a `dequeue` that names nothing), and ordinary queued prompts
+  show it just after (2 to 16 ms);
+- the first duration whose work began with the notice or later is the notice's, however short. A
+  turn's clock starts a few ms ahead of its prompt's record (measured over one Mac's transcripts:
+  typed prompts 9 ms ahead at the median and 55 ms at the first percentile, queued ones 10 to
+  38 ms), so the slack is half a second;
+- a notice picked up mid-turn has no work of its own and changes no duration.
+
+An answer to a notice that opens the session is the session's, in its answer speed, and no turn's.
+It is in no search
+scope class, so `u:` misses it and a plain search finds it. It is drawn as a compaction is: in the
+TUI a dim rule over what it says, on the classic page a folded divider with a tick in the turn
+list, in the app shell a folded step with a tick in the Turns pane (from the turn index's
+`notices` while the head is out). A copy, an unsigned notice and every notice from before v1 stay
+the person's text. `agent-replay` and the monitor's route handler install the key's source
+(`claude_notice::install_key_source`), and the browser harness gives every case's stores the test
+key. Cases: `agents::claude::notice::tests`, `tests/account_notices.rs` (every resume point, the
+2.1.332 pickup in either order) and `*_shows_an_agent_accounts_notice_as_the_tools_divider`.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving

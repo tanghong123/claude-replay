@@ -542,7 +542,7 @@
     recTurn.push(b.turn != null ? b.turn : recTurn.length ? recTurn[recTurn.length - 1] : null);
     indexIds(b, records.length - 1);
     if (b.turn != null) addTurn(b);
-    else if (b.epoch) addEpoch(b);
+    else if (b.epoch || b.kind === "notice") addEpoch(b);
     countNewRecord(records.length - 1);
   }
   // Walk a top-level record's tree to the node with `id`, applying `fn` to every
@@ -1584,10 +1584,12 @@
   // read as fifteen chapters instead of one flat list. Keyed by the block id like a turn,
   // so a re-emitted record updates in place rather than duplicating.
   function addEpoch(b) {
-    var label = (b.head && b.head.summary) || "context compacted";
+    var notice = b.kind === "notice";
+    var label = (b.head && b.head.summary) || (notice ? "agent-accounts" : "context compacted");
     var exist = turnlist.querySelector('[data-t="' + b.id + '"]');
     if (exist) { exist.textContent = label; return; }
-    var item = el("div", "side-epoch", label);
+    // #s754: a notice from agent-accounts is a seam of the same kind, wearing the tool's glyph.
+    var item = el("div", notice ? "side-epoch side-notice" : "side-epoch", label);
     item.dataset.t = b.id;
     item.tabIndex = 0;
     turnlist.appendChild(item);
@@ -1669,7 +1671,7 @@
     idIndex = {};
     records.forEach(function (b, i) { indexIds(b, i); });
     turnlist.textContent = "";
-    records.forEach(function (b) { if (b.turn != null) addTurn(b); else if (b.epoch) addEpoch(b); });
+    records.forEach(function (b) { if (b.turn != null) addTurn(b); else if (b.epoch || b.kind === "notice") addEpoch(b); });
     vw.rebuildPrefix();
     // The elements are NOT removed here (#140 step 4): the engine drops what falls outside the
     // range and re-renders what `dirtyFrom` marks, and removing them behind its back would
@@ -1760,7 +1762,7 @@
   // NAME (Read, Bash, Update, …) AND each non-tool fold kind (Agent, Thinking, Activity,
   // Command). `filter` is the CSS selector the chosen entry maps to. Rebuilt whenever
   // content changes (live sessions grow types).
-  var KIND_LABEL = { agent: "Agent", think: "Thinking", act: "Activity", command: "Command", compaction: "Compaction" };
+  var KIND_LABEL = { agent: "Agent", think: "Thinking", act: "Activity", command: "Command", compaction: "Compaction", notice: "Account notice" };
   // Expanded tree nodes in the dropdown (#94) — survives menu rebuilds on live growth.
   var mcpOpen = {};
   function buildToolMenu() {

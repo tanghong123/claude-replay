@@ -1525,6 +1525,8 @@
 :where(#sessionView) .workspace.navigator-off .outline-footer-info{margin-left: 0;}
 :where(#sessionView) .workspace.navigator-off .info-popover{right: auto; left: calc(100% + 8px); bottom: max(0px, env(safe-area-inset-bottom,0px) - var(--pl-cut-bottom,0px));}
 :where(#sessionView) .renderer[data-renderer-kind="thinking"]>.renderer-head>.renderer-title,:where(#sessionView) .renderer[data-renderer-kind="activity"]>.renderer-head>.renderer-title{color: var(--faint); font-size: 11.5px; font-weight: 520;}
+:where(#sessionView) .renderer[data-renderer-kind="notice"]>.renderer-head>.renderer-title{color: var(--faint); font-size: 11.5px; font-weight: 520;}
+:where(#sessionView) .renderer[data-renderer-kind="notice"]>.renderer-head>.renderer-title::before{content: "\2687\00a0";}
 :where(#sessionView) .process-commentary-label{color: var(--sub); font-weight: 620;}
 :where(#sessionView) .process-commentary-copy{color: var(--ink); font-size: 13.5px;}
 :where(#sessionView) .spot-link{opacity:0;border-color:var(--line);background:var(--bg);color:var(--faint)}

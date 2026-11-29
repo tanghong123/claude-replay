@@ -30,7 +30,7 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, peerHue, peerLabelRest, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, replyContext } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, peerHue, peerLabelRest, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, replyContext } from "./view-model.js";
 import { Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -846,7 +846,9 @@ useMermaidRuntime(path => assets()?.mermaid || backend().url(path));
 useMermaidTheme(() => sessionView);
 const WINDOWED = (() => { const q = new URLSearchParams(location.search).get("windowed"); return q === "1" ? true : q === "0" ? false : !backend().local; })();
 const recordStore = new RecordStore({
-  reset: () => { lastRecordCount = -1; heldRecords = null; heldTurnJump = null; fillWaiting = false; recordState.headIndex = null; viewport.cancelStill(); recordState.headProgress = null; projection.units = []; projection.stub = null; projection.upto = Infinity; hashWait = null; remoteSearch = null; remoteFilter = null; stepWhenFound = null; recordState.records = []; if (controls.nativeActive) { recordState.units = []; turnStickyAt = null; turnStickyBar.classList.remove("on"); turnSubtitle.hidden = true; turnSubtitle.textContent = ""; } recordState.meta = null; recordState.heights.clear(); recordState.folds.clear(); recordState.processFolds.clear(); recordState.processBulk.clear(); recordState.processExpanded.clear(); recordState.processChosen.clear(); recordState.promptExpanded.clear(); recordState.taskTargets.clear(); recordState.agentTargets.clear(); recordState.rawTurns.clear(); recordState.codeOverrides.clear(); recordState.capOpen.clear(); recordState.recSizes = []; recordState.pendingSearch = false; recordState.filterHits = null; recordState.filterDirect = null; recordState.filterSnapshot = null; recordState.search = ""; byId("transcriptSearchInput").value = ""; uiState.chips = { scope: "", tools: [] }; renderChips(); viewport.showEmpty("Loading session…", "Reading the normalized record stream."); renderHeader(); renderNavigator(); },
+  // A task card open on the session before goes with it (#s756): its key could name another
+  // session's task, and focus would go back to that task's row.
+  reset: () => { lastRecordCount = -1; closeTaskPopover(false); heldRecords = null; dropTouchHold(); heldTurnJump = null; fillWaiting = false; recordState.headIndex = null; viewport.cancelStill(); recordState.headProgress = null; projection.units = []; projection.stub = null; projection.upto = Infinity; hashWait = null; remoteSearch = null; remoteFilter = null; stepWhenFound = null; recordState.records = []; if (controls.nativeActive) { recordState.units = []; turnStickyAt = null; turnStickyBar.classList.remove("on"); turnSubtitle.hidden = true; turnSubtitle.textContent = ""; } recordState.meta = null; recordState.heights.clear(); recordState.folds.clear(); recordState.processFolds.clear(); recordState.processBulk.clear(); recordState.processExpanded.clear(); recordState.processChosen.clear(); recordState.promptExpanded.clear(); recordState.taskTargets.clear(); recordState.agentTargets.clear(); recordState.rawTurns.clear(); recordState.codeOverrides.clear(); recordState.capOpen.clear(); recordState.recSizes = []; recordState.pendingSearch = false; recordState.filterHits = null; recordState.filterDirect = null; recordState.filterSnapshot = null; recordState.search = ""; byId("transcriptSearchInput").value = ""; uiState.chips = { scope: "", tools: [] }; renderChips(); viewport.showEmpty("Loading session…", "Reading the normalized record stream."); renderHeader(); renderNavigator(); },
   update: updateRecords,
   // #s276: the map of the records the head still owes — the panes it fills are whole from now on.
   indexed: index => {
@@ -1157,6 +1159,39 @@ let lastRecordCount = -1; // -1: nothing applied since the last reset — the ne
 // delivers them lazily — the case caught the head landing into a glide that way once #372 stopped
 // the engine's own writes, whose echoes had been keeping that clock fresh.
 let heldRecords = null;
+// #s758: under a finger (`navHeld`, below) a records change and a piece of the head wait too, and
+// go in once the tap's click has been handled, or once the hold ends without one. A remount of the
+// transcript's window under the touch costs the tap its click on iOS, as a change to the panes does
+// (#s753): measured on iOS 27.0 (hd-replay, a live session filling by turn, a task moved every 0.5 s
+// to 1 s), all 12 lost taps of 100 on the dock had the window remounted between touchstart and
+// touchend, and at most 2 of the 88 that clicked had one there. A run of presses holds them no
+// longer than `TOUCH_HOLD_MAX` from the first one held: then what waits goes in on its own timer,
+// and the rest of that run goes in as it comes.
+let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0, touchCap = 0, touchOver = false;
+const TOUCH_HOLD_MAX = 2000;
+// Two snapshots of the store as one: the NEWER one's records and meta, the lowest rewritten index.
+const merged = (older, newer) => older ? { records: newer.records, meta: newer.meta, changedFrom: Math.min(older.changedFrom, newer.changedFrom), prepended: older.prepended || newer.prepended } : newer;
+// The cap is its timer alone (`touchOver`): asking the clock again could read a timer that fired a
+// hair early, against a coarse clock (Safari's is 1 ms), as still within it and hold what it let go.
+const touchHolds = () => navHeld && !touchOver;
+function noteTouchHeld() {
+  if (touchSince) return;
+  touchSince = performance.now();
+  clearTimeout(touchCap);
+  touchCap = setTimeout(touchOverdue, TOUCH_HOLD_MAX);
+}
+/** The run of presses has held its first change `TOUCH_HOLD_MAX`: what waits goes in now. */
+function touchOverdue() {
+  touchCap = 0; touchOver = true;
+  const held = touchRecords, fills = touchFills;
+  touchRecords = null; touchFills = false;
+  if (held) updateRecords(held);
+  else if (fills) takeFills();
+}
+function dropTouchHold() {
+  clearTimeout(touchApply); clearTimeout(touchCap);
+  touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0; touchOver = false;
+}
 // #s276: a turn the reader chose in the Turns pane while its records were still on their way: it is
 // landed on once they arrive, unless the reader has moved since (`at` against the engine's input).
 let heldTurnJump = null;
@@ -1166,11 +1201,28 @@ let heldTurnJump = null;
 let remoteSearch = null;
 let remoteFilter = null;
 let stepWhenFound = null;
-function updateRecords(update) {
+/** `older`: `update` is a snapshot taken before any the touch's hold may hold (a still view's). */
+function updateRecords(update, older = false) {
+  const join = held => !held ? update : older ? merged(update, held) : merged(held, update);
+  if (touchHolds()) { touchRecords = join(touchRecords); noteTouchHeld(); return; }
+  if (touchRecords) { update = join(touchRecords); touchRecords = null; }
   if (!heldRecords && !(update.prepended && (viewport.readerMoving() || viewport.touchGlide))) { applyRecords(update); return; }
   const first = !heldRecords;
-  heldRecords = first ? update : { records: update.records, meta: update.meta, changedFrom: Math.min(heldRecords.changedFrom, update.changedFrom), prepended: heldRecords.prepended || update.prepended };
-  if (first) viewport.whenStill(() => { const held = heldRecords; heldRecords = null; if (held) applyRecords(held); });
+  heldRecords = merged(heldRecords, update);
+  // Back through the touch's hold: a still view can come between a tap's lift and its click.
+  if (first) viewport.whenStill(() => { const held = heldRecords; heldRecords = null; if (held) updateRecords(held, true); });
+}
+/** #s758: what waited under a finger, after the click that ended the hold has been handled (a
+ *  timer: the click's own handlers act on the transcript the reader tapped). */
+function releaseTouchRecords() {
+  // A new press since the click goes on with the run's hold, unless that run had reached its cap:
+  // then nothing waits (`touchOver` lets every change through), and the spent hold is dropped so this
+  // press holds afresh.
+  if (navHeld) { if (touchOver) dropTouchHold(); return; }
+  const held = touchRecords, fills = touchFills;
+  dropTouchHold();
+  if (held) updateRecords(held);
+  else if (fills) takeFills();
 }
 function applyRecords({ records, meta, changedFrom, prepended }) {
   const before = lastRecordCount; const wasFollowing = recordState.following;
@@ -1323,6 +1375,8 @@ function unitAt(r) {
 let fillWaiting = false;
 function takeFills() {
   if (fillWaiting) return;
+  // #s758: under a finger the pieces wait in the store, behind any records change held there.
+  if (recordStore.peekFill() && (touchRecords || touchHolds())) { touchFills = true; if (touchHolds()) noteTouchHeld(); return; }
   for (let next = recordStore.peekFill(); next; next = recordStore.peekFill()) {
     if (heldRecords || fillMustWait(next)) {
       fillWaiting = true;
@@ -1991,7 +2045,9 @@ function indexedTurn(t) {
  * every time. So from a touch's press until its click, or 400ms after the last finger lifts or is
  * cancelled without one, the panes' render and the current row's mark only note that they are wanted,
  * and the click's dispatch writes what waited, before its own handlers. A mouse or a pen is never
- * held. `var`: the mount renders the panes before it reaches these lines. */
+ * held. The transcript's records changes and pieces of the head wait under the same hold (#s758,
+ * `touchRecords`), and go in just after the click's handlers. `var`: the mount renders the panes
+ * before it reaches these lines. */
 var navHeld = false, navWanted = false, navMarkWanted = false, navRelease = 0, navTouches = null;
 function releaseNav() {
   clearTimeout(navRelease);
@@ -2000,6 +2056,8 @@ function releaseNav() {
   // Only the current row's mark waited (a pan's scroll asks for no more): it alone is written.
   if (navWanted) renderNavigator();
   else if (navMarkWanted) updateOutlineFocus();
+  // #s758: what the transcript waited for goes in after the handlers of this click, not before them.
+  if (touchRecords || touchFills || touchSince) { clearTimeout(touchApply); touchApply = setTimeout(releaseTouchRecords, 0); }
 }
 addEventListener("pointerdown", event => {
   if (event.pointerType !== "touch") return;
@@ -2049,8 +2107,11 @@ function renderNavigator() {
   // for how it happened and the context size from → to, in the rows' own type, no prose — so a
   // session that compacted fifteen times reads as fifteen chapters. The tick jumps to the
   // compaction record like a turn row jumps to its turn.
+  // #s754: a notice from agent-accounts is a tick of the same kind, wearing the tool's glyph (an
+  // index from before it has no `notices`).
   const epochs = (owedIndex()?.compactions || []).filter(c => recordState.records[c.r]?.kind === "pending").map(c => ({ at: c.r, tick: compactionTick(c.head || {}), pending: true }));
-  recordState.records.forEach((record, i) => { if (record.kind === "compaction") epochs.push({ at: i, tick: compactionTick(record.head || {}) }); });
+  for (const n of owedIndex()?.notices || []) if (recordState.records[n.r]?.kind === "pending") epochs.push({ at: n.r, tick: noticeTick(n.notice || {}), pending: true });
+  recordState.records.forEach((record, i) => { if (record.kind === "compaction") epochs.push({ at: i, tick: compactionTick(record.head || {}) }); else if (record.kind === "notice") epochs.push({ at: i, tick: noticeTick(record.notice || {}) }); });
   // #s277: a turn whose records are still on their way is a placeholder unit; its row reads what the
   // index said of its opener, and is marked as the index's own rows were.
   const rowUnit = unit => !unit.owed ? unit : unit.stub ? { ...indexedTurn({ ...unit.stub, r: unit.from }), turn: unit.turn, label: unit.label } : { ...unit, pending: true };
@@ -2066,7 +2127,7 @@ function renderNavigator() {
   byId("navigatorTurns").style.setProperty("--outline-digits", String(Math.max(2, String(turnCount).length)));
   const turnRows = rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
     ? `<button class="outline-turn-row${r.unit.view?.reply ? " outline-quoted" : ""}${r.unit.pending ? " outline-turn-pending" : ""}" data-turn-record="${r.unit.from}" data-turn-number="${r.unit.turn}" title="${escapeText(r.unit.label)}${r.unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(r.unit.turn).padStart(2, "0")} ·</span>${r.unit.view?.reply ? `<span class="outline-quote-marker" role="img" aria-label="Quoted reply" title="Reply to selected text">│</span>` : ""}<span class="outline-label">${escapeText(r.unit.label)}</span>${r.unit.view?.reply?.items.length > 1 ? `<span class="outline-reply-count" aria-label="${r.unit.view.reply.items.length - 1} more annotations">+${r.unit.view.reply.items.length - 1}</span>` : ""}</button>`
-    : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the compaction" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
+    : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the ${r.tick.what || "compaction"}" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
   );
   if (earlier > 0) turnRows.unshift(`<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>`);
   writeRows(byId("navigatorTurns"), turnRows.length ? turnRows : ['<div class="activity-empty">No turns</div>']);
@@ -2099,7 +2160,7 @@ function renderNavigator() {
     // A second line when there is something to say — who holds it, what blocks it, what gates
     // it, whether it is parked (#125, the queue board's two-line card). Silence keeps it to one.
     const meta = taskRowMeta({ ...task, blockedBy: task.blocked_by || task.blockedBy || [] });
-    return `<div class="work-task"><button class="work-task-head" type="button" data-task-open="${index}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
+    return `<div class="work-task"><button class="work-task-head" type="button" data-task-key="${escapeText(String(task.id ?? index))}" data-task-open="${index}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
   };
   // #186: live only, by default. A session with a hundred finished tasks shows a wall nobody
   // reads — "renders it useless" — so the pane opens on what is still moving and the reader asks
@@ -4383,7 +4444,7 @@ taskScrim.hidden = true;
 // #s431 stage 4: they are the view's, drawn in its element, where its stylesheet reaches them and,
 // while the view contains its layout (a host's pane, beside the app's list), its box holds them.
 element.append(taskScrim, taskPopover);
-let taskPopoverOpener = null;
+let taskPopoverOpener = null, taskPopoverKey = null;
 // A tap on the scrim is spent closing the card (#s510), as a tap on the pane's dim is (#s55): the
 // scrim stays, clear, catching until that tap's click has passed, or the click lands on whatever lay
 // beneath once it had gone — a wide phone's sidebar handle, which hid the column as the card closed.
@@ -4403,11 +4464,32 @@ function closeTaskPopover(restoreFocus = true, catching = null) {
     scrimLetGo(4000);
   } else taskScrim.hidden = true;
   taskPopover.innerHTML = "";
-  if (restoreFocus && taskPopoverOpener?.isConnected) taskPopoverOpener.focus();
-  taskPopoverOpener = null;
+  if (restoreFocus) taskOpenerNow()?.focus();
+  taskPopoverOpener = null; taskPopoverKey = null;
+}
+/** #s756: where focus goes back as a card closes: the row it was opened from while that row is in
+ *  the page, else the row drawn for its task since (the list is written whole when a task changes),
+ *  else the head of the Tasks card. */
+function taskOpenerNow() {
+  if (taskPopoverOpener?.isConnected && taskPopoverOpener.matches("[data-task-key]")) return taskPopoverOpener;
+  const rows = byId("navigatorWork")?.querySelectorAll("[data-task-key]") || [];
+  return [...rows].find(row => row.dataset.taskKey === taskPopoverKey) ?? byId("sessionNavigator")?.querySelector('[data-nav-card-toggle="tasks"]') ?? null;
 }
 function openTaskPopover(index, opener) {
   const tasks = recordState.meta?.tasks || [];
+  // #s756: the panes render a finger held (#s753) is written as the click of its tap is dispatched,
+  // before this handler, so a row whose task changed during the tap was drawn again and the button
+  // that opened the card is out of the page; a node out of the page measures at (0, 0), which put
+  // the card at the corner. Its index was read against the list as it stood before the tap, so the
+  // task is found by its key in the list as it stands now (a task gone opens nothing), and the card
+  // opens beside the row drawn for it, else beside the list.
+  if (opener && !opener.isConnected) {
+    const key = opener.dataset?.taskKey, list = byId("navigatorWork");
+    const now = key == null ? index : tasks.findIndex((t, i) => String(t.id ?? i) === key);
+    if (now < 0) return;
+    index = now;
+    opener = list?.querySelector(`[data-task-open="${index}"]`) ?? (list?.isConnected ? list : opener);
+  }
   const task = tasks[index];
   if (!task) return;
   const key = String(task.id ?? index);
@@ -4419,7 +4501,7 @@ function openTaskPopover(index, opener) {
   const held = recordState.taskTargets.get(key) ?? null;
   const d = taskDetails(task, owed && held != null && held < owed.upto ? null : held);
   const jump = d.target == null && owed
-    ? `<button type="button" class="task-popover-jump" data-task-find="${index}">Go to the turn where this task's status was recorded</button>`
+    ? `<button type="button" class="task-popover-jump" data-task-find="${escapeText(key)}">Go to the turn where this task's status was recorded</button>`
     : d.target == null && recordStore.head
     ? `<button type="button" class="task-popover-jump" disabled title="The session's earlier turns are still loading">Go to the turn — still loading</button>`
     : d.target == null
@@ -4432,7 +4514,7 @@ function openTaskPopover(index, opener) {
     ${taskCardHtml({ ...task, id: key, blockedBy: d.blockedBy, blocks: d.blocks }, APP_TASK)}
     ${d.activeForm && d.status === "in_progress" ? `<div class="sv-task-card-dates">${escapeText(d.activeForm)}</div>` : ""}
     <div class="task-popover-actions">${jump}</div>`;
-  taskPopoverOpener = opener;
+  taskPopoverOpener = opener; taskPopoverKey = key;
   taskPopover.hidden = false;
   clearTimeout(scrimTimer); scrimPointer = null;
   taskScrim.classList.remove("catching");
@@ -4450,7 +4532,8 @@ taskPopover.addEventListener("click", event => {
   const jump = event.target.closest("[data-task-record]");
   if (jump) { const at = Number(jump.dataset.taskRecord); closeTaskPopover(false); jumpOrFetch(at, "task"); return; }
   const find = event.target.closest("[data-task-find]");
-  if (find) { const index = Number(find.dataset.taskFind), task = (recordState.meta?.tasks || [])[index]; closeTaskPopover(false); if (task) findTaskRecord(task, String(task.id ?? index)); }
+  // By the task's key, not its place in the list: a task before it may go while the card is open (#s756).
+  if (find) { const key = find.dataset.taskFind, tasks = recordState.meta?.tasks || [], task = tasks.find((t, i) => String(t.id ?? i) === key); closeTaskPopover(false); if (task) findTaskRecord(task, key); }
 });
 document.addEventListener("keydown", event => { if (viewEscape(event) && !taskPopover.hidden) { event.stopPropagation(); closeTaskPopover(); } }, { capture: true, signal });
 document.addEventListener("pointerdown", event => { if (!taskPopover.hidden && !taskPopover.contains(event.target) && !event.target.closest("[data-task-open]")) closeTaskPopover(false, event.target === taskScrim ? event : null); }, { signal });
@@ -5634,7 +5717,7 @@ return fenced({
   /** The session whose records the view reads ("" for none). */
   session: () => recordStore.session,
   /** The selected session is gone: the view stops reading it and says why. */
-  close(title, detail) { sessionLoading?.hide(); recordStore.stop(); preview.setSession(""); recordState.session = ""; queueTurn(null); viewport.showEmpty(title, detail, true); },
+  close(title, detail) { sessionLoading?.hide(); recordStore.stop(); heldRecords = null; fillWaiting = false; dropTouchHold(); viewport.cancelStill(); preview.setSession(""); recordState.session = ""; queueTurn(null); viewport.showEmpty(title, detail, true); },
   /** The index has new rows: the top bar and the compose box follow, and so does the Agents pane. */
   indexChanged() {
     renderHeader(); controls.paint();

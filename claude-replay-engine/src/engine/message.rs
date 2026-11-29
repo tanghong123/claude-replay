@@ -156,6 +156,17 @@ pub enum Message {
         /// such a copy, which a resumed fold reads back from its committed blocks as well.
         peer: Option<Box<InboxPeer>>,
     },
+    /// A notice from agent-accounts whose signature the adapter verified (#s754). The fold makes
+    /// it an `AccountNotice` block the first time its id is met in the session, and a `UserText`
+    /// of `text` after that. `text` is what the turn would be as ordinary text, and the content a
+    /// queued copy is matched by.
+    AccountNotice {
+        text: String,
+        notice: Box<crate::model::Notice>,
+        /// Picked up into the turn the agent was running (a `queued_command` pickup): it has no
+        /// client turn of its own, so no duration of its own follows it.
+        mid_turn: bool,
+    },
     /// A message from another agent session (#s79): opens a turn like a prompt and becomes a
     /// `PeerText` block, never a `UserText` — the person did not type it. `text` is the message
     /// alone; `from` and `mode` name the sending session as the client recorded them.
@@ -277,12 +288,14 @@ pub enum Message {
     /// *lifecycle* (marker emit, FIFO pop, immediate-pickup suppression) but no longer
     /// parses the content: `prose` is L1's classification of whether this enqueue should
     /// render as a visible `⧗ queued` marker (vs. a silent bookkeeping entry).
-    /// How long the turn that just ENDED took, from Claude's `system`/`turn_duration` record
-    /// (#257). It closes a turn rather than opening one, so the fold back-patches it onto the
-    /// turn head already stamped. `at` is the record's own timestamp, which the fold needs to
-    /// tell a real duration from a burst: 6 records in 3,444 are written within a millisecond or
-    /// two of a turn head, and a turn that took a minute cannot have opened 10 ms ago.
-    TurnDuration { secs: u64, at: Option<EpochSeconds> },
+    /// How long the turn that just ENDED took, in milliseconds, from Claude's
+    /// `system`/`turn_duration` record (#257). It closes a turn rather than opening one, so the
+    /// fold back-patches it onto the turn head already stamped, floored to the whole seconds a
+    /// reader is shown. `at` is the record's own timestamp, which the fold needs to tell a real
+    /// duration from a burst: 6 records in 3,444 are written within a millisecond or two of a turn
+    /// head, and a turn that took a minute cannot have opened 10 ms ago. `at` less `ms` is when
+    /// the work began, which tells a notice's own work from the work it followed (#s754).
+    TurnDuration { ms: u64, at: Option<EpochSeconds> },
     QueueOp {
         op: QueueOpKind,
         content: Option<String>,
@@ -356,6 +369,11 @@ impl Message {
             Message::UserText { .. }
                 | Message::UserReply { .. }
                 | Message::UserInbox { .. }
+                // #s754: a later copy of a notice is the text it is, which opens a turn. A first
+                // one authors a notice, which opens none: its capture is kept, but the frontier
+                // sits only at a turn head or a queue marker (`finalize_completed`), so it never
+                // matches one and is dropped once the frontier passes it.
+                | Message::AccountNotice { .. }
                 | Message::PeerText { .. }
                 | Message::Command { .. }
                 | Message::CommandStdout { .. }

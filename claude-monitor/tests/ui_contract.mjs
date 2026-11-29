@@ -25,7 +25,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -2560,7 +2560,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(shellSource, /class="work-task-head" \$\{nav\}/, "…and no longer jumps by itself");
   assert.match(viewSource, /class="task-popover-jump" data-task-record="\$\{d\.target\}"/, "the jump is an action inside the popover");
   assert.match(viewSource, /if \(viewEscape\(event\) && !taskPopover\.hidden\)/, "Escape dismisses it, while the reader works in the view (#s535)");
-  assert.match(viewSource, /if \(restoreFocus && taskPopoverOpener\?\.isConnected\) taskPopoverOpener\.focus\(\);/, "focus returns to the row");
+  assert.match(viewSource, /data-task-key="\$\{escapeText\(String\(task\.id \?\? index\)\)\}" data-task-open="\$\{index\}"/, "a row carries its task's key (#s756)");
+  assert.match(viewSource, /tasks\.findIndex\(\(t, i\) => String\(t\.id \?\? i\) === key\)/, "a row the tap's click took out of the page opens the task its key names now (#s756)");
+  assert.match(viewSource, /if \(restoreFocus\) taskOpenerNow\(\)\?\.focus\(\);/, "focus returns to the row");
+  assert.match(viewSource, /if \(taskPopoverOpener\?\.isConnected && taskPopoverOpener\.matches\("\[data-task-key\]"\)\) return taskPopoverOpener;[\s\S]{0,200}row\.dataset\.taskKey === taskPopoverKey/, "…the one it was opened from while that row is in the page, before the row drawn for its task since");
+  assert.match(viewSource, /data-task-find="\$\{escapeText\(key\)\}"/, "the card's Go to the turn names its task by key, not its place in the list (#s756)");
+  assert.match(viewSource, /reset: \(\) => \{ lastRecordCount = -1; closeTaskPopover\(false\);/, "a reset closes an open task card, so focus never goes back to a row of another session (#s756)");
+  assert.match(viewSource, /\[\.\.\.rows\]\.find\(row => row\.dataset\.taskKey === taskPopoverKey\)/, "…or to the row drawn for its task since it was opened (#s756)");
   console.log("#60 task details cases passed");
 }
 
@@ -2733,6 +2739,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const manual = compactionTick({ compact_trigger: "manual" });
   assert.equal(manual.glyph, "✂"); assert.equal(manual.sizes, "", "no sizes when the record has none");
   assert.equal(compactionTick({}).trigger, "auto", "an unknown trigger reads as automatic");
+  // #s754: a notice from agent-accounts is a tick of the same shape, the tool's glyph and its kind.
+  assert.deepEqual(noticeTick({ kind: "called-off", headline: "The move is called off." }), { glyph: "⚇", title: "The move is called off.", sizes: "called off", what: "notice" });
+  assert.equal(noticeTick({}).title, "A notice from agent-accounts", "an index entry with no headline still names the tool");
+  assert.match(viewSource, /else if \(record\.kind === "notice"\) epochs\.push\(\{ at: i, tick: noticeTick\(record\.notice \|\| \{\}\) \}\)/, "a notice becomes a tick from the record's facts");
+  assert.match(viewSource, /for \(const n of owedIndex\(\)\?\.notices \|\| \[\]\)/, "…and from the turn index while its record is still coming");
+  const notice = viewRecord({ t: "block", kind: "notice", id: "b9", head: { summary: "Moved to B." }, notice: { kind: "moved" }, body: [{ p: "md", h: "<p>Carry on.</p>" }] });
+  assert.equal(notice.renderer, "notice", "a step of its own renderer, never the person's turn");
+  assert.equal(notice.t, "tool");
+  assert.equal(notice.name, "agent-accounts");
+  assert.equal(notice.summary, "Moved to B.", "headed by what it says");
   assert.match(viewSource, /<span class="outline-epoch-glyph" aria-hidden="true">\$\{r\.tick\.glyph\}<\/span>/, "the glyph");
   assert.match(viewSource, /<span class="outline-epoch-sizes">\$\{escapeText\(r\.tick\.sizes\)\}<\/span>/, "…and the sizes");
   assert.doesNotMatch(shellSource, /context compacted/, "…and no prose");
@@ -4094,7 +4110,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const arms = [...htmlBody.matchAll(/([A-Z][A-Za-z]*) => "([a-z]+)"/g)];
   assert.deepEqual(arms.map(arm => arm[1]), variants, "BlockKind::html must answer for every variant, in order");
   const kinds = [...new Set(arms.map(arm => arm[2]))];
-  assert.equal(kinds.length, 16, `the wire vocabulary is sixteen kinds: ${kinds.join(" ")}`);
+  assert.equal(kinds.length, 17, `the wire vocabulary is seventeen kinds: ${kinds.join(" ")}`);
 
   // ── the app shell: no emitted kind may reach the "fallback" renderer ────────────────────
   // Its dispatch is ten explicit branches and a hand-written Set, and a Set lookup cannot fail

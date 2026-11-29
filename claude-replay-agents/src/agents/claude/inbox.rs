@@ -136,7 +136,7 @@ fn verified_element(element: &str) -> Option<Verified> {
 /// Check 1: the element is the turn from its first character, or the turn is wholly one paste
 /// that is the element — the client's wrapper, with one newline inside each end and nothing but
 /// whitespace outside, its closing id the same (`aries-inbox verify` reads it the same way).
-fn element_of(turn: &str) -> Option<&str> {
+pub(super) fn element_of(turn: &str) -> Option<&str> {
     let t = turn.trim();
     let Some(rest) = t.strip_prefix("<pasted_content id=\"") else {
         return Some(turn);
@@ -354,7 +354,7 @@ fn pictures(words: &str, uploads: &Path) -> (String, Vec<Attachment>) {
 }
 
 /// The first 32 hex digits of HMAC-SHA256 over `signed`, compared without stopping early.
-fn sig_matches(key: &[u8], signed: &str, sig: &str) -> bool {
+pub(super) fn sig_matches(key: &[u8], signed: &str, sig: &str) -> bool {
     let want = to_hex(&hmac_sha256(key, signed.as_bytes()));
     let want = &want.as_bytes()[..32];
     let got = sig.as_bytes();
@@ -363,7 +363,7 @@ fn sig_matches(key: &[u8], signed: &str, sig: &str) -> bool {
 
 /// HMAC-SHA256 (RFC 2104), as `claude-replay-html`'s `sig.rs` writes it out: `sha2` is in this
 /// workspace and `hmac` is not.
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub(super) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     let mut k = [0u8; BLOCK];
     if key.len() > BLOCK {
@@ -388,7 +388,7 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
         .into()
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+pub(super) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

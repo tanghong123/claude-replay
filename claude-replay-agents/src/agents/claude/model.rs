@@ -567,6 +567,35 @@ fn push_inbox(
     }
 }
 
+/// #s754 mirror of the fold's `AccountNotice` arm: the queued copy popped by its text, then the
+/// notice the first time its id is met and the text it is after that.
+#[cfg(test)]
+fn push_notice(
+    m: Message,
+    out: &mut Vec<Block>,
+    queue: Option<(&mut Vec<QueueItem>, &mut Vec<BlockIndex>)>,
+    notice_ids: &mut std::collections::HashSet<String>,
+) {
+    let Message::AccountNotice { text, notice, .. } = m else {
+        return;
+    };
+    if let Some((queue, suppress)) = queue.filter(|_| !text.trim().is_empty()) {
+        if let Some(pos) = queue.iter().position(|q| q.content == text.trim()) {
+            if let Some(mi) = queue.remove(pos).marker_idx {
+                suppress.push(mi);
+            }
+        }
+    }
+    if notice_ids.insert(notice.id.clone()) {
+        out.push(Block::AccountNotice {
+            text,
+            notice: *notice,
+        });
+    } else {
+        out.push(Block::UserText(text));
+    }
+}
+
 /// Turn one plain-string `user` message into block(s) — a slash command becomes a
 /// `Command`, a task-notification collapses to its summary, caveat noise is dropped, and
 /// the rest is `UserText`. Used by the frozen reference parser [`parse_main`]; the streaming
@@ -4890,15 +4919,12 @@ pub(crate) fn decode_line_known(
         // An API call that failed and was retried (#236). It carries no `content` — the story is
         // in `error` and `retryAttempt`, so the note is composed rather than copied. This is the
         // only record that explains a turn which appears to stall.
-        // #257: the turn's own wall time, which CLOSES a turn rather than opening one. The ms
-        // FLOOR to seconds — the reader is shown whole seconds, and rounding 59.6s up to a
+        // #257: the turn's own wall time, which CLOSES a turn rather than opening one. The fold
+        // floors the ms to seconds: the reader is shown whole seconds, and rounding 59.6s up to a
         // minute would be a claim the record does not make.
         Some("system") if v.get("subtype").and_then(|s| s.as_str()) == Some("turn_duration") => {
             if let Some(ms) = v.get("durationMs").and_then(Value::as_u64) {
-                msgs.push(Message::TurnDuration {
-                    secs: ms / 1000,
-                    at: ev_ts,
-                });
+                msgs.push(Message::TurnDuration { ms, at: ev_ts });
             }
         }
         Some("system") if v.get("subtype").and_then(|s| s.as_str()) == Some("api_error") => {
@@ -5026,11 +5052,13 @@ pub(crate) fn decode_line_known(
                 });
                 return;
             }
-            // #s272: a relayed message from the person, verified, is the whole prompt.
+            // #s272: a relayed message from the person, verified, is the whole prompt; and so is a
+            // notice from agent-accounts, verified (#s754).
             if let Some(m) = (injected == Injected::No && relayable(&v))
                 .then(|| {
                     let s = content.as_str()?;
-                    inbox_message(s, || fence_pasted(&strip_caveat(s)).into_owned())
+                    let text = || fence_pasted(&strip_caveat(s)).into_owned();
+                    inbox_message(s, text).or_else(|| notice_message(s, text, false))
                 })
                 .flatten()
             {
@@ -5274,10 +5302,14 @@ pub(crate) fn decode_line_known(
                                 }),
                         );
                     } else if let Some(m) = (!meta && relayable(&v) && a.is_some_and(relayable))
-                        .then(|| inbox_message(p, || fence_pasted(p).into_owned()))
+                        .then(|| {
+                            let text = || fence_pasted(p).into_owned();
+                            inbox_message(p, text).or_else(|| notice_message(p, text, true))
+                        })
                         .flatten()
                     {
-                        // #s272: picked up mid-turn, which is how most of them arrive.
+                        // #s272: picked up mid-turn, which is how most of them arrive; and a
+                        // notice typed while the agent works (#s754).
                         msgs.push(m);
                     } else {
                         msgs.push(Message::AttachmentPrompt {
@@ -6276,6 +6308,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut last_skill: Option<BlockIndex> = None;
     // #s272 mirror: the ids of the relayed messages already taken as the person's.
     let mut inbox_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // #s754 mirror: the ids of the agent-accounts notices already taken as the tool's.
+    let mut notice_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     // #s500 mirror: where each assistant record began in `out`, by its id, in order.
     let mut replies: Vec<(String, BlockIndex)> = Vec::new();
     // #s378 mirror: the replies the safety classifier stopped, by message id -> category.
@@ -6658,20 +6692,23 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     });
                     continue;
                 }
-                // #s272 mirror of the decode's `UserInbox`, and of the fold's first-id rule.
+                // #s272 mirror of the decode's `UserInbox`, and of the fold's first-id rule; #s754
+                // mirror of its `AccountNotice`.
                 if let Some(m) = (injection == Injected::No && relayable(&v))
                     .then(|| {
                         let s = content.as_str()?;
-                        inbox_message(s, || fence_pasted(&strip_caveat(s)).into_owned())
+                        let text = || fence_pasted(&strip_caveat(s)).into_owned();
+                        inbox_message(s, text).or_else(|| notice_message(s, text, false))
                     })
                     .flatten()
                 {
-                    push_inbox(
-                        m,
-                        &mut out,
-                        Some((&mut queue, &mut suppress)),
-                        &mut inbox_ids,
-                    );
+                    let queued = Some((&mut queue, &mut suppress));
+                    match m {
+                        Message::AccountNotice { .. } => {
+                            push_notice(m, &mut out, queued, &mut notice_ids)
+                        }
+                        _ => push_inbox(m, &mut out, queued, &mut inbox_ids),
+                    }
                     continue;
                 }
                 note_reply_drift(&v);
@@ -7017,11 +7054,19 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                         addr: peer.addr,
                                     }),
                                 },
-                                // #s272 mirror: a relayed message picked up mid-turn.
+                                // #s272 mirror: a relayed message picked up mid-turn; #s754: a
+                                // notice typed while the agent works.
                                 None => match (!meta && relayable(&v) && a.is_some_and(relayable))
-                                    .then(|| inbox_message(raw, || p.to_string()))
+                                    .then(|| {
+                                        let text = || p.to_string();
+                                        inbox_message(raw, text)
+                                            .or_else(|| notice_message(raw, text, true))
+                                    })
                                     .flatten()
                                 {
+                                    Some(m @ Message::AccountNotice { .. }) => {
+                                        push_notice(m, &mut out, None, &mut notice_ids)
+                                    }
                                     Some(m) => push_inbox(m, &mut out, None, &mut inbox_ids),
                                     None => out.push(Block::UserText(p.into_owned())),
                                 },
@@ -7810,6 +7855,20 @@ fn inbox_message(raw: &str, text: impl FnOnce() -> String) -> Option<Message> {
         inbox: Box::new(v.inbox),
         images: v.images,
         peer: None,
+    })
+}
+
+/// A notice from agent-accounts (#s754), when `raw` is one whose signature verifies: the prompt the
+/// fold makes the tool's notice, carrying the text it would otherwise be (what a queued copy of it
+/// was queued under, #52). The fold takes only the first notice with an id as the tool's. Only a
+/// typed turn and a queued pickup are read (the format's rule 1): a notice inside another
+/// session's message stays that message. `mid_turn` says it came as the pickup.
+fn notice_message(raw: &str, text: impl FnOnce() -> String, mid_turn: bool) -> Option<Message> {
+    let notice = super::notice::verified(raw)?;
+    Some(Message::AccountNotice {
+        text: text(),
+        notice: Box::new(notice),
+        mid_turn,
     })
 }
 
@@ -9690,6 +9749,110 @@ mod tests {
             "only the verified message offers its picture, never a copy: {streamed:#?}"
         );
         let output = |b: &Block| matches!(b, Block::ToolUse { output: Some(o), .. } if o.contains("<aries-inbox"));
+        assert!(
+            streamed.iter().any(|b| output(b)
+                || matches!(b, Block::Thinking { tools, .. } if tools.iter().any(output))),
+            "inside a tool result it is output: {streamed:#?}"
+        );
+    }
+
+    /// #s754: a notice agent-accounts typed is the tool's, never the person's, the first time its id
+    /// appears, whether typed between turns (a whole paste) or picked up mid-turn; it opens no turn.
+    /// A copy, a changed one, a sub-agent's, one inside another session's message, one after words
+    /// of the person's and one in a tool's output each stay what they are. Both parse paths agree.
+    #[test]
+    fn an_agent_accounts_notice_is_the_tools_once_and_only_where_it_opens_the_turn() {
+        use crate::agents::claude::notice::tests::{
+            wrapped, zero_key, CALLED_OFF, MOVED, MOVING, RESUME,
+        };
+        crate::agents::claude::notice::install_key_source(zero_key);
+        // RESUME again under another id, signed: only the rule under test can refuse it.
+        let resume_as = |id: &str| {
+            let start = RESUME.find(" sig=\"").unwrap();
+            let unsigned = format!(
+                "{} sig=\"-\"{}",
+                &RESUME[..start],
+                &RESUME[start + " sig=\"\"".len() + 32..]
+            );
+            crate::agents::claude::notice::sign_for_test(
+                &[0; 32],
+                &unsigned.replace("aa-1795907880000-52c8d0", id),
+            )
+        };
+        let user = |at: &str, content: &str| {
+            serde_json::json!({"type": "user", "timestamp": at, "message": {"role": "user", "content": content}}).to_string()
+        };
+        let lines = [
+            user("2026-11-29T07:00:00.000Z", "start the release"),
+            r#"{"type":"assistant","timestamp":"2026-11-29T07:00:05.000Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_n1","name":"Bash","input":{"command":"cat notice"}}]}}"#.to_string(),
+            serde_json::json!({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-11-29T07:00:06.000Z", "content": wrapped(MOVING, "a1")}).to_string(),
+            serde_json::json!({"type": "user", "timestamp": "2026-11-29T07:00:07.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_n1", "content": RESUME}]}}).to_string(),
+            serde_json::json!({"type": "attachment", "timestamp": "2026-11-29T07:00:08.000Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": wrapped(MOVING, "a1")}}).to_string(),
+            r#"{"type":"assistant","timestamp":"2026-11-29T07:00:09.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"wrapping up"}]}}"#.to_string(),
+            user("2026-11-29T07:18:00.000Z", &wrapped(MOVED, "b2")),
+            r#"{"type":"assistant","timestamp":"2026-11-29T07:18:05.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"git status is clean"}]}}"#.to_string(),
+            user("2026-11-29T07:19:00.000Z", &wrapped(MOVED, "b2")),
+            user("2026-11-29T07:20:00.000Z", &wrapped(&MOVED.replace("Then carry on.", "Then stop."), "b2")),
+            user("2026-11-29T07:21:00.000Z", &format!("look at this:\n\n{}", wrapped(CALLED_OFF, "c3"))),
+            serde_json::json!({"type": "user", "timestamp": "2026-11-29T07:22:00.000Z", "isMeta": true, "origin": {"kind": "peer", "name": "skua-HD", "fromMode": "bypass", "body": CALLED_OFF}, "message": {"role": "user", "content": format!("Another Claude session sent a message:\n<cross-session-message from-name=\"skua-HD\">\n{CALLED_OFF}\n</cross-session-message>")}}).to_string(),
+            serde_json::json!({"type": "user", "timestamp": "2026-11-29T07:23:00.000Z", "isSidechain": true, "message": {"role": "user", "content": wrapped(&resume_as("aa-side"), "d4")}}).to_string(),
+            serde_json::json!({"type": "attachment", "timestamp": "2026-11-29T07:24:00.000Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "task-notification"}, "prompt": wrapped(&resume_as("aa-note"), "d4")}}).to_string(),
+        ];
+        let jsonl = lines.join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(lines.iter(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+
+        let notices: Vec<(&str, &str)> = streamed
+            .iter()
+            .filter_map(|b| match b {
+                Block::AccountNotice { notice, .. } => {
+                    Some((notice.kind.as_str(), notice.id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                ("moving", "aa-1795907880000-3f9a1c"),
+                ("moved", "aa-1795907880000-7b2e04")
+            ],
+            "{streamed:#?}"
+        );
+        let Some(Block::AccountNotice { text, .. }) = streamed
+            .iter()
+            .find(|b| matches!(b, Block::AccountNotice { notice, .. } if notice.kind == "moved"))
+        else {
+            unreachable!()
+        };
+        assert!(
+            text.trim_start()
+                .starts_with("```pasted\n<agent-accounts v=\"1\" kind=\"moved\""),
+            "the text it was typed as: {text}"
+        );
+        // No notice opens a turn: the work after one is the turn before's.
+        let turns: Vec<&Block> = streamed.iter().filter(|b| b.opens_turn()).collect();
+        assert!(
+            matches!(turns[0], Block::UserText(t) if t == "start the release"),
+            "{turns:#?}"
+        );
+        let texts = turns
+            .iter()
+            .filter(|b| matches!(b, Block::UserText(t) if t.contains("<agent-accounts")))
+            .count();
+        assert_eq!(texts, 5, "the copy, the changed one, the one after words, the sub-agent's and the notification's: {turns:#?}");
+        assert!(
+            turns.iter().any(|b| matches!(b, Block::PeerText { from, text, .. } if from == "skua-HD" && text.contains("<agent-accounts"))),
+            "inside another session's message it is that message: {turns:#?}"
+        );
+        assert!(
+            !streamed
+                .iter()
+                .any(|b| matches!(b, Block::QueueEvent { .. })),
+            "the pickup consumed its marker: {streamed:#?}"
+        );
+        let output = |b: &Block| matches!(b, Block::ToolUse { output: Some(o), .. } if o.contains("<agent-accounts"));
         assert!(
             streamed.iter().any(|b| output(b)
                 || matches!(b, Block::Thinking { tools, .. } if tools.iter().any(output))),
