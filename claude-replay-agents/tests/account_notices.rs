@@ -659,3 +659,62 @@ fn a_queued_notice_whose_own_work_ends_at_once_keeps_the_turns_time() {
     assert_eq!(notice_ids(&folded.blocks), ["aa-1795907880000-9a6b13"]);
     assert_eq!(folded.durations, [Some(30)]);
 }
+
+/// Two notices back to back (the fourth review of #s754): A typed while the agent was idle, B
+/// queued while A's own work ran and delivered as it ended, its record a moment before A's own
+/// duration. Each notice's own time is added to the turn's, the older first: a second mark
+/// replacing the first read A's work as the work B followed, which put 5 s in place of 60.
+#[test]
+fn two_notices_back_to_back_each_add_their_own_time() {
+    claude_notice::install_key_source(zero_key);
+    let a = paste_of(&notice("aa-12-000012"));
+    let b = paste_of(&notice("aa-13-000013"));
+    let ms = |ms: u64, ts: &str| {
+        at(
+            json!({"type": "system", "subtype": "turn_duration", "durationMs": ms}),
+            ts,
+        )
+    };
+    let lines = [
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        answer_at("2026-11-29T08:00:59.000Z", "m1"),
+        took_at(60, "2026-11-29T08:01:00.000Z"),
+        user_at(&a, "2026-11-29T08:01:30.000Z"),
+        at(
+            json!({"type": "queue-operation", "operation": "enqueue", "content": b}),
+            "2026-11-29T08:01:32.000Z",
+        ),
+        answer_at("2026-11-29T08:01:34.900Z", "m2"),
+        at(
+            json!({"type": "queue-operation", "operation": "dequeue"}),
+            "2026-11-29T08:01:34.995Z",
+        ),
+        user_at(&b, "2026-11-29T08:01:35.010Z"),
+        ms(5020, "2026-11-29T08:01:35.020Z"),
+        answer_at("2026-11-29T08:01:39.000Z", "m3"),
+        ms(4000, "2026-11-29T08:01:39.030Z"),
+        user_at("and the notes", "2026-11-29T08:02:00.000Z"),
+        answer_at("2026-11-29T08:02:07.000Z", "m4"),
+        took_at(7, "2026-11-29T08:02:07.100Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-12-000012", "aa-13-000013"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert!(
+        !folded
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::QueueEvent { .. })),
+        "no queued marker left: {:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(69), Some(7)]);
+    assert_eq!(
+        durations_without(&lines, &[4, 6, 7, 9, 10]),
+        [Some(65), Some(7)]
+    );
+}

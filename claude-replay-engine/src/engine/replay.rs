@@ -149,13 +149,13 @@ pub struct Replayer<'a> {
     /// first copy of a relayed message is the person's. Persisted through the meta stream
     /// (`MetaRecord::notice_ids`) so a resumed fold knows the committed ones.
     notice_ids: std::collections::HashSet<String>,
-    /// The turn a notice joined, by its place in `user_times`, and when the notice came (#s754),
-    /// until the duration of the notice's own work arrives: a notice typed between turns starts a
-    /// client turn of its own, which is ours too, so that duration is added to the turn's rather
-    /// than put in its place. A notice picked up mid-turn sets none, having no work of its own.
-    /// Never persisted: a resume starts at a turn's head, and the client closes a notice's work
-    /// before the next one opens.
-    notice_turn: Option<NoticeMark>,
+    /// The notices that joined the current turn, oldest first, each until the duration of its own
+    /// work arrives (#s754): a notice typed between turns starts a client turn of its own, which
+    /// is ours too, so that duration is added to the turn's rather than put in its place. Two can
+    /// be waiting at once, when the second is queued while the first's own work runs. A notice
+    /// picked up mid-turn sets none, having no work of its own. Never persisted: a resume starts
+    /// at a turn's head, and a new turn drops what is left.
+    notice_turns: Vec<NoticeMark>,
     /// The sessions that wrote to this one, by address (#s355): each peer message's `addr` ->
     /// the name it arrived under, the latest winning. A message this session sends to one of
     /// those addresses names its recipient from here. Persisted through the meta stream
@@ -328,7 +328,7 @@ impl<'a> Replayer<'a> {
             agent_ids: HashMap::new(),
             inbox_ids: std::collections::HashSet::new(),
             notice_ids: std::collections::HashSet::new(),
-            notice_turn: None,
+            notice_turns: Vec::new(),
             peer_names: HashMap::new(),
             refused: BTreeMap::new(),
             replies: Vec::new(),
@@ -539,8 +539,10 @@ impl<'a> Replayer<'a> {
                     // as the text it is, a prompt like any other.
                     if self.notice_ids.insert(notice.id.clone()) {
                         if !*mid_turn {
-                            self.notice_turn = Some(NoticeMark {
-                                turn: self.user_times.len(),
+                            let turn = self.user_times.len();
+                            self.notice_turns.retain(|mark| mark.turn == turn);
+                            self.notice_turns.push(NoticeMark {
+                                turn,
                                 at: self.pending_ts,
                             });
                         }
@@ -856,18 +858,21 @@ impl<'a> Replayer<'a> {
                         // duration just before or just after a notice it delivers as the work
                         // ends), and the first that began with the notice or later is the
                         // notice's, however short. A turn's clock starts a few ms ahead of its
-                        // prompt's record (measured on 2.1.332: typed prompts 55 ms ahead at the
-                        // first percentile, queued ones 10 to 38 ms), so half a second is slack
-                        // enough. A duration or a notice with no time is the notice's.
-                        let joins = match self.notice_turn {
-                            Some(mark) if mark.turn == self.user_times.len() => !matches!(
+                        // prompt's record (measured over one Mac's transcripts: typed prompts
+                        // 55 ms ahead at the first percentile, queued ones 10 to 38 ms), so half
+                        // a second is slack enough. A duration or a notice with no time is the
+                        // notice's. With two notices waiting, the older is asked: its own work
+                        // ends first.
+                        let turn = self.user_times.len();
+                        let joins = match self.notice_turns.first() {
+                            Some(mark) if mark.turn == turn => !matches!(
                                 (at, mark.at),
                                 (Some(at), Some(since)) if at - *ms as f64 / 1000.0 < since - NOTICE_SLACK
                             ),
                             _ => false,
                         };
                         if joins {
-                            self.notice_turn = None;
+                            self.notice_turns.remove(0);
                         }
                         if let Some(slot) = self.turn_durations.last_mut() {
                             *slot = Some(match *slot {
