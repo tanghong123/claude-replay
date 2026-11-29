@@ -104,7 +104,13 @@ impl Line<'_> {
             "turn_ts".into(),
             json!(turn.and_then(|t| self.times.get(t).copied().flatten())),
         );
-        o.insert("kind".into(), json!(block_kind(b).html()));
+        // #s754: a notice from agent-accounts keeps the kind its prompt had (Hong's option 2 on
+        // s752), beside the `notice` field below; it opens no turn, as in the fold.
+        let kind = match b {
+            Block::AccountNotice { .. } => "user",
+            _ => block_kind(b).html(),
+        };
+        o.insert("kind".into(), json!(kind));
         block_fields(b, &mut o);
         if let Block::UserReply { context, .. } = b {
             o.insert("reply_context".into(), json!(context));
@@ -113,6 +119,11 @@ impl Line<'_> {
         // their words, which `text` holds.
         if let Block::UserInbox { inbox, .. } = b {
             o.insert("inbox".into(), json!(inbox));
+        }
+        // #s754: a notice from agent-accounts, verified — what it says, read; `text` holds the
+        // turn as it was typed.
+        if let Block::AccountNotice { notice, .. } = b {
+            o.insert("notice".into(), json!(notice));
         }
         self.i += 1;
         out.write_all(Value::Object(o).to_string().as_bytes())?;
@@ -128,6 +139,7 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         Block::UserText(t)
         | Block::UserReply { text: t, .. }
         | Block::UserInbox { text: t, .. }
+        | Block::AccountNotice { text: t, .. }
         | Block::AssistantText(t)
         // #s305: a reply cut off mid-stream is prose here, as it was before the mark: the
         // stream is public, and the mark is drawn, not stated.
@@ -368,6 +380,65 @@ mod tests {
         assert_eq!(second["turn"], 1);
         let t1 = second["turn_ts"].as_f64().expect("turn 1 has a time");
         assert!(t1 > t0, "per-turn times are the turns' own: {t0} then {t1}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// #s754: a verified notice from agent-accounts keeps the kind its prompt had, `user`, and its
+    /// `text`, and gains `notice`, what it says read; it opens no turn, so the reply after it is in
+    /// the turn before, and the turn after keeps its number.
+    #[test]
+    fn a_notice_is_a_user_line_with_its_notice_and_opens_no_turn() {
+        crate::claude_notice::install_key_source(|| Some(vec![0u8; 32]));
+        let notice = crate::claude_notice::sign_for_test(
+            &[0; 32],
+            "<agent-accounts v=\"1\" kind=\"resume\" at=\"2026-11-29T07:18:00+08:00\" id=\"aa-1-000001\" on=\"A\" sig=\"-\">\n<headline>Claude account A has room again.</headline>\n<note>Nothing was stopped.</note>\n<ask>Carry on where you left off.</ask>\n</agent-accounts>",
+        );
+        let pasted =
+            format!("\n\n<pasted_content id=\"a1\">\n{notice}\n</pasted_content id=\"a1\">\n");
+        let user = |text: &str, at: &str| {
+            serde_json::json!({"type": "user", "cwd": "/r", "timestamp": at, "message": {"role": "user", "content": text}}).to_string()
+        };
+        let reply = |text: &str, at: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}).to_string()
+        };
+        let p = tmp("notice.jsonl");
+        let lines = [
+            user("first", "2026-11-29T07:00:00Z"),
+            reply("reply one", "2026-11-29T07:00:01Z"),
+            user(&pasted, "2026-11-29T07:18:00Z"),
+            reply("carrying on", "2026-11-29T07:18:01Z"),
+            user("second", "2026-11-29T07:30:00Z"),
+            reply("reply two", "2026-11-29T07:30:01Z"),
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let lines: Vec<Value> = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let n = lines
+            .iter()
+            .find(|v| v.get("notice").is_some())
+            .unwrap_or_else(|| panic!("a notice line: {lines:#?}"));
+        assert_eq!(n["kind"], "user", "the kind its prompt had");
+        assert!(
+            n["text"]
+                .as_str()
+                .unwrap()
+                .contains("```pasted\n<agent-accounts"),
+            "{n}"
+        );
+        assert_eq!(n["notice"]["kind"], "resume");
+        assert_eq!(n["notice"]["headline"], "Claude account A has room again.");
+        assert_eq!(n["notice"]["asks"], json!(["Carry on where you left off."]));
+        assert_eq!(n["turn"], 0, "in the turn before: {lines:#?}");
+        let after = lines.iter().find(|v| v["text"] == "carrying on").unwrap();
+        assert_eq!(after["turn"], 0);
+        let second = lines.iter().find(|v| v["text"] == "second").unwrap();
+        assert_eq!(second["turn"], 1, "the turn after keeps its number");
         let _ = std::fs::remove_file(&p);
     }
 

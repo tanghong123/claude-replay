@@ -129,6 +129,11 @@ fn open(surface: Surface, fx: &Fixture, port: u16) -> Opened {
             for (key, value) in stores.envs() {
                 std::env::set_var(key, value);
             }
+            // #s754: the in-process server reads a notice's key as `agent-replay` does, from the
+            // case's stores (`AGENT_ACCOUNTS_STATE`, the format's test key).
+            claude_replay_core::claude_notice::install_key_source(
+                claude_replay_core::claude_notice::key_from_state_dir,
+            );
             let args = Args {
                 no_cache: true,
                 ..Default::default()

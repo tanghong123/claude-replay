@@ -173,6 +173,9 @@ pub fn mounted(backend: Arc<Backend>, front: Frontend, tools: OtherTools) -> Rou
         claude_replay_core::claude_inbox::install_key_source(
             tools.relay_key.unwrap_or(no_relay_key),
         );
+        claude_replay_core::claude_notice::install_key_source(
+            tools.notice_key.unwrap_or(no_notice_key),
+        );
     });
     Arc::new(move |req: &Request| dispatch(&backend, &front, req))
 }
@@ -188,6 +191,9 @@ pub struct OtherTools {
     /// Where a relayed message's signing key is read from (aries-inbox's, for the monitor).
     /// `None`: nothing verifies, and a relayed message shows as the text it is.
     pub relay_key: Option<claude_replay_core::claude_inbox::KeySource>,
+    /// Where an agent-accounts notice's signing key is read from (#s754: agent-accounts', for
+    /// the monitor). `None`: nothing verifies, and a notice shows as the prompt it was typed as.
+    pub notice_key: Option<claude_replay_core::claude_notice::KeySource>,
 }
 
 impl OtherTools {
@@ -195,19 +201,25 @@ impl OtherTools {
     pub const NONE: Self = Self {
         mdrev_state: None,
         relay_key: None,
+        notice_key: None,
     };
 
-    /// This user's, as the monitor reads them: mdrev's `MDREV_STATE_DIR` or `~/.mdrev`, and
-    /// aries-inbox's key.
+    /// This user's, as the monitor reads them: mdrev's `MDREV_STATE_DIR` or `~/.mdrev`,
+    /// aries-inbox's key and agent-accounts' notice key.
     pub fn this_users() -> Self {
         Self {
             mdrev_state: claude_replay_html::mdrev_state_dir(),
             relay_key: Some(claude_replay_core::claude_inbox::key_from_state_dir),
+            notice_key: Some(claude_replay_core::claude_notice::key_from_state_dir),
         }
     }
 }
 
 fn no_relay_key() -> Option<claude_replay_core::claude_inbox::InboxKey> {
+    None
+}
+
+fn no_notice_key() -> Option<Vec<u8>> {
     None
 }
 

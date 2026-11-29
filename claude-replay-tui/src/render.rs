@@ -3,7 +3,7 @@
 
 use crate::diff::{diff_row_groups, line_diff, DiffKind, LineOp};
 use crate::highlight::{self, Hl};
-use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox};
+use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice};
 use crate::present::{
     display_name, edit_summary, file_edit_summary, not_applied, run_changes, spawn_chip,
     thinking_summary, tool_execution_failed, tool_execution_summary, turn_summary, write_content,
@@ -538,6 +538,29 @@ fn inbox_head(inbox: &Inbox) -> String {
     parts.join(" · ")
 }
 
+/// An agent-accounts notice (#s754): a dim rule naming the tool and its headline, which reads as a
+/// seam in the conversation as a compaction's rule does, then its notes, its quotes and its asks,
+/// numbered, under the `⎿` gutter a compaction's summary uses. The first line is its header.
+fn notice_lines(n: &Notice) -> Vec<Line<'static>> {
+    let mut out = vec![Line::styled(
+        format!("── agent-accounts · {} ──", n.headline),
+        theme::dim(),
+    )];
+    let mut body: Vec<String> = n.notes.clone();
+    body.extend(n.quotes.iter().map(|q| format!("{}: “{}”", q.of, q.text)));
+    body.extend(
+        n.asks
+            .iter()
+            .enumerate()
+            .map(|(i, a)| format!("{}. {a}", i + 1)),
+    );
+    for (i, line) in body.iter().enumerate() {
+        let prefix = if i == 0 { "⎿ " } else { "  " };
+        out.push(Line::styled(format!("  {prefix}{line}"), theme::result()));
+    }
+    out
+}
+
 /// A relayed message from the person (#s272): their `❯` block, headed by what the relay says of
 /// it, then what it replies to behind a rule, and their words; its pictures follow as attachments.
 /// The relay's instructions to the agent are only counted: a page folds them away, and a terminal
@@ -677,6 +700,7 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
             }
         }
         Block::UserInbox { text, inbox } => out.extend(inbox_lines(text, inbox)),
+        Block::AccountNotice { notice, .. } => out.extend(notice_lines(notice)),
         Block::PeerText { from, text, .. } => out.extend(peer_lines(from, text, width)),
         Block::QueueEvent { text } => {
             // A dim `⧗ queued: …` marker for a mid-turn prompt still in flight (the
@@ -1294,6 +1318,7 @@ fn render_header(b: &Block) -> Line<'static> {
             Style::default().fg(theme::fold_header()),
         ),
         Block::UserInbox { text, inbox } => inbox_lines(text, inbox).swap_remove(0),
+        Block::AccountNotice { notice, .. } => notice_lines(notice).swap_remove(0),
         Block::PeerText { from, .. } => peer_header(from),
         Block::SubAgent(sa) => agent_header(sa, false),
         Block::AgentDone {
@@ -1402,6 +1427,7 @@ fn body_len(b: &Block) -> usize {
             reply + note.lines().count()
         }
         Block::UserInbox { text, inbox } => inbox_lines(text, inbox).len() - 1,
+        Block::AccountNotice { notice, .. } => notice_lines(notice).len() - 1,
         Block::Attachment(_) => 0, // one-line marker; not foldable
         Block::SubAgent(sa) => {
             let p = if sa.prompt.trim().is_empty() {
@@ -2968,6 +2994,50 @@ mod tests {
         assert_eq!(body_len(&block), t.len() - 1);
         // Dim, so the seam reads as chrome between turns rather than as a speaker. (Line-level
         // style like the other bg-less markers — there is no block background to survive.)
+        assert_eq!(
+            render_one(&block, 80, Hl::Styled)[0].style.fg,
+            theme::dim().fg
+        );
+    }
+
+    /// #s754: an agent-accounts notice is a dim rule naming the tool and its headline, which is its
+    /// collapsed header too, over its notes, its quotes (whose words they were) and its asks,
+    /// numbered; the fold count is what it emits.
+    #[test]
+    fn a_notice_renders_as_a_dim_rule_over_what_it_says() {
+        use crate::model::{Notice, NoticeQuote};
+        let block = Block::AccountNotice {
+            text: String::new(),
+            notice: Notice {
+                kind: "moved".into(),
+                id: "aa-1-000001".into(),
+                at: "2026-11-29T07:18:00+08:00".into(),
+                on: "B".into(),
+                from: Some("A".into()),
+                to: None,
+                until: None,
+                headline: "This session moved to B.".into(),
+                notes: vec!["It was compacted first.".into()],
+                quotes: vec![NoticeQuote {
+                    of: "answering".into(),
+                    text: "tidy the fixtures".into(),
+                }],
+                asks: vec!["Check git status.".into(), "Then carry on.".into()],
+            },
+        };
+        let t = texts(&render_one(&block, 80, Hl::Styled));
+        assert_eq!(t[0], "── agent-accounts · This session moved to B. ──");
+        assert_eq!(texts(&[render_header(&block)])[0], t[0]);
+        assert_eq!(
+            &t[1..],
+            [
+                "  ⎿ It was compacted first.",
+                "    answering: “tidy the fixtures”",
+                "    1. Check git status.",
+                "    2. Then carry on.",
+            ]
+        );
+        assert_eq!(body_len(&block), t.len() - 1);
         assert_eq!(
             render_one(&block, 80, Hl::Styled)[0].style.fg,
             theme::dim().fg

@@ -314,6 +314,53 @@ pub struct Inbox {
     pub instructions: String,
 }
 
+/// A notice agent-accounts typed into the session's pane (#s754, [`Block::AccountNotice`]): a
+/// move to another Claude account is coming, the session moved, a move was called off, no account
+/// has room, or there is room again. Its v1 shape is agentdev-toolbox's
+/// `agent-tooling/agent-accounts/docs/notice-format.md`; each field is what the notice wrote,
+/// unescaped, and an attribute it left out is `None`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Notice {
+    /// What happened: `moving`, `moved`, `called-off`, `wait` or `resume`. A kind v1 gains later
+    /// is drawn from its headline, as any notice is.
+    pub kind: String,
+    /// The notice's own id. A session takes the first copy of an id as the notice, and any later
+    /// one as text.
+    pub id: String,
+    /// When it was written (ISO 8601 with its offset).
+    pub at: String,
+    /// The Claude account the session is on as it reads the notice.
+    pub on: String,
+    /// `moved`: the account it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// `moving` and `called-off`: the account the move goes (or was going) to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// `wait`: when an account has room again, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// What happened, in one sentence shown alone.
+    pub headline: String,
+    /// Facts the agent needs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// Words quoted as they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quotes: Vec<NoticeQuote>,
+    /// What the agent does now, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
+}
+
+/// Words a [`Notice`] quotes: `of` is `draft` (what a person had typed, unsent, when the session
+/// was stopped) or `answering` (the prompt the session was answering when the move ended its turn).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoticeQuote {
+    pub of: String,
+    pub text: String,
+}
+
 /// The words an [`Inbox`] message replies to or quotes, and whose they were.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InboxQuote {
@@ -343,6 +390,15 @@ pub enum Block {
     /// `inbox` is everything else the relay wrote. Its pictures follow it as image `Attachment`s,
     /// as a prompt's pasted images do.
     UserInbox { text: String, inbox: Inbox },
+    /// A notice from agent-accounts, the tool that moves agents between Claude accounts (#s754):
+    /// Claude Code records each as a prompt the person typed, but it is the tool's, not the
+    /// person's. Only a notice the adapter VERIFIED becomes this block (its signature with this
+    /// Mac's notice key, its place at the start of the turn, its id new to the session); anything
+    /// else stays the text it is. It does NOT open a turn: the work after it reads as part of the
+    /// turn before, as after a compaction, and the pages draw it as a divider, its headline shown
+    /// and the rest folded under it. `text` is what the turn would otherwise have been, as a
+    /// prompt's text is, so `--json` keeps it beside the notice.
+    AccountNotice { text: String, notice: Notice },
     /// A message from ANOTHER agent session, delivered into this one (Claude Code's
     /// cross-session messages, #s79). It opens a turn as a prompt does — the agent answers it —
     /// but it is not the human's: it carries who sent it, and every consumer that asks "what did
@@ -860,6 +916,8 @@ pub enum BlockKind {
     Skill,
     Tool,
     Compaction,
+    /// A notice from agent-accounts (#s754): the tool's, never the person's.
+    Notice,
 }
 
 /// The mark on a Bash call that ran outside the agent's sandbox in a transcript that ran with it
@@ -907,6 +965,7 @@ pub fn block_kind(b: &Block) -> BlockKind {
         Block::SubAgent(_) | Block::AgentDone { .. } => Agent,
         Block::Command { .. } => Command,
         Block::Compaction { .. } => Compaction,
+        Block::AccountNotice { .. } => Notice,
         Block::ToolUse { name, .. } => match name.as_str() {
             "Bash" => Bash,
             "Edit" | "MultiEdit" => Edit,
@@ -940,6 +999,7 @@ impl BlockKind {
             Skill => "skill",
             Tool => "tool",
             Compaction => "compaction",
+            Notice => "notice",
         }
     }
 
@@ -964,6 +1024,7 @@ impl BlockKind {
             Skill => "skill",
             Tool => "tool",
             Compaction => "compaction",
+            Notice => "notice",
         }
     }
 }
@@ -1016,6 +1077,7 @@ pub fn foldable(b: &Block) -> bool {
             | Block::SubAgent(_)
             | Block::AgentDone { .. }
             | Block::Compaction { .. }
+            | Block::AccountNotice { .. }
     )
 }
 

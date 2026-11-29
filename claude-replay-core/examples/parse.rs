@@ -93,5 +93,9 @@ fn describe(b: &Block) -> (&'static str, String) {
         Block::Compaction {
             trigger, summary, ..
         } => ("compaction", format!("{trigger} · {}", clip(summary))),
+        Block::AccountNotice { notice, .. } => (
+            "notice",
+            format!("{} · {}", notice.kind, clip(&notice.headline)),
+        ),
     }
 }

@@ -110,6 +110,7 @@ fn monitor(base: &Path, run: &Path, port: u16) -> Command {
         .env("CLAUDE_MONITOR_CACHE", base.join("cache"))
         .env("MDREV_STATE_DIR", base.join("mdrev-state"))
         .env("ARIES_STATE_DIR", base.join("aries-state"))
+        .env("AGENT_ACCOUNTS_STATE", base.join("agent-accounts-state"))
         .env("CLAUDE_PROJECTS_DIR", stores.join("claude"))
         .env("CLAUDE_SCRATCH_ROOT", stores.join("claude-scratch"))
         .env("CLAUDE_DESKTOP_SESSIONS_DIR", stores.join("claude-desktop"))

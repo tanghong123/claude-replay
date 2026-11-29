@@ -11543,6 +11543,162 @@ fn the_app_shell_opens_a_task_details_popover() {
     drop(monitor);
 }
 
+/// #s756: a task card opens beside its row even when the tap that opened it redrew the row. The
+/// panes render a finger holds (#s753) is written as the tap's click is dispatched, before the click's
+/// handlers, so a task that changed during the tap had its row drawn again, and the card measured the
+/// button that was taken out: at (0, 0), so it opened at the corner. And the row's index was read
+/// against the list before the tap: the task before it gone, it named the task after it. Only where
+/// no phone rule pins the card: a touch screen held at an iPad's landscape size. The finger stays
+/// down past 2 s, the
+/// most a press holds the session's changes back (#s758), so the change goes in under it with
+/// #s758's hold as without it, and only the panes wait for the click.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
+    };
+    let _serial = serial();
+    let base = base("task-card-redrawn-row");
+    let stores = Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000000756".to_string();
+    let src = stores.claude_session(&sid, &harness::long_session(30, harness::Shape::default()));
+    let dir = stores.claude_tasks(
+        &sid,
+        &[
+            ("1", "one, done", "completed"),
+            ("2", "two, running", "in_progress"),
+            ("3", "three, pending", "pending"),
+        ],
+    );
+    let monitor = Monitor::spawn(Kind::V1, 3361, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::phone(&tab, 1194, 834);
+    monitor.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        &format!("innerWidth === 1194 && !!document.querySelector('.virtual-window .turn.user') && {VIEW_CAUGHT_UP}"),
+        "the session drawn",
+        Duration::from_secs(20),
+        "document.body.innerText.slice(0, 200)",
+    );
+    harness::eval(&tab, "var c = document.querySelector('[data-nav-card=\"tasks\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"tasks\"]').click(); 'ok'");
+    // The running task's row, in view and the topmost thing at its centre: where the finger goes. Found
+    // by its text, as the rows read before and after the tap, whatever index or key they carry.
+    let row = "[].find.call(document.querySelectorAll('#navigatorWork [data-task-open]'), function (b) { return /two, /.test(b.textContent); })";
+    harness::until(
+        &tab,
+        &format!("(function(){{ var b = {row}; if (!b || !/two, running/.test(b.textContent)) return false; var r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; var e = document.elementFromPoint(x, y); return r.width > 0 && !!e && b.contains(e); }})()"),
+        "the running task's row, in view",
+        Duration::from_secs(20),
+        "document.getElementById('navigatorWork') ? document.getElementById('navigatorWork').innerText.slice(0, 200) : 'no list'",
+    );
+    let point = harness::probe(
+        &tab,
+        &format!("(function(){{ var r = {row}.getBoundingClientRect(); return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }}; }})()"),
+    );
+    let (x, y) = (point["x"].as_f64().unwrap(), point["y"].as_f64().unwrap());
+    // The page's replies that carry the new name, stamped; no click from the touch itself (its
+    // touchend's default prevented) but one the page sends 30ms after the lift, at the row shown
+    // then, as a tap's click comes.
+    harness::eval(
+        &tab,
+        &format!("(function(){{ window.__renamed = []; var real = window.fetch; window.fetch = function (input, init) {{ return real.apply(this, arguments).then(function (r) {{ r.clone().text().then(function (b) {{ if (b.indexOf('renamed under the finger') >= 0) window.__renamed.push(performance.now()); }}); return r; }}); }}; addEventListener('touchend', function (e) {{ e.preventDefault(); }}, {{ capture: true, passive: false, once: true }}); addEventListener('pointerup', function (e) {{ if (e.pointerType === 'touch') setTimeout(function () {{ {row}.click(); }}, 30); }}, {{ capture: true, once: true }}); return 'ok'; }})()"),
+    );
+    let finger = TouchPoint {
+        x,
+        y,
+        radius_x: None,
+        radius_y: None,
+        rotation_angle: None,
+        force: None,
+        tangential_pressure: None,
+        tilt_x: None,
+        tilt_y: None,
+        twist: None,
+        id: Some(0.0),
+    };
+    let send = |kind: Touch, points: Vec<TouchPoint>| {
+        tab.call_method(DispatchTouchEvent {
+            Type: kind,
+            touch_points: points,
+            modifiers: None,
+            timestamp: None,
+        })
+        .expect("touch event");
+    };
+    send(Touch::TouchStart, vec![finger]);
+    let pressed = Instant::now();
+    // While the finger is down the task is renamed in its file and the first task's file goes, so
+    // every task after it moves up an index; then the session grows, since a pull sends the meta,
+    // which reads the task files afresh, only with something new.
+    std::fs::write(dir.join("2.json"), r#"{"id":"2","subject":"two, renamed under the finger","description":"two","activeForm":"two","status":"in_progress","blocks":[],"blockedBy":[]}"#).unwrap();
+    std::fs::remove_file(dir.join("1.json")).unwrap();
+    append(&src, &user("asked while a task was renamed", 50));
+    harness::until(
+        &tab,
+        "window.__renamed.length > 0",
+        "the new name at the page while the finger is down",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__renamed)",
+    );
+    std::thread::sleep(Duration::from_millis(2400));
+    assert_eq!(
+        harness::eval(&tab, &format!("{row}.textContent.includes('two, running')")).as_bool(),
+        Some(true),
+        "the row is not drawn again while the finger is down"
+    );
+    // The press gives up on its own 5 s after it began (`navRelease`), which would draw the row while
+    // the finger is down; past 2 s since the change came is what the case needs (#s758's cap).
+    assert!(
+        pressed.elapsed() < Duration::from_millis(4600),
+        "the new name came too late for the press to still hold the panes (a slow box): {:?}",
+        pressed.elapsed()
+    );
+    send(Touch::TouchEnd, Vec::new());
+    harness::until(
+        &tab,
+        "!document.getElementById('taskPopover').hidden",
+        "the tap's card open",
+        Duration::from_secs(5),
+        "document.getElementById('taskPopover').hidden",
+    );
+    // Where `openTaskPopover` puts the card's top beside the row drawn now, in the box its layers are
+    // drawn in, worked out as `viewRoot.layerBox` does: the view's own while it contains its layout,
+    // else the page's.
+    let placed = harness::probe(
+        &tab,
+        &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var v = document.getElementById('sessionView'), own = /\\b(layout|content|strict)\\b/.test(getComputedStyle(v).contain || ''); var vr = v.getBoundingClientRect(); var box = own ? {{ top: vr.top + v.clientTop, height: v.clientHeight }} : {{ top: 0, height: document.documentElement.clientHeight }}; var top = box.top + Math.max(12, Math.min(box.height - 24 - p.offsetHeight, r.top - box.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), index: b.dataset.taskOpen, subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top, boxTop: box.top }}; }})()"),
+    );
+    assert_eq!(
+        placed["renamed"].as_bool(),
+        Some(true),
+        "the row drawn again at the tap's click: {placed}"
+    );
+    // The task before it gone with the rename, the tapped task's index moved: what the key is for.
+    assert_eq!(
+        placed["index"].as_str(),
+        Some("0"),
+        "the first task's removal reached the page with the rename: {placed}"
+    );
+    assert_eq!(
+        placed["subject"].as_str(),
+        Some("two, renamed under the finger"),
+        "the card is for the task tapped, found by its key, not for the task its old index names now: {placed}"
+    );
+    let (top, want, box_top) = (
+        placed["top"].as_f64().unwrap_or(f64::NAN),
+        placed["want"].as_f64().unwrap_or(f64::NAN),
+        placed["boxTop"].as_f64().unwrap_or(f64::NAN),
+    );
+    assert!(
+        (top - want).abs() <= 2.0 && want > box_top + 12.0,
+        "the card opens beside the row drawn in place of the one tapped, not at the corner: {placed}"
+    );
+    drop(monitor);
+}
+
 /// #61: clicking a sub-agent in the agents pane switches the whole view to that sub-agent's
 /// transcript (the header names the child and its parent); the row's secondary control jumps
 /// to the spawn point in the parent instead.

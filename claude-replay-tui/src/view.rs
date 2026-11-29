@@ -2502,7 +2502,8 @@ impl SearchScope {
                 self.admits_tool_kind(k)
             }
             // Another session's message (#s79) is in no class: `u:` is the person's own turns.
-            K::Peer | K::Queue | K::Attachment | K::Agent | K::Compaction => false,
+            // Nor is an agent-accounts notice (#s754): the tool's, never the person's.
+            K::Peer | K::Queue | K::Attachment | K::Agent | K::Compaction | K::Notice => false,
         }
     }
 }
@@ -2830,6 +2831,17 @@ fn block_occurrences(b: &Block, needle: &str, whole: bool) -> usize {
         // The summary prose is real content a reader searches for; the divider's own
         // metadata is chrome the search shouldn't match.
         Block::Compaction { summary, .. } => count(summary, needle),
+        // What the notice says, as drawn; its attributes are chrome.
+        Block::AccountNotice { notice, .. } => {
+            count(&notice.headline, needle)
+                + notice.notes.iter().map(|t| count(t, needle)).sum::<usize>()
+                + notice
+                    .quotes
+                    .iter()
+                    .map(|q| count(&q.text, needle))
+                    .sum::<usize>()
+                + notice.asks.iter().map(|t| count(t, needle)).sum::<usize>()
+        }
     }
 }
 
