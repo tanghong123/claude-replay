@@ -410,8 +410,9 @@ pub(crate) mod tests {
         format!("\n\n<pasted_content id=\"{id}\">\n{t}\n</pasted_content id=\"{id}\">\n")
     }
 
-    /// The samples as the doc writes them, the same bytes the toolbox's tests pin (checked here
-    /// against the doc at toolbox 3a088cf, so a copy that drifts from it fails).
+    /// The samples as the doc writes them (copied from it at toolbox 3a088cf), the same bytes the
+    /// toolbox's tests pin. Each carries the sig the doc gives it, so a copy that drifted by a
+    /// byte would no longer verify here.
     #[test]
     fn every_sample_of_the_format_verifies_with_the_zero_key() {
         install_key_source(zero_key);

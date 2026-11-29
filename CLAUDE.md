@@ -1648,6 +1648,34 @@ needs nothing: its tabs are each Mac's own monitor, which holds that Mac's key. 
 `*_shows_a_relayed_message_as_his_card_and_a_copy_as_text`; the browser harness points
 `ARIES_STATE_DIR` into each case's stores, so no case reads this Mac's key.
 
+**A notice agent-accounts types is the tool's, and shown so, only when signed** (#s754, Hong's
+option 2 on #s752: a new format "designed carefully so that it has clean structure for
+agent-monitor to parse and present (instead of relying on hard-coded pattern matching)").
+agent-accounts types a notice into each agent's pane: a move is coming, this session moved, a move
+was called off, no account has room, there is room again. Each is one element,
+`<agent-accounts v="1" kind at id on [from] [to] [until] sig>`, then a headline, notes, quotes
+(`of="draft"` or `of="answering"`) and asks, one line each, then the closing tag. `sig` is the
+first 32 hex digits of HMAC-SHA256 under the Mac's key, `$AGENT_ACCOUNTS_STATE/notice-key`, else
+`~/.local/state/agent-accounts/notice-key`. The contract is agentdev-toolbox's
+`agent-tooling/agent-accounts/docs/notice-format.md` (v1, toolbox 3a088cf), and `agent-accounts
+verify-notice` is its reference check: `agents/claude/notice.rs` is built on the doc's six samples
+and gives its verdict, reason for reason, on 36 cases. The Claude adapter takes one as the tool's
+on a relayed message's terms: it opens the user turn at its first character (a turn that is
+wholly one paste counts from the paste's), or it is a queued pickup's whole prompt (measured on
+Claude Code 2.1.332: the queue's `enqueue`, the `queued_command` pickup, the queue's `remove`
+absorbed mid-turn); its sig verifies; no sub-agent wrote it and its origin is a person's; and its
+id is new to the session (`Replayer::notice_ids`, through the meta stream). A verified one is
+`Block::AccountNotice` (`--json` keeps kind `user` and adds `notice`). It opens no turn: the work
+after it, its duration and its answer speed count toward the turn before. It is in no search
+scope class, so `u:` misses it and a plain search finds it. It is drawn as a compaction is: in the
+TUI a dim rule over what it says, on the classic page a folded divider with a tick in the turn
+list, in the app shell a folded step with a tick in the Turns pane (from the turn index's
+`notices` while the head is out). A copy, an unsigned notice and every notice from before v1 stay
+the person's text. `agent-replay` and the monitor's route handler install the key's source
+(`claude_notice::install_key_source`), and the browser harness gives every case's stores the test
+key. Cases: `agents::claude::notice::tests`, `tests/account_notices.rs` (every resume point, the
+2.1.332 pickup in either order) and `*_shows_an_agent_accounts_notice_as_the_tools_divider`.
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read
