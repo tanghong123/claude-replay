@@ -235,7 +235,10 @@ process group the landing also keeps the match below the group's head (#s267), w
 top once a match deep inside is revealed: a phone held sideways with the keyboard up leaves about
 75px above the find pill, and a third of it put the match behind the 40px head. And the landing never
 puts the match so far down that it crosses the cover: in a short space the third is capped at the
-space less the match's own height.
+space less the match's own height. Every other jump into a group (a task, an agent, an artifact, a
+Turns tick, a deep link) lands its record below that head too, 12px under it and never above the
+plain landing (#s759, `groupLanding` in `viewport.js`): at a phone's 12px landing the head covered 27
+of a one-line record head's 30px (`a_jump_into_a_process_group_lands_its_record_below_the_group_head`).
 A step remembers the hit it landed, and the next step goes on from THAT hit when the current one
 is not in sight, while its record still crosses the view, until the reader moves: a scroll within
 the intent window of input that came after the landing, or a new query (#s259). The jump stamps
