@@ -2091,7 +2091,7 @@ function renderNavigator() {
     // A second line when there is something to say — who holds it, what blocks it, what gates
     // it, whether it is parked (#125, the queue board's two-line card). Silence keeps it to one.
     const meta = taskRowMeta({ ...task, blockedBy: task.blocked_by || task.blockedBy || [] });
-    return `<div class="work-task"><button class="work-task-head" type="button" data-task-open="${index}" data-task-key="${escapeText(String(task.id ?? index))}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
+    return `<div class="work-task"><button class="work-task-head" type="button" data-task-key="${escapeText(String(task.id ?? index))}" data-task-open="${index}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
   };
   // #186: live only, by default. A session with a hundred finished tasks shows a wall nobody
   // reads — "renders it useless" — so the pane opens on what is still moving and the reader asks

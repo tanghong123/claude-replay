@@ -2560,7 +2560,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(shellSource, /class="work-task-head" \$\{nav\}/, "…and no longer jumps by itself");
   assert.match(viewSource, /class="task-popover-jump" data-task-record="\$\{d\.target\}"/, "the jump is an action inside the popover");
   assert.match(viewSource, /if \(viewEscape\(event\) && !taskPopover\.hidden\)/, "Escape dismisses it, while the reader works in the view (#s535)");
-  assert.match(viewSource, /if \(restoreFocus && taskPopoverOpener\?\.isConnected\) taskPopoverOpener\.focus\(\);/, "focus returns to the row");
+  assert.match(viewSource, /if \(restoreFocus\) taskOpenerNow\(\)\?\.focus\(\);/, "focus returns to the row");
+  assert.match(viewSource, /\[\.\.\.rows\]\.find\(row => row\.dataset\.taskKey === taskPopoverKey\)/, "…or to the row drawn for its task since it was opened (#s756)");
   console.log("#60 task details cases passed");
 }
 
