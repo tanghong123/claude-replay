@@ -4,6 +4,117 @@ import { answerRate, turnReading } from "../src/codex-ui/shared/time.js";
 import { freshCursor, pullQuery } from "../src/codex-ui/shared/record-stream.js";
 import { RecordStore } from "../src/codex-ui/record-store.js";
 import { VirtualWindow } from "../src/codex-ui/shared/virtual-window.js";
+import { readFileSync } from "node:fs";
+
+// Exercise the actual refresh functions with a tiny DOM that counts writes to mounted nodes.
+class ReadingNode {
+  constructor(tag = "span", cls = "", text = "", title = "") {
+    this.tagName = tag.toUpperCase(); this.className = cls; this._text = text; this._title = title;
+    this.dataset = {}; this.children = []; this.parentElement = null; this.mounted = false; this.writes = 0;
+  }
+  get connected() { return this.mounted || !!this.parentElement?.connected; }
+  write() { if (this.connected) this.writes++; }
+  get textContent() { return this._text; }
+  set textContent(value) { this.write(); this._text = value; }
+  get title() { return this._title; }
+  set title(value) { this.write(); this._title = value; }
+  get nextElementSibling() { const siblings = this.parentElement?.children || []; return siblings[siblings.indexOf(this) + 1] || null; }
+  appendChild(node) { this.write(); node.parentElement = this; this.children.push(node); }
+  insertBefore(node, before) {
+    this.write(); node.parentElement = this; this.children.splice(this.children.indexOf(before), 0, node);
+  }
+  after(node) {
+    const parent = this.parentElement; parent.write();
+    if (node.parentElement) node.parentElement.children.splice(node.parentElement.children.indexOf(node), 1);
+    node.parentElement = parent; parent.children.splice(parent.children.indexOf(this) + 1, 0, node);
+  }
+  replaceWith(node) {
+    const parent = this.parentElement; parent.write(); parent.children[parent.children.indexOf(this)] = node;
+    node.parentElement = parent; this.parentElement = null;
+  }
+  remove() { const parent = this.parentElement; parent.write(); parent.children.splice(parent.children.indexOf(this), 1); this.parentElement = null; }
+  querySelector(selector) {
+    if (selector === ":scope > [data-turn-reading]") return this.children.find(n => "turnReading" in n.dataset) || null;
+    if (selector === ":scope > .ts:not([data-turn-reading])") return this.children.find(n => n.className === "ts" && !("turnReading" in n.dataset)) || null;
+    if (selector === ":scope > .rawbtn, :scope > .alink") return this.children.find(n => n.className.split(" ").some(c => c === "rawbtn" || c === "alink")) || null;
+    if (selector === ".fold-h") return this.children.find(n => n.className === "fold-h") || null;
+    if (selector === ".pturn-meta") return this.children.find(n => n.className === "pturn-h")?.children.find(n => n.className === "pturn-meta") || null;
+    throw new Error(`unexpected selector ${selector}`);
+  }
+}
+
+function readingNode(text = "worked 12s · 32 tok/s", title = "details", cls = "ts") {
+  const node = new ReadingNode("span", cls, text, title); node.dataset.turnReading = ""; return node;
+}
+
+function sourceFunction(url, start, end, bindings) {
+  const source = readFileSync(new URL(url, import.meta.url), "utf8");
+  const a = source.indexOf(start), b = source.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, `could not find ${start}`);
+  return new Function(...Object.keys(bindings), `${source.slice(a, b)}; return ${start.split("(")[0].split(" ").at(-1)};`)(...Object.values(bindings));
+}
+
+test("app open-turn refresh does no mounted DOM writes for an unchanged or absent reading", () => {
+  const card = new ReadingNode("div"); card.mounted = true;
+  card.dataset = {blockIndex: "0", turn: "1", recordKind: "user", recordId: "u"};
+  const label = readingNode("worked 12s · 32 tok/s", "details", "turn-time"); card.appendChild(label); card.writes = 0;
+  const record = {kind: "user", id: "u", turn: 1, dur: 12, ans: {}};
+  let reading = {text: label.textContent, title: label.title};
+  const refresh = sourceFunction("../src/codex-ui/session-view.js", "function refreshOpenTurnReadings(", "/** #s277", {
+    viewport: {window: {querySelectorAll: () => [card]}}, recordStore: {cursor: {committed: 0}},
+    turnReading: () => reading, viewRoot: {root: () => ({createElement: () => new ReadingNode()})},
+  });
+  refresh([record]);
+  assert.equal(label.writes + card.writes, 0);
+  assert.equal(card.children[0], label);
+  reading = {text: label.textContent, title: "updated tooltip"}; refresh([record]);
+  assert.equal(label.writes, 1, "changing only the tooltip leaves the text untouched");
+  label.className = "wrong"; refresh([record]);
+  assert.equal(label.className, "turn-time", "a malformed reading regains its expected class");
+  reading = null; refresh([record]);
+  assert.equal(card.children.length, 0);
+  card.writes = 0; refresh([record]);
+  assert.equal(card.writes, 0, "absent to absent does not touch the card");
+});
+
+test("classic open-turn refresh preserves readings and matches initial control order", () => {
+  for (const [kind, controls] of [["user", ["rawbtn on", "alink"]], ["user", ["alink"]], ["command", ["alink"]], ["peer", []]]) {
+    const card = new ReadingNode("div"); card.mounted = true;
+    card.dataset = {idx: "0", kind, turn: "1"}; card.id = "u";
+    const host = kind === "user" ? card : new ReadingNode("div", kind === "peer" ? "pturn-meta" : "fold-h");
+    if (kind === "peer") {
+      const header = new ReadingNode("div", "pturn-h"); card.appendChild(header); header.appendChild(host);
+      card.appendChild(new ReadingNode("a", "alink"));
+    } else if (host !== card) card.appendChild(host);
+    const ts = new ReadingNode("span", "ts", "Oct 30");
+    const actions = controls.map(cls => new ReadingNode(cls === "alink" ? "a" : "button", cls));
+    host.appendChild(ts); actions.forEach(action => host.appendChild(action)); host.writes = 0;
+    const record = {kind, id: "u", turn: 1, dur: 12, ans: {}};
+    let present = true, title = "details";
+    const refresh = sourceFunction("../../claude-replay-html/src/html/export.js", "function refreshOpenAnswers(", "  // ── type / tool filter", {
+      matEls: () => [card], records: [record], isTurnKind: () => true,
+      turnDur: () => present ? readingNode("worked 12s · 32 tok/s", title) : null,
+    });
+    refresh(0);
+    const label = host.children[1];
+    assert.deepEqual(host.children, [ts, label, ...actions], `${kind} insertion order`);
+    host.writes = 0; refresh(0);
+    assert.equal(host.writes + label.writes, 0, `${kind} equal reading is untouched`);
+    assert.equal(host.children[1], label);
+    title = "changed"; refresh(0);
+    assert.equal(host.children[1].title, "changed");
+    present = false; refresh(0); host.writes = 0; refresh(0);
+    assert.equal(host.writes, 0, `${kind} absent to absent is untouched`);
+    ts.remove(); present = true; refresh(0);
+    const reading = host.children[0];
+    assert.equal(reading.title, "changed");
+    assert.deepEqual(host.children, [reading, ...actions], `${kind} without timestamp precedes the controls`);
+    host.writes = 0; refresh(0);
+    assert.equal(host.writes + reading.writes, 0, `${kind} reading-only state is untouched`);
+    present = false; refresh(0);
+    assert.deepEqual(host.children, actions, `${kind} reading-only state can be removed`);
+  }
+});
 
 test("turn readings cover duration, speed, tooltip, and missing values", () => {
   const answer = { tok: 1472, ms: 46000, n: 2, model: "gpt-example" };

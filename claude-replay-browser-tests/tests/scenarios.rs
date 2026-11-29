@@ -22775,7 +22775,7 @@ fn answer_speed_fixture(name: &str) -> Fixture {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn answer_speed_on_both_pages_and_live_updates() {
     let _serial = serial();
-    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3291)] {
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 36401)] {
         let fx = answer_speed_fixture(match surface {
             Surface::Classic => "answer-speed-classic",
             _ => "answer-speed-app",
@@ -22832,11 +22832,132 @@ fn answer_speed_on_both_pages_and_live_updates() {
             Duration::from_secs(20),
             &format!("({last} || {{textContent:'missing'}}).textContent"),
         );
+        if surface == Surface::Classic {
+            assert_eq!(
+                eval(
+                    &page.tab,
+                    r#"(function() {
+              var c = document.querySelector('.uturn[data-turn="15"]');
+              var t = c.querySelector(':scope > .ts:not([data-turn-reading])');
+              var r = c.querySelector(':scope > [data-turn-reading]');
+              var initial = document.querySelector('.uturn[data-turn="13"]');
+              var initialTime = initial.querySelector(':scope > .ts:not([data-turn-reading])');
+              var initialReading = initial.querySelector(':scope > [data-turn-reading]');
+              return !!t && t.nextElementSibling === r &&
+                r.nextElementSibling.classList.contains('rawbtn') &&
+                r.nextElementSibling.nextElementSibling.classList.contains('alink') &&
+                initialTime.nextElementSibling === initialReading &&
+                initialReading.nextElementSibling.classList.contains('rawbtn') &&
+                initialReading.nextElementSibling.nextElementSibling.classList.contains('alink');
+            })()"#
+                ),
+                true,
+                "live insertion follows the timestamp and precedes the buttons"
+            );
+        }
+        watch_answer_pulls(&page.tab);
+        let summary = if surface == Surface::Classic {
+            "usage"
+        } else {
+            "navigatorSession"
+        };
+        eval(
+            &page.tab,
+            &format!(
+                r#"(function() {{
+          window.__stableReading = {last};
+          window.__stableParent = window.__stableReading.parentElement;
+          window.__readingMutations = [];
+          window.__readingObserver = new MutationObserver(ms => window.__readingMutations.push(...ms));
+          window.__readingObserver.observe(window.__stableReading, {{subtree:true, childList:true, characterData:true, attributes:true}});
+          window.__readingHostMutations = [];
+          window.__readingHostObserver = new MutationObserver(ms => window.__readingHostMutations.push(...ms));
+          window.__readingHostObserver.observe(window.__stableParent, {{childList:true}});
+          window.__summaryMutations = [];
+          window.__summaryObserver = new MutationObserver(ms => window.__summaryMutations.push(...ms));
+          window.__summaryObserver.observe(document.getElementById({summary:?}), {{subtree:true, childList:true, characterData:true, attributes:true}});
+          return 'ok';
+        }})()"#
+            ),
+        );
+        harness::append(
+            &fx.path,
+            &tool_open_at("speed-stable", "2025-10-30T10:02:03Z"),
+        );
+        until(
+            &page.tab,
+            "window.__answerPulls.some(r => r.meta && r.provisional.length > 0)",
+            "a non-idle pull with unchanged answer speed",
+            Duration::from_secs(20),
+            "JSON.stringify(window.__answerPulls)",
+        );
+        let root = if surface == Surface::Classic {
+            "#stream"
+        } else {
+            ".virtual-window"
+        };
+        until(
+            &page.tab,
+            &format!("document.querySelector({root:?}).textContent.includes('speed-stable')"),
+            "the extra tool block to render",
+            Duration::from_secs(15),
+            "document.body.textContent.slice(-1000)",
+        );
+        assert_eq!(
+            eval(
+                &page.tab,
+                &format!(
+                    r#"(function() {{
+          var current = {last};
+          return current === window.__stableReading && current.parentElement === window.__stableParent &&
+            current.textContent === '16 tok/s' && window.__readingMutations.length === 0 &&
+            window.__readingObserver.takeRecords().length === 0;
+        }})()"#
+                )
+            ),
+            true,
+            "{surface:?}: the unchanged reading keeps its node and causes no DOM mutations"
+        );
+        assert_eq!(
+            eval(
+                &page.tab,
+                r#"(function() {
+          var records = window.__readingHostMutations.concat(window.__readingHostObserver.takeRecords());
+          return records.filter(m => [...m.addedNodes, ...m.removedNodes].some(n =>
+            n === window.__stableReading || (n.nodeType === Node.ELEMENT_NODE &&
+              (n.matches('[data-turn-reading]') || n.querySelector('[data-turn-reading]'))))).length;
+        })()"#
+            ),
+            0,
+            "{surface:?}: the unchanged reading is never removed from or added to its host"
+        );
+        assert_eq!(
+            eval(
+                &page.tab,
+                "window.__summaryMutations.length + window.__summaryObserver.takeRecords().length"
+            ),
+            0,
+            "{surface:?}: unchanged answer-speed summary is untouched"
+        );
         if surface == Surface::AppShell {
-            harness::phone(&page.tab, 390, 844);
-            until(&page.tab, "innerWidth === 390 && document.getElementById('sessionView').classList.contains('pl-phone')", "phone layout", Duration::from_secs(10), "innerWidth");
+            let (_phone_browser, phone) = harness::chrome_tab();
+            harness::phone(&phone, 390, 844);
+            let monitor = page.monitor.as_ref().unwrap();
+            monitor.pair(&phone);
+            monitor.open(
+                &phone,
+                &format!("?ui=app&session={}&mountall=1", sid_of(&fx)),
+            );
+            until(&phone, "innerWidth === 390 && document.getElementById('sessionView').classList.contains('pl-phone')", "phone layout", Duration::from_secs(15), "innerWidth");
+            until(
+                &phone,
+                &format!("!!{first}"),
+                "phone turn reading",
+                Duration::from_secs(15),
+                &format!("!!{first}"),
+            );
             for _ in 0..2 {
-                let probe = eval(&page.tab, &format!("(function(){{ var e={first}; var p=e.parentElement, t=[...p.querySelectorAll(':scope > .turn-time')]; return JSON.stringify({{font:getComputedStyle(e).fontSize, top:t.map(x=>Math.round(x.getBoundingClientRect().top)), width:e.getBoundingClientRect().width, scroll:e.scrollWidth}}); }})()"));
+                let probe = eval(&phone, &format!("(function(){{ var e={first}; var p=e.parentElement, t=[...p.querySelectorAll(':scope > .turn-time')]; return JSON.stringify({{font:getComputedStyle(e).fontSize, top:t.map(x=>Math.round(x.getBoundingClientRect().top)), width:e.getBoundingClientRect().width, scroll:e.scrollWidth}}); }})()"));
                 let values: serde_json::Value =
                     serde_json::from_str(probe.as_str().unwrap()).unwrap();
                 assert_eq!(values["font"], "11px");
@@ -22848,23 +22969,20 @@ fn answer_speed_on_both_pages_and_live_updates() {
                     values["width"].as_f64().unwrap() + 1.0 >= values["scroll"].as_f64().unwrap()
                 );
                 eval(
-                    &page.tab,
+                    &phone,
                     "document.querySelector('.transcript').focus(); 'ok'",
                 );
                 for _ in 0..12 {
-                    key(&page.tab, "+", false);
+                    key(&phone, "+", false);
                 }
                 assert_eq!(
-                    eval(&page.tab, "document.getElementById('sessionView').style.getPropertyValue('--code-size')"),
+                    eval(&phone, "document.getElementById('sessionView').style.getPropertyValue('--code-size')"),
                     "16px",
                     "the maximum reading size was actually selected"
                 );
             }
-            eval(
-                &page.tab,
-                "document.getElementById('phoneInfo').click(); 'ok'",
-            );
-            until(&page.tab, "document.querySelector('#navigatorSession [data-info-group=\"answer speed\"]') && document.getElementById('navigatorSession').textContent.includes('last answer')", "phone Info answer speed", Duration::from_secs(10), info);
+            eval(&phone, "document.getElementById('phoneInfo').click(); 'ok'");
+            until(&phone, "document.querySelector('#navigatorSession [data-info-group=\"answer speed\"]') && document.getElementById('navigatorSession').textContent.includes('last answer')", "phone Info answer speed", Duration::from_secs(10), info);
         }
     }
 }
@@ -22878,7 +22996,7 @@ fn answer_speed_on_all_five_turn_openers() {
     claude_replay_core::claude_inbox::install_key_source(
         claude_replay_core::claude_inbox::key_from_state_dir,
     );
-    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3292)] {
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 36402)] {
         let base = base(match surface {
             Surface::Classic => "answer-openers-classic",
             _ => "answer-openers-app",
@@ -22909,16 +23027,23 @@ fn answer_speed_on_all_five_turn_openers() {
         transcript += &harness::command_at("review", "sample", "", &stamp(70));
         transcript += &answer("open-d", 68);
         let peer = "Synthetic peer message";
-        transcript += &line(
-            serde_json::json!({"type":"user","timestamp":stamp(60),"isMeta":true,"promptSource":"system","turnOrigin":"peer",
-            "origin":{"kind":"peer","from":"uds:/tmp/peer.sock","verifiedPeerPid":1,"msg_id":"speed-peer","name":"peer","body":peer},"message":{"role":"user","content":format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/peer.sock\" from-name=\"peer\">\n{peer}\n</cross-session-message>")}}),
-        );
+        let peer_name = "peer-with-an-exceptionally-long-unbroken-sender-name-for-wrapping";
+        let peer_mode = "exceptionally-long-unbroken-mode-for-wrapping";
+        let peer_line = |id: &str, age: u64| {
+            line(
+                serde_json::json!({"type":"user","timestamp":stamp(age),"isMeta":true,"promptSource":"system","turnOrigin":"peer",
+            "origin":{"kind":"peer","from":"uds:/tmp/peer.sock","verifiedPeerPid":1,"msg_id":id,"name":peer_name,"fromMode":peer_mode,"body":peer},"message":{"role":"user","content":format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/peer.sock\" from-name=\"{peer_name}\" from-mode=\"{peer_mode}\">\n{peer}\n</cross-session-message>")}}),
+            )
+        };
+        transcript += &peer_line("speed-peer", 60);
         transcript += &answer("open-e", 58);
+        transcript += &harness::turn_duration_at(12_000, &stamp(57));
+        transcript += &peer_line("speed-live-peer", 50);
         let path = stores.claude_session(SID, &transcript);
         let fx = Fixture {
             base,
             path,
-            turns: 17,
+            turns: 18,
         };
         let page = open_with(surface, &fx, port, "mountall=1");
         jump_to_end(&page.tab, surface);
@@ -22949,6 +23074,109 @@ fn answer_speed_on_all_five_turn_openers() {
         );
         assert!(kinds.as_array().unwrap().iter().all(|kind| kind == true),
             "{surface:?}: the reply, relayed, command, and peer openers were actually rendered: {kinds}");
+        if surface == Surface::Classic {
+            assert_eq!(
+                eval(
+                    &page.tab,
+                    r#"(function() {
+              var card = document.querySelector('.pturn[data-turn="18"]');
+              var meta = card.querySelector('.pturn-meta');
+              window.__peerMetaBefore = meta;
+              return meta.parentElement === card.querySelector('.pturn-h') &&
+                !!meta.querySelector('.ts:not([data-turn-reading])') &&
+                !meta.querySelector('[data-turn-reading]');
+            })()"#
+                ),
+                true,
+                "the live peer initially has a timestamp and no reading"
+            );
+            eval(
+                &page.tab,
+                r#"(function() {
+              window.__peerGeometry = function(turn, width, needsReading) {
+                var card = document.querySelector('.pturn[data-turn="' + turn + '"]');
+                card.style.boxSizing = 'border-box';
+                card.style.width = width;
+                var header = card.querySelector('.pturn-h'), meta = card.querySelector('.pturn-meta');
+                var nodes = {
+                  glyph: header.querySelector('.pturn-glyph'), sender: header.querySelector('.pturn-from'),
+                  description: header.querySelector('.pturn-what'), mode: header.querySelector('.pturn-mode'),
+                  timestamp: meta.querySelector('.ts:not([data-turn-reading])'),
+                  reading: meta.querySelector('[data-turn-reading]'), action: card.querySelector(':scope > .alink')
+                };
+                if (meta.parentElement !== header || Object.entries(nodes).some(([key, node]) =>
+                    !node && (key !== 'reading' || needsReading))) return {missing:true};
+                var bounds = card.getBoundingClientRect(), boxes = Object.entries(nodes)
+                  .filter(([, node]) => node).map(([key, node]) => [key, node.getBoundingClientRect()]);
+                var overlap = [];
+                boxes.forEach(([a, x], i) => boxes.slice(i + 1).forEach(([b, y]) => {
+                  if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) overlap.push([a, b]);
+                }));
+                return {positive: boxes.every(([, r]) => r.width > 0 && r.height > 0), overlap: overlap,
+                  contained: boxes.every(([, r]) => r.left >= bounds.left - 0.5 && r.right <= bounds.right + 0.5),
+                  timestamp: nodes.timestamp.textContent, reading: nodes.reading && nodes.reading.textContent};
+              };
+              return 'ok';
+            })()"#,
+            );
+            for (turn, needs_reading) in [(17, true), (18, false)] {
+                for width in ["", "240px", "150px"] {
+                    let geometry = probe(
+                        &page.tab,
+                        &format!("window.__peerGeometry({turn}, {width:?}, {needs_reading})"),
+                    );
+                    assert_eq!(
+                        geometry["positive"], true,
+                        "visible peer labels: {geometry}"
+                    );
+                    assert_eq!(geometry["contained"], true, "peer labels fit: {geometry}");
+                    assert_eq!(
+                        geometry["overlap"],
+                        serde_json::json!([]),
+                        "peer labels do not intersect: {geometry}"
+                    );
+                    if needs_reading {
+                        assert!(geometry["reading"]
+                            .as_str()
+                            .unwrap()
+                            .contains("worked 12s · 32 tok/s"));
+                    }
+                }
+            }
+        }
+        harness::append(&fx.path, &answer("open-f", 48));
+        let live_reading =
+            format!("document.querySelector('{prefix} [data-turn=\"18\"] [data-turn-reading]')");
+        until(
+            &page.tab,
+            &format!("!!{live_reading} && {live_reading}.textContent.includes('32 tok/s')"),
+            "the live peer reading",
+            Duration::from_secs(20),
+            &format!("({live_reading} || {{textContent:'missing'}}).textContent"),
+        );
+        if surface == Surface::Classic {
+            assert_eq!(eval(&page.tab, "window.__peerMetaBefore === document.querySelector('.pturn[data-turn=\"18\"] .pturn-h > .pturn-meta')"),
+                true, "the live reading updates the existing peer metadata in its header");
+            for width in ["", "240px", "150px"] {
+                let geometry = probe(
+                    &page.tab,
+                    &format!("window.__peerGeometry(18, {width:?}, true)"),
+                );
+                assert_eq!(
+                    geometry["positive"], true,
+                    "visible live peer labels: {geometry}"
+                );
+                assert_eq!(
+                    geometry["contained"], true,
+                    "live peer labels fit: {geometry}"
+                );
+                assert_eq!(
+                    geometry["overlap"],
+                    serde_json::json!([]),
+                    "live peer labels do not intersect: {geometry}"
+                );
+            }
+        }
     }
 }
 
@@ -22977,7 +23205,7 @@ fn watch_answer_pulls(tab: &headless_chrome::Tab) {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn answer_speed_codex_metadata_only_and_virtual_remount() {
     let _serial = serial();
-    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3293)] {
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 36403)] {
         let base = base(if surface == Surface::Classic {
             "speed-meta-classic"
         } else {
@@ -23057,7 +23285,7 @@ fn answer_speed_codex_metadata_only_and_virtual_remount() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn answer_speed_preserves_worked_label_during_in_place_update() {
     let _serial = serial();
-    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3294)] {
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 36404)] {
         let base = base(if surface == Surface::Classic {
             "speed-worked-classic"
         } else {
@@ -23134,7 +23362,7 @@ fn answer_speed_preserves_worked_label_during_in_place_update() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn answer_speed_queue_dequeue_replaces_stale_card() {
     let _serial = serial();
-    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3295)] {
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 36405)] {
         let base = base(if surface == Surface::Classic {
             "speed-queue-classic"
         } else {

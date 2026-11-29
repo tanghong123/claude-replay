@@ -95,25 +95,46 @@ pub struct AnswerReadings {
 impl AnswerReadings {
     /// Merge raw names that share a display name before rendering model rows.
     pub fn speeds(&self) -> Vec<AnswerSpeed> {
-        let mut merged = BTreeMap::<String, AnswerTotals>::new();
-        for (model, total) in &self.totals {
-            if total.n > 0 && total.tok > 0 && total.ms > 0 {
-                merged
-                    .entry(crate::metrics::short_model(model))
-                    .or_default()
-                    .add(*total);
-            }
-        }
-        merged
-            .into_iter()
-            .map(|(model, t)| AnswerSpeed {
-                model,
-                tok: t.tok,
-                ms: t.ms,
-                n: t.n,
-            })
-            .collect()
+        answer_speeds(&self.totals)
     }
+}
+
+/// The readings needed by a streaming consumer: only turns at or beyond the committed frontier.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamingAnswerReadings {
+    /// Absolute turn index of the first element of `turns`.
+    pub committed_turns: usize,
+    pub turns: Vec<Option<AnswerSpeed>>,
+    pub totals: BTreeMap<String, AnswerTotals>,
+    pub last: Option<LastAnswer>,
+}
+
+impl StreamingAnswerReadings {
+    /// Merge raw names that share a display name before rendering model rows.
+    pub fn speeds(&self) -> Vec<AnswerSpeed> {
+        answer_speeds(&self.totals)
+    }
+}
+
+fn answer_speeds(totals: &BTreeMap<String, AnswerTotals>) -> Vec<AnswerSpeed> {
+    let mut merged = BTreeMap::<String, AnswerTotals>::new();
+    for (model, total) in totals {
+        if total.n > 0 && total.tok > 0 && total.ms > 0 {
+            merged
+                .entry(crate::metrics::short_model(model))
+                .or_default()
+                .add(*total);
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(model, t)| AnswerSpeed {
+            model,
+            tok: t.tok,
+            ms: t.ms,
+            n: t.n,
+        })
+        .collect()
 }
 
 /// The per-block storage policy — the seam between the fold and where a block's content lives.

@@ -678,13 +678,15 @@
       ph.appendChild(el("span", "pturn-from", head.from || "another session"));
       ph.appendChild(el("span", "pturn-what", "another session"));
       if (head.mode) ph.appendChild(el("span", "pturn-mode", head.mode));
+      var peerMeta = el("div", "pturn-meta");
+      if (b.ts) peerMeta.appendChild(el("span", "ts", fmtTime(b.ts)));
+      var peerTime = turnDur(b.dur, b.ans);
+      if (peerTime) peerMeta.appendChild(peerTime);
+      ph.appendChild(peerMeta);
       pc.appendChild(ph);
       var pb = el("div", "pturn-body prose");
       body.forEach(function (p) { renderPart(p, pb); });
       pc.appendChild(pb);
-      if (b.ts) pc.appendChild(el("span", "ts", fmtTime(b.ts)));
-      var peerTime = turnDur(b.dur, b.ans);
-      if (peerTime) pc.appendChild(peerTime);
       pc.appendChild(anchor(b.id));
       return pc;
     }
@@ -1069,7 +1071,7 @@
     var n = messageCount();
     var v = $("umsg-v");
     if (v) {
-      v.textContent = String(n);
+      if (v.textContent !== String(n)) v.textContent = String(n);
       return;
     }
     if (!n) return;
@@ -1116,8 +1118,8 @@
     if (d) meta.appendChild(el("span", null, d));
 
     var u = m.usage || {};
-    var box = $("usage");
-    box.textContent = "";
+    var usageBox = $("usage");
+    var box = el("div");
     // Some agents (QoderWork) emit a usage object that is ALL ZEROS with no model — no real
     // token accounting. Showing "0 tok / 0 tok" and no cost is noise, so omit the whole Usage
     // block when there is nothing to report. (`compacted` is a real signal even at 0 tokens —
@@ -1196,6 +1198,8 @@
         box.appendChild(last);
       }
     }
+    // A block-only pull can carry the same answer readings: retain the mounted rows (#s731).
+    if (usageBox.innerHTML !== box.innerHTML) usageBox.innerHTML = box.innerHTML;
 
     // Latest persisted runtime snapshot. These facts come from transcript records (not the
     // viewer's current process), so a historical export can retain the context/settings/limits
@@ -1730,13 +1734,24 @@
       var index = +card.dataset.idx, record = records[index];
       if (index < committed || !record || !isTurnKind(record) || card.dataset.kind !== record.kind ||
           (record.id && card.id !== record.id) || card.dataset.turn !== String(record.turn)) return;
-      var host = record.kind === "command" ? card.querySelector(".fold-h") : card;
+      var host = record.kind === "command" ? card.querySelector(".fold-h") :
+        record.kind === "peer" ? card.querySelector(".pturn-meta") : card;
       if (!host) return;
-      var old = host.querySelector("[data-turn-reading]");
+      var old = host.querySelector(":scope > [data-turn-reading]");
       var next = turnDur(record.dur, record.ans);
-      if (old && next) old.replaceWith(next);
+      var ts = host.querySelector(":scope > .ts:not([data-turn-reading])");
+      if (old && next) {
+        if (old.tagName !== next.tagName || old.className !== next.className ||
+            old.textContent !== next.textContent || old.title !== next.title) old.replaceWith(next);
+        else if (ts && ts.nextElementSibling !== old) ts.after(old);
+      }
       else if (old) old.remove();
-      else if (next) host.appendChild(next);
+      else if (next && ts) ts.after(next);
+      else if (next) {
+        var action = host.querySelector(":scope > .rawbtn, :scope > .alink");
+        if (action) host.insertBefore(next, action);
+        else host.appendChild(next);
+      }
     });
   }
 

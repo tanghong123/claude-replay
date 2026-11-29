@@ -1,6 +1,6 @@
 //! Synthetic timing fixtures for turn attribution and durable resume.
 use claude_replay_agents::ClaudeAdapter;
-use claude_replay_engine::engine::meta_stream::{MaterializedMeta, FOLD_VERSION};
+use claude_replay_engine::engine::meta_stream::MaterializedMeta;
 use claude_replay_engine::engine::session::{AnswerTotals, InMemoryStore, LastAnswer};
 use claude_replay_engine::metrics::AnswerTiming;
 use claude_replay_engine::SessionAccumulator;
@@ -127,6 +127,13 @@ fn each_resume_and_checkpoint_matches_a_cold_fold_across_pinned_turns() {
     for (index, l) in lines.iter().enumerate() {
         acc.advance_at(offset, l);
         offset += l.len() as u64 + 1;
+        let full = acc.answer_readings();
+        let open = acc.streaming_answer_readings();
+        assert_eq!(open.committed_turns, full.committed_turns);
+        assert_eq!(open.turns, full.turns[full.committed_turns..]);
+        assert_eq!(open.totals, full.totals);
+        assert_eq!(open.last, full.last);
+        assert_eq!(open.speeds(), full.speeds());
         if index == 7 {
             let readings = acc.answer_readings();
             assert!(
@@ -151,7 +158,6 @@ fn each_resume_and_checkpoint_matches_a_cold_fold_across_pinned_turns() {
         }
     }
     assert!(resumes.len() >= 2);
-    assert_eq!(FOLD_VERSION, 102);
     let expected = acc.answer_readings();
     for (committed, mm, resume) in resumes {
         let mut restored =

@@ -2267,6 +2267,38 @@ pub(super) fn render_blocks(
     transcript: Option<&Transcript>,
     st: &mut EmitState,
 ) -> Vec<String> {
+    render_blocks_from(
+        blocks,
+        user_times,
+        turn_durations,
+        turn_answers,
+        0,
+        fold,
+        cwd,
+        reveal,
+        linked,
+        assets,
+        transcript,
+        st,
+    )
+}
+
+/// Render using a turn-answer slice starting at an absolute turn index.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_blocks_from(
+    blocks: &[Block],
+    user_times: &[Option<f64>],
+    turn_durations: &[Option<u64>],
+    turn_answers: &[Option<crate::engine::session::AnswerSpeed>],
+    answer_base: usize,
+    fold: &FoldPolicy,
+    cwd: &str,
+    reveal: bool,
+    linked: bool,
+    assets: Option<&mut AssetSink>,
+    transcript: Option<&Transcript>,
+    st: &mut EmitState,
+) -> Vec<String> {
     let mut em = Emitter {
         fold,
         cwd,
@@ -2296,7 +2328,11 @@ pub(super) fn render_blocks(
             // The same cursor: `turn_durations` is the whole session's, aligned one-for-one
             // with `user_times` (#257).
             let d = turn_durations.get(st.seen_turns).copied().flatten();
-            let a = turn_answers.get(st.seen_turns).and_then(Option::as_ref);
+            let a = st
+                .seen_turns
+                .checked_sub(answer_base)
+                .and_then(|turn| turn_answers.get(turn))
+                .and_then(Option::as_ref);
             st.seen_turns += 1;
             (t, d, a)
         } else {
@@ -2857,20 +2893,28 @@ fn meta_json(
     o
 }
 
-/// The shared usage sub-object; `with_duration` matches the stream/pull shape
-/// (duration inside usage) vs the snapshot shape (top-level duration).
+/// Add the session's answer speed and most recent answer to a usage object.
 fn add_answer_usage(meta: &mut Value, readings: &crate::engine::session::AnswerReadings) {
-    let speeds = readings.speeds();
+    add_answer_usage_fields(meta, readings.speeds(), readings.last.as_ref());
+}
+
+fn add_answer_usage_fields(
+    meta: &mut Value,
+    speeds: Vec<crate::engine::session::AnswerSpeed>,
+    last: Option<&crate::engine::session::LastAnswer>,
+) {
     if !speeds.is_empty() {
         meta["usage"]["ans_speed"] = json!(speeds);
     }
-    if let Some(last) = &readings.last {
+    if let Some(last) = last {
         meta["usage"]["ans_last"] = json!({
             "model": crate::metrics::short_model(&last.model), "tok": last.tok, "ms": last.ms,
         });
     }
 }
 
+/// The shared usage sub-object; `with_duration` matches the stream/pull shape
+/// (duration inside usage) vs the snapshot shape (top-level duration).
 fn usage_json(m: &crate::metrics::Metrics, with_duration: bool) -> Value {
     let mut u = json!({
         "input": human_tokens(m.input_tokens), "output": human_tokens(m.output_tokens),

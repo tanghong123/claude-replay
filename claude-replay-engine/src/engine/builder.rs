@@ -16,7 +16,7 @@ use crate::engine::message::Message;
 use crate::engine::replay::Replayer;
 use crate::engine::session::{
     AnswerReadings, AnswerSpeed, AnswerTotals, BlockRead, BlockStore, InMemoryStore, LastAnswer,
-    Session, SessionMeta,
+    Session, SessionMeta, StreamingAnswerReadings,
 };
 use crate::engine::SessionIndex;
 use crate::metrics::Metrics;
@@ -138,7 +138,7 @@ pub struct StreamRead {
     pub user_times: Vec<Option<EpochSeconds>>,
     /// Its #257 companion: how long each of those turns took, same length, same cursor.
     pub turn_durations: Vec<Option<u64>>,
-    pub answer_readings: AnswerReadings,
+    pub answer_readings: StreamingAnswerReadings,
     /// The current folded metrics.
     pub metrics: Metrics,
     /// The full live header — committed meta + the open turn folded on top (matches the tail).
@@ -482,12 +482,34 @@ impl<S: BlockStore> SessionAccumulator<S> {
 
     /// The live session reading overlays the open answer without mutating persisted counters.
     pub fn answer_readings(&self) -> AnswerReadings {
-        let count = self.replayer.turn_count();
-        let mut turns = self.turn_answers.clone();
-        turns.extend((turns.len()..count).map(|turn| self.turn_answer(turn)));
-        let mut readings = AnswerReadings {
+        let open = self.streaming_answer_readings();
+        let mut turns =
+            self.turn_answers[..open.committed_turns.min(self.turn_answers.len())].to_vec();
+        turns.resize(open.committed_turns, None);
+        turns.extend(open.turns);
+        AnswerReadings {
             turns,
-            committed_turns: self.committed_meta.turns,
+            committed_turns: open.committed_turns,
+            totals: open.totals,
+            last: open.last,
+        }
+    }
+
+    /// Read only uncommitted turns, while keeping the session-wide summary and open overlay.
+    pub fn streaming_answer_readings(&self) -> StreamingAnswerReadings {
+        let committed_turns = self.committed_meta.turns;
+        let count = self.replayer.turn_count().max(self.turn_answers.len());
+        let turns = (committed_turns..count)
+            .map(|turn| {
+                self.turn_answers
+                    .get(turn)
+                    .cloned()
+                    .unwrap_or_else(|| self.turn_answer(turn))
+            })
+            .collect();
+        let mut readings = StreamingAnswerReadings {
+            turns,
+            committed_turns,
             totals: self.live_answer_totals.clone(),
             last: self.live_last_answer.clone(),
         };
@@ -960,7 +982,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             provisional,
             user_times,
             turn_durations,
-            answer_readings: self.answer_readings(),
+            answer_readings: self.streaming_answer_readings(),
             metrics: self.metrics.finish(),
             meta,
             n_committed: self.committed.len(),

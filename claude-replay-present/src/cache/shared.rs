@@ -64,7 +64,7 @@ pub struct PullDelta {
     pub user_times: Vec<Option<EpochSeconds>>,
     /// Its #257 companion: how long each turn took, same length, same cursor.
     pub turn_durations: Vec<Option<u64>>,
-    pub answer_readings: crate::engine::session::AnswerReadings,
+    pub answer_readings: crate::engine::session::StreamingAnswerReadings,
     pub meta_gen: u64,
     pub metrics: Metrics,
     /// The maintained live header (turns / tools / children) — matches `committed ++ provisional`.
@@ -195,13 +195,16 @@ impl AnswerFingerprint {
 
 /// Hash exactly the answer-speed fields served in `meta`, in their canonical order.
 /// Empty readings have revision zero; all other revisions are safe JSON integers.
-fn answer_meta_gen(readings: &crate::engine::session::AnswerReadings) -> u64 {
+fn answer_meta_gen(readings: &crate::engine::session::StreamingAnswerReadings) -> u64 {
     let turns = readings
         .turns
         .iter()
         .enumerate()
-        .skip(readings.committed_turns)
-        .filter_map(|(turn, speed)| speed.as_ref().map(|speed| (turn, speed)));
+        .filter_map(|(turn, speed)| {
+            speed
+                .as_ref()
+                .map(|speed| (readings.committed_turns + turn, speed))
+        });
     let turn_count = turns.clone().count();
     let speeds = readings.speeds(); // merged and sorted by displayed model name
     if turn_count == 0 && speeds.is_empty() && readings.last.is_none() {
@@ -237,7 +240,7 @@ fn answer_meta_gen(readings: &crate::engine::session::AnswerReadings) -> u64 {
 }
 
 impl<S: BlockStore> Inner<S> {
-    fn update_answer_meta(&mut self, readings: &crate::engine::session::AnswerReadings) {
+    fn update_answer_meta(&mut self, readings: &crate::engine::session::StreamingAnswerReadings) {
         self.meta_gen = answer_meta_gen(readings);
     }
     /// Append whatever the fold just authored. Errors are swallowed: a stream that cannot be
@@ -292,7 +295,7 @@ impl<S: BlockStore> SharedSession<S> {
 
     /// Initialize from the follower's current state, including a restored durable prefix.
     fn from_follower(follower: FollowParser<S>) -> Self {
-        let meta_gen = answer_meta_gen(&follower.answer_readings());
+        let meta_gen = answer_meta_gen(&follower.streaming_answer_readings());
         Self {
             inner: Mutex::new(Inner {
                 follower: Box::new(follower),
@@ -331,7 +334,7 @@ impl<S: BlockStore> SharedSession<S> {
         // `patch_floor` — a raw-buffer signal — never sees. So diff the finalized view against
         // last tick's: any changed/shrunk prefix forces a gen bump (whole-provisional resend).
         let (provisional, _times) = follower.open_finalized();
-        let readings = follower.answer_readings();
+        let readings = follower.streaming_answer_readings();
         g.update_answer_meta(&readings);
         let prefix_intact = g.prev_provisional.len() <= provisional.len()
             && g.prev_provisional
@@ -753,9 +756,27 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    // Convert a full snapshot at the test boundary to check the streaming fingerprint against
+    // the same exposed fields, including a nonzero committed prefix.
+    fn answer_meta_gen_full(readings: &crate::engine::session::AnswerReadings) -> u64 {
+        use crate::engine::session::StreamingAnswerReadings;
+        answer_meta_gen(&StreamingAnswerReadings {
+            committed_turns: readings.committed_turns,
+            turns: readings
+                .turns
+                .iter()
+                .skip(readings.committed_turns)
+                .cloned()
+                .collect(),
+            totals: readings.totals.clone(),
+            last: readings.last.clone(),
+        })
+    }
+
     #[test]
     fn answer_revision_covers_exposed_fields_and_is_js_safe() {
         use crate::engine::session::{AnswerReadings, AnswerSpeed, AnswerTotals, LastAnswer};
+        let answer_meta_gen = answer_meta_gen_full;
 
         assert_eq!(answer_meta_gen(&AnswerReadings::default()), 0);
         let readings = AnswerReadings {
@@ -786,6 +807,10 @@ mod tests {
             }),
         };
         let baseline = answer_meta_gen(&readings);
+        assert_eq!(
+            baseline, 102_193_497_152_475,
+            "the full-snapshot fingerprint is unchanged"
+        );
         assert!((1..=MAX_SAFE_META_GEN).contains(&baseline));
         assert_eq!(baseline, answer_meta_gen(&readings.clone()));
 
@@ -882,7 +907,7 @@ mod tests {
             last_answer: last,
             ..Default::default()
         };
-        let expected = answer_meta_gen(&AnswerReadings {
+        let expected = answer_meta_gen_full(&AnswerReadings {
             totals: mm.answer_totals.clone(),
             last: mm.last_answer.clone(),
             ..Default::default()

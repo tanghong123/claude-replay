@@ -3,13 +3,13 @@ Owner: Hong
 
 # 在每一轮和每个 session 上显示模型的回答速度
 
-- 版本：v5
+- 版本：v6
 - 语言：仅中文版（无对应英文正本）
 - 接替关系：无
 
 **建议**：只在每一轮气泡下方（并入已有的“worked 46s”，写作“worked 46s · 32 tok/s”；无耗时 `dur` 时单独显示“32 tok/s”）和 session 详情的“Answer speed”一组中显示模型回答速度；**session 列表不显示，`/api/sessions` 和成本账本都不改**（Hong 已于 2026-11-27 拍板）。两处数据同走打开 session 时的 `SessionAccumulator`（`/records` + `/pull` 的 `meta`），旧 session 也能显示。
 **代价**：`FOLD_VERSION` 从 101 升至 102，已缓存的打开过 session 下次打开重算一次；成本账本也依赖该版本，按 `COST_BUDGET_BYTES` 的例行预算分批刷新（1.45 GB 总计约 3 秒）。`cost.rs`、`LEDGER_SHAPE` 和 `/api/sessions` 均不改。离线 `--dump-html` 输出新增字段，字节门禁基线需重做；读数含首个 token 等待时间，短回答会偏低。
-**决策状态**：D1 已由 Hong 拍板（仅每轮 + Info 面板）；D2（文案口径与 `export.js` 侧栏细节）按实现阶段默认方案执行；D4（`#s741`，`#s748`）由 Hong 裁定：`/pull` 使用独立可选参数 `meta=<n>` 并在响应返回 `meta_gen`，四段 cursor 保持不变，纯速度变化不重发块。原型见附录 C。
+**决策状态**：D1 已由 Hong 拍板（仅每轮 + Info 面板）；D2（文案口径与 `export.js` 侧栏细节）在实现评审中由维护者确认；D4（`#s741`，`#s748`）由 Hong 裁定：`/pull` 使用独立可选参数 `meta=<n>` 并在响应返回 `meta_gen`，四段 cursor 保持不变，纯速度变化不重发块。原型见附录 C。
 
 > 第 1–9 节是决策说明；文件、字段和数字的出处都在附录。
 
@@ -76,7 +76,7 @@ Owner: Hong
 
 ## 6. 风险与退路
 
-- **读数偏低或被误解**：短回答主要时间花在等首个 token 上，API 重试也会拉长时间，读数会偏低。模型的思考不算“等待”：思考产生的 token 计入输出 token，思考的时间也计入生成时间，两边都算，不会把速度拉低（附录 B.2）。桌面悬停说明写清“含首 token 等待、不含回答之间的工具时间”；同一回答两行之间的工具运行仍包含在内，手机没有 hover（D2 已按默认方案实现）。
+- **读数偏低或被误解**：短回答主要时间花在等首个 token 上，API 重试也会拉长时间，读数会偏低。模型的思考不算“等待”：思考产生的 token 计入输出 token，思考的时间也计入生成时间，两边都算，不会把速度拉低（附录 B.2）。桌面悬停说明写清“含首 token 等待、不含回答之间的工具时间”；同一回答两行之间的工具运行仍包含在内，手机没有 hover（D2 已由维护者确认）。
 - **跨轮回答、排队提示（`queue_pin`）与续读一致性**：`meta_stream` 计数器只能累加不能扣减，已提交轮次记录在提交后不可修改，且 `⧗ queued` 标记会 pin 住它所在轮次不提交，使续读点（`boundary.front()`，最老未提交轮次的开启行）早于当前折叠行。方案将**会话级实时累计**、**持久化 `replay_from` 增量**与**按归属轮次冻结**清晰分开：会话级实时累计（`live_answer_totals` / `live_last_answer`）包含**全部已闭合的 `answer()`**（覆盖已提交与未提交轮次）；`MetaRecord.answer_totals` 只是两次 `replay_from` 快照之差（`Boundary` 在 `builder.rs:388` 像 `tokens` 一样捕获）；组装 `usage_json` 时，在实时累计上临时叠加 `open_answer()`（零扣减）。每轮在自己 commit 时只冻结归属该轮的回答（按回答第一行所在轮次归属）；续读点之前轮次均已提交，恢复 `Resume.metrics_state` 后调 `open_answer()` 即可确定需在未提交轮次中跳过的旧轮未闭合回答 id，确保含排队提示时冷折叠与续读仍逐字段一致（详见附录 A.3、A.4）。
 - **Codex 无块 `token_count` 行与 `/pull` 刷新（D4）**：Hong 已在 `#s741` 裁定使用独立可选 `meta=<n>` 参数及响应 `meta_gen`；读者各自回传自己的标记，纯速度变化跳过空闲快路径且不升 `provisional_gen`，无需重发块。
 - **缺少 `dur` 的轮次**：Codex、Qoder 全无 `dur`，Claude 也有约 19% 轮次无 `dur`。不能把速度强绑在“worked …”存在的前提上；无 `dur` 时单独渲染一个 `.turn-time`（`32 tok/s`），避免这些 agent 整批不显示（附录 A.4.6）。
@@ -109,7 +109,7 @@ Owner: Hong
 
 | 编号 | 问题 | 已采用的方案 | 说明 |
 | --- | --- | --- | --- |
-| **D2** | 文案、口径与离线导出页 `export.js` 对齐细节 | 每轮有 `dur` 时 `worked 46s · 32 tok/s`，无 `dur` 时 `32 tok/s`（5 种开启轮次记录统一生效）；session 平均采用 **token 加权**（含首 token 等待、思考两边都算、不含回答之间的工具耗时，同一回答内穿插的工具耗时仍计入；sub-agent 不并入主 session）；`export.js` 侧栏 `#usage` 同步显示 | 按建议默认方案实现 |
+| **D2** | 文案、口径与离线导出页 `export.js` 对齐细节 | 每轮有 `dur` 时 `worked 46s · 32 tok/s`，无 `dur` 时 `32 tok/s`（5 种开启轮次记录统一生效）；session 平均采用 **token 加权**（含首 token 等待、思考两边都算、不含回答之间的工具耗时，同一回答内穿插的工具耗时仍计入；sub-agent 不并入主 session）；`export.js` 侧栏 `#usage` 同步显示 | 维护者在实现评审中确认 |
 | **D3** | `FOLD_VERSION` 升级处理 | 已将 `FOLD_VERSION` 从 101 升至 **102** | 评审确认不能省略升版本：若旧缓存续读，前缀缺失回答汇总会导致 `ans_speed` 只覆盖续读之后的回答却展示为完整均值，违背 `meta_stream.rs` 约定、`#257` 先例、V5 与“不编数字”约束；版本已随改动同步升级 |
 
 ## 9. 怎么算做成
@@ -296,7 +296,7 @@ flowchart LR
 ### 评审与批准
 
 - 作者：chao1412732094；目标仓库：claude-replay。
-- D1 拍板：Hong（2026-11-27）— *"Per turn and in Info only (no change to /api/sessions)"*；D2 已按建议默认方案实现；D4（`#s741`，`#s748`）由 Hong 裁定独立 `meta=<n>` / `meta_gen`，四段 cursor 不变。
-- 设计评审：已按第三轮独立评审意见修订至 v5，待复核。
-- 授权范围：只写设计和原型，不改代码、不发布。
+- D1 与 D4 由 Hong 拍板：每轮和 Info 显示读数，`/pull` 使用独立 `meta=<n>` / `meta_gen`，四段 cursor 不变。
+- D2 的文案口径与侧栏细节已由维护者在实现评审中确认。
+- 实现按 MR 31606517（!39）完成。
 - 产出的决策记录：无（纯新增可选字段；涉及可重建的 session 缓存与账本的例行版本刷新，不改 `cost.rs`、`LEDGER_SHAPE` 或 `/api/sessions`）。

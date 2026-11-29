@@ -6,7 +6,7 @@
 //! a namespace with the markdown/JSON renderer.
 
 use super::record_store::{HtmlNote, RecordStore};
-use super::{assemble_meta, build_shell, display_title, render_blocks, session_id, AgentInfo};
+use super::{assemble_meta, build_shell, display_title, render_blocks_from, session_id, AgentInfo};
 use crate::cache::{self, PerSession, Presentation};
 use crate::cache::{lock, pull_indices, Admission, Cursor, Denial, SharedSession, Unavailable};
 use crate::engine::meta_stream::Versions;
@@ -1004,11 +1004,12 @@ impl SessionService {
                 .map(|(_, l)| l.clone())
         });
         let provisional_lines = cached.unwrap_or_else(|| {
-            let lines = render_blocks(
+            let lines = render_blocks_from(
                 &d.provisional,
                 &d.user_times,
                 &d.turn_durations,
                 &d.answer_readings.turns,
+                d.answer_readings.committed_turns,
                 &self.fold,
                 &cwd,
                 true,
@@ -1050,14 +1051,18 @@ impl SessionService {
         let mut header = d.meta.clone();
         header.children = crate::engine::session::merged_children(&d.meta, &runs);
         let mut meta = assemble_meta(agent, &cwd, &info, &header, &d.metrics, &tasks);
-        super::add_answer_usage(&mut meta, &d.answer_readings);
+        super::add_answer_usage_fields(
+            &mut meta,
+            d.answer_readings.speeds(),
+            d.answer_readings.last.as_ref(),
+        );
         let open_turn_ans: Vec<Value> = d
             .answer_readings
             .turns
             .iter()
             .enumerate()
-            .skip(d.answer_readings.committed_turns)
-            .filter_map(|(turn, answer)| {
+            .filter_map(|(offset, answer)| {
+                let turn = d.answer_readings.committed_turns + offset;
                 answer.as_ref().map(|a| {
                     json!({
                         "turn": turn, "tok": a.tok, "ms": a.ms, "n": a.n, "model": a.model,

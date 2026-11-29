@@ -1178,14 +1178,16 @@ function refreshOpenTurnReadings(records) {
     const reading = turnReading(record.dur, record.ans);
     let label = card.querySelector(":scope > [data-turn-reading]");
     if (!reading) { label?.remove(); continue; }
+    if (label && label.tagName !== "SPAN") { label.remove(); label = null; }
     if (!label) {
       label = viewRoot.root().createElement("span");
       label.className = "turn-time";
       label.dataset.turnReading = "";
       card.appendChild(label);
     }
-    label.textContent = reading.text;
-    label.title = reading.title;
+    if (label.className !== "turn-time") label.className = "turn-time";
+    if (label.textContent !== reading.text) label.textContent = reading.text;
+    if (label.title !== reading.title) label.title = reading.title;
   }
 }
 
@@ -2178,7 +2180,7 @@ function renderSessionInfo(turns, agents) {
   // something — a session with no cost yet shows an em dash rather than a stale figure or a gap.
   paintOutlineFooter(row, usage);
   if (!row) {
-    byId("navigatorSession").innerHTML = '<div class="activity-empty">No session selected</div>';
+    setMarkup(byId("navigatorSession"), '<div class="activity-empty">No session selected</div>');
     return;
   }
   // #170: the card head's cost summary went with the card. Cost is the FOOTER STRIP's now, split
@@ -2202,7 +2204,7 @@ function renderSessionInfo(turns, agents) {
   const speeds = (usage.ans_speed || []).map(a => [a.model, answerRate(a)]).filter(row => row[1]);
   const lastSpeed = answerRate(usage.ans_last);
   if (lastSpeed) speeds.push(["last answer", lastSpeed]);
-  byId("navigatorSession").innerHTML = `<div class="session-info">${group("Usage", [["model", usage.model], ["input", usage.input || usage.input_tokens], ["output", usage.output || usage.output_tokens], ["cache read", usage.cache_read], ...(usage.compacted ? [["compacted", usage.compacted]] : []), ["est. cost", usageCostLabel(usage) || "—"], ...reportedCostRow(usage.reported)])}${speeds.length ? group("Answer speed", speeds) : ""}${group("Runtime", [["cwd", meta.cwd || row._group?.secondary], ...runtimeRows(usage.runtime).filter(r => r.state !== "absent" || RUNTIME_ALWAYS.includes(r.key)).map(r => [r.label, runtimeText(r, agentName(row.agent))])])}</div>`;
+  setMarkup(byId("navigatorSession"), `<div class="session-info">${group("Usage", [["model", usage.model], ["input", usage.input || usage.input_tokens], ["output", usage.output || usage.output_tokens], ["cache read", usage.cache_read], ...(usage.compacted ? [["compacted", usage.compacted]] : []), ["est. cost", usageCostLabel(usage) || "—"], ...reportedCostRow(usage.reported)])}${speeds.length ? group("Answer speed", speeds) : ""}${group("Runtime", [["cwd", meta.cwd || row._group?.secondary], ...runtimeRows(usage.runtime).filter(r => r.state !== "absent" || RUNTIME_ALWAYS.includes(r.key)).map(r => [r.label, runtimeText(r, agentName(row.agent))])])}</div>`);
 }
 
 // #170: the info content MOVED out of this column into the footer popover, so the delegation

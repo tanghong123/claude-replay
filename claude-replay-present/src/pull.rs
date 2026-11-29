@@ -269,6 +269,8 @@ impl PullClient {
 /// provisional the client held *became* that committed range, so the provisional resets. Otherwise a
 /// gen change (an in-place patch may have altered a held block) forces a whole-provisional resend;
 /// an unchanged gen serves the append-only suffix.
+/// This reference implementation models block cursors only, not answer-speed readings, so its
+/// `meta_gen` is always zero. Live sessions compute their reading fingerprint separately.
 pub fn pull(
     epoch: u64,
     committed: &[Block],
@@ -347,6 +349,63 @@ mod tests {
             provisional_gen,
             provisional_index,
         }
+    }
+
+    // Metadata is owned by the transport envelope, not by the content-blind PullReply.
+    struct TestEnvelope {
+        reply: PullReply,
+        meta: Option<serde_json::Value>,
+    }
+
+    #[test]
+    fn client_adopts_meta_generation_on_idle_reply() {
+        let mut client = PullClient::new();
+        client.apply(&pull(
+            1,
+            &[b("committed")],
+            &[b("open")],
+            1,
+            client.cursor(),
+        ));
+        let before = client.cursor();
+        let mut envelope = TestEnvelope {
+            reply: pull(1, &[b("committed")], &[b("open")], 1, before),
+            meta: None,
+        };
+        envelope.reply.meta_gen = 123;
+        assert!(envelope.meta.is_none() && envelope.reply.is_idle());
+        assert_eq!(client.apply(&envelope.reply).first_changed, None);
+        assert_eq!(client.cursor(), before);
+        assert_eq!(client.meta_gen(), Some(123));
+    }
+
+    #[test]
+    fn client_adopts_meta_generation_on_metadata_only_reply() {
+        let mut client = PullClient::new();
+        client.apply(&pull(1, &[], &[b("open")], 1, client.cursor()));
+        let before = client.cursor();
+        // The transport owns the optional `meta` object; PullReply models the block payload
+        // and revision shared by both idle and metadata-only envelopes.
+        let mut envelope = TestEnvelope {
+            reply: pull(1, &[], &[b("open")], 1, before),
+            meta: Some(serde_json::json!({"open_turn_ans": [{"turn": 0, "tok": 64}]})),
+        };
+        envelope.reply.meta_gen = 456;
+        assert!(envelope.meta.is_some() && envelope.reply.is_idle());
+        assert_eq!(client.apply(&envelope.reply).first_changed, None);
+        assert_eq!(client.cursor(), before);
+        assert_eq!(client.meta_gen(), Some(456));
+    }
+
+    #[test]
+    fn client_adopts_meta_generation_on_epoch_resync() {
+        let mut client = PullClient::new();
+        client.apply(&pull(1, &[b("old")], &[], 1, client.cursor()));
+        let mut reply = pull(2, &[b("new")], &[], 2, client.cursor());
+        reply.meta_gen = 789;
+        assert!(client.apply(&reply).resync);
+        assert_eq!(client.meta_gen(), Some(789));
+        assert_eq!(client.committed(), &[b("new")]);
     }
 
     /// **The cursor guard** (#96 §4.3). A cursor AHEAD of the committed prefix at a MATCHING
