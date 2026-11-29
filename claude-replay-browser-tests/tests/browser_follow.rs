@@ -11669,12 +11669,18 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
     // else the page's.
     let placed = harness::probe(
         &tab,
-        &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var v = document.getElementById('sessionView'), own = /\\b(layout|content|strict)\\b/.test(getComputedStyle(v).contain || ''); var vr = v.getBoundingClientRect(); var box = own ? {{ top: vr.top + v.clientTop, height: v.clientHeight }} : {{ top: 0, height: document.documentElement.clientHeight }}; var top = box.top + Math.max(12, Math.min(box.height - 24 - p.offsetHeight, r.top - box.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top, boxTop: box.top }}; }})()"),
+        &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var v = document.getElementById('sessionView'), own = /\\b(layout|content|strict)\\b/.test(getComputedStyle(v).contain || ''); var vr = v.getBoundingClientRect(); var box = own ? {{ top: vr.top + v.clientTop, height: v.clientHeight }} : {{ top: 0, height: document.documentElement.clientHeight }}; var top = box.top + Math.max(12, Math.min(box.height - 24 - p.offsetHeight, r.top - box.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), index: b.dataset.taskOpen, subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top, boxTop: box.top }}; }})()"),
     );
     assert_eq!(
         placed["renamed"].as_bool(),
         Some(true),
         "the row drawn again at the tap's click: {placed}"
+    );
+    // The task before it gone with the rename, the tapped task's index moved: what the key is for.
+    assert_eq!(
+        placed["index"].as_str(),
+        Some("0"),
+        "the first task's removal reached the page with the rename: {placed}"
     );
     assert_eq!(
         placed["subject"].as_str(),

@@ -2560,7 +2560,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(shellSource, /class="work-task-head" \$\{nav\}/, "…and no longer jumps by itself");
   assert.match(viewSource, /class="task-popover-jump" data-task-record="\$\{d\.target\}"/, "the jump is an action inside the popover");
   assert.match(viewSource, /if \(viewEscape\(event\) && !taskPopover\.hidden\)/, "Escape dismisses it, while the reader works in the view (#s535)");
+  assert.match(viewSource, /data-task-key="\$\{escapeText\(String\(task\.id \?\? index\)\)\}" data-task-open="\$\{index\}"/, "a row carries its task's key (#s756)");
+  assert.match(viewSource, /tasks\.findIndex\(\(t, i\) => String\(t\.id \?\? i\) === key\)/, "a row the tap's click took out of the page opens the task its key names now (#s756)");
   assert.match(viewSource, /if \(restoreFocus\) taskOpenerNow\(\)\?\.focus\(\);/, "focus returns to the row");
+  assert.match(viewSource, /if \(taskPopoverOpener\?\.isConnected && taskPopoverOpener\.matches\("\[data-task-key\]"\)\) return taskPopoverOpener;/, "…the one it was opened from while that row is in the page");
   assert.match(viewSource, /\[\.\.\.rows\]\.find\(row => row\.dataset\.taskKey === taskPopoverKey\)/, "…or to the row drawn for its task since it was opened (#s756)");
   console.log("#60 task details cases passed");
 }
