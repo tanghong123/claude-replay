@@ -12679,9 +12679,10 @@ fn the_app_shell_collapses_a_prompt_only_when_that_hides_several_lines() {
     // #s755: the window narrowed to a phone's width under the prompt drawn whole collapses it, as
     // the phone below collapses it from the start. Its unit is drawn again into the markup it has,
     // which the engine keeps rather than swaps, and a kept unit still goes through the page's mount
-    // pass, where the clamp is decided at the new width.
+    // pass, where the clamp is decided at the new width. Headless Chrome keeps a window at least
+    // 500px wide, so the narrow window is an emulated mouse viewport.
     let wide = harness::eval(&tab, "document.querySelector('.turn.user[data-turn=\"1\"] .user-prompt').getBoundingClientRect().width").as_f64().unwrap_or(0.0);
-    harness::resize(&tab, 390.0, 844.0);
+    harness::mouse_window(&tab, 390, 844);
     harness::until(
         &tab,
         "window.innerWidth <= 400",
