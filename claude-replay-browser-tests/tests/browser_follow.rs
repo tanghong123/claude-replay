@@ -30112,25 +30112,25 @@ fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: boo
     for k in 0..6 {
         pair(&format!("filler {k}"), "plain words.");
     }
-    pair("the last one", "needle last is here.");
     let (_m, _b, tab, path) = phone_world_at(port, case, w, h, &extra);
-    let live_turn = |k: u64| {
+    let pair_live = |ask: &str, answer: &str, ago: u64| {
         harness::append(
             &path,
             &format!(
                 "{}{}",
-                harness::user_at(
-                    &format!("live question {k}: keep going"),
-                    &harness::rfc3339_secs_ago(30 - k)
-                ),
-                harness::assistant_at(
-                    &format!(
-                        "live answer {k}: {}",
-                        "streamed prose for the tail, plain words only. ".repeat(14)
-                    ),
-                    &harness::rfc3339_secs_ago(29 - k)
-                ),
+                harness::user_at(ask, &harness::rfc3339_secs_ago(ago)),
+                harness::assistant_at(answer, &harness::rfc3339_secs_ago(ago - 1)),
             ),
+        );
+    };
+    let live_turn = |k: u64, ago: u64| {
+        pair_live(
+            &format!("live question {k}: keep going"),
+            &format!(
+                "live answer {k}: {}",
+                "streamed prose for the tail, plain words only. ".repeat(14)
+            ),
+            ago,
         );
     };
     let read = || -> serde_json::Value {
@@ -30138,6 +30138,56 @@ fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: boo
             .unwrap_or_default()
     };
     let gap = "(function(){ var t = document.querySelector('#sessionView .transcript'); return Math.round(t.scrollHeight - t.clientHeight - t.scrollTop); })()";
+    let followed = |text: &str, what: &str| {
+        harness::until(
+            &tab,
+            &format!("/{text}/.test(document.querySelector('.virtual-window').textContent) && {gap} <= 2"),
+            &format!("{case}: {what}"),
+            Duration::from_secs(20),
+            gap,
+        );
+    };
+    let open_search = || {
+        let (gx, gy) = phone_point(&tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+        phone_tap_at(&tab, gx, gy);
+        harness::until(
+            &tab,
+            "document.querySelector('.header-searchbox').classList.contains('phone-open')",
+            &format!("{case}: a tap on the search to open the find pill"),
+            Duration::from_secs(5),
+            "document.querySelector('.header-searchbox').className",
+        );
+    };
+    // Upright: the query typed, then ↓ until the hit `want` is the current one.
+    let step_to = |count: u32, want: &str| {
+        harness::eval(&tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
+        harness::until(
+            &tab,
+            &format!(
+                "/^{count}\\b/.test(document.getElementById('transcriptSearchCount').textContent)"
+            ),
+            &format!("{case}: the query to count its {count} hits"),
+            Duration::from_secs(10),
+            "document.getElementById('transcriptSearchCount').textContent",
+        );
+        for _ in 0..4 {
+            harness::eval(&tab, "document.getElementById('findNext').click(); 'ok'");
+            harness::pause("the step to land", Duration::from_millis(500));
+            if read()["text"] == want {
+                break;
+            }
+        }
+    };
+    let end_search = || {
+        phone_tap(&tab, "#phoneSearchDone");
+        harness::until(
+            &tab,
+            "!document.querySelector('.header-searchbox').classList.contains('phone-open') && !document.querySelector('.virtual-window mark.search-mark')",
+            &format!("{case}: ✕ to end the search"),
+            Duration::from_secs(5),
+            "document.querySelector('.header-searchbox').className",
+        );
+    };
     harness::until(
         &tab,
         &format!("{gap} <= 2"),
@@ -30145,24 +30195,13 @@ fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: boo
         Duration::from_secs(10),
         gap,
     );
-    // No search: a turn the session writes is followed.
-    live_turn(0);
-    harness::until(
-        &tab,
-        &format!("/live answer 0/.test(document.querySelector('.virtual-window').textContent) && {gap} <= 2"),
-        &format!("{case}: a reader at the end with no search to follow the turn that came"),
-        Duration::from_secs(20),
-        gap,
+    // No search: the turn holding the last hit comes while the reader is at the end, and is followed.
+    pair_live("the last one", "needle last is here.", 40);
+    followed(
+        "needle last is here",
+        "a reader at the end with no search to follow the turn that came",
     );
-    let (gx, gy) = phone_point(&tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
-    phone_tap_at(&tab, gx, gy);
-    harness::until(
-        &tab,
-        "document.querySelector('.header-searchbox').classList.contains('phone-open')",
-        &format!("{case}: a tap on the search to open the find pill"),
-        Duration::from_secs(5),
-        "document.querySelector('.header-searchbox').className",
-    );
+    open_search();
     if sideways {
         // Held sideways in Safari the keyboard leaves 16px (#s287); Return lands on the hit nearest
         // the view and puts the keyboard down.
@@ -30185,32 +30224,20 @@ fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: boo
         harness::eval(&tab, "(function(){ delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return 'ok'; })()");
         harness::pause("the keyboard to go", Duration::from_millis(500));
     } else {
-        harness::eval(&tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
-        harness::until(
-            &tab,
-            "/^2\\b/.test(document.getElementById('transcriptSearchCount').textContent)",
-            &format!("{case}: the query to count its two hits"),
-            Duration::from_secs(10),
-            "document.getElementById('transcriptSearchCount').textContent",
-        );
-        for _ in 0..3 {
-            harness::eval(&tab, "document.getElementById('findNext').click(); 'ok'");
-            harness::pause("the step to land", Duration::from_millis(500));
-            if read()["text"] == "needle last" {
-                break;
-            }
-        }
+        step_to(2, "needle last");
     }
+    // With the keyboard down (sideways) and before any turn comes, the hit is between the bar and
+    // the pill, at the session's end, where the old step kept the pin.
     let landed = read();
     assert!(
         landed["text"] == "needle last"
             && landed["seen"] == true
             && landed["gap"].as_i64().unwrap_or(999) <= 80,
-        "{case}: premise: the step lands the last hit in view, at the session's end: {landed}"
+        "{case}: the step lands the last hit in view, at the session's end: {landed}"
     );
     let before = landed["height"].as_i64().unwrap_or(0);
     for k in 1..=4 {
-        live_turn(k);
+        live_turn(k, 38 - 2 * k);
     }
     harness::until(
         &tab,
@@ -30231,6 +30258,37 @@ fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: boo
     assert!(
         after["gap"].as_i64().unwrap_or(0) > 80,
         "{case}: the step dropped the follow pin, so the view did not follow the turns: {after}"
+    );
+    if sideways {
+        return;
+    }
+    // A reader who ends the search at the session's true end follows the end again.
+    end_search();
+    harness::jump_to_end(&tab, harness::Surface::AppShell);
+    harness::until(
+        &tab,
+        &format!("{gap} <= 2"),
+        &format!("{case}: the jump to the end"),
+        Duration::from_secs(10),
+        gap,
+    );
+    pair_live("the again one", "needle again is here.", 26);
+    followed(
+        "needle again is here",
+        "the reader back at the end to follow the turn that came",
+    );
+    open_search();
+    step_to(3, "needle again");
+    let again = read();
+    assert!(
+        again["text"] == "needle again" && again["gap"].as_i64().unwrap_or(999) <= 2,
+        "{case}: premise: the step lands the newest hit at the session's true end: {again}"
+    );
+    end_search();
+    live_turn(5, 22);
+    followed(
+        "live answer 5",
+        "a reader who ended the search at the end to follow the turn that came",
     );
 }
 

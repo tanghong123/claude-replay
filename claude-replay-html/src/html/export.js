@@ -1969,7 +1969,8 @@
       pos = nearestHitIdx();
     }
     var id = records[hits[pos]].id;
-    goToId(id);
+    // A filter's step keeps the pin nowhere, as a search's does (#s762).
+    goToId(id, "drop");
     setFilterCur(id);
   }
 
@@ -3351,8 +3352,15 @@
   }
   var scopeLetters = shared.scopeLetters;
   var activeLetters = shared.activeLetters;
+  // A search ended at the session's true end follows the end again (#s762, as the shell's
+  // `followAtTrueEnd`): its steps dropped the pin, and a reader who ends it there is where a jump to
+  // the end takes them.
+  function followAtTrueEnd() {
+    if (!vw.following && records.length && vw.gapToBottom() <= vw.slacks.acquire) setFollowing(true);
+  }
   function search(v) {
     var qc = $("qcount");
+    var wasSearching = hitRecs.length > 0;
     showQNav(false);
     clearHl();
     navPos = -1;
@@ -3367,8 +3375,10 @@
       qc.textContent = "";
       classCounts = null;
       updateScopeCounts();
+      if (wasSearching) followAtTrueEnd();
       return;
     }
+    if (wasSearching && !q.lc && !q.set && !(q.tools && q.tools.length)) followAtTrueEnd();
     searchScope = q.set;
     // The box's own `o(…)` (#292, #367): one grammar with the app shell, so typed tools narrow
     // the search here too. The MENU's filter is this page's cut and still narrows beside it

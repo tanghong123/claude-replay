@@ -800,6 +800,53 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
         !at_tail(tab, surface) && after["gap"].as_i64().unwrap_or(0) > 80,
         "the step dropped the follow pin, so the view did not follow the turns: {after}"
     );
+    // A reader who ends the search at the session's true end follows the end again.
+    harness::search(tab, surface, "");
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump back to the end");
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("the again one", &now_minus(8)),
+            assistant_at("needle again is here.", &now_minus(7))
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(4000));
+    assert!(
+        at_tail(tab, surface),
+        "a reader back at the end follows the turn that came"
+    );
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        3,
+        "the query counts the new hit too"
+    );
+    for _ in 0..4 {
+        harness::search_next(tab, surface);
+        if read()["text"] == "needle again" {
+            break;
+        }
+    }
+    let again = read();
+    assert!(
+        again["text"] == "needle again" && again["gap"].as_i64().unwrap_or(999) <= 2,
+        "premise: the step lands the newest hit at the session's true end: {again}"
+    );
+    harness::search(tab, surface, "");
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("live question after the search", &now_minus(5)),
+            assistant_at("live answer after the search.", &now_minus(4))
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(4000));
+    assert!(
+        at_tail(tab, surface),
+        "a reader who ended the search at the end follows the turn that came"
+    );
 }
 
 #[test]

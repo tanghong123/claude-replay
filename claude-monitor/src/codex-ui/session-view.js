@@ -2506,6 +2506,14 @@ function activeScopeSet() {
 function markQuery() {
   viewRoot.$(".header-searchbox")?.classList.toggle("has-query", !!boxQuery());
 }
+/** A search ended at the session's true end follows the end again (#s762): its steps dropped the
+ *  follow pin, and a reader who ends the search there is where a jump to the end takes them. One
+ *  that ended anywhere else is left where it is. */
+function followAtTrueEnd() {
+  if (viewport.following || !recordState.units.length || viewport.gapToBottom() > viewport.slacks.acquire) return;
+  viewport.following = true;
+  viewport.followChanged();
+}
 function updateSearch(reset) {
   // #s278: text typed but not submitted (search on Enter) is not searched by a fill, a pull or an
   // answer arriving. A search started any other way — Enter, a scope row, whole words, a chip's ✕ —
@@ -2518,6 +2526,7 @@ function updateSearch(reset) {
     if (remoteSearch?.found?.failed) remoteSearch = null;
     if (remoteFilter?.found?.failed) { remoteFilter = null; refilter = true; }
   } else if (recordState.pendingSearch) return;
+  const wasSearching = !!recordState.search || !!recordState.searchTools?.length;
   // The chips and the typed text together are the query (#303): a chip is a facet frozen out of
   // the text, so it is parsed exactly as the token it was.
   const raw = boxQuery();
@@ -2545,6 +2554,7 @@ function updateSearch(reset) {
   }
   const query = q.tooShort ? "" : q.lc;
   recordState.search = query;
+  if (wasSearching && !query && !tools.length) followAtTrueEnd();
   const set = activeScopeSet();
   const wanted = scopeMask(set), whole = !!(set && set.w);
   recordState.searchMask = wanted; recordState.searchWhole = whole;
