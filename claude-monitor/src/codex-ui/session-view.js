@@ -1205,7 +1205,9 @@ function updateRecords(update, older = false) {
 /** #s758: what waited under a finger, after the click that ended the hold has been handled (a
  *  timer: the click's own handlers act on the transcript the reader tapped). */
 function releaseTouchRecords() {
-  if (navHeld) return;
+  // A new press since the click: it holds afresh, unless the press before had reached its cap, when
+  // nothing waits (`touchOver` lets every change through) and the spent hold is dropped for this one.
+  if (navHeld) { if (touchOver) dropTouchHold(); return; }
   const held = touchRecords, fills = touchFills;
   dropTouchHold();
   if (held) updateRecords(held);

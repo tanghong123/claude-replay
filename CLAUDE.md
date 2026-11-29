@@ -1105,8 +1105,8 @@ that clicked had one there. So under the same hold a records change and a piece 
 (`updateRecords`, `takeFills`; a still view's release goes back through it, since it can come between
 a lift and its click), and go in on a timer just after the click's handlers, which act on the
 transcript the reader tapped; a run of presses holds them at most 2 s (`TOUCH_HOLD_MAX`, judged by a
-timer of its own, never the clock again) from the first one held
-(`a_finger_on_the_page_holds_the_transcript_until_its_click`,
+timer of its own, never the clock again) from the first one held, and the press after one that
+reached the cap holds again (`a_finger_on_the_page_holds_the_transcript_until_its_click`,
 `a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap`). A
 pane render no records change asks for (the index landing) is still what the click's own dispatch
 writes (`a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it`).

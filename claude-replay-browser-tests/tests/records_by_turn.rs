@@ -2136,10 +2136,10 @@ fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
     );
     let at = harness::probe(
         &tab,
-        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__lifts = []; new MutationObserver(function () { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); var r = document.getElementById('phonePane-turns').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__downs = []; window.__lifts = []; new MutationObserver(function () { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch') window.__downs.push(performance.now()); }, true); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); var r = document.getElementById('phonePane-turns').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
     );
     let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
-    let stamps = "JSON.stringify({ marked: window.__marked, drawnAt: window.__drawnAt, lifts: window.__lifts })";
+    let stamps = "JSON.stringify({ marked: window.__marked, drawnAt: window.__drawnAt, downs: window.__downs, lifts: window.__lifts })";
     harness::until(
         &tab,
         "window.__writes.length === 0 || performance.now() - window.__writes[window.__writes.length - 1] > 600",
@@ -2161,6 +2161,17 @@ fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
         Duration::from_secs(4),
         stamps,
     );
+    // The press gives up on its own 5 s after it began; a turn that reached the page much later than
+    // the press could be drawn by that rather than by the cap, and the two could not be told apart.
+    let early: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default();
+    let came = early["marked"][0].as_f64().unwrap_or(f64::NAN)
+        - early["downs"][0].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        came < 1500.0,
+        "the turn reached the page {came:.0}ms after the press (a slow box): too late to tell the cap from the press giving up: {early}"
+    );
     // Drawn by the cap, while the finger is still down: well before the press would give up.
     harness::until(
         &tab,
@@ -2173,20 +2184,66 @@ fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
         serde_json::from_str(harness::eval(&tab, stamps).as_str().unwrap_or("{}"))
             .unwrap_or_default();
     finger(&tab, None);
-    let (marked, drawn) = (
+    let (marked, drawn, down) = (
         capped["marked"][0].as_f64().unwrap_or(f64::NAN),
         capped["drawnAt"].as_f64().unwrap_or(f64::NAN),
+        capped["downs"][0].as_f64().unwrap_or(f64::NAN),
     );
     assert!(
         capped["lifts"].as_array().is_some_and(|l| l.is_empty())
             && drawn - marked >= 1700.0
-            && drawn - marked < 2600.0,
-        "a held turn is drawn about 2 s after it reached the page, the finger still down: {capped}"
+            && drawn - marked < 2600.0
+            && drawn - down < 4500.0,
+        "a held turn is drawn about 2 s after it reached the page, the finger still down, before the press gives up: {capped}"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),
         Some("[]"),
         "no invariant broken"
+    );
+    // A press after one that reached its cap holds again: the cap ended that press, not the rule.
+    std::thread::sleep(Duration::from_millis(600));
+    watch_pulls_for(&tab, "a turn held by the next press");
+    harness::eval(&tab, "window.__downs = []; window.__lifts = []; addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    finger(&tab, Some(point));
+    harness::append(
+        &path,
+        &harness::user_at(
+            "a turn held by the next press",
+            &harness::rfc3339_secs_ago(0),
+        ),
+    );
+    harness::until(
+        &tab,
+        "window.__marked.length > 0",
+        "the next turn at the page while the next finger is down",
+        Duration::from_secs(4),
+        stamps,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let held: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default();
+    assert!(
+        held["drawnAt"].is_null(),
+        "the press after a capped one holds the next turn while it is down: {held}"
+    );
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        "window.__drawnAt != null",
+        "the next turn drawn after the lift",
+        Duration::from_secs(3),
+        stamps,
+    );
+    let after: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default();
+    let since_lift = after["drawnAt"].as_f64().unwrap_or(f64::NAN)
+        - after["lifts"][0].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        (350.0..1500.0).contains(&since_lift),
+        "lifted with no click, the next press lets the turn in about 400ms after the lift: {after}"
     );
 }
 
