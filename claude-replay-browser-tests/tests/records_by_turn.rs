@@ -13,7 +13,8 @@
 //! decides when each piece arrives. Searching the earlier turns on the server while the head is out
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
-//! a pull in flight across a start over (#s562; the sandbox holds 2780–2781).
+//! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
+//! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753).
 
 mod harness;
 
@@ -1850,4 +1851,599 @@ fn an_arrow_over_typed_text_enters_it_first() {
         .parse::<u32>()
         .unwrap_or(0);
     assert!(n >= 60, "the whole session's hits: {}", count_text(&tab));
+}
+
+/// #s753 (Hong, on the iOS app: an open Turns sheet on a session of about 10,000 turns, read by turn
+/// and growing, took no tap). The Turns pane wrote ALL its rows at every records change, and each
+/// piece of the head is one, so shown in a phone's sheet every fill restyled and laid out the whole
+/// list: about 250ms in Chrome on a desktop, 1.3-1.7s in Safari on the iOS Simulator. A fill now
+/// replaces only the rows it changed: a row far from it is the same element afterwards, the rows
+/// it filled are no longer marked as coming, and a render that changes nothing writes nothing.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_fill_rewrites_only_the_turns_pane_rows_it_changed() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(2766, "by-turn-rows", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    tab.find_element("#phonePane-turns")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorTurns'))",
+        "the Turns sheet open with the list in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Mark the first row, which no fill from the tail backwards reaches first, and count what is
+    // written into the list from here on.
+    let marked = harness::eval(
+        &tab,
+        "(function(){ var list = document.getElementById('navigatorTurns'); window.__firstRow = list.querySelector('.outline-turn-row'); window.__rowWrites = { added: 0, removed: 0 }; new MutationObserver(function (records) { records.forEach(function (r) { window.__rowWrites.added += r.addedNodes.length; window.__rowWrites.removed += r.removedNodes.length; }); }).observe(list, { childList: true }); return window.__firstRow.classList.contains('outline-turn-pending') && window.__firstRow.dataset.turnNumber; })()",
+    );
+    assert_eq!(
+        marked,
+        "1",
+        "the first row is turn 1, still coming: {}",
+        state(&tab)
+    );
+    let before = state(&tab);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!(
+            "document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {}",
+            before["pending"]
+        ),
+        "a piece of the head filled in",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let after = harness::probe(
+        &tab,
+        "{ kept: window.__firstRow.isConnected, still: window.__firstRow.classList.contains('outline-turn-pending'), writes: window.__rowWrites, rows: document.querySelectorAll('#navigatorTurns .outline-turn-row').length, pending: document.querySelectorAll('#navigatorTurns .outline-turn-pending').length }",
+    );
+    let filled = before["pending"].as_i64().unwrap() - after["pending"].as_i64().unwrap();
+    assert!(
+        after["kept"] == true
+            && after["still"] == true
+            && after["rows"] == before["rows"]
+            && after["writes"]["added"].as_i64() == Some(filled)
+            && after["writes"]["removed"].as_i64() == Some(filled),
+        "a fill replaces the rows it filled in ({filled}) and keeps every other row: {after}"
+    );
+    // A new turn adds its row and writes no other.
+    harness::eval(&tab, "window.__rowWrites = { added: 0, removed: 0 }; 'ok'");
+    harness::append(
+        &path,
+        &harness::user_at("one more question", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        &format!(
+            "document.querySelectorAll('#navigatorTurns .outline-turn-row').length === {}",
+            before["rows"].as_i64().unwrap() + 1
+        ),
+        "the new turn's row",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let grown = harness::probe(
+        &tab,
+        "{ kept: window.__firstRow.isConnected, writes: window.__rowWrites }",
+    );
+    assert!(
+        grown["kept"] == true && grown["writes"]["added"] == 1 && grown["writes"]["removed"] == 0,
+        "a new turn adds its own row and writes no other: {grown}"
+    );
+}
+
+/// A finger's touch at `(x, y)`: down (`Some`) or lifted (`None`), and nothing else.
+fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
+    };
+    let (kind, points) = match at {
+        Some((x, y)) => (
+            Touch::TouchStart,
+            vec![TouchPoint {
+                x,
+                y,
+                radius_x: None,
+                radius_y: None,
+                rotation_angle: None,
+                force: None,
+                tangential_pressure: None,
+                tilt_x: None,
+                tilt_y: None,
+                twist: None,
+                id: Some(0.0),
+            }],
+        ),
+        None => (Touch::TouchEnd, Vec::new()),
+    };
+    tab.call_method(DispatchTouchEvent {
+        Type: kind,
+        touch_points: points,
+        modifiers: None,
+        timestamp: None,
+    })
+    .expect("the finger's touch");
+}
+
+/// #s753, the click (hd-replay on the AM walk iPhone, iOS 27.0, a touch synthesized at the screen
+/// point): iOS WebKit withholds a tap's click when what is shown changes just after the tap's
+/// synthetic mousemove, and with the Turns sheet open over a session read by turn the head replaced
+/// a shown row about every 39ms, so the glyph's second tap got its touchend and no click, every time.
+/// The outline panes now write nothing from a finger's press until its click, or 400ms after it lifts
+/// without one. Chrome has no such observer, so the case holds that rule: a piece of the head released
+/// under a finger changes nothing in the shown list; lifted with no click, it lands 400ms after the
+/// lift; a second piece under a finger that then taps lands as the tap's click is dispatched, not
+/// before and not 400ms on.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(2767, "by-turn-finger", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    tab.find_element("#phonePane-turns")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorTurns'))",
+        "the Turns sheet open with the list in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Every write to the list, the finger's lifts and the clicks, each stamped on the page's clock.
+    let at = harness::probe(
+        &tab,
+        "(function(){ var list = document.getElementById('navigatorTurns'); window.__listWrites = []; window.__lifts = []; window.__clicks = []; new MutationObserver(function (rs) { window.__listWrites.push(performance.now()); }).observe(list, { childList: true, subtree: true, attributes: true, characterData: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); addEventListener('click', function () { window.__clicks.push(performance.now()); }, true); var r = document.querySelector('#phonePaneMenu .phone-pane-head strong').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    let stamps = "JSON.stringify({ writes: window.__listWrites, lifts: window.__lifts, clicks: window.__clicks, pending: document.querySelectorAll('#navigatorTurns .outline-turn-pending').length, sheet: !document.getElementById('phonePaneMenu').hidden })";
+    let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+
+    // A finger down on the sheet's title, a piece of the head released under it, and a turn the
+    // session tails: the transcript takes it at once, and nothing of the list moves, not even the
+    // current row's mark (`updateOutlineFocus` waits with the render).
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    finger(&tab, Some(point));
+    harness::eval(&tab, "window.__release(1)");
+    harness::append(
+        &path,
+        &harness::user_at("a turn under the finger", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        "document.querySelector('.transcript').textContent.includes('a turn under the finger')",
+        "the turn the session tailed, in the transcript while the finger is down (within the hold's 5s cap)",
+        Duration::from_secs(4),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let held = read(&tab);
+    assert!(
+        held["writes"].as_array().is_some_and(|w| w.is_empty())
+            && held["pending"] == pending
+            && held["sheet"] == true,
+        "a piece of the head that came under a finger wrote nothing to the shown list: {held}"
+    );
+    // Lifted with no click (its touchend's default prevented, as a scroll's is): it lands 400ms on.
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    harness::until(
+        &tab,
+        "(function(){ var last = [...document.querySelectorAll('#navigatorTurns .outline-turn-row')].pop(); return !!last && last.classList.contains('current'); })()",
+        "the turn tailed under the finger marked current once it lifted (the mark waited, it was not lost)",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let lifted = read(&tab);
+    let (lift, first) = (
+        lifted["lifts"][0].as_f64().unwrap(),
+        lifted["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        lifted["clicks"].as_array().is_some_and(|c| c.is_empty())
+            && first - lift >= 350.0
+            && first - lift < 1500.0,
+        "with no click, what waited is written 400ms after the lift: {lifted}"
+    );
+
+    // A tap: a piece released under the finger and come in while it is down (as the first part's
+    // did, which the old code wrote within this wait), then the lift and its click at once. It lands
+    // as the click is dispatched, well before the 400ms after the lift would have let it.
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'",
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "another piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    finger(&tab, Some(point));
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the piece handed over under the finger, and the next read asked for",
+        Duration::from_secs(5),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let down = read(&tab);
+    assert!(
+        down["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "the second piece too wrote nothing to the list while the finger was down: {down}"
+    );
+    // The tap's click, 30ms after its lift as the page hears it: sent from the page, since a CDP
+    // round trip on a loaded runner took 316ms, which let the 400ms after the lift come first.
+    harness::eval(&tab, "addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') setTimeout(function () { document.querySelector('#phonePaneMenu .phone-pane-head strong').click(); }, 30); }, { capture: true, once: true }); 'ok'");
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("window.__clicks.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the tap's click came",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let tapped = read(&tab);
+    let (lift, click, first) = (
+        tapped["lifts"][0].as_f64().unwrap(),
+        tapped["clicks"][0].as_f64().unwrap(),
+        tapped["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        // What waited is written in the click's own dispatch, by a listener ahead of the one that
+        // stamps it, so the write may read a hair before the click.
+        tapped["sheet"] == true
+            && first - click > -50.0
+            && first - click < 100.0
+            && click - lift < 300.0,
+        "nothing is written before the tap's click, and what waited is written as it is dispatched: {tapped}"
+    );
+
+    // Two fingers down, the first lifted: the second's press is still held (pointer events made in
+    // the page, since a CDP touch cannot lift one finger of two).
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "a third piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    let press = |kind: &str, id: u32, primary: bool| {
+        harness::eval(&tab, &format!("(function(){{ document.querySelector('#phonePaneMenu .phone-pane-head strong').dispatchEvent(new PointerEvent('{kind}', {{ pointerType: 'touch', pointerId: {id}, isPrimary: {primary}, bubbles: true, cancelable: true }})); return 'ok'; }})()"));
+    };
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; 'ok'",
+    );
+    press("pointerdown", 11, true);
+    press("pointerdown", 12, false);
+    press("pointerup", 11, true);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the third piece handed over",
+        Duration::from_secs(5),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let one = read(&tab);
+    assert!(
+        one["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "one finger of two lifted leaves the list held for the other: {one}"
+    );
+    press("pointerup", 12, false);
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the second finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let both = read(&tab);
+    let (lift, first) = (
+        both["lifts"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_f64()
+            .unwrap(),
+        both["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        first - lift >= 350.0 && first - lift < 1500.0,
+        "with both fingers lifted, what waited is written 400ms on: {both}"
+    );
+
+    // A finger whose lift went unheard, then a new tap: a primary touch has no other down with it,
+    // so its lift lets go 400ms on, not at the 5s cap.
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "a fourth piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; 'ok'",
+    );
+    press("pointerdown", 21, true);
+    press("pointerdown", 22, true);
+    press("pointerup", 22, true);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the fourth piece handed over",
+        Duration::from_secs(5),
+        STATE,
+    );
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece written once the new tap lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let after = read(&tab);
+    let (lift, first) = (
+        after["lifts"][0].as_f64().unwrap(),
+        after["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        first - lift < 2000.0,
+        "a finger whose lift went unheard does not hold the next tap's panes to the 5s cap: {after}"
+    );
+}
+
+/// Every write the page makes from now on that changes nothing: an attribute set to the value it
+/// had, a text or a node's markup replaced by its own copy. Each is named by its target (a node
+/// moved within its parent, a remove and an add, is not judged here, nor yet the virtual window's
+/// swap of a unit it drew again with the same markup, which is the engine's: #s755).
+const NOOP_WRITES: &str = r#"(function(){
+  window.__noops = [];
+  var named = function (n) {
+    if (!n || n.nodeType !== 1) return n ? n.nodeName : '?';
+    var parts = [];
+    for (var e = n; e && e.nodeType === 1 && parts.length < 3; e = e.parentElement) {
+      var c = typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+      parts.unshift(e.id ? '#' + e.id : e.tagName.toLowerCase() + c);
+      if (e.id) break;
+    }
+    return parts.join(' > ');
+  };
+  var copy = function (nodes) { return Array.prototype.map.call(nodes, function (n) { return n.nodeType === 1 ? n.outerHTML : n.textContent; }).join(''); };
+  new MutationObserver(function (records) {
+    // An attribute a batch changed and put back (a class taken off to measure and put on again) is
+    // a write that changed nothing too, though each of its records changed something: its first old
+    // value in the batch is the value it ends the batch with.
+    var first = new Map();
+    records.forEach(function (r) {
+      if (r.type !== 'attributes') return;
+      var mine = first.get(r.target) || new Map(); first.set(r.target, mine);
+      var seen = mine.get(r.attributeName);
+      if (seen) seen.count += 1; else mine.set(r.attributeName, { old: r.oldValue, count: 1 });
+    });
+    first.forEach(function (names, t) {
+      names.forEach(function (seen, name) {
+        // The engine's pads, sized and sized back inside one reconcile: #s755 too.
+        if (name === 'style' && t.classList && t.classList.contains('virtual-pad')) return;
+        if (seen.count > 1 && seen.old === t.getAttribute(name)) window.__noops.push(named(t) + ' [' + name + '] (put back)');
+      });
+    });
+    // The value after a record is the next record's old value for that target and name, else the
+    // value now: so the batch is read from its end.
+    var after = new Map(), textAfter = new Map();
+    for (var i = records.length - 1; i >= 0; i--) {
+      var r = records[i], t = r.target;
+      if (r.type === 'attributes') {
+        var mine = after.get(t) || new Map(); after.set(t, mine);
+        var now = mine.has(r.attributeName) ? mine.get(r.attributeName) : t.getAttribute(r.attributeName);
+        if (r.oldValue === now) window.__noops.push(named(t) + ' [' + r.attributeName + ']');
+        mine.set(r.attributeName, r.oldValue);
+      } else if (r.type === 'characterData') {
+        var data = textAfter.has(t) ? textAfter.get(t) : t.data;
+        if (r.oldValue === data) window.__noops.push(named(t.parentElement) + ' (text)');
+        textAfter.set(t, r.oldValue);
+      } else if (t.classList && t.classList.contains('virtual-window')) {
+        // The engine's own swap of a unit it drew again, the same markup or not: #s755.
+      } else if (r.addedNodes.length && r.removedNodes.length && copy(r.addedNodes) === copy(r.removedNodes)) {
+        window.__noops.push(named(t) + ' (children)');
+      }
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
+  return 'ok';
+})()"#;
+
+/// #s753: on a phone the head's pieces and the turns a live session tails change the page about every
+/// 45ms, and iOS WebKit withholds a tap's click when what is shown changes just after its synthetic
+/// mousemove. Measured on iOS 27.0, a write that changed nothing cost the click as a change does: the
+/// search filter's scope and tool rows rebuilt, the empty state's `hidden` and the heading's class set
+/// again, the turn strip, the subtitle and the jump written with what they held. So no fill, no turn
+/// the session tails and no search over them writes what changes nothing, anywhere in the page.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open_with_tasks(
+        2795,
+        "by-turn-noops",
+        &session(120),
+        true,
+        false,
+        "",
+        &[
+            ("1", "Write the guards", "in_progress"),
+            ("2", "Probe the taps", "pending"),
+        ],
+    );
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    harness::eval(&tab, NOOP_WRITES);
+    let noops = |tab: &headless_chrome::Tab| -> Vec<String> {
+        serde_json::from_str(
+            harness::eval(tab, "JSON.stringify(window.__noops)")
+                .as_str()
+                .unwrap_or("[]"),
+        )
+        .unwrap_or_default()
+    };
+    let fill = |tab: &headless_chrome::Tab, what: &str| {
+        harness::until(
+            tab,
+            "window.__heldReads.length >= 1",
+            &format!("a piece of the head held by the shim ({what})"),
+            Duration::from_secs(10),
+            STATE,
+        );
+        let pending = state(tab)["pending"].as_i64().unwrap();
+        harness::eval(tab, "window.__release(1)");
+        harness::until(
+            tab,
+            &format!(
+                "document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"
+            ),
+            &format!("the piece filled in ({what})"),
+            Duration::from_secs(10),
+            STATE,
+        );
+    };
+    let tail = |tab: &headless_chrome::Tab, text: &str| {
+        harness::append(
+            &path,
+            &harness::user_at(text, &harness::rfc3339_secs_ago(0)),
+        );
+        harness::until(
+            tab,
+            &format!("document.querySelector('.transcript').textContent.includes({text:?})"),
+            &format!("the turn the session tailed: {text}"),
+            Duration::from_secs(10),
+            STATE,
+        );
+    };
+    for n in 0..3 {
+        fill(&tab, &format!("fill {n}"));
+    }
+    tail(&tab, "a turn the session tails");
+    std::thread::sleep(Duration::from_millis(600));
+    let quiet = noops(&tab);
+    // Then with the Tasks sheet open, where the probe on iOS lost its taps, and a code box drawn,
+    // whose bar every reconcile paints.
+    tab.find_element("#phonePane-tasks")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorWork')) && !!document.querySelector('#navigatorWork .work-task')",
+        "the Tasks sheet open with its tasks in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    fill(&tab, "fill with the Tasks sheet open");
+    harness::append(
+        &path,
+        &[
+            harness::user_at("a turn that writes a file", &harness::rfc3339_secs_ago(0)),
+            harness::write_tool_at("w1", "/w/guards.py", 8, &harness::rfc3339_secs_ago(0)),
+        ]
+        .concat(),
+    );
+    harness::until(
+        &tab,
+        "!!document.querySelector('.transcript [data-codebox]')",
+        "the tailed turn's code box drawn",
+        Duration::from_secs(10),
+        STATE,
+    );
+    tail(&tab, "a turn after the file");
+    std::thread::sleep(Duration::from_millis(600));
+    let sheet = noops(&tab);
+    tab.find_element("#phonePane-tasks")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "document.getElementById('phonePaneMenu').hidden",
+        "the Tasks sheet closed by its glyph",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Then with a query in the box, whose counts each records change writes again.
+    let count = search_on_enter(&tab, "turn");
+    fill(&tab, "fill with a query");
+    tail(&tab, "a second turn the session tails");
+    std::thread::sleep(Duration::from_millis(600));
+    let all = noops(&tab);
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    for n in &all {
+        match seen.iter_mut().find(|(k, _)| k == n) {
+            Some((_, c)) => *c += 1,
+            None => seen.push((n.clone(), 1)),
+        }
+    }
+    assert!(
+        all.is_empty(),
+        "every write a fill, a tailed turn or a search over them made changed something ({} before the Tasks sheet, {} before the query, {} in all; the query counted {count:?}): {seen:?}",
+        quiet.len(),
+        sheet.len(),
+        all.len()
+    );
+    let violations = harness::eval(&tab, VIOLATIONS);
+    assert_eq!(violations.as_str(), Some("[]"), "no invariant broken");
 }

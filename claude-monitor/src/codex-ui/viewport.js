@@ -324,8 +324,9 @@ export class Viewport extends VirtualWindow {
    *  these stamps, so the edge unit is padded as it will be once its neighbour arrives. */
   stampNeighbours(root, index) {
     const prev = this.units[index - 1], next = this.units[index + 1];
-    if (prev) root.dataset.prevType = prev.type; else delete root.dataset.prevType;
-    if (next) root.dataset.nextType = next.type; else delete root.dataset.nextType;
+    // Written only where they change (#s753): a set of the value an attribute holds is still a write.
+    if (!prev) delete root.dataset.prevType; else if (root.dataset.prevType !== prev.type) root.dataset.prevType = prev.type;
+    if (!next) delete root.dataset.nextType; else if (root.dataset.nextType !== next.type) root.dataset.nextType = next.type;
     return root;
   }
   afterRender() { this.actions.afterRender?.(); }
@@ -385,7 +386,7 @@ export class Viewport extends VirtualWindow {
    *  is the command it already was: the swap first — `jumpTo` checks the index against the count
    *  — and no mount before it, so the estimator learns nothing a restore never taught it. */
   setUnits(units, changedUnit = 0, shift = 0, renamed = null) {
-    this.empty.hidden = true;
+    if (!this.empty.hidden) this.empty.hidden = true;
     if (this.pendingView) { applyViewChoices(this.state, this.pendingView); this.pendingView = null; }
     const swap = () => {
       const nextKeys = new Set(units.map(unit => unit.key));

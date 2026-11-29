@@ -539,7 +539,7 @@ function setSessionCopyMenu(open) {
     sessionCopyMenu.classList.toggle("names-crumb", !!words && !whole);
   }
   sessionCopyMenu.classList.toggle("open", open);
-  sessionTitle.setAttribute("aria-expanded", String(open));
+  setAttr(sessionTitle, "aria-expanded", String(open));
 }
 function scheduleSessionCopyClose() {
   clearTimeout(sessionCopyCloseTimer);
@@ -919,8 +919,8 @@ function renderParent(meta) {
   const hint = parentHints.get(selectedId()) || sessionRow(selectedId())?.startedBy;
   const parent = known || (hint ? { id: hint, title: sessionRow(hint)?.name || hint } : null);
   parentBtn.classList.toggle("is-live", !!parent);
-  parentBtn.dataset.parent = parent?.id || "";
-  parentBtn.title = parent ? `Back to the parent session: ${parent.title || parent.id}  ( ${hintFor("parent")} )` : "Back to the parent session";
+  setAttr(parentBtn, "data-parent", parent?.id || "");
+  setTitle(parentBtn, parent ? `Back to the parent session: ${parent.title || parent.id}  ( ${hintFor("parent")} )` : "Back to the parent session");
   // A deep-linked child gets a history entry for its parent, so the browser's own Back goes there
   // too: the app's to write, since the session's address is its (`parentShown` in app-mount.js).
   if (parent) options.parentShown?.(parent.id);
@@ -976,7 +976,7 @@ var headingFrame = 0;
 function fitHeading() {
   const heading = sessionTitle.parentElement, crumb = byId("sessionCrumb"), chip = byId("statusChip");
   if (!heading?.classList.contains("session-heading") || !crumb) return;
-  heading.classList.remove("crumb-off", "chip-dot");
+  heading.classList.toggle("crumb-off", false); heading.classList.toggle("chip-dot", false);
   if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) return;
   const cut = node => node.scrollWidth > node.clientWidth + 1;
   const cap = parseFloat(getComputedStyle(sessionTitle).maxWidth);
@@ -1007,9 +1007,33 @@ function fitHeadingSoon() {
  *  node's text, and beside a large guest in the pane (mdrev's view of a 1,500-line file) one such
  *  write cost a restyle of the whole page, about 280ms, at every poll of the session list. */
 function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+/** #s753: the same for an attribute, and for the properties that write one (`hidden`, `title`,
+ *  `className`): each is written only where it changes, and `null` removes the attribute. Setting
+ *  an attribute to the value it holds is still a write, and on a phone, measured on iOS 27.0, a write
+ *  that changed nothing just after a tap's synthetic mousemove cost the tap its click as a change
+ *  does: the head's pieces and a live session's turns write the page about every 45ms. Held by
+ *  `a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing`, over the whole page. */
+function setAttr(node, name, value) {
+  if (!node) return;
+  if (value == null) node.removeAttribute(name);
+  else if (node.getAttribute(name) !== String(value)) node.setAttribute(name, String(value));
+}
+function setHidden(node, hidden) { if (node && node.hidden !== !!hidden) node.hidden = !!hidden; }
+function setTitle(node, title) { if (node && node.title !== title) node.title = title; }
+function setClass(node, name) { if (node && node.className !== name) node.className = name; }
 /** The same for markup: kept as written and as the browser serialized it, so a node another write
  *  changed since is written again. `var`: a header can be drawn before the mount reaches this line. */
 var markupOf = null;
+/** `setMarkup` for a node whose own parts are written after it (the scope rows' counts, by
+ *  `updateSearch`): compared by the markup as written alone, so those parts never read as a change. */
+var writtenAs = null;
+function setMarkupAs(node, html) {
+  if (!node) return;
+  writtenAs ||= new WeakMap();
+  if (writtenAs.get(node) === html) return;
+  node.innerHTML = html;
+  writtenAs.set(node, html);
+}
 function setMarkup(node, html) {
   if (!node) return;
   markupOf ||= new WeakMap();
@@ -1018,8 +1042,52 @@ function setMarkup(node, html) {
   node.innerHTML = html;
   markupOf.set(node, { html, out: node.innerHTML });
 }
+/** #s753: a long list, one element per row, is written by ROWS: only the rows whose markup changed
+ *  are replaced, and nothing when none did. Returns whether anything was written. The Turns pane
+ *  wrote all its rows at every records change, and a session of 10,000 turns read by turn changes at
+ *  every piece of the head and every new turn: shown in a phone's sheet, each write cost about 250ms
+ *  of style and layout in Chrome on a desktop and 1.3-1.7s in Safari on the iOS Simulator, so the
+ *  page was busy for as long as the head filled and a tap's click waited behind it. The markup last
+ *  written is kept for the element; one whose children no longer match it (another write, a row
+ *  string that is not one element) is written whole. `var`: the panes can be drawn before the
+ *  mount reaches this line. */
+var rowsOf = null;
+function writeRows(node, rows) {
+  if (!node) return false;
+  rowsOf ||= new WeakMap();
+  const last = rowsOf.get(node);
+  const whole = () => {
+    node.innerHTML = rows.join("");
+    if (node.childNodes.length === rows.length) rowsOf.set(node, rows); else rowsOf.delete(node);
+    return true;
+  };
+  if (!last || node.childNodes.length !== last.length) return whole();
+  let start = 0, oldEnd = last.length, newEnd = rows.length;
+  while (start < oldEnd && start < newEnd && last[start] === rows[start]) start++;
+  while (oldEnd > start && newEnd > start && last[oldEnd - 1] === rows[newEnd - 1]) { oldEnd--; newEnd--; }
+  if (start === oldEnd && start === newEnd) return false;
+  // Same count between the kept ends (a piece of the head filled in, turns dropped back to waiting):
+  // each changed row is replaced where it stands. Otherwise (turns added or gone) the run between
+  // them is replaced as one.
+  const sameCount = oldEnd - start === newEnd - start;
+  const changed = sameCount ? [] : null;
+  if (sameCount) for (let i = start; i < oldEnd; i++) if (last[i] !== rows[i]) changed.push(i);
+  const fresh = sameCount ? changed.map(i => rows[i]) : rows.slice(start, newEnd);
+  const made = document.createElement("template");
+  made.innerHTML = fresh.join("");
+  if (made.content.childNodes.length !== fresh.length) return whole();
+  const nodes = [...made.content.childNodes];
+  if (sameCount) changed.forEach((i, k) => node.childNodes[i].replaceWith(nodes[k]));
+  else {
+    const after = node.childNodes[oldEnd] || null;
+    for (let i = oldEnd - 1; i >= start; i--) node.childNodes[i].remove();
+    node.insertBefore(made.content, after);
+  }
+  rowsOf.set(node, rows);
+  return true;
+}
 function paintHeader() {
-  if (sessionNewTab) sessionNewTab.hidden = !selectedId();
+  setHidden(sessionNewTab, !selectedId());
   renderArtifacts();
   const row = selectedRow();
   const liveMeta = recordState.session === selectedId() ? recordState.meta : null;
@@ -1028,11 +1096,11 @@ function paintHeader() {
     // A sub-agent child: not a row, so everything the header shows comes from its own meta.
     setText(byId("sessionTitle"), liveMeta.title || liveMeta.sid || selectedId());
     setText(byId("sessionCrumb"), `${agentName(liveMeta.agent)} · sub-agent of ${parent.title || parent.id}`);
-    byId("statusChip").className = "status-chip idle";
+    setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), liveMeta.agent_type ? `Sub-agent · ${liveMeta.agent_type}` : "Sub-agent");
-    byId("statusChip").title = "";
-    sessionTitle.tabIndex = 0;
-    sessionCopyMenu.hidden = false;
+    setTitle(byId("statusChip"), "");
+    setAttr(sessionTitle, "tabindex", 0);
+    setHidden(sessionCopyMenu, false);
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), liveMeta.sid || selectedId());
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="path"]'), liveMeta.path || "available once the session loads");
     return;
@@ -1040,11 +1108,11 @@ function paintHeader() {
   if (!row) {
     setText(byId("sessionTitle"), "Agent Monitor");
     setText(byId("sessionCrumb"), "Scanning sessions");
-    byId("statusChip").className = "status-chip idle";
+    setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), "None selected");
-    byId("statusChip").title = "";
-    sessionTitle.tabIndex = -1;
-    sessionCopyMenu.hidden = true;
+    setTitle(byId("statusChip"), "");
+    setAttr(sessionTitle, "tabindex", -1);
+    setHidden(sessionCopyMenu, true);
     setSessionCopyMenu(false);
     return;
   }
@@ -1055,19 +1123,19 @@ function paintHeader() {
   setText(byId("sessionCrumb"), starter
     ? `${agentName(row.agent)} · worker of ${starter.name || starter.id}`
     : `${agentName(row.agent)} · ${row._group?.label || ""}`);
-  byId("statusChip").className = `status-chip ${state.state} ${state.reason}`;
+  setClass(byId("statusChip"), `status-chip ${state.state} ${state.reason}`);
   setMarkup(byId("statusChip"), `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   // The chip's words are its title too, for a bar that cuts them short.
-  byId("statusChip").title = `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`;
+  setTitle(byId("statusChip"), `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   const meta = recordState.session === row.id ? (recordState.meta || {}) : {};
   const sid = meta.sid || row.id || "";
   const path = meta.path || "";
-  sessionTitle.tabIndex = 0;
-  sessionCopyMenu.hidden = false;
+  setAttr(sessionTitle, "tabindex", 0);
+  setHidden(sessionCopyMenu, false);
   setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), sid);
   setText(sessionCopyMenu.querySelector('[data-session-copy-value="path"]'), path || "available once the session loads");
-  sessionCopyMenu.querySelector('[data-copy-session="id"]').disabled = !sid;
-  sessionCopyMenu.querySelector('[data-copy-session="path"]').disabled = !path;
+  setAttr(sessionCopyMenu.querySelector('[data-copy-session="id"]'), "disabled", sid ? null : "");
+  setAttr(sessionCopyMenu.querySelector('[data-copy-session="path"]'), "disabled", path ? null : "");
 }
 
 let lastRecordCount = -1; // -1: nothing applied since the last reset — the next apply is the open, not growth
@@ -1608,7 +1676,10 @@ function stackOutlineHeads() {
  *  made against the padding the stylesheet actually wants at this width — it is 90px at the
  *  default and 30px under 900px, and hard-coding either would mis-decide at the other. */
 function holdTheHeadsInTheColumn(nav, shut) {
-  nav.classList.remove("heads-tight");
+  // A column not drawn (a phone's, whose panes are the dock's sheets) has nothing to hold, and its
+  // class taken off and put back at every render was a write that changed nothing (#s753).
+  if (!nav.getClientRects().length) return;
+  nav.classList.toggle("heads-tight", false);
   const style = getComputedStyle(nav);
   const top = parseFloat(style.paddingTop) || 0;
   const tail = parseFloat(style.paddingBottom) || 0;
@@ -1904,7 +1975,53 @@ function indexedTurn(t) {
   const view = t.kind === "peer" ? { peer: { from: t.head?.from || "another session", mode: t.head?.mode || "" } } : { reply: t.kind === "user" ? replyContext(t) || undefined : undefined };
   return { from: t.r, turn: Number(t.turn) || 0, label: t.label || "", view, pending: true };
 }
+/* #s753: the outline panes are never written under a finger. iOS WebKit withholds a tap's click when
+ * what is shown changes just after the tap's synthetic mousemove: it takes the tap for a hover that
+ * revealed something. Measured on iOS 27.0 (hd-replay, the AM walk iPhone, a touch synthesized at the
+ * screen point): with the Turns sheet open over a session read by turn, whose head replaced a shown
+ * row about every 39ms, the Turns glyph's tap got its touchend and two mousemoves and then no click,
+ * every time. So from a touch's press until its click, or 400ms after the last finger lifts or is
+ * cancelled without one, the panes' render and the current row's mark only note that they are wanted,
+ * and the click's dispatch writes what waited, before its own handlers. A mouse or a pen is never
+ * held. `var`: the mount renders the panes before it reaches these lines. */
+var navHeld = false, navWanted = false, navMarkWanted = false, navRelease = 0, navTouches = null;
+function releaseNav() {
+  clearTimeout(navRelease);
+  navHeld = false;
+  navTouches?.clear();
+  // Only the current row's mark waited (a pan's scroll asks for no more): it alone is written.
+  if (navWanted) renderNavigator();
+  else if (navMarkWanted) updateOutlineFocus();
+}
+addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch") return;
+  // A primary touch has no other down with it, so a finger whose lift went unheard is let go here.
+  if (event.isPrimary) navTouches?.clear();
+  (navTouches ||= new Set()).add(event.pointerId);
+  clearTimeout(navRelease);
+  navHeld = true;
+  // A press that never lifts, as far as the page hears, holds no longer than this.
+  navRelease = setTimeout(releaseNav, 5000);
+}, { capture: true, signal });
+const liftNav = event => {
+  if (event.pointerType !== "touch" || !navHeld) return;
+  // One finger of two lifting leaves the other's press held.
+  navTouches?.delete(event.pointerId);
+  if (navTouches?.size) return;
+  clearTimeout(navRelease);
+  navRelease = setTimeout(releaseNav, 400);
+};
+addEventListener("pointerup", liftNav, { capture: true, signal });
+addEventListener("pointercancel", liftNav, { capture: true, signal });
+addEventListener("click", () => {
+  // The click is being dispatched, so what waited is written now, before the handlers of this click
+  // read the panes (a sheet opening on the current row). No apostrophe in here: the contract reads
+  // the call of each listener by its quotes.
+  if (navHeld) releaseNav();
+}, { capture: true, signal });
 function renderNavigator() {
+  if (navHeld) { navWanted = true; return; }
+  navWanted = false;
   const turns = recordState.units.filter(unit => unit.type === "user");
   const loading = recordState.units.some(unit => unit.type === "pending");
   // #s276: while the head is out, the turn index lists the turns it holds, so the pane is whole
@@ -1919,7 +2036,7 @@ function renderNavigator() {
   const partial = !index && loading && turns.length > 0;
   const turnCount = partial ? Math.max(...turns.map(unit => unit.turn || 0)) : owed.length + turns.length;
   const earlier = partial ? (turns[0].turn || 1) - 1 : 0;
-  byId("navigatorTurnCount").textContent = turnCount;
+  setText(byId("navigatorTurnCount"), String(turnCount));
   // A compaction is an epoch tick between turns (#69, restyled in #86): a hairline with a glyph
   // for how it happened and the context size from → to, in the rows' own type, no prose — so a
   // session that compacted fifteen times reads as fifteen chapters. The tick jumps to the
@@ -1939,10 +2056,12 @@ function renderNavigator() {
   // #s292: the number column fits the session's widest turn number, the same width on every row, so
   // "150 ·" keeps to one line and the labels stay in line (a 24px column wrapped every row from 100).
   byId("navigatorTurns").style.setProperty("--outline-digits", String(Math.max(2, String(turnCount).length)));
-  byId("navigatorTurns").innerHTML = (earlier > 0 ? `<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>` : "") + rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
+  const turnRows = rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
     ? `<button class="outline-turn-row${r.unit.view?.reply ? " outline-quoted" : ""}${r.unit.pending ? " outline-turn-pending" : ""}" data-turn-record="${r.unit.from}" data-turn-number="${r.unit.turn}" title="${escapeText(r.unit.label)}${r.unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(r.unit.turn).padStart(2, "0")} ·</span>${r.unit.view?.reply ? `<span class="outline-quote-marker" role="img" aria-label="Quoted reply" title="Reply to selected text">│</span>` : ""}<span class="outline-label">${escapeText(r.unit.label)}</span>${r.unit.view?.reply?.items.length > 1 ? `<span class="outline-reply-count" aria-label="${r.unit.view.reply.items.length - 1} more annotations">+${r.unit.view.reply.items.length - 1}</span>` : ""}</button>`
     : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the compaction" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
-  ).join("") || '<div class="activity-empty">No turns</div>';
+  );
+  if (earlier > 0) turnRows.unshift(`<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>`);
+  writeRows(byId("navigatorTurns"), turnRows.length ? turnRows : ['<div class="activity-empty">No turns</div>']);
   const tasks = recordState.meta?.tasks || [];
   // #224, the owner: the head counts what the pane SHOWS. A task the session recorded no title for
   // is not listed under any setting (#217), so counting it leaves the reader with "7 active" over a
@@ -1953,10 +2072,13 @@ function renderNavigator() {
   const counted = tasks.filter(task => task.subject || task.title);
   const runningTasks = counted.filter(task => taskStatus(task.status) === "in_progress").length;
   const doneTasks = counted.filter(task => taskStatus(task.status) === "completed").length;
-  byId("navigatorWorkCount").innerHTML = outlineSummary(runningTasks, doneTasks, counted.length);
-  outlineCurrent = null; // the rows were rebuilt: mark and reveal the current one afresh
+  setMarkup(byId("navigatorWorkCount"), outlineSummary(runningTasks, doneTasks, counted.length));
+  // Every render marks the current row afresh and reveals it, whether or not a row was written: a
+  // render is also how a pane just opened or laid out again (the outline reopened, a phone turned)
+  // brings the current turn into view, and the reveal moves nothing where it is in view already.
+  outlineCurrent = null;
   updateOutlineFocus();
-  byId("outlineTaskDot").hidden = !runningTasks;
+  setHidden(byId("outlineTaskDot"), !runningTasks);
   // Grouped and ordered (#56): completed, running, pending — then by id within a group; the
   // stream's index rides along on each row because the record targets are keyed by it.
   const taskRow = ({ task, index }) => {
@@ -2032,11 +2154,11 @@ function renderNavigator() {
         : '<div class="activity-empty">No session tasks</div>';
   const followAll = titledRows.reduce((n, group) => n + group.rows.filter(row => row.task.follows_up).length, 0);
   const taskRows = taskShown.map(group => `<div class="work-group" data-task-group="${group.key}"><span>${group.label}</span><span class="work-group-count">${group.rows.length}</span></div>${group.rows.map(taskRow).join("")}`).join("");
-  byId("navigatorWork").innerHTML = taskRows ? phoneTasksFilter(topLevelOnly, followUps, followAll) + taskRows : noTasks;
+  setMarkup(byId("navigatorWork"), taskRows ? phoneTasksFilter(topLevelOnly, followUps, followAll) + taskRows : noTasks);
   const agents = directAgents(), workers = sessionWorkers();
   const activeAgents = agents.filter(agent => agent.running).length + workers.filter(workerRunning).length;
   const allAgents = agents.length + workers.length;
-  byId("navigatorAgentCount").innerHTML = outlineSummary(activeAgents, allAgents - activeAgents, allAgents);
+  setMarkup(byId("navigatorAgentCount"), outlineSummary(activeAgents, allAgents - activeAgents, allAgents));
   lastWorkers = workersKey(workers);
   // A sub-agent row (#61): the click opens the sub-agent's OWN transcript — the whole view
   // switches, the header shows the child with its way back to the parent — and the spawn point
@@ -2053,7 +2175,7 @@ function renderNavigator() {
     const spawn = target == null ? "" : `<button class="outline-agent-spawn" type="button" data-agent-record="${target}" title="Jump to where the parent launched this agent" aria-label="Jump to where the parent launched ${escapeText(agent.title || agent.id)}"><span aria-hidden="true">↳</span></button>`;
     return `<div class="outline-agent-row"><button class="outline-agent" type="button" data-child-outline="${escapeText(agent.id)}" title="Open the sub-agent's transcript"><span class="agent-state ${agent.running ? "running" : "completed"}"></span><span class="outline-agent-copy"><strong>${escapeText(agent.title || agent.description || agent.id)}</strong><small>${escapeText(agent.type || agent.agent_type || "agent")}</small></span><span class="outline-agent-tail"></span></button>${spawn}</div>`;
   }).concat(shownWorkers.map(workerRow)).join("");
-  byId("navigatorAgents").innerHTML = agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, allAgents - activeAgents) + agentRows : noAgents;
+  setMarkup(byId("navigatorAgents"), agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, allAgents - activeAgents) + agentRows : noAgents);
   // Once BOTH lists are drawn: the phone drop-down's jumps name the Tasks groups (#319), and its
   // head mirrors the open list's filter row, Agents' too (#s616), so it never shows the one before.
   mobileShell?.tasksChanged();
@@ -2159,19 +2281,19 @@ function paintOutlineFooter(row, usage) {
   // Split only a COMPLETE roll-up with an affirmative priced root. A partial total is one lower
   // bound, and total == children is not evidence for an own `$0.00`.
   if (display.kind === "priced" && own != null && Number.isFinite(own) && subs != null && Number.isFinite(subs)) {
-    footerCost.textContent = `~$${own.toFixed(2)} + ~$${subs.toFixed(2)} sub`;
-    footerCost.title = `total ${display.label} = this session ~$${own.toFixed(2)} + sub-agents ~$${subs.toFixed(2)}`;
+    setText(footerCost, `~$${own.toFixed(2)} + ~$${subs.toFixed(2)} sub`);
+    setTitle(footerCost, `total ${display.label} = this session ~$${own.toFixed(2)} + sub-agents ~$${subs.toFixed(2)}`);
   } else {
     // The index row is the whole family total. A direct sub-agent view has no row, so its own
     // usage-level signal is the fallback — including the fully-unpriced state.
-    footerCost.textContent = display.label || ownCost || "—";
-    footerCost.title = "";
+    setText(footerCost, display.label || ownCost || "—");
+    setTitle(footerCost, "");
   }
-  footerCost.dataset.short = short.label || ownCost || "—";
+  setAttr(footerCost, "data-short", short.label || ownCost || "—");
   const rt = usage.runtime || {};
   const left = rt.context_left != null ? `${rt.context_left}% left` : "";
-  footerContext.textContent = left;
-  footerContext.hidden = !left;
+  setText(footerContext, left);
+  setHidden(footerContext, !left);
 }
 // classic panel's summary ("24× compacted, 4.0M dropped" — a real fact even at zero tokens).
 function renderSessionInfo(turns, agents) {
@@ -2390,7 +2512,7 @@ function updateSearch(reset) {
   });
   if (toolsChanged) applyToolFilter();
   else if (refilter) refreshFilterHits();
-  for (const k of CLASS_ORDER) { const cell = byId("scopeRow").querySelector(`[data-scope-count="${k}"]`); if (cell) cell.textContent = query ? String(classCounts[k]) : ""; }
+  for (const k of CLASS_ORDER) { const cell = byId("scopeRow").querySelector(`[data-scope-count="${k}"]`); setText(cell, query ? String(classCounts[k]) : ""); }
   if (reset) { recordState.match = recordState.matches.length ? 0 : -1; recordState.landed = null; }
   else {
     // #s278: hits the server answered can arrive in front of the ones counted here; the current hit
@@ -2410,7 +2532,7 @@ function paintMatchCount(text) {
   const filtering = !text && queryTools().length && remoteFilter && !!owedIndex();
   const waiting = filtering && !remoteFilter.found, failed = filtering && !!remoteFilter.found?.failed;
   const count = hits ? `${hits} ${hits === 1 ? "match" : "matches"}` : "";
-  byId("transcriptSearchCount").textContent = text || (waiting ? "Searching…" : failed ? `${count || "0 matches"} · earlier turns not searched` : count);
+  setText(byId("transcriptSearchCount"), text || (waiting ? "Searching…" : failed ? `${count || "0 matches"} · earlier turns not searched` : count));
 }
 /** The scope rows rewrite the box's prefix (the classic page's applyScopeFromMenu). */
 function applyScopeFromMenu() {
@@ -2721,7 +2843,7 @@ function askRemote(mine, q, head, owed) {
 byId("transcriptSearchInput").oninput = () => {
   if (searchIsLive()) { recordState.pendingSearch = false; updateSearch(true); return; }
   recordState.pendingSearch = true;
-  byId("transcriptSearchCount").textContent = byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "";
+  setText(byId("transcriptSearchCount"), byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "");
 };
 byId("transcriptSearchInput").onkeydown = event => {
   // Escape leaves the box as a click outside would (#298, the owner; the classic page's `q.blur()`):
@@ -2787,7 +2909,7 @@ searchClear.addEventListener("click", () => {
   uiState.chips = { scope: "", tools: [] };
   recordState.pendingSearch = false;
   updateSearch(true);
-  if (searchSuggest) searchSuggest.hidden = true;
+  setHidden(searchSuggest, true);
   suggestState = null;
   if (refocus) input.focus();
 });
@@ -2831,7 +2953,7 @@ function fitSearchField() {
   if (!searchField || !fieldMeasure) return;
   const input = byId("transcriptSearchInput");
   const hint = input.dataset.hint || input.placeholder;
-  if (!viewRoot.$(".header-searchbox")?.classList.contains("phone-open")) { input.style.width = ""; input.placeholder = hint; fitDeskSearch(input); return; }
+  if (!viewRoot.$(".header-searchbox")?.classList.contains("phone-open")) { input.style.width = ""; setAttr(input, "placeholder", hint); fitDeskSearch(input); return; }
   const cs = getComputedStyle(input);
   fieldMeasure.style.font = cs.font; fieldMeasure.style.letterSpacing = cs.letterSpacing;
   const chips = searchChips.classList.contains("has-chips") ? searchChips.getBoundingClientRect().width + 4 : 0;
@@ -2840,7 +2962,7 @@ function fitSearchField() {
     // With chips the placeholder is not shown (#355), so the field's room is all it takes, and the
     // strip keeps its end in view as it does while typing.
     const fits = text => { fieldMeasure.textContent = text; return Math.ceil(fieldMeasure.getBoundingClientRect().width) + 8 <= room; };
-    input.placeholder = [hint, ...SEARCH_PLACEHOLDERS].find(fits) || SEARCH_PLACEHOLDERS[SEARCH_PLACEHOLDERS.length - 1];
+    setAttr(input, "placeholder", [hint, ...SEARCH_PLACEHOLDERS].find(fits) || SEARCH_PLACEHOLDERS[SEARCH_PLACEHOLDERS.length - 1]);
     input.style.width = `${room}px`;
     searchField.scrollLeft = chips ? searchField.scrollWidth : 0;
     return;
@@ -2874,7 +2996,9 @@ const TITLE_GIVES_TO = 80;
  *  last floor had taken off, the next fit gave the box more, and a fit made at once again gave it
  *  less. */
 function fitDeskSearch(input) {
-  byId("sessionCrumb")?.parentElement?.classList.remove("crumb-off", "chip-dot");
+  // `toggle(…, false)`, not `remove`: a remove of a class the list does not hold still writes it.
+  const heading = byId("sessionCrumb")?.parentElement;
+  heading?.classList.toggle("crumb-off", false); heading?.classList.toggle("chip-dot", false);
   fitDeskSearchFloor(input);
   fitHeading();
 }
@@ -3019,14 +3143,16 @@ const searchCluster = viewRoot.$(".header-search-cluster");
 // ends it (a Ctrl-click on a Mac is the main button): the menu may keep the release from the page.
 searchCluster.addEventListener("pointerdown", event => {
   if (event.pointerType !== "mouse") return;
-  if (event.button === 0 && event.target === byId("transcriptSearchInput") && !searchCluster.matches(":focus-within, .search-held")) searchCluster.classList.add("search-pressing");
-  searchCluster.classList.add("search-held");
+  if (event.button === 0 && event.target === byId("transcriptSearchInput") && !searchCluster.matches(":focus-within, .search-held")) searchCluster.classList.toggle("search-pressing", true);
+  searchCluster.classList.toggle("search-held", true);
 }, { signal });
-const pressEnded = () => searchCluster.classList.remove("search-pressing");
+// Every press in the page ends here, a finger's too, and `remove` of a class not held still writes
+// the list: a toggle writes only where the class is there (#s753).
+const pressEnded = () => searchCluster.classList.toggle("search-pressing", false);
 for (const type of ["pointerup", "pointercancel", "contextmenu"]) document.addEventListener(type, pressEnded, { capture: true, signal });
 addEventListener("blur", pressEnded, { signal });
 searchCluster.addEventListener("focusin", event => {
-  searchCluster.classList.add("search-held");
+  searchCluster.classList.toggle("search-held", true);
   // The box in use asks for its room now, from the focus (#s624): by /, ⌘F, a click or Tab, the
   // observer's own fit would come a frame after the bar was drawn. No size report of the view's
   // focuses the box (read, not measured).
@@ -3169,7 +3295,7 @@ function suggestRows() {
 function renderSuggest() {
   if (!searchSuggest) return;
   const tok = viewRoot.active() === byId("transcriptSearchInput") ? tokenAtCaret() : null;
-  if (!tok) { searchSuggest.hidden = true; suggestState = null; return; }
+  if (!tok) { setHidden(searchSuggest, true); suggestState = null; return; }
   const chosen = new Set(resolveTools(tok.value));
   const rows = suggestRows();
   const active = suggestState ? Math.min(suggestState.active, rows.length - 1) : 0;
@@ -3273,11 +3399,11 @@ function renderFilterMenu() {
   // here can contradict another. The hint reads as the prefix a reader would type (`u:`), not as
   // a bare letter that looks like a keyboard shortcut (#293).
   const scopes = [["u", "User messages"], ["a", "Agent replies"], ["t", "Thinking"], ["o", "Tools"]];
-  byId("scopeRow").innerHTML = scopes.map(([key, label]) => `<button class="scope-option ${uiState.searchScopes.has(key) ? "on" : ""}" data-scope="${key}"><span class="scope-check"></span><span>${label}</span><span class="scope-count" data-scope-count="${key}"></span><span class="scope-key">${key === "o" && uiState.toolFilters.size ? "o(…):" : `${key}:`}</span></button>`).join("");
+  setMarkupAs(byId("scopeRow"), scopes.map(([key, label]) => `<button class="scope-option ${uiState.searchScopes.has(key) ? "on" : ""}" data-scope="${key}"><span class="scope-check"></span><span>${label}</span><span class="scope-count" data-scope-count="${key}"></span><span class="scope-key">${key === "o" && uiState.toolFilters.size ? "o(…):" : `${key}:`}</span></button>`).join(""));
   // Whole words is a MATCH OPTION, not a part of the transcript, so it sits beside the box with
   // the other match controls (#293) instead of below the scope classes it is not one of.
   wholeWords.classList.toggle("on", !!uiState.searchWhole);
-  wholeWords.setAttribute("aria-pressed", uiState.searchWhole ? "true" : "false");
+  setAttr(wholeWords, "aria-pressed", uiState.searchWhole ? "true" : "false");
   // The section's SHAPE is the shared rule (#293, shared/filter.js toolTree): every tool in the
   // session with its count — nested ones included, since a call sits inside an activity record and
   // a top-level scan listed nothing (#110) — and MCP calls collapsed into one expandable family
@@ -3286,7 +3412,7 @@ function renderFilterMenu() {
   const groups = toolTree(sessionToolCounts(), uiState.toolTreeOpen, "count");
   const rows = groups.flatMap(g => g.rows);
   const letterOf = new Map(toolLetters().map(e => [e.key, e.letter]));
-  byId("filterOptions").innerHTML = rows
+  setMarkup(byId("filterOptions"), rows
     .map(r => {
       const token = facetToken(r.select);
       const on = uiState.toolFilters.has(token) ? " on" : "";
@@ -3306,12 +3432,12 @@ function renderFilterMenu() {
       const letter = letterOf.get(token);
       return `<button class="tool-type-option${on}${sub}" role="menuitemcheckbox" aria-checked="${on ? "true" : "false"}" data-tool-filter="${escapeText(token)}" data-label="${escapeText(r.label)}" data-depth="${r.depth}" title="${escapeText(title)}">${bullet}<span>${escapeText(r.label)}</span><span class="count">${r.count}</span><span class="scope-key">${letter ? escapeText(letter) : ""}</span></button>`;
     })
-    .join("") || '<div class="tool-type-empty">No tool events in this session</div>';
+    .join("") || '<div class="tool-type-empty">No tool events in this session</div>');
   // The badge counts every active facet, tools AND classes (#293): a scope narrows the results, so
   // a button that read "inactive" while `u:` was on was telling the reader the opposite of the
   // truth. `searchWhole` is a match option, not a facet, and is not counted.
   const classes = ALL_SCOPES.every(k => uiState.searchScopes.has(k)) ? 0 : [...uiState.searchScopes].filter(k => !(k === "o" && uiState.toolFilters.size)).length;
-  byId("filterBadge").textContent = uiState.toolFilters.size + classes || "";
+  setText(byId("filterBadge"), String(uiState.toolFilters.size + classes || ""));
   // #s49, the owner: the funnel says when a filter is on, and nothing else (not whether its menu is open).
   byId("filterTranscriptBtn").classList.toggle("on", uiState.toolFilters.size + classes > 0);
 }
@@ -3544,9 +3670,21 @@ function setPopover(which) {
   if (filter && phoneSearch.matches) { searchBox.classList.add("phone-open"); fitSearchField(); byId("transcriptSearchInput").blur(); }
 }
 readingBtn.onclick = () => setPopover(readingOptions.classList.contains("open") ? null : "reading");
+// #s750: a press on a phone's dock pill itself, beside Aa, is left to its click, which WebKit may move
+// onto Aa (then Aa toggles its menu shut) or onto another glyph or the dim (then the menu closes
+// first), as for the pane glyphs; closing at the press made a click moved onto Aa open it again.
+let readingPillPress = false, readingPillPressAt = 0;
 addEventListener("pointerdown", event => {
-  if (!readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
+  readingPillPress = event.target.id === "dockPill";
+  readingPillPressAt = event.timeStamp;
+  if (!readingPillPress && !readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
 }, { capture: true, signal });
+addEventListener("click", event => {
+  const press = readingPillPress && event.timeStamp - readingPillPressAt < 1000;
+  readingPillPress = false;
+  if (press && !readingCluster.contains(event.target) && readingOptions.classList.contains("open")) setPopover(null);
+}, { capture: true, signal });
+addEventListener("pointercancel", () => { readingPillPress = false; }, { capture: true, signal });
 // The filter menu closes on a press outside the search cluster too, as Aa's menu does (#s546): off
 // the phone only the funnel and Escape closed it, so a click into the transcript left it open over
 // what it filters. The query and its marks stay. A phone's open box keeps its own rule (a tap
@@ -3604,12 +3742,12 @@ function paintCodeBars() {
   for (const box of viewport.window.querySelectorAll("[data-codebox]")) {
     const shown = effectiveCode(box.querySelector("[data-code-record]")?.dataset.codeRecord || "");
     // #s8: the step shows only off the default — "0" stays in the DOM, as the classic page's does.
-    const value = box.querySelector("[data-code-size-val]"); if (value) { const step = sizeStepLabel(shown.size); value.textContent = step; value.toggleAttribute("data-default", step === "0"); }
+    const value = box.querySelector("[data-code-size-val]"); if (value) { const step = sizeStepLabel(shown.size); setText(value, step); value.toggleAttribute("data-default", step === "0"); }
     const wrap = box.querySelector("[data-code-wrap]");
     if (wrap) {
-      wrap.setAttribute("aria-pressed", String(shown.wrap));
-      wrap.setAttribute("aria-label", shown.wrap ? "Long lines in this block wrap" : "Long lines in this block scroll");
-      const word = wrap.querySelector("[data-code-wrap-word]"); if (word) word.textContent = shown.wrap ? "long lines wrap" : "long lines scroll";
+      setAttr(wrap, "aria-pressed", String(shown.wrap));
+      setAttr(wrap, "aria-label", shown.wrap ? "Long lines in this block wrap" : "Long lines in this block scroll");
+      setText(wrap.querySelector("[data-code-wrap-word]"), shown.wrap ? "long lines wrap" : "long lines scroll");
     }
   }
 }
@@ -3784,15 +3922,16 @@ function paintJump() {
   const n = recordState.newRecords;
   button.classList.toggle("show", jumpWanted());
   button.classList.toggle("has-new", n > 0);
-  button.setAttribute("aria-hidden", String(recordState.following));
+  setAttr(button, "aria-hidden", String(recordState.following));
   let count = button.querySelector(".jump-count");
   if (!count) { count = document.createElement("span"); count.className = "jump-count"; button.append(count); }
-  count.textContent = n ? `${n} new message${n === 1 ? "" : "s"}` : "";
+  setText(count, n ? `${n} new message${n === 1 ? "" : "s"}` : "");
   const label = n ? `${n} new message${n === 1 ? "" : "s"} — jump to the latest` : "Jump to the latest";
-  button.title = label; button.setAttribute("aria-label", label);
+  setTitle(button, label); setAttr(button, "aria-label", label);
+  placeDockJump?.();
 }
 byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
-function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); surface.dataset.prodSticky = String(rect.top < top && rect.bottom > top + 40); }); }
+function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", String(rect.top < top && rect.bottom > top + 40)); }); }
 
 // The outline pane has TWO states: open, and collapsed to its icon rail ("off"). #55 shipped a
 // third — HIDDEN, gone altogether with the transcript taking the whole width — and the owner
@@ -3844,10 +3983,10 @@ function drawOutline(arrangement) {
   const expand = viewRoot.byId("navigatorRailExpand");
   if (expand && !arrangement.phone) {
     const pressed = wanted && arrangement.outline !== "open", blocked = !wanted && !arrangement.outlineCanOpen;
-    expand.setAttribute("aria-pressed", String(pressed));
-    expand.setAttribute("aria-disabled", String(blocked));
-    expand.title = pressed ? "The outline opens when the window has room. Press to keep it folded"
-      : blocked ? "Too narrow to open the outline: widen the window" : "Expand the outline";
+    setAttr(expand, "aria-pressed", String(pressed));
+    setAttr(expand, "aria-disabled", String(blocked));
+    setTitle(expand, pressed ? "The outline opens when the window has room. Press to keep it folded"
+      : blocked ? "Too narrow to open the outline: widen the window" : "Expand the outline");
   }
   placeOutlineGlyphs(arrangement);
 }
@@ -4446,18 +4585,22 @@ function updateTurnBar(atKey) {
   // reader sees where a click landed.
   const on = !!unit && viewport.scroller.scrollTop > 8;
   turnStickyBar.classList.toggle("on", on);
-  turnStickyBar.setAttribute("aria-hidden", String(!on));
-  turnStickyBar.tabIndex = on ? 0 : -1;
+  setAttr(turnStickyBar, "aria-hidden", String(!on));
+  setAttr(turnStickyBar, "tabindex", on ? 0 : -1);
   turnStickyAt = on ? unit.from : null;
-  turnSubtitle.hidden = !unit;
-  if (unit) turnSubtitle.textContent = `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd();
+  setHidden(turnSubtitle, !unit);
+  if (unit) setText(turnSubtitle, `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd());
   if (!on) return unit;
-  turnStickyText.textContent = `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd();
-  turnStickyBar.title = `Back to turn ${unit.turn}`;
+  setText(turnStickyText, `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd());
+  setTitle(turnStickyBar, `Back to turn ${unit.turn}`);
   return unit;
 }
 
 function updateOutlineFocus() {
+  // The current row's mark is the panes' too, so it waits under a finger as their render does
+  // (`navHeld`), and the release marks it afresh.
+  if (navHeld) { navMarkWanted = true; return; }
+  navMarkWanted = false;
   const rows = byId("navigatorTurns").querySelectorAll(".outline-turn-row");
   if (!rows.length) { outlineCurrent = null; return; }
   const index = currentUserUnitIndex();
@@ -4467,7 +4610,9 @@ function updateOutlineFocus() {
   rows.forEach(row => {
     const on = key != null && row.dataset.turnRecord === key;
     row.classList.toggle("current", on);
-    if (on) { row.setAttribute("aria-current", "true"); target = row; } else row.removeAttribute("aria-current");
+    // Written only where it changes: a set of the same value is still a write to the row.
+    if (on) { if (row.getAttribute("aria-current") !== "true") row.setAttribute("aria-current", "true"); target = row; }
+    else row.removeAttribute("aria-current");
   });
   if (key === outlineCurrent) return;
   outlineCurrent = key;
@@ -4762,7 +4907,7 @@ var sessionLoading;
 // The drawer and a wide phone's column are the app's (app-mount.js); the rest of the shell is the view's.
 var mobileShell;
 var infoPopoverToggle, addInfoTrigger;
-var phoneDock;
+var phoneDock, placeDockJump;
 {
   const PHONE = layout.query("phone");
   const TOUCH = layout.query("touch");
@@ -4905,7 +5050,7 @@ var phoneDock;
   });
   for (const box of [transcript, transcriptInner]) deskObserver.observe(box);
   const paintCompose = () => {
-    dockCompose.hidden = !composeFab.classList.contains("show");
+    setHidden(dockCompose, !composeFab.classList.contains("show"));
     const draft = !!composeInput.value.trim() || !!composer.dataset.imageDraft;
     // #s298: the session waits on an answer the box can give (the desktop's button says so too).
     const asks = composeFab.classList.contains("asks");
@@ -4916,8 +5061,8 @@ var phoneDock;
     dockCompose.classList.toggle("has-draft", draft && !asks && !blocked);
     dockCompose.classList.toggle("asks", asks);
     dockCompose.classList.toggle("blocked", blocked);
-    dockCompose.setAttribute("aria-disabled", String(blocked));
-    dockCompose.setAttribute("aria-label", blocked ? composeFab.title : asks ? "Claude is asking: answer it" : draft ? "Write to this session — a draft is waiting" : "Write to this session");
+    setAttr(dockCompose, "aria-disabled", String(blocked));
+    setAttr(dockCompose, "aria-label", blocked ? composeFab.title : asks ? "Claude is asking: answer it" : draft ? "Write to this session — a draft is waiting" : "Write to this session");
     const keyboardOpen = innerHeight - (window.visualViewport?.height || innerHeight) > 80;
     // Moving a pending button on focus would move it between pointerdown and click.
     const sharedFocus = !!controls.nativeActive && (viewRoot.active() === composeInput || keyboardOpen && (composer.contains(viewRoot.active()) || controls.runtimePanel?.contains(viewRoot.active())));
@@ -4978,20 +5123,22 @@ var phoneDock;
   // row's did, and the redraw it makes calls this again (`tasksChanged`).
   const renderFilter = () => {
     const row = openPane ? menuBody.querySelector(".tasks-filter-row, .agents-filter-row") : null;
-    for (const name of headFilter.getAttributeNames()) if (name.startsWith("data-") || name === "aria-label") headFilter.removeAttribute(name);
-    headFilter.hidden = !row;
-    headFilter.textContent = row ? row.textContent : "";
-    if (row) for (const name of row.getAttributeNames()) if (name.startsWith("data-") || name === "aria-label") headFilter.setAttribute(name, row.getAttribute(name));
+    const carried = name => name.startsWith("data-") || name === "aria-label";
+    const wanted = row ? row.getAttributeNames().filter(carried) : [];
+    for (const name of headFilter.getAttributeNames()) if (carried(name) && !wanted.includes(name)) headFilter.removeAttribute(name);
+    setHidden(headFilter, !row);
+    setText(headFilter, row ? row.textContent : "");
+    for (const name of wanted) setAttr(headFilter, name, row.getAttribute(name));
   };
   const renderJumps = () => {
     renderFilter();
     const heads = openPane?.key === "tasks" ? [...menuBody.querySelectorAll(".work-group[data-task-group]")] : [];
-    jumps.hidden = !heads.length;
-    jumps.innerHTML = heads.map(head => {
+    setHidden(jumps, !heads.length);
+    setMarkup(jumps, heads.map(head => {
       const key = head.dataset.taskGroup, state = key === "in_progress" ? "running" : key;
       const label = head.firstElementChild?.textContent || key, count = head.querySelector(".work-group-count")?.textContent || "";
       return `<button type="button" class="phone-pane-jump" data-jump-group="${escapeText(key)}"><span class="task-state ${escapeText(state)}" aria-hidden="true"></span>${escapeText(label)} <span class="phone-pane-jump-count">${escapeText(count)}</span></button>`;
-    }).join("");
+    }).join(""));
   };
   // A state's head at the top of the list, its first task right under it. Measured from that
   // first ROW, since a head that is pinned reads where it is held, not where it stands.
@@ -5062,17 +5209,37 @@ var phoneDock;
     clearTimeout(catchTimer);
     catchTimer = setTimeout(() => paneScrim.classList.remove("catching"), after);
   };
+  // #s750 (Hong: a second tap of a pane's glyph should close its sheet, and on his phone it did not):
+  // a finger landing a pixel or two beside a glyph, on the pill itself or in the gap between two
+  // glyphs, presses the PILL, which is outside the sheet, so the press closed it; then WebKit moved
+  // the tap's click onto the nearest glyph (measured on the iOS 26.4 Simulator: the press on
+  // #dockPill at (42,704), the click on #phonePane-turns at (38,700)), which found no sheet open and
+  // opened it again. So a press on the pill itself leaves the decision to its click: one WebKit puts
+  // on a glyph toggles or swaps there, as a tap on the glyph does, and any other (Aa, the dim beneath)
+  // closes the sheet first, as the press would have. Only the click of that tap: a press that never
+  // became one (a finger slid off, a long press) is forgotten after a second, so a later click from a
+  // key or a script is judged as it always was.
+  let pillPress = false, pillPressAt = 0;
   addEventListener("pointerdown", event => {
     if (event.target === paneScrim && (openPane || paneScrim.classList.contains("catching"))) {
       paneScrim.classList.add("catching");
       catchingPointer = event.pointerId;
       stopCatching(4000);
     }
+    pillPress = event.target === dockPill;
+    pillPressAt = event.timeStamp;
     // A press on the task card's dim is that card's tap, never one beside the sheet: the dim stays,
     // catching, after the touch closed the card until the tap's click (#s510), and a press there is
     // the tap's mouse half, which closed the Tasks sheet under the card (#s703).
-    if (openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
+    if (!pillPress && openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
+  addEventListener("click", event => {
+    const press = pillPress && event.timeStamp - pillPressAt < 1000;
+    pillPress = false;
+    if (press && openPane && taskPopover.hidden && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
+  }, { capture: true, signal });
+  // A press the browser took over (a scroll) gets no click.
+  addEventListener("pointercancel", () => { pillPress = false; }, { capture: true, signal });
   const lifted = event => {
     if (event.pointerId !== catchingPointer) return;
     catchingPointer = null;
@@ -5171,9 +5338,48 @@ var phoneDock;
     if (bottom > 0) writeStyle(viewRoot.styleRoot(), "--phone-top", `${bottom}px`);
     const rise = Math.round(box.bottom - dock.getBoundingClientRect().top);
     if (getComputedStyle(dock).display !== "none" && rise > 0) writeStyle(viewRoot.styleRoot(), "--phone-bottom", `${rise}px`);
+    placeDockJump();
+  };
+  // #s751 (Hong, on the iOS app upright: "move the going to the end button to somewhere between the
+  // outline glyphs pill and the search pill"): the jump to the latest is centred in the room between
+  // the pill and the control after it (the search circle), ON the dock's row where that room holds it
+  // with 6px either side (the pill's own padding makes it 12 from the last glyph), and just above the
+  // dock where it does not, on the same line, so a longer label only lifts it (the "N new messages"
+  // pill; write mode's ✎ on a smaller phone). Upright the pill reaches past the session's middle,
+  // where #332 had it above the dock. Measured, since the pill's width and what follows it change with
+  // a host's controls, write mode and the hold. Where the dock is not drawn (the reply box, a wide
+  // phone's pane over the session) or the find pill holds it (the jump steps aside then), the rules'
+  // own place stands; Codex native mode keeps its own (monitor.css), its rule reading none of this.
+  const jump = byId("jumpToBottom");
+  const setJump = (name, value) => {
+    if (jump.style.getPropertyValue(name) === value) return;
+    if (value) jump.style.setProperty(name, value); else jump.style.removeProperty(name);
+  };
+  placeDockJump = () => {
+    // Off the phone reader nothing here is read, so a desktop's every records change lays nothing out.
+    const home = PHONE.matches ? jump.offsetParent : null, pill = home ? dockPill.getBoundingClientRect() : null;
+    const next = home && pill.width > 0 && getComputedStyle(dock).display !== "none"
+      ? [searchCluster, searchDone, dockCompose].find(node => node.parentNode === dock && node.getClientRects().length) : null;
+    if (!next) {
+      setJump("--jump-x", "");
+      setJump("--jump-bottom", "");
+      return;
+    }
+    const room = next.getBoundingClientRect(), row = dock.getBoundingClientRect(), box = home.getBoundingClientRect();
+    const width = jump.offsetWidth, onRow = room.left - pill.right >= width + 12 - 0.5;
+    // Lifted, a wider label (the "N new messages" pill) is kept 8px inside the session's box, which
+    // a host's narrow pane makes no wider than the pill's own room.
+    const x = Math.max(Math.min((pill.right + room.left) / 2 - box.left, box.width - width / 2 - 8), width / 2 + 8);
+    setJump("--jump-x", `${Math.round(x)}px`);
+    setJump("--jump-bottom", `${Math.round(onRow ? box.bottom - (row.top + row.bottom + jump.offsetHeight) / 2 : box.bottom - row.top + 10)}px`);
   };
   new ResizeObserver(place).observe(topbar);
   new ResizeObserver(place).observe(dock);
+  // What moves the room without resizing the dock: the pill (Aa moved in or out, the find pill's
+  // hold), the search and ✎ (write mode), the jump's own label, and the session's box it is placed in
+  // (a wide phone's column shown or hidden).
+  const jumpRoom = new ResizeObserver(() => placeDockJump());
+  for (const node of [dockPill, searchCluster, dockCompose, jump, jump.parentElement]) jumpRoom.observe(node);
   addEventListener("resize", place, { signal });
   // #s37 (design/phone-landscape.md §3.5): the dock rides the keyboard. iOS never lifts a fixed bottom
   // element above its keyboard — the layout viewport keeps its height and the keyboard covers its foot
@@ -5316,9 +5522,9 @@ var phoneDock;
     counts(turns, tasks, agents) {
       for (const [pane, n] of [[panes[0], turns], [panes[1], tasks], [panes[2], agents]]) {
         const badge = pane.button.querySelector(".phone-pane-count");
-        badge.hidden = !n;
+        setHidden(badge, !n);
         // #339: a long session's turns and tasks run to hundreds; 99+ hid how many.
-        badge.textContent = n > 999 ? "999+" : String(n);
+        setText(badge, n > 999 ? "999+" : String(n));
       }
     },
     tasksChanged: renderJumps,

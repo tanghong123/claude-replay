@@ -1128,7 +1128,7 @@ function paintArrangeStrip(source, layout) {
   // A detail opened for one source is not opened for the next one chosen.
   if (source !== arrangeStripSource) arrangeDetailsOpen = false;
   arrangeStripSource = source; arrangeStripLayout = layout;
-  if (!source) { arrangeStrip.hidden = true; return; }
+  if (!source) { if (!arrangeStrip.hidden) arrangeStrip.hidden = true; return; }
   const { html, warn } = arrangeStripMarkup(source, layout);
   if (arrangeStrip.dataset.html !== html) {
     // A redraw keeps the focus on Details where it was: the button is drawn anew.
@@ -1138,7 +1138,7 @@ function paintArrangeStrip(source, layout) {
     if (focused) arrangeStrip.querySelector("[data-arrange-details]")?.focus();
   }
   arrangeStrip.classList.toggle("warn", warn);
-  arrangeStrip.hidden = false;
+  if (arrangeStrip.hidden) arrangeStrip.hidden = false;
 }
 /** The line's markup for `source`'s `layout`, and whether it warns. */
 function arrangeStripMarkup(source, layout) {
@@ -1183,30 +1183,37 @@ function toggleArrangeDetails(button) {
   arrangeStrip.dataset.html = arrangeStripMarkup(arrangeStripSource, arrangeStripLayout).html;
 }
 
+/** An attribute written only where it changes (#s753): a set of the value it holds is still a write,
+ *  and on a phone a write that changed nothing just after a tap's synthetic mousemove cost the tap
+ *  its click as a change does (iOS 27.0). Each poll paints the sheet below whether or not it moved. */
+function writeAttr(node, name, value) {
+  if (node && node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
 /** Paint the glyphs and the sheet from the one state. */
 function renderFilterControl(counts, shown, total) {
   if (!indexState.ignoredCount) indexState.showHidden = false;
   const filtered = bucketFilterActive();
   const chosen = FILTER_BUCKETS.filter(bucket => indexState.buckets.has(bucket)).map(bucket => FILTER_LABELS[bucket]);
   filterBtn.classList.toggle("on", filtered); filterMini.classList.toggle("on", filtered);
-  filterBtn.title = filtered ? `Showing ${chosen.join(" and ")} — ${shown} of ${total}` : glyphTitle;
+  const title = filtered ? `Showing ${chosen.join(" and ")} — ${shown} of ${total}` : glyphTitle;
+  if (filterBtn.title !== title) filterBtn.title = title;
   for (const option of filterSheet.querySelectorAll("[data-bucket]")) {
     const on = indexState.buckets.has(option.dataset.bucket);
-    option.classList.toggle("on", on); option.setAttribute("aria-checked", String(on));
+    option.classList.toggle("on", on); writeAttr(option, "aria-checked", String(on));
   }
   const include = filterSheet.querySelector("[data-include-hidden]");
-  if (include) { include.classList.toggle("on", indexState.showHidden); include.setAttribute("aria-checked", String(indexState.showHidden)); }
+  if (include) { include.classList.toggle("on", indexState.showHidden); writeAttr(include, "aria-checked", String(indexState.showHidden)); }
   paintMachinePart();
   for (const option of filterSheet.querySelectorAll("[data-arrange]")) {
     const key = option.dataset.arrange, on = indexState.arrange === key;
-    option.classList.toggle("on", on); option.setAttribute("aria-checked", String(on));
+    option.classList.toggle("on", on); writeAttr(option, "aria-checked", String(on));
     if (!ARRANGE_SOURCES.includes(key)) continue;
     // A source whose files are not there is offered with the reason, and not chosen — unless it is
     // the one chosen, which stays checked and says why it is not drawn. A source whose last read
     // failed stays choosable (choosing it is what reads it again) and says what the read met.
     const known = sourceState[key];
     const off = !!known && !known.available && !on;
-    option.classList.toggle("disabled", off); option.setAttribute("aria-disabled", String(off));
+    option.classList.toggle("disabled", off); writeAttr(option, "aria-disabled", String(off));
     const note = filterSheet.querySelector(`[data-arrange-note="${key}"]`);
     const why = !known ? "" : !known.available ? known.reason || "Cannot be read" : known.lastError ? `Last read: ${known.lastError}` : "";
     if (note && note.textContent !== why) note.textContent = why;
@@ -1282,9 +1289,9 @@ railMarks.onkeydown = event => { if (event.key === "ArrowRight") { const mark = 
 function paintMachinePart() {
   const machinePart = filterSheet.querySelector("[data-machine-part]");
   if (!machinePart) return;
-  machinePart.hidden = machineCount() < 2;
+  if (machinePart.hidden !== machineCount() < 2) machinePart.hidden = machineCount() < 2;
   const box = machinePart.querySelector("[data-by-machine]");
-  box.classList.toggle("on", indexState.byMachine); box.setAttribute("aria-checked", String(indexState.byMachine));
+  box.classList.toggle("on", indexState.byMachine); writeAttr(box, "aria-checked", String(indexState.byMachine));
 }
 collapseBtn.onclick = () => {
   if (drawnGroupedFlat) { for (const entry of indexState.machines) indexState.collapsed.add(`m:${entry.machine}`); persist(); renderTree(); return; }
