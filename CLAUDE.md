@@ -1089,7 +1089,8 @@ more before #s753), the virtual window's own included (#s755): a unit drawn agai
 has stays as it is (`keepsEqualUnits`, the app shell's alone, since the classic page's attachment
 links close over bytes, paths and stamps they never draw) and still goes through the page's mount
 pass, where a prompt that fit at the old width is clamped at the new one, a unit just drawn takes the
-search's marks and the code bars' paint before the engine compares it (the viewport's `drawn`), a
+code bars' paint and then the search's marks before the engine compares it (the viewport's `drawn`,
+in the order `afterRender` paints the window), a
 group not stuck carries no `data-prod-sticky`, and the pads are written only where they change, a
 bottom pad that only grows waiting, in a records transaction, for the mount that writes it. A case
 whose premise is a unit drawn again under the reader makes the mounted one differ first
@@ -1099,7 +1100,8 @@ scope, its `o(…)` tools or the current hit moved for it, it came into the hits
 it holds was written in place (its text, or its marks taken out by a writer), read back from its text
 and its count of marks, never written; `markSearch` used to take every mark in the window out and put
 it back at each reconcile. The case counts marks taken out and put back in a record root the batch
-kept, and walks the current hit, a step and a text written in place. The Turns pane is written by ROWS (#s753,
+kept, and walks the current hit, a step and three writes in place (a text over a mark, a mark's
+element written with its own text, a hit added beside the marks). The Turns pane is written by ROWS (#s753,
 `writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
 phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4

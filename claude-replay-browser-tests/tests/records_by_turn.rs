@@ -2252,7 +2252,9 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
 /// A search's marks taken out and put back in a record the window kept are one too (#s760), though
 /// each of their records replaces a mark with its text, or a text with marks, and never a markup with
 /// its own copy: the record root a batch took a mark out of, still in the page at its end, holds the
-/// markup it held at the end of the last batch that touched it.
+/// markup it held at the end of the last batch that touched it. Marks taken out in one batch and put
+/// back in a later one are not caught: the batch between leaves the root holding no mark, which drops
+/// its snapshot. Today's `markRoots` takes them out and puts them back in one task.
 const NOOP_WRITES: &str = r#"(function(){
   window.__noops = [];
   window.__markedAt = new WeakMap();
@@ -2531,6 +2533,45 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
         "every hit of the text written in place marked at the next reconcile",
         Duration::from_secs(10),
         "(function(){ var p = document.getElementById('writtenInPlace'); return p ? p.innerHTML : 'gone'; })()",
+    );
+    // Each of what a record root's skip reads back holds on its own. A mark's element written with
+    // its own text takes its marks out and leaves the record's text as it was: only the count of
+    // marks says so. A hit added beside the marks changes the text and no count: only the text
+    // says so. Each in a record of its own, so neither write's redraw covers the other.
+    const UNTOUCHED: &str = "[].filter.call(document.querySelectorAll('.transcript [data-block-index]'), function (r) { return !r.parentElement.closest('[data-block-index]') && !!r.querySelector('mark.search-mark:not(.current)') && !r.querySelector('#writtenInPlace, #marksTakenOut, #hitAdded'); })";
+    let taken = harness::eval(
+        &tab,
+        &format!("(function(){{ var r = {UNTOUCHED}[0]; if (!r) return 'no record'; var p = r.querySelector('mark.search-mark:not(.current)').parentElement; p.id = 'marksTakenOut'; var text = r.textContent; p.textContent = p.textContent; return r.textContent === text ? p.querySelectorAll('mark').length + ' marks left, the text as it was' : 'the text moved'; }})()"),
+    );
+    assert_eq!(
+        taken.as_str(),
+        Some("0 marks left, the text as it was"),
+        "a mark's element written with its own text"
+    );
+    tail(&tab, "a fourth turn the session tails");
+    harness::until(
+        &tab,
+        "(function(){ var p = document.getElementById('marksTakenOut'); if (!p) return false; var n = p.textContent.toLowerCase().split('turn').length - 1; return n > 0 && p.querySelectorAll('mark.search-mark').length === n; })()",
+        "the marks of an element written with its own text put back at the next reconcile",
+        Duration::from_secs(10),
+        "(function(){ var p = document.getElementById('marksTakenOut'); return p ? p.innerHTML : 'gone'; })()",
+    );
+    let added = harness::eval(
+        &tab,
+        &format!("(function(){{ var r = {UNTOUCHED}[0]; if (!r) return 'no record'; var marks = r.querySelectorAll('mark.search-mark').length; r.querySelector('mark.search-mark:not(.current)').parentElement.insertAdjacentHTML('beforeend', '<span id=\"hitAdded\"> another turn</span>'); return r.querySelectorAll('mark.search-mark').length === marks ? 'marks as they were' : 'marks moved'; }})()"),
+    );
+    assert_eq!(
+        added.as_str(),
+        Some("marks as they were"),
+        "a hit added beside a record's marks"
+    );
+    tail(&tab, "a fifth turn the session tails");
+    harness::until(
+        &tab,
+        "(function(){ var s = document.getElementById('hitAdded'); return !!s && s.querySelectorAll('mark.search-mark').length === 1; })()",
+        "a hit added beside a record's marks marked at the next reconcile",
+        Duration::from_secs(10),
+        "(function(){ var s = document.getElementById('hitAdded'); return s ? s.outerHTML : 'gone'; })()",
     );
     let violations = harness::eval(&tab, VIOLATIONS);
     assert_eq!(violations.as_str(), Some("[]"), "no invariant broken");

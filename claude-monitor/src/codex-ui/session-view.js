@@ -2785,7 +2785,8 @@ function unmarkRoot(root) {
  *  holds, a unit whose markup is unchanged is kept rather than swapped).
  *
  *  A root is marked again only where its marks would change (#s760): it was drawn again (a new node,
- *  marked as it was drawn), the query, its whole words or its scope changed, the current hit came to
+ *  marked as it was drawn), the query, its whole words, its scope or its `o(…)` tools (which decide
+ *  the texts a scope marks) changed, the current hit came to
  *  it or left it, it came into the hits or left them, or what it holds was written in place (its
  *  text, or its marks taken out by a writer). Each reconcile under a query used to take every mark in
  *  the window out and put it back, which rewrote the text around every hit on screen in units the

@@ -2917,6 +2917,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
   assert.match(viewSrc, /if \(root\.parentElement\?\.closest\("\[data-block-index\]"\)\) continue;\n\s+const index = Number\(root\.dataset\.blockIndex\);\n\s+if \(!Number\.isInteger\(index\) \|\| !matched\.has\(index\)\) \{\n\s+if \(searchMarked\.has\(root\) \|\| root\.querySelector\("mark\.search-mark"\)\) unmarkRoot\(root\);/, "every matched top-level record in the window is marked, and one that left the hits is unmarked");
   assert.match(viewSrc, /if \(was && was\.key === key && was\.marks === root\.querySelectorAll\("mark\.search-mark"\)\.length && was\.text === root\.textContent\) continue;/, "#s760: a record whose marks would come out the same is left as it is");
+  assert.ok(viewSrc.includes("tools = queryTools().map(t => `${t.prefix ? \"^\" : \"=\"}${t.name}`).join(\"\\u0001\");") && viewSrc.includes("const key = `${index}\\u0000${needle}\\u0000${whole}\\u0000${wanted}\\u0000${tools}\\u0000${index === current}`;"), "#s760: the o(…) tools are in a record's key, since they decide which of its texts a scope marks");
+  assert.ok(viewSrc.includes("afterRender: () => { applyFilters(); paintCodeBars(); markSearch();") && viewSrc.includes("drawn: root => { paintCodeBars(root); markRoots(root); },"), "#s760: the code bars are painted before the marks, in the window and in a unit just drawn alike");
   assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
   console.log("#111 search haystack cases passed");
 }
