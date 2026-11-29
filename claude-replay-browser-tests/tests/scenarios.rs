@@ -19614,6 +19614,71 @@ fn scenario_diagnostics_after_a_tool_call_are_a_note() {
     }
 }
 
+/// A headless run that stopped at its turn limit (#s761: a `max_turns_reached` attachment, client
+/// 2.1.332): its last turn ends with a finished tool call and the record, and no reply after it.
+fn max_turns_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    t += &user_at("first prompt", &now_minus(300));
+    t += &assistant_at(&answer, &now_minus(295));
+    t += &user_at("count the plover nests", &now_minus(280));
+    t += &harness::tool_open_at("b1", &now_minus(278));
+    t += &harness::tool_result_at("b1", &now_minus(276));
+    let attachment = serde_json::json!({
+        "type": "attachment", "version": "2.1.332", "entrypoint": "sdk-cli",
+        "timestamp": now_minus(275),
+        "attachment": {"type": "max_turns_reached", "maxTurns": 40, "turnCount": 41,
+            "exitCommitted": false}
+    });
+    t += &format!("{attachment}\n");
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 2,
+    }
+}
+
+/// #s761 — a headless run that stopped at its turn limit says so at its end, on both pages: a note
+/// naming the cap after its last tool call. Found by the daily unknown review: `max_turns_reached`
+/// (client 2.1.332) drew nothing, so the run read as if it had simply stopped after a finished
+/// command. (That the note says nothing from `turnCount` or `exitCommitted` is the adapter's unit
+/// test: a page's text holds clock times a number could match.)
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_run_stopped_at_its_turn_limit_says_so() {
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let fx = max_turns_fixture(match surface {
+            Surface::Classic => "max-turns-classic",
+            Surface::AppShell => "max-turns-app",
+        });
+        let port = if surface == Surface::Classic { 0 } else { 3089 };
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        open_everything(&page.tab, surface);
+        settle();
+        let seen: serde_json::Value = eval(
+            &page.tab,
+            "(function(){ var t = document.body.innerText; return JSON.stringify({ \
+               note: t.indexOf('stopped: reached the turn limit (40 turns)') >= 0 }); })()",
+        )
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(serde_json::Value::Null);
+        assert_eq!(
+            seen["note"],
+            serde_json::json!(true),
+            "{surface:?}: the run's end names the turn limit: {seen}"
+        );
+    }
+}
+
 /// A session whose second prompt was answered by the CLIENT (#s499): Claude Code 2.1.325's
 /// placeholder, model `<synthetic>`, `madeBy` "other", the one text "No response requested.",
 /// then a prompt the agent really answered.

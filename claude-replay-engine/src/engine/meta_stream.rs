@@ -484,7 +484,10 @@ pub const COMPACT_AFTER: usize = 256;
 /// of a turn and the first of its id, is an `AccountNotice` block that opens no turn, where a v102
 /// stream holds it as the person's `UserText`, with the turns after it counted one further on;
 /// and a record carries the notice ids committed (`notice_ids`).
-pub const FOLD_VERSION: u16 = 103;
+///
+/// v104: #s761 — a Claude Code `max_turns_reached` attachment (a headless run stopped at its
+/// `--max-turns`) is a note naming the cap, where a v103 stream holds nothing for it.
+pub const FOLD_VERSION: u16 = 104;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
