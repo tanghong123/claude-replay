@@ -330,6 +330,12 @@ body[data-shared-codex] #sessionView :is(.compose-attach,.compose-images){displa
 .renderer[data-renderer-kind="activity"] > .renderer-head > .renderer-title {
   color: var(--faint); font-size: 11.5px; font-weight: 520;
 }
+/* #s754: a notice from agent-accounts is chrome between the answers, as a compaction is: its title
+   faint too, wearing the tool's glyph; what it says is the target beside it. */
+.renderer[data-renderer-kind="notice"] > .renderer-head > .renderer-title {
+  color: var(--faint); font-size: 11.5px; font-weight: 520;
+}
+.renderer[data-renderer-kind="notice"] > .renderer-head > .renderer-title::before { content: "\2687\00a0"; }
 .process-commentary-label { color: var(--sub); font-weight: 620; }
 .process-commentary-copy { color: var(--ink); font-size: 13.5px; }
 

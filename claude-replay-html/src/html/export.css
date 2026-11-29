@@ -332,6 +332,18 @@ a.crumb:hover { text-decoration: underline; }
   content: ""; flex: 1 1 auto; height: 1px; background: var(--border);
 }
 .fold[data-kind="compaction"] > .fold-h:hover { color: var(--muted); }
+/* #s754 a notice from agent-accounts: the same seam, headed by its headline and the tool's
+   glyph; expanding shows its notes, the words it quotes and what it asks. */
+.fold[data-kind="notice"] > .fold-h {
+  box-shadow: none; background: none; justify-content: center; gap: 10px;
+  color: var(--faint); font: 11px var(--mono); letter-spacing: 0.04em;
+}
+.fold[data-kind="notice"] > .fold-h::before,
+.fold[data-kind="notice"] > .fold-h::after {
+  content: ""; flex: 1 1 auto; height: 1px; background: var(--border);
+}
+.fold[data-kind="notice"] > .fold-h > .summary::before { content: "\2687\00a0agent-accounts \00b7\00a0"; }
+.fold[data-kind="notice"] > .fold-h:hover { color: var(--muted); }
 .fold-h.filter-hit { box-shadow: inset 3px 0 0 var(--tool) !important; }
 /* #49 the CURRENT filtered hit — a stronger accent, like search's `.cur` match. */
 .fold-h.filter-cur {
@@ -379,6 +391,7 @@ a.crumb:hover { text-decoration: underline; }
   border-top: 1px solid var(--border); margin: 4px 0 2px;
 }
 .side-epoch:hover { color: var(--muted); background: var(--hover); }
+.side-notice::before { content: "\2687\00a0"; }
 
 .usage, .legend {
   padding: 10px; border-top: 1px solid var(--border);

@@ -22,6 +22,7 @@ const FOLD_KEYS: &[&str] = &[
     "tool_result",
     "command",
     "compaction",
+    "notice",
 ];
 
 /// Map a user-typed key to its canonical `&'static str` (accepts a few aliases).
@@ -57,7 +58,8 @@ impl Default for FoldPolicy {
     fn default() -> Self {
         // Claude-Code-like: thinking, shell, reads, writes, and other tool calls
         // collapse; user/assistant/edit stay expanded. The compaction divider collapses too —
-        // its point is the one-line epoch marker; the summary prose is the expansion.
+        // its point is the one-line epoch marker; the summary prose is the expansion. So does an
+        // agent-accounts notice (#s754): its headline is the divider, what it says the expansion.
         Self {
             folded: [
                 "thinking",
@@ -70,6 +72,7 @@ impl Default for FoldPolicy {
                 "command",
                 "write",
                 "compaction",
+                "notice",
             ]
             .into_iter()
             .collect(),

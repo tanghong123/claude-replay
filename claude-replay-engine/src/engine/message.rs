@@ -364,7 +364,10 @@ impl Message {
             Message::UserText { .. }
                 | Message::UserReply { .. }
                 | Message::UserInbox { .. }
-                // #s754: a later copy of a notice is the text it is, which opens a turn.
+                // #s754: a later copy of a notice is the text it is, which opens a turn. A first
+                // one authors a notice, which opens none: its capture is kept, but the frontier
+                // sits only at a turn head or a queue marker (`finalize_completed`), so it never
+                // matches one and is dropped once the frontier passes it.
                 | Message::AccountNotice { .. }
                 | Message::PeerText { .. }
                 | Message::Command { .. }

@@ -58,6 +58,9 @@ pub(crate) struct Entry {
     /// A compaction's head: how it happened and the context size from and to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<Map<String, Value>>,
+    /// An agent-accounts notice (#s754): its kind and headline, what its Turns pane tick reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Map<String, Value>>,
     /// The paths it offers with their stamps, the best offer per path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Offer>,
@@ -163,6 +166,16 @@ impl Entry {
                 }
             }
             e.compaction = Some(c);
+        }
+        if kind == "notice" {
+            let notice = record.get("notice").unwrap_or(&Value::Null);
+            let mut n = Map::new();
+            for k in ["kind", "headline"] {
+                if let Some(v) = notice.get(k) {
+                    n.insert(k.into(), v.clone());
+                }
+            }
+            e.notice = Some(n);
         }
         e.visit(record);
         e
@@ -467,6 +480,7 @@ impl IndexFile {
         }
         let mut tools: BTreeMap<&str, u64> = BTreeMap::new();
         let mut compactions = Vec::new();
+        let mut notices = Vec::new();
         let mut artifacts = Vec::new();
         let mut files: Vec<Value> = Vec::new();
         let mut file_at: BTreeMap<&str, usize> = BTreeMap::new();
@@ -491,6 +505,9 @@ impl IndexFile {
             if let Some(c) = &e.compaction {
                 compactions.push(json!({"r": r, "head": c}));
             }
+            if let Some(n) = &e.notice {
+                notices.push(json!({"r": r, "notice": n}));
+            }
             for a in &e.artifacts {
                 let mut a = a.clone();
                 if let Value::Object(m) = &mut a {
@@ -514,7 +531,7 @@ impl IndexFile {
         json!({
             "t": "turn-index", "epoch": epoch, "upto": upto,
             "records": entries.len(), "bytes": log_len,
-            "turns": turns, "compactions": compactions, "tools": tools,
+            "turns": turns, "compactions": compactions, "notices": notices, "tools": tools,
             "artifacts": artifacts, "files": files, "facts": facts, "agents": agents,
         })
     }
@@ -561,6 +578,7 @@ mod tests {
             json!({"t": "block", "kind": "tool", "tool": "Artifact", "id": "b3", "head": {"name": "Artifact", "artifact": {"url": "https://x/1", "name": "Deck", "icon": "chart"}, "path": "/r/a.md", "fsig": "fs1", "sig": "rv1"}}),
             json!({"t": "block", "kind": "user", "id": "t3", "turn": 3, "label": "about that", "reply_context": {"version": 1, "items": [{"quote": "q"}]}, "body": []}),
             json!({"t": "block", "kind": "edit", "tool": "Update", "id": "b4", "head": {"name": "Update"}}),
+            json!({"t": "block", "kind": "notice", "id": "b5", "head": {"summary": "Moved to B."}, "notice": {"kind": "moved", "id": "aa-1", "at": "t", "on": "B", "from": "A", "headline": "Moved to B.", "asks": ["Go on."]}, "body": []}),
         ]
     }
 
@@ -729,7 +747,7 @@ mod tests {
                 turns[2]["last"].clone(),
                 turns[2]["end"].clone()
             ),
-            (json!(5), json!(6), json!(len))
+            (json!(5), json!(7), json!(len))
         );
         assert_eq!(
             all["tools"],
@@ -738,6 +756,11 @@ mod tests {
         assert_eq!(
             all["compactions"],
             json!([{"r": 2, "head": {"compact_trigger": "manual", "compact_pre": 9000, "compact_post": 100}}])
+        );
+        assert_eq!(
+            all["notices"],
+            json!([{"r": 7, "notice": {"kind": "moved", "headline": "Moved to B."}}]),
+            "a notice's tick, its kind and headline"
         );
         assert_eq!(
             all["artifacts"],

@@ -9,8 +9,8 @@
 //!  * the record-kind axis is `BlockKind` — [`corpus_for`] matches it with **no wildcard
 //!    arm**, so a new variant does not compile until someone writes corpus data for it, and
 //!    `every_variant_is_listed` re-reads the engine's own source so [`ALL_KINDS`] cannot fall
-//!    behind either. `BlockKind` has 16 variants and `BlockKind::html()` maps `ToolResult` and
-//!    `Tool` both to `"tool"`, so the stream carries exactly FIFTEEN kind strings.
+//!    behind either. `BlockKind` has 18 variants and `BlockKind::html()` maps `ToolResult` and
+//!    `Tool` both to `"tool"`, so the stream carries exactly SEVENTEEN kind strings.
 //!  * the part axis is the emitter's own `"p"` vocabulary — EIGHT kinds (`md think pre raw
 //!    note num diff blocks`), scanned out of this module's sibling `mod.rs` by the coverage
 //!    test rather than typed here, so a ninth part kind fails the test the day it is emitted.
@@ -98,7 +98,7 @@ pub struct KindClaim {
     pub why: &'static str,
 }
 
-/// The per-kind claim table — 15 rows, one per wire kind. Reasons name the emitter arm rather
+/// The per-kind claim table — 17 rows, one per wire kind. Reasons name the emitter arm rather
 /// than asserting; see the module docs.
 pub const CLAIMS: &[KindClaim] = &[
     KindClaim {
@@ -768,6 +768,28 @@ pub fn audit_jsonl() -> String {
         json!({"type":"user","timestamp":stamp(),"sandboxed":false,"toolUseResult":{"stdout":"42","stderr":"","interrupted":false},
         "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":outside,"content":"42"}]}}),
     );
+    // notice / md, pre — a notice agent-accounts typed between turns (#s754), as Claude Code
+    // records it: one whole paste, signed with the format's test key (32 zero bytes). Only a
+    // reader holding that key reads it as the tool's, so each reader of this corpus installs it:
+    // the twin test below, and the rendering audit through the key every case's stores hold. Last,
+    // so no record before it moves.
+    let notice = claude_replay_core::claude_notice::sign_for_test(
+        &[0; 32],
+        "<agent-accounts v=\"1\" kind=\"moved\" at=\"2026-06-30T11:40:00+08:00\" id=\"aa-1782790800000-a0d170\" on=\"B\" from=\"A\" sig=\"-\">\n\
+         <headline>This session moved from Claude account A to B at 11:40.</headline>\n\
+         <note>Your conversation was compacted first, on A.</note>\n\
+         <quote of=\"draft\">count the burrows again</quote>\n\
+         <ask>Check `git status` before going on.</ask>\n\
+         <ask>Then carry on.</ask>\n\
+         </agent-accounts>",
+    );
+    push(
+        json!({"type":"user","cwd":"/w","timestamp":stamp(),"origin":{"kind":"human"},
+        "message":{"role":"user","content":format!("\n\n<pasted_content id=\"n1\">\n{notice}\n</pasted_content id=\"n1\">\n")}}),
+    );
+    push(json!({"type":"assistant","timestamp":stamp(),
+        "message":{"role":"assistant","content":[{"type":"text","text":"The tree is clean; carrying on."}],
+                   "usage":{"input_tokens":10,"output_tokens":20}}}));
 
     out
 }
@@ -857,6 +879,8 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("audit.jsonl");
         std::fs::write(&path, audit_jsonl()).expect("write the twin");
+        // The twin's notice is signed with the format's test key (#s754).
+        claude_replay_core::claude_notice::install_key_source(|| Some(vec![0u8; 32]));
 
         let session = crate::parse_session_as(crate::Agent::CLAUDE, &path).expect("parse the twin");
         let served = audit_cells(&audit_records(&session.blocks()));
@@ -990,11 +1014,11 @@ mod tests {
         );
     }
 
-    /// Sixteen wire kinds from seventeen variants: `ToolResult` and `Tool` share `"tool"`.
+    /// Seventeen wire kinds from eighteen variants: `ToolResult` and `Tool` share `"tool"`.
     #[test]
-    fn the_wire_vocabulary_is_sixteen_kinds() {
+    fn the_wire_vocabulary_is_seventeen_kinds() {
         let kinds: BTreeSet<&str> = ALL_KINDS.iter().map(|k| k.html()).collect();
-        assert_eq!(kinds.len(), 16, "the stream's kind strings: {kinds:?}");
+        assert_eq!(kinds.len(), 17, "the stream's kind strings: {kinds:?}");
         assert_eq!(BlockKind::ToolResult.html(), BlockKind::Tool.html());
         let claimed: BTreeSet<&str> = CLAIMS.iter().map(|c| c.kind).collect();
         assert_eq!(claimed, kinds, "CLAIMS must state one row per wire kind");

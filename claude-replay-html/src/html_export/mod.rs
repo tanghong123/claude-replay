@@ -1238,6 +1238,9 @@ pub(super) struct SideEntry {
     pub label: String,
     /// An epoch tick rather than a turn (styled as a seam; not numbered).
     pub epoch: bool,
+    /// A notice's tick (#s754): a seam too, with the tool's glyph.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notice: bool,
 }
 
 impl SideEntry {
@@ -1246,6 +1249,7 @@ impl SideEntry {
             id,
             label,
             epoch: false,
+            notice: false,
         }
     }
     fn epoch(id: String, label: String) -> Self {
@@ -1253,6 +1257,15 @@ impl SideEntry {
             id,
             label,
             epoch: true,
+            notice: false,
+        }
+    }
+    fn notice(id: String, label: String) -> Self {
+        Self {
+            id,
+            label,
+            epoch: false,
+            notice: true,
         }
     }
 }
@@ -1605,12 +1618,16 @@ impl Emitter<'_> {
             // like a compaction NOT a turn — no `t<N>` id, no `turn` field, no sidebar row: the
             // work after it reads as part of the turn before. Its headline is the head; the rest
             // folds under it; `notice` carries it read whole, for a page that draws it as its own.
+            // A notice from agent-accounts (#s754): like a compaction a divider that is no turn,
+            // headed by what it says, with a tick of its own in the sidebar.
             Block::AccountNotice { notice, .. } => {
                 let id = self.block_id();
                 o.insert("id".into(), json!(id));
                 head.insert("summary".into(), json!(notice.headline));
                 o.insert("notice".into(), json!(notice));
                 body.extend(notice_body_parts(notice));
+                self.turns
+                    .push(SideEntry::notice(id, label_of(&notice.headline, 46)));
             }
             // A context-compaction divider (kind "compaction") — a hairline seam whose
             // summary is the fold body. It is deliberately NOT a turn: no `t<N>` id, no
@@ -2489,7 +2506,13 @@ fn build_page(
     let sidebar: String = turns
         .iter()
         .map(|e| {
-            let class = if e.epoch { "side-epoch" } else { "side-item" };
+            let class = if e.epoch {
+                "side-epoch"
+            } else if e.notice {
+                "side-epoch side-notice"
+            } else {
+                "side-item"
+            };
             format!(
                 "<div class=\"{class}\" data-t=\"{}\" tabindex=\"0\">{}</div>",
                 esc(&e.id),
@@ -6406,8 +6429,9 @@ mod tests {
     }
 
     /// #s754: a notice from agent-accounts is a record of its own kind, like a compaction no turn
-    /// (no `t<N>` id, no `turn`, no sidebar row), its headline the head and what it says in
-    /// `notice`, its notes, quotes and asks folded under it; the turns around it keep `t1` and `t2`.
+    /// (no `t<N>` id, no `turn`) but a tick in the sidebar, its headline the head and what it says
+    /// in `notice`, its notes, quotes and asks folded under it; the turns around it keep `t1` and
+    /// `t2`.
     #[test]
     fn a_notice_is_a_record_of_its_own_and_no_turn() {
         use crate::model::{Notice, NoticeQuote};
@@ -6455,6 +6479,7 @@ mod tests {
         let d = &objs[1];
         assert_eq!(d["kind"], json!("notice"));
         assert_eq!(d["fold"], json!(true));
+        assert_eq!(d["open"], json!(0), "collapsed by the default policy");
         assert_eq!(
             d["head"]["summary"],
             json!("This session moved from Claude account A to B at 07:18.")
@@ -6481,8 +6506,12 @@ mod tests {
             (objs[0]["id"].clone(), objs[2]["id"].clone()),
             (json!("t1"), json!("t2"))
         );
-        let rows: Vec<&str> = turns.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(rows, ["t1", "t2"]);
+        let rows: Vec<(&str, bool)> = turns.iter().map(|e| (e.id.as_str(), e.notice)).collect();
+        assert_eq!(
+            rows,
+            [("t1", false), ("b1", true), ("t2", false)],
+            "a tick between the turns"
+        );
     }
 
     #[test]

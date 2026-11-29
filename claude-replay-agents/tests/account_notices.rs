@@ -2,6 +2,7 @@
 //! session, and that has to hold across a durable resume as well as a cold fold; a notice opens no
 //! turn, so the duration the client records for the work after one joins the turn before.
 use claude_replay_agents::{claude_notice, ClaudeAdapter};
+use claude_replay_engine::engine::session::AnswerSpeed;
 use claude_replay_engine::{adapter::TranscriptAdapter, model::Block, SessionAccumulator};
 use serde_json::json;
 
@@ -42,7 +43,8 @@ fn reply(at: u32) -> String {
     json!({
         "type": "assistant",
         "timestamp": format!("2026-11-29T08:{at:02}:20.000Z"),
-        "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "noted"}]},
+        "message": {"role": "assistant", "id": format!("msg{at}"), "model": "claude-opus-4-8", "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 10 * at}, "content": [{"type": "text", "text": "noted"}]},
     })
     .to_string()
 }
@@ -68,11 +70,17 @@ fn notice_ids(blocks: &[Block]) -> Vec<&str> {
         .collect()
 }
 
+/// What a fold gives: its blocks, each turn's duration and each turn's answer speed.
+struct Folded {
+    blocks: Vec<Block>,
+    durations: Vec<Option<u64>>,
+    answers: Vec<Option<AnswerSpeed>>,
+}
+
 /// Folds `lines` cold, then resumed at every point a durable resume can take, and checks each
-/// resume folds to the cold blocks and turn durations; returns them and where each resume was
-/// taken.
-#[allow(clippy::type_complexity)]
-fn every_resume_point(lines: &[String]) -> (Vec<Block>, Vec<Option<u64>>, Vec<(usize, usize)>) {
+/// resume folds to the cold blocks, turn durations and answer speeds; returns the cold fold and
+/// where each resume was taken.
+fn every_resume_point(lines: &[String]) -> (Folded, Vec<(usize, usize)>) {
     use claude_replay_engine::engine::{meta_stream::align, session::InMemoryStore};
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
     let mut cold = SessionAccumulator::new(adapter);
@@ -83,6 +91,7 @@ fn every_resume_point(lines: &[String]) -> (Vec<Block>, Vec<Option<u64>>, Vec<(u
     }
     let expected = cold.fold().0;
     let durations = cold.open_read().turn_durations;
+    let readings = cold.answer_readings();
     let mut resumed = Vec::new();
     for split in 1..=lines.len() {
         let mut acc = SessionAccumulator::new(adapter);
@@ -119,9 +128,92 @@ fn every_resume_point(lines: &[String]) -> (Vec<Block>, Vec<Option<u64>>, Vec<(u
             durations,
             "durations resumed at line {split}"
         );
+        let got = run.answer_readings();
+        assert_eq!(
+            (&got.turns, &got.totals),
+            (&readings.turns, &readings.totals),
+            "answers resumed at line {split}"
+        );
         resumed.push((split, aligned.committed));
     }
-    (expected, durations, resumed)
+    let folded = Folded {
+        blocks: expected,
+        durations,
+        answers: readings.turns,
+    };
+    (folded, resumed)
+}
+
+/// A notice typed while the agent works, in the records Claude Code 2.1.332 writes for it
+/// (measured by agent-accounts\x27 maintainers on 2026-11-29, ids and paths made neutral): the
+/// queue\x27s `enqueue`, the `queued_command` pickup whose `prompt` is the whole paste (its
+/// `rendered` copy wraps it in a reminder, which is not read), and the queue\x27s `remove` as it is
+/// absorbed mid-turn, after the pickup or before it. The pickup is the tool\x27s notice and no
+/// queued marker is left behind, cold or resumed anywhere.
+#[test]
+fn a_notice_picked_up_mid_turn_leaves_no_queue_marker_in_either_order() {
+    claude_notice::install_key_source(zero_key);
+    let paste = format!(
+        "<pasted_content id=\"310f\">\n{}\n</pasted_content id=\"310f\">",
+        notice("aa-1795907880000-52c8d0")
+    );
+    let call = json!({
+        "type": "assistant", "timestamp": "2026-11-29T08:31:40.000Z",
+        "message": {"role": "assistant", "id": "msg-call", "model": "claude-opus-4-8", "stop_reason": "tool_use",
+            "usage": {"input_tokens": 1, "output_tokens": 5},
+            "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "sleep 10"}}]},
+    })
+    .to_string();
+    let enqueue = json!({"type": "queue-operation", "operation": "enqueue",
+        "timestamp": "2026-11-29T08:31:47.695Z", "content": paste})
+    .to_string();
+    let remove = json!({"type": "queue-operation", "operation": "remove",
+        "timestamp": "2026-11-29T08:31:53.724Z", "content": paste, "reason": "absorbed_mid_turn",
+        "commandUuid": "c-1", "deliveryId": "d-1"})
+    .to_string();
+    let pickup = json!({"type": "attachment", "uuid": "u-pickup", "timestamp": "2026-11-29T08:31:47.693Z",
+        "attachment": {"type": "queued_command", "prompt": paste, "source_uuid": "c-1", "delivery_id": "d-1",
+            "commandMode": "prompt", "origin": {"kind": "human"}, "timestamp": "2026-11-29T08:31:47.693Z", "humanTurn": true},
+        "rendered": [{"content": format!("<system-reminder>\nThe user sent a new message while you were working:\n{paste}\n\nAddress the message above as you continue this turn.\n</system-reminder>")}],
+        "renderedRole": "system", "isSidechain": false, "version": "2.1.332"})
+    .to_string();
+    let result = json!({"type": "user", "timestamp": "2026-11-29T08:31:52.000Z",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "done"}]}})
+    .to_string();
+    for (order, middle) in [
+        ("remove after", [&enqueue, &pickup, &result, &remove]),
+        ("remove before", [&enqueue, &remove, &pickup, &result]),
+    ] {
+        let mut lines = vec![typed("run the slow check", 31), call.clone()];
+        lines.extend(middle.into_iter().cloned());
+        lines.extend([reply(32), typed("and now mine", 40), reply(40)]);
+        let (folded, resumed) = every_resume_point(&lines);
+        assert!(!resumed.is_empty(), "{order}: a resume point was taken");
+        assert_eq!(
+            notice_ids(&folded.blocks),
+            ["aa-1795907880000-52c8d0"],
+            "{order}: the pickup is the tool\x27s notice"
+        );
+        let queued = folded
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, Block::QueueEvent { .. }))
+            .count();
+        assert_eq!(queued, 0, "{order}: no queued marker is left behind");
+        let prompts: Vec<&str> = folded
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::UserText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            prompts,
+            ["run the slow check", "and now mine"],
+            "{order}: the person\x27s turns alone, the notice not among them"
+        );
+    }
 }
 
 #[test]
@@ -140,7 +232,12 @@ fn a_copy_of_a_notice_stays_a_copy_across_every_resume_point() {
         pasted(&first, 5),
         reply(5),
     ];
-    let (expected, _, resumed) = every_resume_point(&lines);
+    let (
+        Folded {
+            blocks: expected, ..
+        },
+        resumed,
+    ) = every_resume_point(&lines);
     assert_eq!(
         notice_ids(&expected),
         ["aa-1-000001", "aa-2-000002"],
@@ -160,7 +257,8 @@ fn a_copy_of_a_notice_stays_a_copy_across_every_resume_point() {
 }
 
 /// A notice typed between turns starts a client turn, which is ours too: its duration is added to
-/// the turn it joins, never put in place of the one that turn had. A turn after it keeps its own.
+/// the turn it joins, never put in place of the one that turn had, and so are the answers to it.
+/// A turn after it keeps its own.
 #[test]
 fn the_work_after_a_notice_adds_its_time_to_the_turn_before() {
     claude_notice::install_key_source(zero_key);
@@ -175,8 +273,17 @@ fn the_work_after_a_notice_adds_its_time_to_the_turn_before() {
         reply(3),
         took(7, 3),
     ];
-    let (expected, durations, _) = every_resume_point(&lines);
-    assert_eq!(notice_ids(&expected), ["aa-3-000003"], "{expected:#?}");
+    let (folded, _) = every_resume_point(&lines);
+    let expected = &folded.blocks;
+    assert_eq!(notice_ids(expected), ["aa-3-000003"], "{expected:#?}");
     assert_eq!(expected.iter().filter(|b| b.opens_turn()).count(), 2);
-    assert_eq!(durations, [Some(45), Some(7)]);
+    assert_eq!(folded.durations, [Some(45), Some(7)]);
+    let speed = |a: &Option<AnswerSpeed>| a.as_ref().map(|a| (a.tok, a.ms, a.n));
+    let speeds: Vec<_> = folded.answers.iter().map(speed).collect();
+    assert_eq!(
+        speeds,
+        [Some((30, 40_000, 2)), Some((30, 20_000, 1))],
+        "the answer to the notice is in the first turn: {:?}",
+        folded.answers
+    );
 }

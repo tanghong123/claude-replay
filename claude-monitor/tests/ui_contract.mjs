@@ -25,7 +25,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -2733,6 +2733,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const manual = compactionTick({ compact_trigger: "manual" });
   assert.equal(manual.glyph, "✂"); assert.equal(manual.sizes, "", "no sizes when the record has none");
   assert.equal(compactionTick({}).trigger, "auto", "an unknown trigger reads as automatic");
+  // #s754: a notice from agent-accounts is a tick of the same shape, the tool's glyph and its kind.
+  assert.deepEqual(noticeTick({ kind: "called-off", headline: "The move is called off." }), { glyph: "⚇", title: "The move is called off.", sizes: "called off", what: "notice" });
+  assert.equal(noticeTick({}).title, "A notice from agent-accounts", "an index entry with no headline still names the tool");
+  assert.match(viewSource, /else if \(record\.kind === "notice"\) epochs\.push\(\{ at: i, tick: noticeTick\(record\.notice \|\| \{\}\) \}\)/, "a notice becomes a tick from the record's facts");
+  assert.match(viewSource, /for \(const n of owedIndex\(\)\?\.notices \|\| \[\]\)/, "…and from the turn index while its record is still coming");
+  const notice = viewRecord({ t: "block", kind: "notice", id: "b9", head: { summary: "Moved to B." }, notice: { kind: "moved" }, body: [{ p: "md", h: "<p>Carry on.</p>" }] });
+  assert.equal(notice.renderer, "notice", "a step of its own renderer, never the person's turn");
+  assert.equal(notice.t, "tool");
+  assert.equal(notice.name, "agent-accounts");
+  assert.equal(notice.summary, "Moved to B.", "headed by what it says");
   assert.match(viewSource, /<span class="outline-epoch-glyph" aria-hidden="true">\$\{r\.tick\.glyph\}<\/span>/, "the glyph");
   assert.match(viewSource, /<span class="outline-epoch-sizes">\$\{escapeText\(r\.tick\.sizes\)\}<\/span>/, "…and the sizes");
   assert.doesNotMatch(shellSource, /context compacted/, "…and no prose");
@@ -4091,7 +4101,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const arms = [...htmlBody.matchAll(/([A-Z][A-Za-z]*) => "([a-z]+)"/g)];
   assert.deepEqual(arms.map(arm => arm[1]), variants, "BlockKind::html must answer for every variant, in order");
   const kinds = [...new Set(arms.map(arm => arm[2]))];
-  assert.equal(kinds.length, 16, `the wire vocabulary is sixteen kinds: ${kinds.join(" ")}`);
+  assert.equal(kinds.length, 17, `the wire vocabulary is seventeen kinds: ${kinds.join(" ")}`);
 
   // ── the app shell: no emitted kind may reach the "fallback" renderer ────────────────────
   // Its dispatch is ten explicit branches and a hand-written Set, and a Set lookup cannot fail

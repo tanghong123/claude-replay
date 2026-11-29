@@ -297,6 +297,18 @@ export function compactionTick(head = {}) {
   };
 }
 
+/** #s754: what the turns pane draws for a notice from agent-accounts: the tool's glyph and the
+ *  notice's kind (moved, wait, …) in the place a compaction keeps its sizes, its headline the
+ *  tooltip. */
+export function noticeTick(notice = {}) {
+  return {
+    glyph: "⚇",
+    title: notice.headline || "A notice from agent-accounts",
+    sizes: String(notice.kind || "notice").replace(/-/g, " "),
+    what: "notice",
+  };
+}
+
 export function viewRecord(record) {
   const head = record.head || {};
   if (record.kind === "user") {
@@ -332,6 +344,9 @@ export function viewRecord(record) {
     return view;
   }
   if (record.kind === "compaction") return rendererRecord(record, "context", "Context compacted");
+  // #s754: a notice from agent-accounts is a step like a compaction, never the person's turn: one
+  // line headed by the tool and what the notice says, its notes, quotes and asks folded under it.
+  if (record.kind === "notice") return rendererRecord(record, "notice", "agent-accounts");
   // A slash command is the user speaking (#113, the classic page's turn card): a user view with
   // the command's badge, its argument preview and the `N lines` chip as the head module reads it.
   if (record.kind === "command") return { t: "user", id: record.id, html: partsHtml(record.body), markdown: true, source: record, command: { name: String(head.badge || head.name || "command").replace(/^\//, ""), preview: head.preview || "", lines: toolHead(head).lines != null ? `${toolHead(head).lines} lines` : "" } };
