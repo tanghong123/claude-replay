@@ -1098,7 +1098,18 @@ replaced a shown row about every 39ms, so measured on iOS 27.0 the glyph's tap g
 time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one (the
 last finger's, with two down), the panes' render and the current row's mark only note that they are
 wanted, and the click's dispatch writes what waited, before its own handlers; a mouse or a pen is never
-held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
+held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`). **Nor is the transcript**
+(#s758, `touchRecords`): on iOS 27.0 all 12 taps of 100 the dock lost on a live session filling by
+turn had the transcript's window remounted between touchstart and touchend, and at most 2 of the 88
+that clicked had one there. So under the same hold a records change and a piece of the head wait
+(`updateRecords`, `takeFills`; a still view's release goes back through it, since it can come between
+a lift and its click), and go in on a timer just after the click's handlers, which act on the
+transcript the reader tapped; a run of presses holds them at most 2 s (`TOUCH_HOLD_MAX`, judged by a
+timer of its own, never the clock again) from the first one held, and a press after a capped
+press's release holds again (`a_finger_on_the_page_holds_the_transcript_until_its_click`,
+`a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap`). A
+pane render no records change asks for (the index landing) is still what the click's own dispatch
+writes (`a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
