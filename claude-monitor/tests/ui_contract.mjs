@@ -2915,7 +2915,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const vm = readFileSync(new URL("../../claude-monitor/src/codex-ui/view-model.js", import.meta.url), "utf8");
   assert.match(vm, /export const plainText = record => recordText\(recordForSearch\(record\), stripTags\)/, "the app shell searches the record's text");
   const viewSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
-  assert.match(viewSrc, /if \(!Number\.isInteger\(index\) \|\| !matched\.has\(index\) \|\| root\.parentElement\?\.closest\("\[data-block-index\]"\)\) continue;/, "every matched top-level record in the window is marked");
+  assert.match(viewSrc, /if \(root\.parentElement\?\.closest\("\[data-block-index\]"\)\) continue;\n\s+const index = Number\(root\.dataset\.blockIndex\);\n\s+if \(!Number\.isInteger\(index\) \|\| !matched\.has\(index\)\) \{\n\s+if \(searchMarked\.has\(root\) \|\| root\.querySelector\("mark\.search-mark"\)\) unmarkRoot\(root\);/, "every matched top-level record in the window is marked, and one that left the hits is unmarked");
+  assert.match(viewSrc, /if \(was && was\.key === key && was\.marks === root\.querySelectorAll\("mark\.search-mark"\)\.length && was\.text === root\.textContent\) continue;/, "#s760: a record whose marks would come out the same is left as it is");
   assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
   console.log("#111 search haystack cases passed");
 }

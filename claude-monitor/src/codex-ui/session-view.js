@@ -604,10 +604,12 @@ sessionCopyMenu.addEventListener("click", async event => {
 
 let pendingAnswerRefresh = false;
 const viewport = new Viewport(transcript, byId("transcriptInner"), recordState, {
-  afterRender: () => { applyFilters(); markSearch(); paintCodeBars(); updateStickyHeaders(); updateOutlineFocus(); updateTurnBar(); },
+  afterRender: () => { applyFilters(); paintCodeBars(); markSearch(); updateStickyHeaders(); updateOutlineFocus(); updateTurnBar(); },
   // A unit just drawn, before the engine compares it with the one mounted (#s755): painted as
-  // `afterRender` paints the window, so a unit whose markup is unchanged reads as the same.
-  drawn: root => { markRoots(root); paintCodeBars(root); },
+  // `afterRender` paints the window, so a unit whose markup is unchanged reads as the same. The code
+  // bars are painted before the marks in both (#s760), so a hit in a bar's label is marked alike and
+  // what a record root holds once marked is what it keeps.
+  drawn: root => { paintCodeBars(root); markRoots(root); },
   // The window is where it will stay (#209): repaint the bar from the engine's OWN belief of where
   // the reader is. `afterRender` fires before the transaction's placement, so a bar painted there
   // can name a window the place has since moved — measured at three turns behind, until a
@@ -2795,7 +2797,7 @@ function markRoots(scope) {
   // Every hit in the mounted window is marked, the current record's first one stronger (#111,
   // the classic page's rule): a reader sees how many hits a screen holds, not one at a time.
   const needle = recordState.search, matched = new Set(recordState.matches), current = recordState.matches[recordState.match];
-  const wanted = recordState.searchMask || 0, whole = !!recordState.searchWhole;
+  const wanted = recordState.searchMask || 0, whole = !!recordState.searchWhole, tools = queryTools().map(t => `${t.prefix ? "^" : "="}${t.name}`).join("\u0001");
   const roots = [...scope.querySelectorAll("[data-block-index]")];
   if (scope.matches?.("[data-block-index]")) roots.unshift(scope);
   for (const root of roots) {
@@ -2805,7 +2807,7 @@ function markRoots(scope) {
       if (searchMarked.has(root) || root.querySelector("mark.search-mark")) unmarkRoot(root);
       continue;
     }
-    const key = `${index}\u0000${needle}\u0000${whole}\u0000${wanted}\u0000${index === current}`;
+    const key = `${index}\u0000${needle}\u0000${whole}\u0000${wanted}\u0000${tools}\u0000${index === current}`;
     const was = searchMarked.get(root);
     if (was && was.key === key && was.marks === root.querySelectorAll("mark.search-mark").length && was.text === root.textContent) continue;
     unmarkRoot(root);

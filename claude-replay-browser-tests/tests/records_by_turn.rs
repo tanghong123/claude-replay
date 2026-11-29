@@ -2311,6 +2311,13 @@ const NOOP_WRITES: &str = r#"(function(){
     }
     var touched = new Set(), stripped = new Set();
     records.forEach(function (r) {
+      // A unit is put in already marked (its marks made as it was drawn, before it was in the page):
+      // its record roots are what it holds from then on.
+      Array.prototype.forEach.call(r.addedNodes, function (n) {
+        if (n.nodeType !== 1) return;
+        if (n.hasAttribute('data-block-index')) { var own = rootOf(n); if (own) touched.add(own); }
+        n.querySelectorAll('[data-block-index]').forEach(function (e) { var top = rootOf(e); if (top) touched.add(top); });
+      });
       var root = rootOf(r.target);
       if (!root) return;
       touched.add(root);
@@ -2467,7 +2474,7 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
         all.len()
     );
     // #s760: what is left alone is still marked right. One hit is the current one; a step moves it
-    // to another record, rewriting only the two records it changes; and a text written in place
+    // to another record, and no record it rewrites ends as it was; and a text written in place
     // inside a marked record is marked at the next reconcile.
     // The rest of the head let in first, so a step's hit is never behind a read the shim holds; each
     // piece's fill is watched as the ones before were.
@@ -2493,7 +2500,10 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
     );
     harness::until(
         &tab,
-        &format!("(function(){{ var now = {CURRENT}; return /^\\d+$/.test(now) && now !== {:?}; }})()", before.as_str().unwrap()),
+        &format!(
+            "(function(){{ var now = {CURRENT}; return /^\\d+$/.test(now) && now !== {:?}; }})()",
+            before.as_str().unwrap()
+        ),
         "the step's current hit in another record",
         Duration::from_secs(10),
         CURRENT,
@@ -2502,7 +2512,7 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
     let stepped = noops(&tab);
     assert!(
         stepped.len() == filled.len(),
-        "a step takes out and puts back only the marks it changes: {:?}",
+        "a step leaves no record's marks taken out and put back as they were: {:?}",
         &stepped[filled.len()..]
     );
     let written = harness::eval(

@@ -1092,7 +1092,7 @@ and the code bars' paint before the engine compares it (the viewport's `drawn`),
 carries no `data-prod-sticky`, and the pads are written only where they change, a bottom pad that
 only grows waiting for the mount that writes it. Under a query a record root is marked again only
 where its marks would change (#s760, `markRoots` and `searchMarked`): it was drawn again, the query,
-its whole words, its scope or the current hit moved for it, it came into the hits or left them, or what
+its whole words, its scope, its `o(…)` tools or the current hit moved for it, it came into the hits or left them, or what
 it holds was written in place (its text, or its marks taken out by a writer), read back from its text
 and its count of marks, never written; `markSearch` used to take every mark in the window out and put
 it back at each reconcile. The case counts marks taken out and put back in a record root the batch
