@@ -834,14 +834,16 @@ impl<'a> Replayer<'a> {
                     };
                     if !fresh {
                         // After a notice (#s754), the duration of its own work is added to the
-                        // turn it joins. Which one that is goes by time: a duration that began
-                        // over a second before the notice is the work it interrupted or followed
+                        // turn it joins. Which one that is goes by when it was written: one
+                        // written within a second of the notice is the work the notice followed
                         // (a notice delivered as the turn ends arrives a few ms ahead of that
-                        // turn's own duration), folded as ever, and the notice's comes next.
+                        // work's own duration), folded as ever, since an answer to the notice
+                        // takes a round trip at least; the next is the notice's. Never by how long
+                        // the work took, which is whole seconds rounded down.
                         let joins = match self.notice_turn {
                             Some((turn, since)) if turn == self.user_times.len() => !matches!(
                                 (at, since),
-                                (Some(at), Some(since)) if at - (*secs as f64) < since - 1.0
+                                (Some(at), Some(since)) if at - since < 1.0
                             ),
                             _ => false,
                         };

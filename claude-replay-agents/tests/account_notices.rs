@@ -534,3 +534,44 @@ fn a_notice_after_a_turn_with_no_duration_spends_its_mark_on_its_own_time() {
     assert_eq!(folded.durations, [Some(30)]);
     assert_eq!(durations_without(&lines, &[1, 2, 3]), folded.durations);
 }
+
+/// The work a notice followed began under two seconds before it, and took 1,610 ms (read as 1 s):
+/// its duration, written within a second of the notice, is still that work's, so it replaces the
+/// turn's as with no notice, and the notice's 5 s is added (the re-review of #s754: judged by
+/// how long the work took, it read as the notice's own, and the notice's 5 s replaced it).
+#[test]
+fn a_duration_written_just_after_a_notice_is_the_work_it_followed_however_short() {
+    claude_notice::install_key_source(zero_key);
+    let n = paste_of(&notice("aa-10-000010"));
+    let queue = |op: &str, ts: &str| {
+        at(
+            json!({"type": "queue-operation", "operation": op, "content": n}),
+            ts,
+        )
+    };
+    let lines = [
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        answer_at("2026-11-29T08:00:59.000Z", "m1"),
+        took_at(60, "2026-11-29T08:01:00.000Z"),
+        job_done_at("2026-11-29T08:02:28.400Z"),
+        queue("enqueue", "2026-11-29T08:02:29.000Z"),
+        answer_at("2026-11-29T08:02:29.500Z", "m2"),
+        queue("dequeue", "2026-11-29T08:02:30.000Z"),
+        user_at(&n, "2026-11-29T08:02:30.002Z"),
+        at(
+            json!({"type": "system", "subtype": "turn_duration", "durationMs": 1_610}),
+            "2026-11-29T08:02:30.010Z",
+        ),
+        answer_at("2026-11-29T08:02:35.000Z", "m3"),
+        took_at(5, "2026-11-29T08:02:35.100Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-10-000010"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(6)]);
+    assert_eq!(durations_without(&lines, &[4, 6, 7, 9, 10]), [Some(1)]);
+}
