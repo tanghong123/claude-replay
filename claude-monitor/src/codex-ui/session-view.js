@@ -4354,6 +4354,11 @@ function openTaskPopover(index, opener) {
   const tasks = recordState.meta?.tasks || [];
   const task = tasks[index];
   if (!task) return;
+  // #s756: the panes render a finger held (#s753) is written as the click of its tap is dispatched,
+  // before this handler, so a row whose task changed during the tap was drawn again and the button
+  // that opened the card is out of the page; a node out of the page measures at (0, 0), which put
+  // the card at the corner. It opens beside the row drawn in its place, else beside the list.
+  if (!opener?.isConnected) { const list = byId("navigatorWork"); opener = list?.querySelector(`[data-task-open="${index}"]`) ?? (list?.isConnected ? list : opener); }
   const key = String(task.id ?? index);
   // #s285: while a records-by-turn head is out, a record the page holds is where the task's status
   // was last recorded only when it is in the tail, which is always held and comes after every record
