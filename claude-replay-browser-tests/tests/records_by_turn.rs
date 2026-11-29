@@ -14,7 +14,9 @@
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
 //! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
-//! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753).
+//! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753);
+//! 2769 and 2697 for the transcript held under a finger, and 2765 for a pane render the index asks
+//! for under one (#s758).
 
 mod harness;
 
@@ -2108,6 +2110,78 @@ fn a_finger_on_the_page_holds_the_transcript_until_its_click() {
     assert!(
         first >= click && drawn >= click && drawn - lift < 350.0 && click - lift < 300.0,
         "nothing is written to the transcript before the tap's click, and the turn goes in right after it: {tapped}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s758: a press holds the session's changes back no longer than 2 s (`TOUCH_HOLD_MAX`), on a timer
+/// of its own: a finger that rests on the dock while a turn is tailed sees the turn drawn about 2 s
+/// after it reached the page, the finger still down, not when the press itself gives up (5 s) or
+/// another change comes.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(2697, "by-turn-finger-cap", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    let at = harness::probe(
+        &tab,
+        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__lifts = []; new MutationObserver(function () { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); var r = document.getElementById('phonePane-turns').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    let stamps = "JSON.stringify({ marked: window.__marked, drawnAt: window.__drawnAt, lifts: window.__lifts })";
+    harness::until(
+        &tab,
+        "window.__writes.length === 0 || performance.now() - window.__writes[window.__writes.length - 1] > 600",
+        "a quiet transcript",
+        Duration::from_secs(10),
+        stamps,
+    );
+    watch_pulls_for(&tab, "a turn held past the cap");
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    finger(&tab, Some(point));
+    harness::append(
+        &path,
+        &harness::user_at("a turn held past the cap", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        "window.__marked.length > 0",
+        "the turn at the page while the finger is down",
+        Duration::from_secs(4),
+        stamps,
+    );
+    // Drawn by the cap, while the finger is still down: well before the press would give up.
+    harness::until(
+        &tab,
+        "window.__drawnAt != null",
+        "the turn drawn by the cap, the finger still down",
+        Duration::from_millis(3500),
+        stamps,
+    );
+    let capped: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default();
+    finger(&tab, None);
+    let (marked, drawn) = (
+        capped["marked"][0].as_f64().unwrap_or(f64::NAN),
+        capped["drawnAt"].as_f64().unwrap_or(f64::NAN),
+    );
+    assert!(
+        capped["lifts"].as_array().is_some_and(|l| l.is_empty())
+            && drawn - marked >= 1700.0
+            && drawn - marked < 2600.0,
+        "a held turn is drawn about 2 s after it reached the page, the finger still down: {capped}"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),

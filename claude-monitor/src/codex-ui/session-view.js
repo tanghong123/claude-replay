@@ -1157,11 +1157,13 @@ let heldRecords = null;
 // touchend, and at most 2 of the 88 that clicked had one there. A run of presses holds them no
 // longer than `TOUCH_HOLD_MAX` from the first one held: then what waits goes in on its own timer,
 // and the rest of that run goes in as it comes.
-let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0, touchCap = 0;
+let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0, touchCap = 0, touchOver = false;
 const TOUCH_HOLD_MAX = 2000;
 // Two snapshots of the store as one: the NEWER one's records and meta, the lowest rewritten index.
 const merged = (older, newer) => older ? { records: newer.records, meta: newer.meta, changedFrom: Math.min(older.changedFrom, newer.changedFrom), prepended: older.prepended || newer.prepended } : newer;
-const touchHolds = () => navHeld && !(touchSince && performance.now() - touchSince >= TOUCH_HOLD_MAX);
+// The cap is its timer alone (`touchOver`): asking the clock again could read a timer that fired a
+// hair early, against a coarse clock (Safari's is 1 ms), as still within it and hold what it let go.
+const touchHolds = () => navHeld && !touchOver;
 function noteTouchHeld() {
   if (touchSince) return;
   touchSince = performance.now();
@@ -1170,7 +1172,7 @@ function noteTouchHeld() {
 }
 /** The run of presses has held its first change `TOUCH_HOLD_MAX`: what waits goes in now. */
 function touchOverdue() {
-  touchCap = 0;
+  touchCap = 0; touchOver = true;
   const held = touchRecords, fills = touchFills;
   touchRecords = null; touchFills = false;
   if (held) updateRecords(held);
@@ -1178,7 +1180,7 @@ function touchOverdue() {
 }
 function dropTouchHold() {
   clearTimeout(touchApply); clearTimeout(touchCap);
-  touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0;
+  touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0; touchOver = false;
 }
 // #s276: a turn the reader chose in the Turns pane while its records were still on their way: it is
 // landed on once they arrive, unless the reader has moved since (`at` against the engine's input).
