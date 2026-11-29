@@ -1917,7 +1917,45 @@ function indexedTurn(t) {
   const view = t.kind === "peer" ? { peer: { from: t.head?.from || "another session", mode: t.head?.mode || "" } } : { reply: t.kind === "user" ? replyContext(t) || undefined : undefined };
   return { from: t.r, turn: Number(t.turn) || 0, label: t.label || "", view, pending: true };
 }
+/* #s753: the outline panes are never written under a finger. iOS WebKit withholds a tap's click when
+ * what is shown changes just after the tap's synthetic mousemove: it takes the tap for a hover that
+ * revealed something. Measured on iOS 27.0 (hd-replay, the AM walk iPhone, a touch synthesized at the
+ * screen point): with the Turns sheet open over a session read by turn, whose head replaced a shown
+ * row about every 39ms, the Turns glyph's tap got its touchend and two mousemoves and then no click,
+ * every time. So from a touch's press until its click, or 400ms after it lifts or is cancelled
+ * without one, the panes' render only notes that it is wanted, and one render once the click has been
+ * dispatched writes what waited. A mouse or a pen is never held. `var`: the mount renders the panes
+ * before it reaches these lines. */
+var navHeld = false, navWanted = false, navRelease = 0;
+function releaseNav() {
+  clearTimeout(navRelease);
+  navHeld = false;
+  if (navWanted) renderNavigator();
+}
+addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch") return;
+  clearTimeout(navRelease);
+  navHeld = true;
+  // A press that never lifts, as far as the page hears, holds no longer than this.
+  navRelease = setTimeout(releaseNav, 5000);
+}, { capture: true, signal });
+const liftNav = event => {
+  if (event.pointerType !== "touch" || !navHeld) return;
+  clearTimeout(navRelease);
+  navRelease = setTimeout(releaseNav, 400);
+};
+addEventListener("pointerup", liftNav, { capture: true, signal });
+addEventListener("pointercancel", liftNav, { capture: true, signal });
+addEventListener("click", () => {
+  if (!navHeld) return;
+  // A handler of this click that renders the panes writes at once; what waited is written after it.
+  navHeld = false;
+  clearTimeout(navRelease);
+  navRelease = setTimeout(releaseNav, 0);
+}, { capture: true, signal });
 function renderNavigator() {
+  if (navHeld) { navWanted = true; return; }
+  navWanted = false;
   const turns = recordState.units.filter(unit => unit.type === "user");
   const loading = recordState.units.some(unit => unit.type === "pending");
   // #s276: while the head is out, the turn index lists the turns it holds, so the pane is whole

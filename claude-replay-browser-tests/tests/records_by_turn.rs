@@ -1946,3 +1946,196 @@ fn a_fill_rewrites_only_the_turns_pane_rows_it_changed() {
         "a new turn adds its own row and writes no other: {grown}"
     );
 }
+
+/// A finger's touch at `(x, y)`: down (`Some`) or lifted (`None`), and nothing else.
+fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
+    };
+    let (kind, points) = match at {
+        Some((x, y)) => (
+            Touch::TouchStart,
+            vec![TouchPoint {
+                x,
+                y,
+                radius_x: None,
+                radius_y: None,
+                rotation_angle: None,
+                force: None,
+                tangential_pressure: None,
+                tilt_x: None,
+                tilt_y: None,
+                twist: None,
+                id: Some(0.0),
+            }],
+        ),
+        None => (Touch::TouchEnd, Vec::new()),
+    };
+    tab.call_method(DispatchTouchEvent {
+        Type: kind,
+        touch_points: points,
+        modifiers: None,
+        timestamp: None,
+    })
+    .expect("the finger's touch");
+}
+
+/// #s753, the click (hd-replay on the AM walk iPhone, iOS 27.0, a touch synthesized at the screen
+/// point): iOS WebKit withholds a tap's click when what is shown changes just after the tap's
+/// synthetic mousemove, and with the Turns sheet open over a session read by turn the head replaced
+/// a shown row about every 39ms, so the glyph's second tap got its touchend and no click, every time.
+/// The outline panes now write nothing from a finger's press until its click, or 400ms after it lifts
+/// without one. Chrome has no such observer, so the case holds that rule: a piece of the head released
+/// under a finger changes nothing in the shown list; lifted with no click, it lands 400ms after the
+/// lift; a second piece under a finger that then taps lands as the tap's click is dispatched, not
+/// before and not 400ms on.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
+    let _serial = serial();
+    let (_m, _b, tab, _path) = open(2767, "by-turn-finger", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    tab.find_element("#phonePane-turns")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorTurns'))",
+        "the Turns sheet open with the list in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Every write to the list, the finger's lifts and the clicks, each stamped on the page's clock.
+    let at = harness::probe(
+        &tab,
+        "(function(){ var list = document.getElementById('navigatorTurns'); window.__listWrites = []; window.__lifts = []; window.__clicks = []; new MutationObserver(function (rs) { window.__listWrites.push(performance.now()); }).observe(list, { childList: true, subtree: true, attributes: true, characterData: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); addEventListener('click', function () { window.__clicks.push(performance.now()); }, true); var r = document.querySelector('#phonePaneMenu .phone-pane-head strong').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    let stamps = "JSON.stringify({ writes: window.__listWrites, lifts: window.__lifts, clicks: window.__clicks, pending: document.querySelectorAll('#navigatorTurns .outline-turn-pending').length, sheet: !document.getElementById('phonePaneMenu').hidden })";
+    let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+
+    // A finger down on the sheet's title, and a piece of the head released under it.
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    finger(&tab, Some(point));
+    harness::eval(&tab, "window.__release(1)");
+    std::thread::sleep(Duration::from_millis(450));
+    let held = read(&tab);
+    assert!(
+        held["writes"].as_array().is_some_and(|w| w.is_empty())
+            && held["pending"] == pending
+            && held["sheet"] == true,
+        "a piece of the head that came under a finger wrote nothing to the shown list: {held}"
+    );
+    // Lifted with no click (its touchend's default prevented, as a scroll's is): it lands 400ms on.
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let lifted = read(&tab);
+    let (lift, first) = (
+        lifted["lifts"][0].as_f64().unwrap(),
+        lifted["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        lifted["clicks"].as_array().is_some_and(|c| c.is_empty())
+            && first - lift >= 350.0
+            && first - lift < 1500.0,
+        "with no click, what waited is written 400ms after the lift: {lifted}"
+    );
+
+    // A tap: a piece released under the finger and come in while it is down (as the first part's
+    // did, which the old code wrote within this wait), then the lift and its click at once. It lands
+    // as the click is dispatched, well before the 400ms after the lift would have let it.
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'",
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "another piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    finger(&tab, Some(point));
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the piece handed over under the finger, and the next read asked for",
+        Duration::from_secs(5),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let down = read(&tab);
+    assert!(
+        down["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "the second piece too wrote nothing to the list while the finger was down: {down}"
+    );
+    finger(&tab, None);
+    click_point(&tab, point);
+    harness::until(
+        &tab,
+        &format!("window.__clicks.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the tap's click came",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let tapped = read(&tab);
+    let (lift, click, first) = (
+        tapped["lifts"][0].as_f64().unwrap(),
+        tapped["clicks"][0].as_f64().unwrap(),
+        tapped["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        tapped["sheet"] == true && first >= click && first - click < 100.0 && click - lift < 300.0,
+        "nothing is written before the tap's click, and what waited is written as it is dispatched: {tapped}"
+    );
+}
+
+/// A mouse's press and release at `(x, y)`: the click a phone sends after a tap's touchend.
+fn click_point(tab: &headless_chrome::Tab, (x, y): (f64, f64)) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchMouseEvent, DispatchMouseEventTypeOption as Mouse, MouseButton,
+    };
+    for kind in [Mouse::MousePressed, Mouse::MouseReleased] {
+        tab.call_method(DispatchMouseEvent {
+            Type: kind,
+            x,
+            y,
+            modifiers: None,
+            timestamp: None,
+            button: Some(MouseButton::Left),
+            buttons: None,
+            click_count: Some(1),
+            force: None,
+            tangential_pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            twist: None,
+            delta_x: None,
+            delta_y: None,
+            pointer_Type: None,
+        })
+        .expect("the tap's click");
+    }
+}

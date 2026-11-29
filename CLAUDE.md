@@ -1077,7 +1077,13 @@ compose box's line and its image strip each compare first), held by
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
 phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4
 Simulator) and iOS 27 dropped the taps that came while it did
-(`a_fill_rewrites_only_the_turns_pane_rows_it_changed`).
+(`a_fill_rewrites_only_the_turns_pane_rows_it_changed`). **Nor are the outline panes written under a
+finger** (#s753, `navHeld` in `session-view.js`): iOS WebKit withholds a tap's click when what is
+shown changes just after the tap's synthetic mousemove, and with the Turns sheet open the head
+replaced a shown row about every 39ms, so measured on iOS 27.0 the glyph's tap got no click, every
+time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one, the
+panes' render only notes that it is wanted, and one render after the click writes what waited; a
+mouse or a pen is never held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
