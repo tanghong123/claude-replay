@@ -133,6 +133,16 @@ pub struct Replayer<'a> {
     /// with one of them is a copy, and folds as text. Persisted through the meta stream
     /// (`MetaRecord::inbox_ids`) so a resumed fold knows the committed ones.
     inbox_ids: std::collections::HashSet<String>,
+    /// The agent-accounts notices met so far, by id (#s754): only the first is the notice, as the
+    /// first copy of a relayed message is the person's. Persisted through the meta stream
+    /// (`MetaRecord::notice_ids`) so a resumed fold knows the committed ones.
+    notice_ids: std::collections::HashSet<String>,
+    /// The turn a notice joined, by its place in `user_times`, while the client has recorded no
+    /// duration since (#s754): a notice typed between turns starts a client turn of its own, which
+    /// is ours too, so the duration the client writes for it is added to the turn's rather than
+    /// put in its place. Never persisted: a resume starts at a turn's head, and the client closes
+    /// a notice's work before the next one opens.
+    notice_turn: Option<usize>,
     /// The sessions that wrote to this one, by address (#s355): each peer message's `addr` ->
     /// the name it arrived under, the latest winning. A message this session sends to one of
     /// those addresses names its recipient from here. Persisted through the meta stream
@@ -304,6 +314,8 @@ impl<'a> Replayer<'a> {
             last_skill: None,
             agent_ids: HashMap::new(),
             inbox_ids: std::collections::HashSet::new(),
+            notice_ids: std::collections::HashSet::new(),
+            notice_turn: None,
             peer_names: HashMap::new(),
             refused: BTreeMap::new(),
             replies: Vec::new(),
@@ -489,6 +501,30 @@ impl<'a> Replayer<'a> {
                             mode: p.mode.clone(),
                             text: p.text.clone(),
                             addr: p.addr.clone(),
+                        });
+                    } else {
+                        self.out.push(Block::UserText(text.clone()));
+                    }
+                }
+                Message::AccountNotice { text, notice } => {
+                    // Delivered like any prompt: a queued copy is popped by the text it was
+                    // queued under (#52), whether this arrived as the user record or the pickup.
+                    let named = Some(text.trim()).filter(|t| !t.is_empty());
+                    if let Some(pos) =
+                        named.and_then(|t| self.queue.iter().position(|q| q.content == t))
+                    {
+                        let item = self.queue.remove(pos);
+                        if let Some(mi) = item.marker_idx {
+                            self.suppress.push(mi);
+                        }
+                    }
+                    // Only the first notice with an id is the tool's (#s754); a later copy reads
+                    // as the text it is, a prompt like any other.
+                    if self.notice_ids.insert(notice.id.clone()) {
+                        self.notice_turn = Some(self.user_times.len());
+                        self.out.push(Block::AccountNotice {
+                            text: text.clone(),
+                            notice: (**notice).clone(),
                         });
                     } else {
                         self.out.push(Block::UserText(text.clone()));
@@ -790,8 +826,12 @@ impl<'a> Replayer<'a> {
                         _ => false,
                     };
                     if !fresh {
+                        let joined = self.notice_turn.take() == Some(self.user_times.len());
                         if let Some(slot) = self.turn_durations.last_mut() {
-                            *slot = Some(*secs);
+                            *slot = Some(match *slot {
+                                Some(had) if joined => had + *secs,
+                                _ => *secs,
+                            });
                         }
                     }
                 }
@@ -1103,6 +1143,7 @@ impl<'a> Replayer<'a> {
     ) {
         self.agent_ids = mm.agent_ids.clone();
         self.inbox_ids = mm.inbox_ids.iter().cloned().collect();
+        self.notice_ids = mm.notice_ids.iter().cloned().collect();
         self.peer_names = mm
             .peer_names
             .iter()

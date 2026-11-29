@@ -29,7 +29,7 @@
 use crate::fold::FoldPolicy;
 use crate::model::{
     AgentStatus, AttachmentContent, AttachmentKind, Block, BlockKind, CompactTrigger, Hunk,
-    SubAgent,
+    NoticeQuote, SubAgent,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -57,6 +57,7 @@ pub const ALL_KINDS: &[BlockKind] = &[
     BlockKind::Skill,
     BlockKind::Tool,
     BlockKind::Compaction,
+    BlockKind::Notice,
 ];
 
 /// The variant's Rust NAME (not its wire string) — the join key to the engine's source when
@@ -81,6 +82,7 @@ pub fn variant_name(kind: BlockKind) -> &'static str {
         Skill => "Skill",
         Tool => "Tool",
         Compaction => "Compaction",
+        Notice => "Notice",
     }
 }
 
@@ -158,6 +160,12 @@ pub const CLAIMS: &[KindClaim] = &[
         parts: &["md"],
         why: "the `Compaction` arm pushes the continuation summary as `md`; the sizes are head \
               fields",
+    },
+    KindClaim {
+        kind: "notice",
+        parts: &["md", "pre"],
+        why: "the `AccountNotice` arm pushes its notes, the line naming a quote and its asks as \
+              `md`, and each quote verbatim through `pre_part`; the headline is the head (#s754)",
     },
     KindClaim {
         kind: "bash",
@@ -476,6 +484,30 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
             pre_tokens: 996_000,
             post_tokens: 18_000,
             summary: "The audit derives its corpus from BlockKind and the emitter's parts.".into(),
+        }],
+        // Built as the fold builds it, past the signature: the corpus is the block, not the
+        // transcript, and the parts are the emitter's.
+        Notice => vec![Block::AccountNotice {
+            text: String::new(),
+            notice: crate::model::Notice {
+                kind: "moved".into(),
+                id: "aa-1795907880000-c41d9e".into(),
+                at: "2026-11-29T07:18:00+08:00".into(),
+                on: "B".into(),
+                from: Some("A".into()),
+                to: None,
+                until: None,
+                headline: "This session moved from Claude account A to B at 07:18.".into(),
+                notes: vec!["Your conversation was compacted first, on A.".into()],
+                quotes: vec![NoticeQuote {
+                    of: "draft".into(),
+                    text: "one more thing: keep <b>bold</b> & \"quoted\"".into(),
+                }],
+                asks: vec![
+                    "Check `git status` before going on.".into(),
+                    "Then carry on.".into(),
+                ],
+            },
         }],
     }
 }

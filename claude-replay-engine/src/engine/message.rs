@@ -156,6 +156,14 @@ pub enum Message {
         /// such a copy, which a resumed fold reads back from its committed blocks as well.
         peer: Option<Box<InboxPeer>>,
     },
+    /// A notice from agent-accounts whose signature the adapter verified (#s754). The fold makes
+    /// it an `AccountNotice` block the first time its id is met in the session, and a `UserText`
+    /// of `text` after that. `text` is what the turn would be as ordinary text, and the content a
+    /// queued copy is matched by.
+    AccountNotice {
+        text: String,
+        notice: Box<crate::model::Notice>,
+    },
     /// A message from another agent session (#s79): opens a turn like a prompt and becomes a
     /// `PeerText` block, never a `UserText` — the person did not type it. `text` is the message
     /// alone; `from` and `mode` name the sending session as the client recorded them.
@@ -356,6 +364,8 @@ impl Message {
             Message::UserText { .. }
                 | Message::UserReply { .. }
                 | Message::UserInbox { .. }
+                // #s754: a later copy of a notice is the text it is, which opens a turn.
+                | Message::AccountNotice { .. }
                 | Message::PeerText { .. }
                 | Message::Command { .. }
                 | Message::CommandStdout { .. }

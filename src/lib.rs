@@ -35,6 +35,10 @@ pub fn run_viewer() -> Result<()> {
     claude_replay_core::claude_inbox::install_key_source(
         claude_replay_core::claude_inbox::key_from_state_dir,
     );
+    // #s754: and for the agent-accounts notices, read where agent-accounts keeps it.
+    claude_replay_core::claude_notice::install_key_source(
+        claude_replay_core::claude_notice::key_from_state_dir,
+    );
     // The two flags `--unknown` shares (#276) each go with either of two others, which clap's own
     // `requires` cannot say — so they are refused here, before anything runs, rather than ignored.
     anyhow::ensure!(

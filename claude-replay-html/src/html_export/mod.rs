@@ -17,8 +17,8 @@ use crate::diff::{diff_row_groups, DiffKind};
 use crate::fold::FoldPolicy;
 use crate::highlight;
 use crate::model::{
-    AssistantPhase, AttachmentContent, Block, Inbox, LoadedAttachment, ReplyContext, ReplyResponse,
-    ToolStatus,
+    AssistantPhase, AttachmentContent, Block, Inbox, LoadedAttachment, Notice, ReplyContext,
+    ReplyResponse, ToolStatus,
 };
 use crate::present::{
     compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
@@ -992,6 +992,36 @@ fn pre_part(text: &str) -> Value {
     json!({ "p": "pre", "x": text, "cap": OUTPUT_PREVIEW })
 }
 
+/// What folds under an agent-accounts notice's headline (#s754): its notes as prose, each quote
+/// verbatim under a line saying whose words they were, and its asks as a numbered list, so a page
+/// that draws a fold's parts shows the whole notice. The notice's own words are the tool's
+/// Markdown; a quote is a person's, never read as Markdown.
+fn notice_body_parts(n: &Notice) -> Vec<Value> {
+    let mut out = Vec::new();
+    if !n.notes.is_empty() {
+        out.push(json!({ "p": "md", "h": md_html(&n.notes.join("\n\n")) }));
+    }
+    for q in &n.quotes {
+        let whose = match q.of.as_str() {
+            "draft" => "A draft a person had typed, unsent:",
+            "answering" => "The prompt the session was answering:",
+            _ => "Quoted:",
+        };
+        out.push(json!({ "p": "md", "h": md_html(whose) }));
+        out.push(pre_part(&q.text));
+    }
+    if !n.asks.is_empty() {
+        let list: Vec<String> = n
+            .asks
+            .iter()
+            .enumerate()
+            .map(|(i, a)| format!("{}. {a}", i + 1))
+            .collect();
+        out.push(json!({ "p": "md", "h": md_html(&list.join("\n")) }));
+    }
+    out
+}
+
 /// Numbered, syntax-highlighted source rows (`Write` bodies, `Read` output).
 fn numbered_part(content: &str, token: &str, cap: usize) -> Value {
     let html = highlight_lines(content, token);
@@ -1570,6 +1600,17 @@ impl Emitter<'_> {
                         body.push(pre_part(chunk));
                     }
                 }
+            }
+            // A notice from agent-accounts, verified (#s754): the tool's, never the person's, and
+            // like a compaction NOT a turn — no `t<N>` id, no `turn` field, no sidebar row: the
+            // work after it reads as part of the turn before. Its headline is the head; the rest
+            // folds under it; `notice` carries it read whole, for a page that draws it as its own.
+            Block::AccountNotice { notice, .. } => {
+                let id = self.block_id();
+                o.insert("id".into(), json!(id));
+                head.insert("summary".into(), json!(notice.headline));
+                o.insert("notice".into(), json!(notice));
+                body.extend(notice_body_parts(notice));
             }
             // A context-compaction divider (kind "compaction") — a hairline seam whose
             // summary is the fold body. It is deliberately NOT a turn: no `t<N>` id, no
@@ -6362,6 +6403,86 @@ mod tests {
             .map(|e| (e.id.as_str(), e.epoch))
             .collect::<Vec<_>>();
         assert_eq!(rows, vec![("t1", false), ("b1", true), ("t2", false)]);
+    }
+
+    /// #s754: a notice from agent-accounts is a record of its own kind, like a compaction no turn
+    /// (no `t<N>` id, no `turn`, no sidebar row), its headline the head and what it says in
+    /// `notice`, its notes, quotes and asks folded under it; the turns around it keep `t1` and `t2`.
+    #[test]
+    fn a_notice_is_a_record_of_its_own_and_no_turn() {
+        use crate::model::{Notice, NoticeQuote};
+        let notice = Notice {
+            kind: "moved".into(),
+            id: "aa-1-000001".into(),
+            at: "2026-11-29T07:18:00+08:00".into(),
+            on: "B".into(),
+            from: Some("A".into()),
+            to: None,
+            until: None,
+            headline: "This session moved from Claude account A to B at 07:18.".into(),
+            notes: vec!["Your conversation was compacted first.".into()],
+            quotes: vec![NoticeQuote {
+                of: "draft".into(),
+                text: "keep <b>bold</b>".into(),
+            }],
+            asks: vec!["Check `git status`.".into(), "Then carry on.".into()],
+        };
+        let blocks = vec![
+            Block::UserText("before".into()),
+            Block::AccountNotice {
+                text: "```pasted\n<agent-accounts …>\n```".into(),
+                notice,
+            },
+            Block::UserText("after".into()),
+        ];
+        let (jsonl, turns) = build_jsonl(
+            &blocks,
+            &[Some(1000.0), Some(2000.0)],
+            &[],
+            &[],
+            &FoldPolicy::default(),
+            "/repo",
+            true,
+            false,
+            None,
+            json!({ "t": "meta" }),
+        );
+        let objs: Vec<Value> = jsonl
+            .lines()
+            .skip(1)
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let d = &objs[1];
+        assert_eq!(d["kind"], json!("notice"));
+        assert_eq!(d["fold"], json!(true));
+        assert_eq!(
+            d["head"]["summary"],
+            json!("This session moved from Claude account A to B at 07:18.")
+        );
+        assert_eq!(d["notice"]["from"], json!("A"));
+        assert!(d.get("turn").is_none() && d.get("epoch").is_none(), "{d}");
+        let parts: Vec<&str> = d["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["p"].as_str().unwrap())
+            .collect();
+        assert_eq!(parts, ["md", "md", "pre", "md"], "{d}");
+        assert_eq!(
+            d["body"][2]["x"],
+            json!("keep <b>bold</b>"),
+            "a quote verbatim"
+        );
+        assert!(
+            d["body"][3]["h"].as_str().unwrap().starts_with("<ol"),
+            "{d}"
+        );
+        assert_eq!(
+            (objs[0]["id"].clone(), objs[2]["id"].clone()),
+            (json!("t1"), json!("t2"))
+        );
+        let rows: Vec<&str> = turns.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(rows, ["t1", "t2"]);
     }
 
     #[test]

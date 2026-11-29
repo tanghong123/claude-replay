@@ -59,11 +59,12 @@ machine's `~/.mdrev`.
 
 **Build:** one state directory, the one the index is already given, used for all of it. mdrev's
 state directory is given too, or none (then the pane files no notes, and the shared-review prefix
-is not served). The relayed-message key source is given, or none.
+is not served). The relayed-message key source is given, or none, and so is the agent-accounts
+notice key source (#s754).
 
 **Built:** the hide list, the pane grants and the passcode are read from the index's state
-directory. `routes::mounted` takes `OtherTools`: mdrev's state directory and the relayed-message
-key source, each or none; `routes::handler` mounts with this user's, as the monitor always did.
+directory. `routes::mounted` takes `OtherTools`: mdrev's state directory, the relayed-message
+key source and the notice key source, each or none; `routes::handler` mounts with this user's, as the monitor always did.
 The pairing token stays the monitor binary's: it is its listener's sign-in, which a host replaces,
 and the table never reads it.
 

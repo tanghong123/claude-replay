@@ -85,6 +85,8 @@ pub struct SessionAccumulator<S: BlockStore = InMemoryStore> {
     committed_agents: std::collections::HashMap<String, (crate::model::AgentId, String)>,
     /// The ids of the committed relayed messages (#s272), folded on drain like `committed_agents`.
     committed_inbox: std::collections::BTreeSet<String>,
+    /// The ids of the committed agent-accounts notices (#s754), folded on drain the same way.
+    committed_notices: std::collections::BTreeSet<String>,
     /// The committed senders by address (#s355), folded on drain like `committed_inbox`.
     committed_peers: std::collections::BTreeMap<String, String>,
     /// Resumable drains since the last checkpoint. Only resumable ones count: a checkpoint must
@@ -212,6 +214,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             meta_out: Vec::new(),
             committed_agents: Default::default(),
             committed_inbox: Default::default(),
+            committed_notices: Default::default(),
             committed_peers: Default::default(),
             since_checkpoint: 0,
             links: Vec::new(),
@@ -248,6 +251,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
         // would claim the session began at the resume point.
         acc.committed_agents = mm.agent_ids.clone();
         acc.committed_inbox = mm.inbox_ids.clone();
+        acc.committed_notices = mm.notice_ids.clone();
         acc.committed_peers = mm.peer_names.clone();
         acc.committed_meta = mm.session_meta.clone();
         acc.cwd = mm.cwd.clone();
@@ -331,6 +335,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             session_meta: self.committed_meta.clone(),
             agent_ids: self.committed_agents.clone(),
             inbox_ids: self.committed_inbox.clone(),
+            notice_ids: self.committed_notices.clone(),
             peer_names: self.committed_peers.clone(),
             turn_durations: self
                 .replayer
@@ -655,6 +660,10 @@ impl<S: BlockStore> SessionAccumulator<S> {
                     rec.inbox_ids.push(inbox.id.clone());
                     self.committed_inbox.insert(inbox.id.clone());
                 }
+                if let Block::AccountNotice { notice, .. } = b {
+                    rec.notice_ids.push(notice.id.clone());
+                    self.committed_notices.insert(notice.id.clone());
+                }
                 if let Block::PeerText {
                     from,
                     addr: Some(addr),
@@ -873,6 +882,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
         self.committed_meta = SessionMeta::default();
         self.committed_agents.clear();
         self.committed_inbox.clear();
+        self.committed_notices.clear();
         self.committed_peers.clear();
         self.boundary.clear();
         self.emitted = Boundary::default();

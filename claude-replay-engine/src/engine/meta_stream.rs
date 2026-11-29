@@ -479,7 +479,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// `--dump --json --cache` entry (#10) holds blocks too, and a collector's script has no way to
 /// notice it was handed the previous build's.
 /// v102: per-turn and per-model answer speed requires refolding older cached prefixes.
-pub const FOLD_VERSION: u16 = 102;
+///
+/// v103: #s754 — a notice agent-accounts typed, signed with this Mac's notice key, at the start
+/// of a turn and the first of its id, is an `AccountNotice` block that opens no turn, where a v102
+/// stream holds it as the person's `UserText`, with the turns after it counted one further on;
+/// and a record carries the notice ids committed (`notice_ids`).
+pub const FOLD_VERSION: u16 = 103;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
@@ -562,6 +567,10 @@ pub struct MetaRecord {
     /// resumed fold still takes a later copy of one as text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox_ids: Vec<String>,
+    /// The ids of the agent-accounts notices this drain committed (#s754), so a resumed fold
+    /// still takes a later copy of one as text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notice_ids: Vec<String>,
     /// The sessions that wrote to this one in this drain (#s355): each committed peer message's
     /// address and the name it arrived under, in order, so a resumed fold still names the
     /// recipient of a reply to one of them.
@@ -688,6 +697,9 @@ pub struct MaterializedMeta {
     /// The ids of the relayed messages from the person already committed (#s272).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub inbox_ids: std::collections::BTreeSet<String>,
+    /// The ids of the agent-accounts notices already committed (#s754).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub notice_ids: std::collections::BTreeSet<String>,
     /// The committed senders by address (#s355), the latest name winning.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peer_names: BTreeMap<String, String>,
@@ -773,6 +785,7 @@ impl MaterializedMeta {
             *self.extra.entry(k.clone()).or_default() += n;
         }
         self.inbox_ids.extend(r.inbox_ids.iter().cloned());
+        self.notice_ids.extend(r.notice_ids.iter().cloned());
         for (addr, name) in &r.peer_names {
             self.peer_names.insert(addr.clone(), name.clone());
         }

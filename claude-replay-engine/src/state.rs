@@ -495,6 +495,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             Message::UserText { text }
             | Message::UserReply { text, .. }
             | Message::UserInbox { text, .. }
+            | Message::AccountNotice { text, .. }
             | Message::AttachmentPrompt { text } => Some(text),
             Message::PeerText {
                 queued: Some(raw), ..
@@ -511,6 +512,8 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             Message::UserText { .. }
             | Message::UserReply { .. }
             | Message::UserInbox { .. }
+            // #s754: a notice asks the agent to act, so the agent answers it as a prompt.
+            | Message::AccountNotice { .. }
             | Message::PeerText { .. }
             | Message::Command { .. } => {
                 last_user = true;
