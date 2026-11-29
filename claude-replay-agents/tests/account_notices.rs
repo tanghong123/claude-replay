@@ -75,6 +75,8 @@ struct Folded {
     blocks: Vec<Block>,
     durations: Vec<Option<u64>>,
     answers: Vec<Option<AnswerSpeed>>,
+    /// The session's answers by model, as `(tokens, ms, answers)`.
+    totals: Vec<(String, (u64, u64, u32))>,
 }
 
 /// Folds `lines` cold, then resumed at every point a durable resume can take, and checks each
@@ -140,15 +142,20 @@ fn every_resume_point(lines: &[String]) -> (Folded, Vec<(usize, usize)>) {
         blocks: expected,
         durations,
         answers: readings.turns,
+        totals: readings
+            .totals
+            .iter()
+            .map(|(m, t)| (m.clone(), (t.tok, t.ms, t.n)))
+            .collect(),
     };
     (folded, resumed)
 }
 
 /// A notice typed while the agent works, in the records Claude Code 2.1.332 writes for it
-/// (measured by agent-accounts\x27 maintainers on 2026-11-29, ids and paths made neutral): the
-/// queue\x27s `enqueue`, the `queued_command` pickup whose `prompt` is the whole paste (its
-/// `rendered` copy wraps it in a reminder, which is not read), and the queue\x27s `remove` as it is
-/// absorbed mid-turn, after the pickup or before it. The pickup is the tool\x27s notice and no
+/// (measured by agent-accounts' maintainers on 2026-11-29, ids and paths made neutral): the
+/// queue's `enqueue`, the `queued_command` pickup whose `prompt` is the whole paste (its
+/// `rendered` copy wraps it in a reminder, which is not read), and the queue's `remove` as it is
+/// absorbed mid-turn, after the pickup or before it. The pickup is the tool's notice and no
 /// queued marker is left behind, cold or resumed anywhere.
 #[test]
 fn a_notice_picked_up_mid_turn_leaves_no_queue_marker_in_either_order() {
@@ -192,7 +199,7 @@ fn a_notice_picked_up_mid_turn_leaves_no_queue_marker_in_either_order() {
         assert_eq!(
             notice_ids(&folded.blocks),
             ["aa-1795907880000-52c8d0"],
-            "{order}: the pickup is the tool\x27s notice"
+            "{order}: the pickup is the tool's notice"
         );
         let queued = folded
             .blocks
@@ -211,7 +218,7 @@ fn a_notice_picked_up_mid_turn_leaves_no_queue_marker_in_either_order() {
         assert_eq!(
             prompts,
             ["run the slow check", "and now mine"],
-            "{order}: the person\x27s turns alone, the notice not among them"
+            "{order}: the person's turns alone, the notice not among them"
         );
     }
 }
@@ -284,6 +291,88 @@ fn the_work_after_a_notice_adds_its_time_to_the_turn_before() {
         speeds,
         [Some((30, 40_000, 2)), Some((30, 20_000, 1))],
         "the answer to the notice is in the first turn: {:?}",
+        folded.answers
+    );
+}
+
+/// A record at an exact time, for the cases where milliseconds decide.
+fn at(mut record: serde_json::Value, ts: &str) -> String {
+    record["timestamp"] = json!(ts);
+    record.to_string()
+}
+
+fn paste_of(text: &str) -> String {
+    format!("\n\n<pasted_content id=\"a1\">\n{text}\n</pasted_content id=\"a1\">\n")
+}
+
+/// A notice queued while the agent works and delivered as its turn ends: the client writes the
+/// notice first and the turn's own duration a few milliseconds after it, then the notice's.
+/// The turn keeps its own time and adds the notice's (review of #s754: the notice's replaced it).
+#[test]
+fn a_notice_delivered_as_its_turn_ends_adds_to_the_turns_own_time() {
+    claude_notice::install_key_source(zero_key);
+    let n = paste_of(&notice("aa-5-000005"));
+    let user =
+        |content: &str| json!({"type": "user", "message": {"role": "user", "content": content}});
+    let answer = |id: &str| {
+        json!({"type": "assistant", "message": {"role": "assistant", "id": id, "model": "claude-opus-4-8",
+            "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 10},
+            "content": [{"type": "text", "text": "noted"}]}})
+    };
+    let took_ms = |ms: u64| json!({"type": "system", "subtype": "turn_duration", "durationMs": ms});
+    let queue = |op: &str| json!({"type": "queue-operation", "operation": op, "content": n});
+    let lines = [
+        at(user("start the release"), "2026-11-29T08:00:00.000Z"),
+        at(queue("enqueue"), "2026-11-29T08:00:30.000Z"),
+        at(answer("m1"), "2026-11-29T08:00:39.000Z"),
+        at(queue("dequeue"), "2026-11-29T08:00:40.000Z"),
+        at(user(&n), "2026-11-29T08:00:40.002Z"),
+        at(took_ms(40_000), "2026-11-29T08:00:40.010Z"),
+        at(answer("m2"), "2026-11-29T08:00:45.000Z"),
+        at(took_ms(5_000), "2026-11-29T08:00:45.100Z"),
+        at(user("and the notes"), "2026-11-29T08:01:00.000Z"),
+        at(answer("m3"), "2026-11-29T08:01:07.000Z"),
+        at(took_ms(7_000), "2026-11-29T08:01:07.100Z"),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-5-000005"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(45), Some(7)]);
+}
+
+/// A notice that opens the session is no turn, so its work shows on none; but the answer to it is
+/// the session's, in its answer speed (review of #s754: it was dropped with no turn to own it).
+#[test]
+fn the_answer_to_a_notice_that_opens_the_session_is_the_sessions() {
+    claude_notice::install_key_source(zero_key);
+    let lines = [
+        pasted(&notice("aa-6-000006"), 1),
+        reply(1),
+        took(20, 1),
+        typed("and the notes", 2),
+        reply(2),
+        took(7, 2),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-6-000006"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(
+        folded.durations,
+        [Some(7)],
+        "the notice's time shows on no turn"
+    );
+    assert_eq!(
+        folded.totals,
+        [("claude-opus-4-8".to_string(), (30, 40_000, 2))],
+        "both answers are the session's: {:?}",
         folded.answers
     );
 }

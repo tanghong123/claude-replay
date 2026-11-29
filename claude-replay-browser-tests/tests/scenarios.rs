@@ -21782,8 +21782,8 @@ fn app_shell_shows_a_relayed_message_as_his_card_and_a_copy_as_text() {
 /// The headline of the notice in `notice_fixture`.
 const NOTICE_HEADLINE: &str = "This session moved from Claude account A to B at 07:18.";
 
-/// Twelve turns, then a notice agent-accounts typed between turns, signed with the format\x27s test
-/// key (every case\x27s stores hold it), answered; then the same notice again and one no key signed,
+/// Twelve turns, then a notice agent-accounts typed between turns, signed with the format's test
+/// key (every case's stores hold it), answered; then the same notice again and one no key signed,
 /// each answered — #s754.
 fn notice_fixture(name: &str) -> Fixture {
     let base = base(name);
@@ -21803,10 +21803,10 @@ fn notice_fixture(name: &str) -> Fixture {
     }
 }
 
-/// #s754: a notice agent-accounts typed, signed with this Mac\x27s key and the first of its id, is
-/// the tool\x27s, never the person\x27s: a muted divider headed by the tool and what it says, folded
+/// #s754: a notice agent-accounts typed, signed with this Mac's key and the first of its id, is
+/// the tool's, never the person's: a muted divider headed by the tool and what it says, folded
 /// over its notes, quotes and asks, a tick (not a turn) in the Turns pane, outside the `u:` class
-/// and found by a plain search. A later copy and one no key signed are the person\x27s turns, the
+/// and found by a plain search. A later copy and one no key signed are the person's turns, the
 /// text they are. Written once, run on both pages.
 fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
     tab: &headless_chrome::Tab,
@@ -21839,14 +21839,14 @@ fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
             .unwrap_or(serde_json::Value::Null)
     };
     let read = format!(
-        "(function(){{ var c = [...document.querySelectorAll(\x27{card}\x27)]; var t = [...document.querySelectorAll(\x27{tick}\x27)]; \
-         var u = [...document.querySelectorAll(\x27{users}\x27)]; var h = c[0] && c[0].querySelector(\x27{head}\x27); \
+        "(function(){{ var c = [...document.querySelectorAll('{card}')]; var t = [...document.querySelectorAll('{tick}')]; \
+         var u = [...document.querySelectorAll('{users}')]; var h = c[0] && c[0].querySelector('{head}'); \
          var shown = s => {{ var e = c[0] && c[0].querySelector(s); return !!(e && e.offsetHeight > 0); }}; \
-         var body = c[0] ? c[0].innerText : \x27\x27; \
-         return JSON.stringify({{ n: c.length, rows: document.querySelectorAll(\x27{rows}\x27).length, ticks: t.map(e => e.textContent + \x27|\x27 + (e.title || \x27\x27)), \
-           head: h ? h.textContent : null, inUser: !!(c[0] && c[0].closest(\x27{users}\x27)), asks: body.includes(\x27Check git status before going on.\x27), \
-           quote: body.includes(\x27tidy the fixtures\x27), note: body.includes(\x27compacted first, on A\x27), \
-           copies: u.filter(e => e.textContent.includes(\x27aa-1-scenario\x27)).length, unsigned: u.filter(e => e.textContent.includes(\x27aa-2-scenario\x27)).length }}); }})()"
+         var body = c[0] ? c[0].innerText : ''; \
+         return JSON.stringify({{ n: c.length, rows: document.querySelectorAll('{rows}').length, ticks: t.map(e => e.textContent + '|' + (e.title || '')), \
+           head: h ? h.textContent : null, inUser: !!(c[0] && c[0].closest('{users}')), asks: body.includes('Check git status before going on.'), \
+           quote: body.includes('tidy the fixtures'), note: body.includes('compacted first, on A'), \
+           copies: u.filter(e => e.textContent.includes('aa-1-scenario')).length, unsigned: u.filter(e => e.textContent.includes('aa-2-scenario')).length }}); }})()"
     );
     let got = json(read.clone());
     assert_eq!(
@@ -21875,7 +21875,7 @@ fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
     );
     assert_eq!(
         got["inUser"], false,
-        "{surface:?}: not inside a turn of the person\x27s: {got}"
+        "{surface:?}: not inside a turn of the person's: {got}"
     );
     assert_eq!(
         got["asks"], false,
@@ -21891,7 +21891,7 @@ fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
     );
     let opened = eval(
         tab,
-        &format!("(function(){{ var c = document.querySelector(\x27{card}\x27); var h = c && c.querySelector(\x27{open}\x27); if (!h) return false; h.click(); return true; }})()"),
+        &format!("(function(){{ var c = document.querySelector('{card}'); var h = c && c.querySelector('{open}'); if (!h) return false; h.click(); return true; }})()"),
     );
     assert_eq!(opened, true, "{surface:?}: the divider has a control");
     settle();
@@ -21909,14 +21909,14 @@ fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
         ),
         "{surface:?}: one click shows its notes, the words it quotes and its asks: {got}"
     );
-    // A plain search finds its headline; `u:` reads the person\x27s turns alone, the copy and the
+    // A plain search finds its headline; `u:` reads the person's turns alone, the copy and the
     // unsigned one, which carry the headline as text.
     let plain = harness::search(tab, surface, "moved from Claude account");
     let mine = harness::search(tab, surface, "u: moved from Claude account");
     assert_eq!(
         (plain, mine),
         (3, 2),
-        "{surface:?}: the notice is searched, but outside the person\x27s class"
+        "{surface:?}: the notice is searched, but outside the person's class"
     );
 }
 
@@ -21925,7 +21925,7 @@ fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
 fn classic_page_shows_an_agent_accounts_notice_as_the_tools_divider() {
     let _serial = serial();
     let fx = notice_fixture("scenario-notice-classic");
-    // The classic page\x27s server runs in this process: its key source, as `agent-replay`\x27s.
+    // The classic page's server runs in this process: its key source, as `agent-replay`'s.
     claude_replay_core::claude_notice::install_key_source(
         claude_replay_core::claude_notice::key_from_state_dir,
     );

@@ -400,12 +400,15 @@ impl<S: BlockStore> SessionAccumulator<S> {
             return;
         }
         let current_turn = self.replayer.turn_count().checked_sub(1);
+        // An answer before the first turn is left out, unless it answers a notice that opened the
+        // session (#s754): that notice is no turn, but the answer to it is the session's.
+        let counted = current_turn.is_some() || self.replayer.notice_seen();
         if let Some(answer) = closed {
             let (owner, include) = previous
                 .as_ref()
                 .filter(|p| p.0 == answer.id)
                 .map(|p| (p.1, p.2))
-                .unwrap_or((current_turn, current_turn.is_some()));
+                .unwrap_or((current_turn, counted));
             if let Some(valid) = LastAnswer::from_timing(&answer).filter(|_| include) {
                 self.live_answer_totals
                     .entry(valid.model.clone())
@@ -429,11 +432,9 @@ impl<S: BlockStore> SessionAccumulator<S> {
             }
         }
         self.open_answer_owner = open.map(|answer| {
-            previous.filter(|p| p.0 == answer.id).unwrap_or((
-                answer.id,
-                current_turn,
-                current_turn.is_some(),
-            ))
+            previous
+                .filter(|p| p.0 == answer.id)
+                .unwrap_or((answer.id, current_turn, counted))
         });
     }
 

@@ -580,6 +580,29 @@ pub fn audit_jsonl() -> String {
     push(json!({"type":"user","cwd":"/w","timestamp":stamp(),
         "message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png",
             "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}]}}));
+    // notice / md, pre — a notice agent-accounts typed between turns (#s754), as Claude Code
+    // records it: one whole paste, signed with the format's test key (32 zero bytes). Only a
+    // reader holding that key reads it as the tool's, so each reader of this corpus installs it:
+    // the twin test below, and the rendering audit through the key every case's stores hold. Early
+    // in the corpus, beside the other kinds that occur once: at the tail, the classic page's window
+    // let it go across a press, and the audit compared no notice at all.
+    let notice = claude_replay_core::claude_notice::sign_for_test(
+        &[0; 32],
+        "<agent-accounts v=\"1\" kind=\"moved\" at=\"2026-06-30T11:40:00+08:00\" id=\"aa-1782790800000-a0d170\" on=\"B\" from=\"A\" sig=\"-\">\n\
+         <headline>This session moved from Claude account A to B at 11:40.</headline>\n\
+         <note>Your conversation was compacted first, on A.</note>\n\
+         <quote of=\"draft\">count the burrows again</quote>\n\
+         <ask>Check `git status` before going on.</ask>\n\
+         <ask>Then carry on.</ask>\n\
+         </agent-accounts>",
+    );
+    push(
+        json!({"type":"user","cwd":"/w","timestamp":stamp(),"origin":{"kind":"human"},
+        "message":{"role":"user","content":format!("\n\n<pasted_content id=\"n1\">\n{notice}\n</pasted_content id=\"n1\">\n")}}),
+    );
+    push(json!({"type":"assistant","timestamp":stamp(),
+        "message":{"role":"assistant","content":[{"type":"text","text":"The tree is clean; carrying on."}],
+                   "usage":{"input_tokens":10,"output_tokens":20}}}));
     // peer / md — another session's message (#s79), as Claude Code records one between turns.
     push(
         json!({"type":"user","cwd":"/w","timestamp":stamp(),"isMeta":true,"promptSource":"system","turnOrigin":"peer",
@@ -768,28 +791,6 @@ pub fn audit_jsonl() -> String {
         json!({"type":"user","timestamp":stamp(),"sandboxed":false,"toolUseResult":{"stdout":"42","stderr":"","interrupted":false},
         "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":outside,"content":"42"}]}}),
     );
-    // notice / md, pre — a notice agent-accounts typed between turns (#s754), as Claude Code
-    // records it: one whole paste, signed with the format's test key (32 zero bytes). Only a
-    // reader holding that key reads it as the tool's, so each reader of this corpus installs it:
-    // the twin test below, and the rendering audit through the key every case's stores hold. Last,
-    // so no record before it moves.
-    let notice = claude_replay_core::claude_notice::sign_for_test(
-        &[0; 32],
-        "<agent-accounts v=\"1\" kind=\"moved\" at=\"2026-06-30T11:40:00+08:00\" id=\"aa-1782790800000-a0d170\" on=\"B\" from=\"A\" sig=\"-\">\n\
-         <headline>This session moved from Claude account A to B at 11:40.</headline>\n\
-         <note>Your conversation was compacted first, on A.</note>\n\
-         <quote of=\"draft\">count the burrows again</quote>\n\
-         <ask>Check `git status` before going on.</ask>\n\
-         <ask>Then carry on.</ask>\n\
-         </agent-accounts>",
-    );
-    push(
-        json!({"type":"user","cwd":"/w","timestamp":stamp(),"origin":{"kind":"human"},
-        "message":{"role":"user","content":format!("\n\n<pasted_content id=\"n1\">\n{notice}\n</pasted_content id=\"n1\">\n")}}),
-    );
-    push(json!({"type":"assistant","timestamp":stamp(),
-        "message":{"role":"assistant","content":[{"type":"text","text":"The tree is clean; carrying on."}],
-                   "usage":{"input_tokens":10,"output_tokens":20}}}));
 
     out
 }

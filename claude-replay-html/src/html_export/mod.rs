@@ -998,8 +998,16 @@ fn pre_part(text: &str) -> Value {
 /// Markdown; a quote is a person's, never read as Markdown.
 fn notice_body_parts(n: &Notice) -> Vec<Value> {
     let mut out = Vec::new();
+    // Notes and asks are plain lines, never Markdown: a note may quote a command, and `rm *.log
+    // *.tmp` must not turn italic, nor a note opening `1. ` into a list. Only the backticks the
+    // writer puts around a command are drawn, as code.
     if !n.notes.is_empty() {
-        out.push(json!({ "p": "md", "h": md_html(&n.notes.join("\n\n")) }));
+        let html: String = n
+            .notes
+            .iter()
+            .map(|t| format!("<p>{}</p>", notice_line_html(t)))
+            .collect();
+        out.push(json!({ "p": "md", "h": html }));
     }
     for q in &n.quotes {
         let whose = match q.of.as_str() {
@@ -1011,15 +1019,34 @@ fn notice_body_parts(n: &Notice) -> Vec<Value> {
         out.push(pre_part(&q.text));
     }
     if !n.asks.is_empty() {
-        let list: Vec<String> = n
+        let items: String = n
             .asks
             .iter()
-            .enumerate()
-            .map(|(i, a)| format!("{}. {a}", i + 1))
+            .map(|a| format!("<li>{}</li>", notice_line_html(a)))
             .collect();
-        out.push(json!({ "p": "md", "h": md_html(&list.join("\n")) }));
+        out.push(json!({ "p": "md", "h": format!("<ol>{items}</ol>") }));
     }
     out
+}
+
+/// One plain line of a notice as HTML: escaped, with each pair of backticks drawn as code. An
+/// odd backtick leaves the line as it is.
+fn notice_line_html(t: &str) -> String {
+    let pieces: Vec<&str> = t.split('`').collect();
+    if pieces.len().is_multiple_of(2) {
+        return esc(t);
+    }
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i % 2 == 1 {
+                format!("<code>{}</code>", esc(p))
+            } else {
+                esc(p)
+            }
+        })
+        .collect()
 }
 
 /// Numbered, syntax-highlighted source rows (`Write` bodies, `Read` output).
@@ -1615,11 +1642,10 @@ impl Emitter<'_> {
                 }
             }
             // A notice from agent-accounts, verified (#s754): the tool's, never the person's, and
-            // like a compaction NOT a turn — no `t<N>` id, no `turn` field, no sidebar row: the
-            // work after it reads as part of the turn before. Its headline is the head; the rest
-            // folds under it; `notice` carries it read whole, for a page that draws it as its own.
-            // A notice from agent-accounts (#s754): like a compaction a divider that is no turn,
-            // headed by what it says, with a tick of its own in the sidebar.
+            // like a compaction NOT a turn — no `t<N>` id, no `turn` field: the work after it
+            // reads as part of the turn before, and the sidebar gives it a tick of its own. Its
+            // headline is the head; the rest folds under it; `notice` carries it read whole, for a
+            // page that draws it as its own.
             Block::AccountNotice { notice, .. } => {
                 let id = self.block_id();
                 o.insert("id".into(), json!(id));
@@ -6444,7 +6470,10 @@ mod tests {
             to: None,
             until: None,
             headline: "This session moved from Claude account A to B at 07:18.".into(),
-            notes: vec!["Your conversation was compacted first.".into()],
+            notes: vec![
+                "Your conversation was compacted first.".into(),
+                "1. A dropped prompt: Bash command rm *.log *.tmp".into(),
+            ],
             quotes: vec![NoticeQuote {
                 of: "draft".into(),
                 text: "keep <b>bold</b>".into(),
@@ -6498,8 +6527,16 @@ mod tests {
             json!("keep <b>bold</b>"),
             "a quote verbatim"
         );
-        assert!(
-            d["body"][3]["h"].as_str().unwrap().starts_with("<ol"),
+        // Notes and asks are plain lines: no emphasis, no list from a note, a command's
+        // backticks as code.
+        assert_eq!(
+            d["body"][0]["h"],
+            json!("<p>Your conversation was compacted first.</p><p>1. A dropped prompt: Bash command rm *.log *.tmp</p>"),
+            "{d}"
+        );
+        assert_eq!(
+            d["body"][3]["h"],
+            json!("<ol><li>Check <code>git status</code>.</li><li>Then carry on.</li></ol>"),
             "{d}"
         );
         assert_eq!(

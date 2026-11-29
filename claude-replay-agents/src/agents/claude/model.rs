@@ -9758,10 +9758,10 @@ mod tests {
         );
     }
 
-    /// #s754: a notice agent-accounts typed is the tool\x27s, never the person\x27s, the first time its id
+    /// #s754: a notice agent-accounts typed is the tool's, never the person's, the first time its id
     /// appears, whether typed between turns (a whole paste) or picked up mid-turn; it opens no turn.
-    /// A copy, a changed one, a sub-agent\x27s, one inside another session\x27s message, one after words
-    /// of the person\x27s and one in a tool\x27s output each stay what they are. Both parse paths agree.
+    /// A copy, a changed one, a sub-agent's, one inside another session's message, one after words
+    /// of the person's and one in a tool's output each stay what they are. Both parse paths agree.
     #[test]
     fn an_agent_accounts_notice_is_the_tools_once_and_only_where_it_opens_the_turn() {
         use crate::agents::claude::notice::tests::{
@@ -9833,7 +9833,7 @@ mod tests {
                 .starts_with("```pasted\n<agent-accounts v=\"1\" kind=\"moved\""),
             "the text it was typed as: {text}"
         );
-        // No notice opens a turn: the work after one is the turn before\x27s.
+        // No notice opens a turn: the work after one is the turn before's.
         let turns: Vec<&Block> = streamed.iter().filter(|b| b.opens_turn()).collect();
         assert!(
             matches!(turns[0], Block::UserText(t) if t == "start the release"),
@@ -9843,10 +9843,10 @@ mod tests {
             .iter()
             .filter(|b| matches!(b, Block::UserText(t) if t.contains("<agent-accounts")))
             .count();
-        assert_eq!(texts, 5, "the copy, the changed one, the one after words, the sub-agent\x27s and the notification\x27s: {turns:#?}");
+        assert_eq!(texts, 5, "the copy, the changed one, the one after words, the sub-agent's and the notification's: {turns:#?}");
         assert!(
             turns.iter().any(|b| matches!(b, Block::PeerText { from, text, .. } if from == "skua-HD" && text.contains("<agent-accounts"))),
-            "inside another session\x27s message it is that message: {turns:#?}"
+            "inside another session's message it is that message: {turns:#?}"
         );
         assert!(
             !streamed

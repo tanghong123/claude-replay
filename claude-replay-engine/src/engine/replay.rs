@@ -826,10 +826,17 @@ impl<'a> Replayer<'a> {
                         _ => false,
                     };
                     if !fresh {
-                        let joined = self.notice_turn.take() == Some(self.user_times.len());
+                        // After a notice (#s754) its client turn's time is added to the turn it
+                        // joins. The mark is spent only by an addition: a notice queued as the
+                        // turn ends arrives before that turn's own duration, which sets the slot,
+                        // and the notice's comes after it.
+                        let joined = self.notice_turn == Some(self.user_times.len());
                         if let Some(slot) = self.turn_durations.last_mut() {
                             *slot = Some(match *slot {
-                                Some(had) if joined => had + *secs,
+                                Some(had) if joined => {
+                                    self.notice_turn = None;
+                                    had + *secs
+                                }
                                 _ => *secs,
                             });
                         }
@@ -1201,6 +1208,12 @@ impl<'a> Replayer<'a> {
     /// Number of turns seen, including open turns; `apply` stamps each batch before returning.
     pub(crate) fn turn_count(&self) -> usize {
         self.user_times.len()
+    }
+
+    /// Whether a notice from agent-accounts was the tool's anywhere so far (#s754). Before the
+    /// first turn, it is what makes the answers to it the session's.
+    pub(crate) fn notice_seen(&self) -> bool {
+        !self.notice_ids.is_empty()
     }
 
     pub(crate) fn turn_durations(&self) -> &[Option<u64>] {

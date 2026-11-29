@@ -538,10 +538,6 @@ fn inbox_head(inbox: &Inbox) -> String {
     parts.join(" · ")
 }
 
-/// A relayed message from the person (#s272): their `❯` block, headed by what the relay says of
-/// it, then what it replies to behind a rule, and their words; its pictures follow as attachments.
-/// The relay's instructions to the agent are only counted: a page folds them away, and a terminal
-/// block has no fold.
 /// An agent-accounts notice (#s754): a dim rule naming the tool and its headline, which reads as a
 /// seam in the conversation as a compaction's rule does, then its notes, its quotes and its asks,
 /// numbered, under the `⎿` gutter a compaction's summary uses. The first line is its header.
@@ -565,6 +561,10 @@ fn notice_lines(n: &Notice) -> Vec<Line<'static>> {
     out
 }
 
+/// A relayed message from the person (#s272): their `❯` block, headed by what the relay says of
+/// it, then what it replies to behind a rule, and their words; its pictures follow as attachments.
+/// The relay's instructions to the agent are only counted: a page folds them away, and a terminal
+/// block has no fold.
 fn inbox_lines(text: &str, inbox: &Inbox) -> Vec<Line<'static>> {
     let base = Style::default().fg(theme::user_fg()).bg(theme::user_bg());
     let mark = base.fg(theme::user_marker());
