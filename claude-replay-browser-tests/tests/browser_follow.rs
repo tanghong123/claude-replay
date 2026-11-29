@@ -31414,6 +31414,103 @@ fn a_phone_search_held_sideways_lands_a_match_below_its_process_head() {
     }
 }
 
+/// #s759: a record jump into a process group lands the record below the group's head, which sticks
+/// at the transcript's top whenever the group spans it. The jump landed every record at the
+/// scroller's `scroll-padding-top`, 12px on a phone, and the head is about 40px: measured on an
+/// iPhone 17 Pro before the fix, a notice landed by its Turns tick at 63-93 under a head at 51-90, the
+/// element under its centre the head's own label, so it could be neither seen nor tapped. Every jump
+/// into a group went that way (a task, an agent, an artifact, a notice tick, a deep link); a search's
+/// landing has counted the head since #s267. Here the Agents pane's jump to where the parent launched
+/// its sub-agent lands the Agent call, inside its turn's group: upright and sideways on a phone, from
+/// the session's end and from its top, and on a desktop, where the turn bar's 52px already cleared
+/// the head.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_jump_into_a_process_group_lands_its_record_below_the_group_head() {
+    let _serial = serial();
+    // Turns after the Agent call, so its group is well above the session's end and a jump to it
+    // can put it anywhere in the view.
+    let mut extra = String::new();
+    for k in 0..30u64 {
+        extra += &harness::user_at(
+            &format!("later question {k}"),
+            &harness::now_minus(59 - 2 * k),
+        );
+        extra += &harness::assistant_at(
+            "plain words here.\\n\\nanother paragraph of plain words.\\n\\na third one.",
+            &harness::now_minus(58 - 2 * k),
+        );
+    }
+    // From the session's end no group is drawn (the turns there have none), so the jump mounts the
+    // record's own group and lands again below its head; from the top the first turns' groups are
+    // drawn, and the one landing measures a head before it jumps.
+    let jump = |tab: &headless_chrome::Tab, leg: &str, from_top: bool| {
+        harness::eval(tab, "var c = document.querySelector('[data-nav-card=\"agents\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"agents\"]').click(); 'ok'");
+        harness::until(
+            tab,
+            "!!document.querySelector('#navigatorAgents .outline-agent-spawn')",
+            &format!("{leg}: the Agents pane to offer the jump to the spawn"),
+            Duration::from_secs(20),
+            "(document.getElementById('navigatorAgents') || {}).innerHTML",
+        );
+        let heads = "document.querySelectorAll('.virtual-window .process-surface-headbar').length";
+        if from_top {
+            harness::scroll_by(tab, harness::Surface::AppShell, -10_000_000);
+            harness::until(
+                tab,
+                &format!("{heads} > 0"),
+                &format!("{leg}: the top's groups to be drawn"),
+                Duration::from_secs(5),
+                heads,
+            );
+        } else {
+            harness::jump_to_end(tab, harness::Surface::AppShell);
+            harness::pause("the end to settle", Duration::from_millis(500));
+            assert_eq!(
+                harness::eval(tab, heads).as_i64(),
+                Some(0),
+                "{leg}: no group is drawn at the end, so the jump measures none before it lands"
+            );
+        }
+        let record = harness::eval(
+            tab,
+            "document.querySelector('#navigatorAgents .outline-agent-spawn').dataset.agentRecord",
+        );
+        let record = record.as_str().unwrap_or("").to_string();
+        assert!(!record.is_empty(), "{leg}: the jump names its record");
+        harness::eval(
+            tab,
+            "document.querySelector('#navigatorAgents .outline-agent-spawn').click(); 'ok'",
+        );
+        let seen = format!("(function(){{ var r = document.querySelector('.virtual-window [data-block-index=\"{record}\"]'); if (!r) return 'none'; var h = r.querySelector('.renderer-head') || r, s = r.closest('[data-process-surface]'), g = s && s.querySelector('.process-surface-headbar'), t = document.querySelector('.sv-session-main>.transcript').getBoundingClientRect(), b = h.getBoundingClientRect(), gb = g && g.getBoundingClientRect(), x = b.left + Math.min(40, b.width / 2), y = b.top + b.height / 2, at = document.elementFromPoint(x, y); return JSON.stringify({{ ok: !!s && b.top >= t.top && b.bottom <= t.bottom && !!at && r.contains(at), inGroup: !!s, head: [Math.round(b.top), Math.round(b.bottom)], group: gb ? [Math.round(gb.top), Math.round(gb.bottom)] : null, stuck: s && s.dataset.prodSticky, top: Math.round(t.top), at: at ? at.tagName.toLowerCase() + '.' + String(at.className).split(' ')[0] : null }}); }})()");
+        harness::until(
+            tab,
+            &format!("(function(){{ var g = {seen}; return g !== 'none' && JSON.parse(g).ok; }})()"),
+            &format!("{leg}: the jump to land the Agent call in sight below its group's head, the element under its head its own"),
+            Duration::from_secs(5),
+            &seen,
+        );
+        // And it stays there: the head is not drawn over it once everything under the landing settles.
+        harness::pause("the landing to settle", Duration::from_millis(700));
+        let after: serde_json::Value =
+            serde_json::from_str(harness::eval(tab, &seen).as_str().unwrap_or("{}"))
+                .unwrap_or_default();
+        assert_eq!(
+            after["ok"], true,
+            "{leg}: the landed record stays in sight below its group's head: {after}"
+        );
+    };
+    let (m, _b, tab, _path) = phone_world_at(3759, "group-landing-upright", 390, 844, &extra);
+    jump(&tab, "a phone upright, from the end", false);
+    jump(&tab, "a phone upright, from the top", true);
+    let (_d, desk) = desktop_tab(&m);
+    jump(&desk, "a desktop", false);
+    drop(m);
+    let (_m, _b, tab, _path) = phone_world_at(3760, "group-landing-sideways", 844, 390, &extra);
+    jump(&tab, "a phone held sideways, from the end", false);
+    jump(&tab, "a phone held sideways, from the top", true);
+}
+
 /// The session the write-mode cases open (#s577).
 const WRITE_SID: &str = "aaaa5770-0000-4000-8000-000000000577";
 /// A Qoder session beside it, which the compose box cannot write to (#s577).
