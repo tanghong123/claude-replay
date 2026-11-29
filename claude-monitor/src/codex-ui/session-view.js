@@ -1922,19 +1922,23 @@ function indexedTurn(t) {
  * revealed something. Measured on iOS 27.0 (hd-replay, the AM walk iPhone, a touch synthesized at the
  * screen point): with the Turns sheet open over a session read by turn, whose head replaced a shown
  * row about every 39ms, the Turns glyph's tap got its touchend and two mousemoves and then no click,
- * every time. So from a touch's press until its click, or 400ms after it lifts or is cancelled
- * without one, the panes' render only notes that it is wanted, and one render once the click has been
- * dispatched writes what waited. A mouse or a pen is never held. `var`: the mount renders the panes
- * before it reaches these lines. */
-var navHeld = false, navWanted = false, navRelease = 0, navTouches = null;
+ * every time. So from a touch's press until its click, or 400ms after the last finger lifts or is
+ * cancelled without one, the panes' render and the current row's mark only note that they are wanted,
+ * and the click's dispatch writes what waited, before its own handlers. A mouse or a pen is never
+ * held. `var`: the mount renders the panes before it reaches these lines. */
+var navHeld = false, navWanted = false, navMarkWanted = false, navRelease = 0, navTouches = null;
 function releaseNav() {
   clearTimeout(navRelease);
   navHeld = false;
   navTouches?.clear();
+  // Only the current row's mark waited (a pan's scroll asks for no more): it alone is written.
   if (navWanted) renderNavigator();
+  else if (navMarkWanted) updateOutlineFocus();
 }
 addEventListener("pointerdown", event => {
   if (event.pointerType !== "touch") return;
+  // A primary touch has no other down with it, so a finger whose lift went unheard is let go here.
+  if (event.isPrimary) navTouches?.clear();
   (navTouches ||= new Set()).add(event.pointerId);
   clearTimeout(navRelease);
   navHeld = true;
@@ -1952,11 +1956,10 @@ const liftNav = event => {
 addEventListener("pointerup", liftNav, { capture: true, signal });
 addEventListener("pointercancel", liftNav, { capture: true, signal });
 addEventListener("click", () => {
-  if (!navHeld) return;
-  // A handler of this click that renders the panes writes at once; what waited is written after it.
-  navHeld = false;
-  clearTimeout(navRelease);
-  navRelease = setTimeout(releaseNav, 0);
+  // The click is being dispatched, so what waited is written now, before the handlers of this click
+  // read the panes (a sheet opening on the current row). No apostrophe in here: the contract reads
+  // the call of each listener by its quotes.
+  if (navHeld) releaseNav();
 }, { capture: true, signal });
 function renderNavigator() {
   if (navHeld) { navWanted = true; return; }
@@ -4530,8 +4533,9 @@ function updateTurnBar(atKey) {
 
 function updateOutlineFocus() {
   // The current row's mark is the panes' too, so it waits under a finger as their render does
-  // (`navHeld`), and the render that ends the hold marks it afresh.
-  if (navHeld) { navWanted = true; return; }
+  // (`navHeld`), and the release marks it afresh.
+  if (navHeld) { navMarkWanted = true; return; }
+  navMarkWanted = false;
   const rows = byId("navigatorTurns").querySelectorAll(".outline-turn-row");
   if (!rows.length) { outlineCurrent = null; return; }
   const index = currentUserUnitIndex();

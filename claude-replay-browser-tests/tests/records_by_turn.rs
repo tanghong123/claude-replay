@@ -2037,8 +2037,8 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     harness::until(
         &tab,
         "document.querySelector('.transcript').textContent.includes('a turn under the finger')",
-        "the turn the session tailed, in the transcript while the finger is down",
-        Duration::from_secs(10),
+        "the turn the session tailed, in the transcript while the finger is down (within the hold's 5s cap)",
+        Duration::from_secs(4),
         STATE,
     );
     std::thread::sleep(Duration::from_millis(450));
@@ -2056,6 +2056,13 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         &tab,
         &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
         "the piece that waited, written once the finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    harness::until(
+        &tab,
+        "(function(){ var last = [...document.querySelectorAll('#navigatorTurns .outline-turn-row')].pop(); return !!last && last.classList.contains('current'); })()",
+        "the turn tailed under the finger marked current once it lifted (the mark waited, it was not lost)",
         Duration::from_secs(5),
         stamps,
     );
@@ -2104,8 +2111,10 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         down["writes"].as_array().is_some_and(|w| w.is_empty()),
         "the second piece too wrote nothing to the list while the finger was down: {down}"
     );
+    // The tap's click, 30ms after its lift as the page hears it: sent from the page, since a CDP
+    // round trip on a loaded runner took 316ms, which let the 400ms after the lift come first.
+    harness::eval(&tab, "addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') setTimeout(function () { document.querySelector('#phonePaneMenu .phone-pane-head strong').click(); }, 30); }, { capture: true, once: true }); 'ok'");
     finger(&tab, None);
-    click_point(&tab, point);
     harness::until(
         &tab,
         &format!("window.__clicks.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
@@ -2120,7 +2129,12 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         tapped["writes"][0].as_f64().unwrap(),
     );
     assert!(
-        tapped["sheet"] == true && first >= click && first - click < 100.0 && click - lift < 300.0,
+        // What waited is written in the click's own dispatch, by a listener ahead of the one that
+        // stamps it, so the write may read a hair before the click.
+        tapped["sheet"] == true
+            && first - click > -50.0
+            && first - click < 100.0
+            && click - lift < 300.0,
         "nothing is written before the tap's click, and what waited is written as it is dispatched: {tapped}"
     );
 
@@ -2137,16 +2151,16 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     let reads = harness::eval(&tab, "window.__readLog.length")
         .as_i64()
         .unwrap();
-    let press = |kind: &str, id: u32| {
-        harness::eval(&tab, &format!("(function(){{ document.querySelector('#phonePaneMenu .phone-pane-head strong').dispatchEvent(new PointerEvent('{kind}', {{ pointerType: 'touch', pointerId: {id}, isPrimary: {}, bubbles: true, cancelable: true }})); return 'ok'; }})()", id == 11));
+    let press = |kind: &str, id: u32, primary: bool| {
+        harness::eval(&tab, &format!("(function(){{ document.querySelector('#phonePaneMenu .phone-pane-head strong').dispatchEvent(new PointerEvent('{kind}', {{ pointerType: 'touch', pointerId: {id}, isPrimary: {primary}, bubbles: true, cancelable: true }})); return 'ok'; }})()"));
     };
     harness::eval(
         &tab,
         "window.__listWrites = []; window.__lifts = []; window.__clicks = []; 'ok'",
     );
-    press("pointerdown", 11);
-    press("pointerdown", 12);
-    press("pointerup", 11);
+    press("pointerdown", 11, true);
+    press("pointerdown", 12, false);
+    press("pointerup", 11, true);
     harness::eval(&tab, "window.__release(1)");
     harness::until(
         &tab,
@@ -2161,7 +2175,7 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         one["writes"].as_array().is_some_and(|w| w.is_empty()),
         "one finger of two lifted leaves the list held for the other: {one}"
     );
-    press("pointerup", 12);
+    press("pointerup", 12, false);
     harness::until(
         &tab,
         &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
@@ -2184,32 +2198,49 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         first - lift >= 350.0 && first - lift < 1500.0,
         "with both fingers lifted, what waited is written 400ms on: {both}"
     );
-}
 
-/// A mouse's press and release at `(x, y)`: the click a phone sends after a tap's touchend.
-fn click_point(tab: &headless_chrome::Tab, (x, y): (f64, f64)) {
-    use headless_chrome::protocol::cdp::Input::{
-        DispatchMouseEvent, DispatchMouseEventTypeOption as Mouse, MouseButton,
-    };
-    for kind in [Mouse::MousePressed, Mouse::MouseReleased] {
-        tab.call_method(DispatchMouseEvent {
-            Type: kind,
-            x,
-            y,
-            modifiers: None,
-            timestamp: None,
-            button: Some(MouseButton::Left),
-            buttons: None,
-            click_count: Some(1),
-            force: None,
-            tangential_pressure: None,
-            tilt_x: None,
-            tilt_y: None,
-            twist: None,
-            delta_x: None,
-            delta_y: None,
-            pointer_Type: None,
-        })
-        .expect("the tap's click");
-    }
+    // A finger whose lift went unheard, then a new tap: a primary touch has no other down with it,
+    // so its lift lets go 400ms on, not at the 5s cap.
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "a fourth piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; 'ok'",
+    );
+    press("pointerdown", 21, true);
+    press("pointerdown", 22, true);
+    press("pointerup", 22, true);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the fourth piece handed over",
+        Duration::from_secs(5),
+        STATE,
+    );
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece written once the new tap lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let after = read(&tab);
+    let (lift, first) = (
+        after["lifts"][0].as_f64().unwrap(),
+        after["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        first - lift < 2000.0,
+        "a finger whose lift went unheard does not hold the next tap's panes to the 5s cap: {after}"
+    );
 }
