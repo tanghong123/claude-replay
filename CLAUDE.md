@@ -354,7 +354,11 @@ live list (moved in while open, back after), so one renderer and one click handl
 serve both; while one is open the session DIMS behind it (#s55, `.pane-scrim` under the dock, so the
 dock's icons still switch panes; a tap on the dim closes the sheet and is swallowed, never reaching a
 link beneath — the dim keeps catching until that tap's click, counted from the LIFT, since on Linux the
-harness supplies the click half a second late and a slow phone may too). Info hangs at `--phone-top` (the bar's measured bottom) and ends above the dock; the
+harness supplies the click half a second late and a slow phone may too). A pane's glyph tapped again
+closes its sheet and another's swaps it, and so does Aa's for its menu; a press on the pill itself,
+beside a glyph, leaves that to its click, since WebKit moves such a tap's click onto the nearest glyph, and closing at the press made
+that click open the sheet again (#s750, `a_phone_closes_its_pane_sheet_on_a_second_tap_beside_its_glyph`).
+Info hangs at `--phone-top` (the bar's measured bottom) and ends above the dock; the
 dock's sheets (panes, Aa, the filter, the suggestions) rise from `--phone-bottom` (the dock's measured
 top) and stop 72px short of the bar upright, the band `phone_tap_outside` taps to dismiss them. Held
 sideways each is a POPOVER at its control's side (#s41), never a band across the screen — a band ran
@@ -363,11 +367,14 @@ toolbar pill's (Aa, the panes) at the pill's end (left on a narrow phone, right 
 find pill's at its right by the funnel, Info under Info; there the height is what is short (330px in
 Safari with its tab bar), so they may rise over the top bar
 (`a_wide_phone_held_sideways_keeps_its_sheets_beside_the_column_and_its_head_whole`). The jump to the
-latest sits at the bottom CENTRE of the session (#332): just above the dock upright, ON the dock's
-row sideways, where the middle of that row is free (the owner: "should move to the bottom"; above it
-again while the pane is a second column, whose half puts the pill in that middle, #s645, and beside
-a wide phone's column, whose pill sits at the session's right since #s703), and
-gone while the find pill holds the dock (#s41). Whether it shows is asked again on every scroll and
+latest sits between the dock's pill and its search circle (#s751, Hong: "somewhere between the
+outline glyphs pill and the search pill"; #332 had it at the session's centre, which upright is under
+the pill): centred in the room between them, ON the dock's row where that room holds it with 6px
+either side (12 from the last glyph, with the pill's padding), and just above the dock on the same
+line where it does not (write mode's ✎ narrows it on a smaller phone, and the "N new messages"
+pill is wider), as `placeDockJump` measures it in every hold, beside a pane too; a wide
+phone's search keeps it 52px of room beside the pill (`a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search`).
+It is gone while the find pill holds the dock (#s41), and Codex native mode keeps its own place. Whether it shows is asked again on every scroll and
 after a fold (#s700: painted only when the follow pin flipped or records came, a fold opened at the
 end drew it hidden with nothing below yet, and no scroll up brought it back). Inputs are 16px (iOS zooms into anything
 smaller), targets 44px — a reading row's whole width flips its switch, a facet suggestion is a 44px
@@ -1065,7 +1072,30 @@ holds the page's own stylesheets to it (ours is a sibling selector now). And a p
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,
-`a_herdr_session_takes_images_from_the_compose_box`.
+`a_herdr_session_takes_images_from_the_compose_box`. Since #s753 that holds for every writer a fill,
+a tailed turn or a tap reaches, and for attributes too (`setAttr`, `setHidden`, `setTitle`, `setClass`,
+`setMarkupAs` in `session-view.js`; `toggle(name, false)` and `toggle(name, true)`, never `remove` or
+`add`, which write the list whether or not the class changes; a class taken off to measure only where
+it is on): on a phone, measured on iOS 27.0, a write that changed nothing just after a tap's synthetic
+mousemove cost the tap its click as a change does (3 of 20 taps on the Tasks sheet, none once each
+writer compared first), and the head's pieces and a live session's turns write the page about every
+45ms. `a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing` watches the whole page on a phone
+over four fills, three tailed turns (one drawing a code box), the Tasks sheet opened and closed and a
+search, counting a write that changed nothing and an attribute a batch changed and put back (408 and
+more before #s753); it leaves the engine's own swap of a unit drawn again with the same markup, and
+its pads sized and sized back inside one reconcile, to #s755. The Turns pane is written by ROWS (#s753,
+`writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
+every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
+phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4
+Simulator) and iOS 27 dropped the taps that came while it did
+(`a_fill_rewrites_only_the_turns_pane_rows_it_changed`). **Nor are the outline panes written under a
+finger** (#s753, `navHeld` in `session-view.js`): iOS WebKit withholds a tap's click when what is
+shown changes just after the tap's synthetic mousemove, and with the Turns sheet open the head
+replaced a shown row about every 39ms, so measured on iOS 27.0 the glyph's tap got no click, every
+time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one (the
+last finger's, with two down), the panes' render and the current row's mark only note that they are
+wanted, and the click's dispatch writes what waited, before its own handlers; a mouse or a pen is never
+held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor

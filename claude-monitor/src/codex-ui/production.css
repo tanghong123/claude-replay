@@ -1863,6 +1863,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .jump-to-bottom{right:auto;left:50%;translate:-50% 0;min-width:44px;height:44px;bottom:calc(var(--phone-dock-h) + 10px)}
   #sessionView .jump-to-bottom:not(.has-new){width:44px}
   #sessionView .jump-to-bottom.has-new{border-radius:22px}
+  /* #s751 (Hong: "somewhere between the outline glyphs pill and the search pill"): centred in the room
+     between the dock's pill and the search circle, on the dock's row where that room holds it and
+     just above the dock where it does not, as `placeDockJump` (session-view.js) measures it, in every
+     hold and beside a pane alike; the centre above the dock where nothing is measured. Not in Codex
+     native mode, whose jump sits above its resident composer (monitor.css). */
+  body:not([data-shared-codex]) #sessionView .jump-to-bottom{left:var(--jump-x,50%);bottom:var(--jump-bottom,calc(var(--phone-dock-h) + 10px))}
   /* #333: a query outlives the box closing, and so do its count and its steps — in the room the
      scope filter and whole-words leave (both are in the open box), so the row stays one row. */
   #sessionView .header-searchbox.has-query:not(.phone-open){width:auto;padding:0 2px 0 12px}
@@ -1949,10 +1955,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   /* …and the Reading menu's Wide transcript widens it to the whole width, as on a desktop (for
      source code, a wide table), and upright too since #s55. */
   #sessionView.wide .sv-session-main .transcript-inner{width:calc(100% - 26px)}
-  /* #s41: the jump to the latest sits at the FOOT, on the dock's row, centred in the session (the
-     owner: "should move to the bottom") — sideways the dock leaves the middle of that row free (its
-     pill at one end, search at the other), where upright the pill reaches the middle. */
-  #sessionView .jump-to-bottom{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  /* #s41 put the jump to the latest at the foot, on the dock's row, held sideways (the owner: "should
+     move to the bottom"); #s751 puts it on that row wherever the room between the pill and the search
+     holds it (the rule under #332). */
 }
 
 /* #s37 (design/phone-landscape.md §3.5a, the owner's idea) — the dock: the toolbar floats in a glass
@@ -2088,11 +2093,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
      the session with the pill at the left (the case measured it at the column's edge). The app, which
      knows the column is there, puts it at the right, but while the find pill spans the session. */
   #app:not(.phone-column-off) .phone-dock:not(:has(.header-searchbox:is(.phone-open,.has-query))){left:auto}
-  /* …which reaches the middle of its row there, where #s41 put the jump to the latest: the jump rises
-     above the dock, as it does beside a half-screen pane (#s645). Not in Codex native mode, whose dock
-     rides above its resident composer and whose jump already sits above both (monitor.css): this
-     rule outranked that one and put the jump under the lifted dock. */
-  body:not([data-shared-codex]) #app:not(.phone-column-off) #sessionView .jump-to-bottom{bottom:calc(var(--phone-dock-h) + 10px)}
+  /* #s751: the pill and the search sit side by side there, so the search keeps the jump to the latest
+     its room on the row between them (44px and 8px either side, with the dock's gap; the find pill's
+     own rule takes it back): on the view's own width with the column hidden, and from the app, which
+     knows the column is there, beside it, where the view is narrower than the 900px it calls wide. */
+  #sessionView .phone-dock>.header-search-cluster{margin-left:52px}
+  #app:not(.phone-column-off) .phone-dock:not(:has(.header-searchbox:is(.phone-open,.has-query)))>.header-search-cluster{margin-left:52px}
   /* Aa's sheet and the panes' rise from the pill there, at the right (a dock beside an open pane is
      not drawn there: the rule beside the half-screen pane below). */
   #app:not(.phone-column-off) #sessionView .reading-cluster>.reading-options,#app:not(.phone-column-off) .phone-pane-menu:not([hidden]){left:auto;right:calc(12px + min(env(safe-area-inset-right,0px),var(--safe-cap-right,9999px)))}
@@ -2228,11 +2234,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView:not(.preview-off) .transcript{padding-right:0}
   #sessionView:not(.preview-off) .workspace>.topbar{padding-right:6px}
   #sessionView:not(.preview-off) .phone-dock{right:calc(50% + 12px)}
-  /* #s645: in the half column the dock's pill (Turns, Tasks, Agents, Aa from the left) reaches the
-     middle of its row, which #s41 left free for the jump to the latest on the whole width, so the
-     pill covered it (measured: a tap at its centre met Agents). There it rises above the dock, as
-     upright. */
-  #sessionView:not(.preview-off) .jump-to-bottom{bottom:calc(var(--phone-dock-h) + 10px)}
+  /* #s645: in the half column the dock's pill reaches the middle of its row, where the jump to the
+     latest sat on the whole width, and covered it (a tap at its centre met Agents); since #s751 the
+     jump is placed in the room the pill leaves (the rule under #332). */
   #sessionView:not(.preview-off) .workspace .composer.production-show{right:calc(50% + 12px)}
   #sessionView:not(.preview-off) .header-search-cluster>.navigator-options,#sessionView:not(.preview-off) .header-search-cluster>.search-suggest{right:calc(50% + 12px);width:min(380px,calc(50% - 24px - min(env(safe-area-inset-left,0px),var(--safe-cap-left,9999px))))}
   #sessionView:not(.preview-off) .info-popover{right:calc(50% + 8px);width:min(420px,calc(50% - 16px - min(env(safe-area-inset-left,0px),var(--safe-cap-left,9999px))))}
