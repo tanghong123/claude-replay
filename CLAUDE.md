@@ -1099,8 +1099,10 @@ time. From a touch's press until its click, or 400ms after it lifts or is cancel
 last finger's, with two down), the panes' render and the current row's mark only note that they are
 wanted, and the click's dispatch writes what waited, before its own handlers; a mouse or a pen is never
 held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`). So a handler may be given a row
-that write took out of the page: a task card opens beside the row drawn in its place, else beside the
-list, never at the corner a node out of the page measures at (#s756,
+that write took out of the page, and an index read against the list before the tap: a task card is for
+the task the row's key names now (`data-task-key`; a task gone opens nothing), beside the row drawn for
+it, else beside the list, never at the corner a node out of the page measures at, and focus goes back
+to that row as it closes (#s756,
 `a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of

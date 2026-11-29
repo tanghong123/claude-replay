@@ -11546,8 +11546,10 @@ fn the_app_shell_opens_a_task_details_popover() {
 /// #s756: a task card opens beside its row even when the tap that opened it redrew the row. The
 /// panes render a finger holds (#s753) is written as the tap's click is dispatched, before the click's
 /// handlers, so a task that changed during the tap had its row drawn again, and the card measured the
-/// button that was taken out: at (0, 0), so it opened at the corner. Only where no phone rule pins
-/// the card: a touch screen held at an iPad's landscape size. The finger stays down past 2 s, the
+/// button that was taken out: at (0, 0), so it opened at the corner. And the row's index was read
+/// against the list before the tap: the task before it gone, it named the task after it. Only where
+/// no phone rule pins the card: a touch screen held at an iPad's landscape size. The finger stays
+/// down past 2 s, the
 /// most a press holds the session's changes back (#s758), so the change goes in under it with
 /// #s758's hold as without it, and only the panes wait for the click.
 #[test]
@@ -11582,8 +11584,9 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         "document.body.innerText.slice(0, 200)",
     );
     harness::eval(&tab, "var c = document.querySelector('[data-nav-card=\"tasks\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"tasks\"]').click(); 'ok'");
-    // The running task's row, in view and the topmost thing at its centre: where the finger goes.
-    let row = "document.querySelector('#navigatorWork [data-task-open=\"1\"]')";
+    // The running task's row, in view and the topmost thing at its centre: where the finger goes. Found
+    // by its text, as the rows read before and after the tap, whatever index or key they carry.
+    let row = "[].find.call(document.querySelectorAll('#navigatorWork [data-task-open]'), function (b) { return /two, /.test(b.textContent); })";
     harness::until(
         &tab,
         &format!("(function(){{ var b = {row}; if (!b || !/two, running/.test(b.textContent)) return false; var r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; var e = document.elementFromPoint(x, y); return r.width > 0 && !!e && b.contains(e); }})()"),
@@ -11626,9 +11629,12 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         .expect("touch event");
     };
     send(Touch::TouchStart, vec![finger]);
-    // The task renamed while the finger is down, in its file, and the session growing: a pull sends
-    // the meta, which reads the task files afresh, only with something new.
+    let pressed = Instant::now();
+    // While the finger is down the task is renamed in its file and the first task's file goes, so
+    // every task after it moves up an index; then the session grows, since a pull sends the meta,
+    // which reads the task files afresh, only with something new.
     std::fs::write(dir.join("2.json"), r#"{"id":"2","subject":"two, renamed under the finger","description":"two","activeForm":"two","status":"in_progress","blocks":[],"blockedBy":[]}"#).unwrap();
+    std::fs::remove_file(dir.join("1.json")).unwrap();
     append(&src, &user("asked while a task was renamed", 50));
     harness::until(
         &tab,
@@ -11643,6 +11649,13 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         Some(true),
         "the row is not drawn again while the finger is down"
     );
+    // The press gives up on its own 5 s after it began (`navRelease`), which would draw the row while
+    // the finger is down; past 2 s since the change came is what the case needs (#s758's cap).
+    assert!(
+        pressed.elapsed() < Duration::from_millis(4600),
+        "the new name came too late for the press to still hold the panes (a slow box): {:?}",
+        pressed.elapsed()
+    );
     send(Touch::TouchEnd, Vec::new());
     harness::until(
         &tab,
@@ -11651,11 +11664,12 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         Duration::from_secs(5),
         "document.getElementById('taskPopover').hidden",
     );
-    // Where `openTaskPopover` puts the card's top beside the row drawn now: its box is the view's,
-    // which starts at the window's top here (its left edge does not, so only the top is compared).
+    // Where `openTaskPopover` puts the card's top beside the row drawn now, in the box its layers are
+    // drawn in, worked out as `viewRoot.layerBox` does: the view's own while it contains its layout,
+    // else the page's.
     let placed = harness::probe(
         &tab,
-        &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var top = Math.max(12, Math.min(innerHeight - 24 - p.offsetHeight, r.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top }}; }})()"),
+        &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var v = document.getElementById('sessionView'), own = /\\b(layout|content|strict)\\b/.test(getComputedStyle(v).contain || ''); var vr = v.getBoundingClientRect(); var box = own ? {{ top: vr.top + v.clientTop, height: v.clientHeight }} : {{ top: 0, height: document.documentElement.clientHeight }}; var top = box.top + Math.max(12, Math.min(box.height - 24 - p.offsetHeight, r.top - box.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top, boxTop: box.top }}; }})()"),
     );
     assert_eq!(
         placed["renamed"].as_bool(),
@@ -11665,14 +11679,15 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
     assert_eq!(
         placed["subject"].as_str(),
         Some("two, renamed under the finger"),
-        "{placed}"
+        "the card is for the task tapped, found by its key, not for the task its old index names now: {placed}"
     );
-    let (top, want) = (
+    let (top, want, box_top) = (
         placed["top"].as_f64().unwrap_or(f64::NAN),
         placed["want"].as_f64().unwrap_or(f64::NAN),
+        placed["boxTop"].as_f64().unwrap_or(f64::NAN),
     );
     assert!(
-        (top - want).abs() <= 2.0 && want > 12.0,
+        (top - want).abs() <= 2.0 && want > box_top + 12.0,
         "the card opens beside the row drawn in place of the one tapped, not at the corner: {placed}"
     );
     drop(monitor);

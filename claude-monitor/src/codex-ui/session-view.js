@@ -2091,7 +2091,7 @@ function renderNavigator() {
     // A second line when there is something to say — who holds it, what blocks it, what gates
     // it, whether it is parked (#125, the queue board's two-line card). Silence keeps it to one.
     const meta = taskRowMeta({ ...task, blockedBy: task.blocked_by || task.blockedBy || [] });
-    return `<div class="work-task"><button class="work-task-head" type="button" data-task-open="${index}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
+    return `<div class="work-task"><button class="work-task-head" type="button" data-task-open="${index}" data-task-key="${escapeText(String(task.id ?? index))}" title="Task details" aria-haspopup="dialog"><span class="task-state ${escapeText(statusClass)}"></span><span class="work-copy"><strong>${escapeText(task.subject || task.title || TASK_NO_TITLE)}</strong>${meta ? `<small class="work-task-meta">${escapeText(meta)}</small>` : ""}</span><span class="work-tail">#${escapeText(task.id || index + 1)}</span></button></div>`;
   };
   // #186: live only, by default. A session with a hundred finished tasks shows a wall nobody
   // reads — "renders it useless" — so the pane opens on what is still moving and the reader asks
@@ -4327,7 +4327,7 @@ taskScrim.hidden = true;
 // #s431 stage 4: they are the view's, drawn in its element, where its stylesheet reaches them and,
 // while the view contains its layout (a host's pane, beside the app's list), its box holds them.
 element.append(taskScrim, taskPopover);
-let taskPopoverOpener = null;
+let taskPopoverOpener = null, taskPopoverKey = null;
 // A tap on the scrim is spent closing the card (#s510), as a tap on the pane's dim is (#s55): the
 // scrim stays, clear, catching until that tap's click has passed, or the click lands on whatever lay
 // beneath once it had gone — a wide phone's sidebar handle, which hid the column as the card closed.
@@ -4347,18 +4347,34 @@ function closeTaskPopover(restoreFocus = true, catching = null) {
     scrimLetGo(4000);
   } else taskScrim.hidden = true;
   taskPopover.innerHTML = "";
-  if (restoreFocus && taskPopoverOpener?.isConnected) taskPopoverOpener.focus();
-  taskPopoverOpener = null;
+  if (restoreFocus) taskOpenerNow()?.focus();
+  taskPopoverOpener = null; taskPopoverKey = null;
+}
+/** #s756: where focus goes back as a card closes: the row it was opened from while that row is in
+ *  the page, else the row drawn for its task since (the list is written whole when a task changes),
+ *  else the head of the Tasks card. */
+function taskOpenerNow() {
+  if (taskPopoverOpener?.isConnected && taskPopoverOpener.matches("[data-task-key]")) return taskPopoverOpener;
+  const rows = byId("navigatorWork")?.querySelectorAll("[data-task-key]") || [];
+  return [...rows].find(row => row.dataset.taskKey === taskPopoverKey) ?? byId("sessionNavigator")?.querySelector('[data-nav-card-toggle="tasks"]') ?? null;
 }
 function openTaskPopover(index, opener) {
   const tasks = recordState.meta?.tasks || [];
-  const task = tasks[index];
-  if (!task) return;
   // #s756: the panes render a finger held (#s753) is written as the click of its tap is dispatched,
   // before this handler, so a row whose task changed during the tap was drawn again and the button
   // that opened the card is out of the page; a node out of the page measures at (0, 0), which put
-  // the card at the corner. It opens beside the row drawn in its place, else beside the list.
-  if (!opener?.isConnected) { const list = byId("navigatorWork"); opener = list?.querySelector(`[data-task-open="${index}"]`) ?? (list?.isConnected ? list : opener); }
+  // the card at the corner. Its index was read against the list as it stood before the tap, so the
+  // task is found by its key in the list as it stands now (a task gone opens nothing), and the card
+  // opens beside the row drawn for it, else beside the list.
+  if (opener && !opener.isConnected) {
+    const key = opener.dataset?.taskKey, list = byId("navigatorWork");
+    const now = key == null ? index : tasks.findIndex((t, i) => String(t.id ?? i) === key);
+    if (now < 0) return;
+    index = now;
+    opener = list?.querySelector(`[data-task-open="${index}"]`) ?? (list?.isConnected ? list : opener);
+  }
+  const task = tasks[index];
+  if (!task) return;
   const key = String(task.id ?? index);
   // #s285: while a records-by-turn head is out, a record the page holds is where the task's status
   // was last recorded only when it is in the tail, which is always held and comes after every record
@@ -4381,7 +4397,7 @@ function openTaskPopover(index, opener) {
     ${taskCardHtml({ ...task, id: key, blockedBy: d.blockedBy, blocks: d.blocks }, APP_TASK)}
     ${d.activeForm && d.status === "in_progress" ? `<div class="sv-task-card-dates">${escapeText(d.activeForm)}</div>` : ""}
     <div class="task-popover-actions">${jump}</div>`;
-  taskPopoverOpener = opener;
+  taskPopoverOpener = opener; taskPopoverKey = key;
   taskPopover.hidden = false;
   clearTimeout(scrimTimer); scrimPointer = null;
   taskScrim.classList.remove("catching");
