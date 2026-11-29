@@ -5029,17 +5029,34 @@ var phoneDock, placeDockJump;
     clearTimeout(catchTimer);
     catchTimer = setTimeout(() => paneScrim.classList.remove("catching"), after);
   };
+  // #s750 (Hong: a second tap of a pane's glyph should close its sheet, and on his phone it did not):
+  // a finger landing a pixel or two beside a glyph, on the pill itself or in the gap between two
+  // glyphs, presses the PILL, which is outside the sheet, so the press closed it; then WebKit moved
+  // the tap's click onto the nearest glyph (measured on the iOS 26.4 Simulator: the press on
+  // #dockPill at (42,704), the click on #phonePane-turns at (38,700)), which found no sheet open and
+  // opened it again. So a press on the pill itself leaves the decision to its click: one WebKit puts
+  // on a glyph toggles or swaps there, as a tap on the glyph does, and any other (Aa, the dim beneath)
+  // closes the sheet first, as the press would have.
+  let pillPress = false;
   addEventListener("pointerdown", event => {
     if (event.target === paneScrim && (openPane || paneScrim.classList.contains("catching"))) {
       paneScrim.classList.add("catching");
       catchingPointer = event.pointerId;
       stopCatching(4000);
     }
+    pillPress = event.target === dockPill;
     // A press on the task card's dim is that card's tap, never one beside the sheet: the dim stays,
     // catching, after the touch closed the card until the tap's click (#s510), and a press there is
     // the tap's mouse half, which closed the Tasks sheet under the card (#s703).
-    if (openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
+    if (!pillPress && openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
+  addEventListener("click", event => {
+    const press = pillPress;
+    pillPress = false;
+    if (press && openPane && taskPopover.hidden && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
+  }, { capture: true, signal });
+  // A press the browser took over (a scroll) gets no click.
+  addEventListener("pointercancel", () => { pillPress = false; }, { capture: true, signal });
   const lifted = event => {
     if (event.pointerId !== catchingPointer) return;
     catchingPointer = null;

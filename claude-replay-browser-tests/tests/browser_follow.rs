@@ -20503,6 +20503,82 @@ fn a_three_digit_turn_number_keeps_its_row_to_one_line() {
     drop(m);
 }
 
+/// #s750 (Hong: tapping a pane's glyph again should close its sheet, another glyph's should swap it,
+/// and on his phone a second tap left the sheet open). A finger a pixel or two beside a glyph presses
+/// the PILL, and WebKit then moves the tap's click onto the nearest glyph: measured on the iOS 26.4
+/// Simulator, the press on `#dockPill` at (42,704) and the click on `#phonePane-turns` at (38,700).
+/// The press closed the sheet as one outside it and the click opened it again. Chrome sends a tap's
+/// press and click to the same element, so the case sends them where WebKit does.
+#[test]
+#[ignore]
+fn a_phone_closes_its_pane_sheet_on_a_second_tap_beside_its_glyph() {
+    let _serial = serial();
+    let (_m, _b, tab) = phone_world(2764, "phone-pane-second-tap", 390, 844);
+    // A press on the pill just below the Turns glyph, its click moved onto `click`.
+    let beside = |click: &str| {
+        format!("(function(){{ var pill = document.getElementById('dockPill'), g = document.getElementById('phonePane-turns').getBoundingClientRect(), to = document.querySelector('{click}'); var x = g.left + g.width / 2 + 4, y = g.bottom + 2; var o = {{ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 9, pointerType: 'touch', isPrimary: true }}; pill.dispatchEvent(new PointerEvent('pointerdown', o)); pill.dispatchEvent(new PointerEvent('pointerup', o)); to.dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, clientX: x - 4, clientY: y - 4 }})); return 'ok'; }})()")
+    };
+    let state = "(function(){ var m = document.getElementById('phonePaneMenu'); return { shut: m.hidden, turns: document.getElementById('phonePane-turns').getAttribute('aria-expanded'), tasks: document.getElementById('phonePane-tasks').getAttribute('aria-expanded'), title: m.querySelector('.phone-pane-head strong').textContent, reading: document.getElementById('readingBtn').getAttribute('aria-expanded') }; })()";
+    let open_turns = |what: &str| {
+        phone_tap(&tab, "#phonePane-turns");
+        harness::until(
+            &tab,
+            "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePane-turns').getAttribute('aria-expanded') === 'true'",
+            what,
+            Duration::from_secs(5),
+            "document.getElementById('phonePaneMenu').hidden",
+        );
+    };
+    // The case's premise: the point pressed is the pill's, beside the glyph.
+    let pressed = harness::eval(&tab, "(function(){ var g = document.getElementById('phonePane-turns').getBoundingClientRect(); var e = document.elementFromPoint(g.left + g.width / 2 + 4, g.bottom + 2); return e && e.id; })()");
+    assert_eq!(
+        pressed, "dockPill",
+        "the press lands on the pill itself, beside the glyph"
+    );
+
+    // A second tap on the glyph itself closes the sheet.
+    open_turns("the Turns glyph to open its sheet");
+    phone_tap(&tab, "#phonePane-turns");
+    harness::until(
+        &tab,
+        "document.getElementById('phonePaneMenu').hidden",
+        "a second tap on the Turns glyph to close its sheet",
+        Duration::from_secs(5),
+        &format!("JSON.stringify({state})"),
+    );
+
+    // A second tap beside it, its click on the glyph, closes it too, and it stays shut.
+    open_turns("the Turns glyph to open its sheet again");
+    harness::eval(&tab, &beside("#phonePane-turns"));
+    let after = harness::eval(
+        &tab,
+        &format!("new Promise(function(done){{ setTimeout(function(){{ done(JSON.stringify({state})); }}, 400); }})"),
+    );
+    let after: serde_json::Value = serde_json::from_str(after.as_str().unwrap_or("null")).unwrap();
+    assert!(
+        after["shut"] == true && after["turns"] == "false",
+        "a tap beside the Turns glyph whose click lands on it closes the open Turns sheet, and it stays \
+         shut: {after}"
+    );
+
+    // Beside it with the click on Tasks: the sheet swaps to Tasks.
+    open_turns("the Turns glyph to open its sheet a third time");
+    harness::eval(&tab, &beside("#phonePane-tasks"));
+    let swapped = harness::probe(&tab, state);
+    assert!(
+        swapped["shut"] == false && swapped["turns"] == "false" && swapped["tasks"] == "true" && swapped["title"] == "Tasks",
+        "a tap beside the Turns glyph whose click lands on Tasks swaps the sheet to Tasks: {swapped}"
+    );
+
+    // Beside it with the click on Aa: the sheet closes and Aa opens, as a tap on Aa does.
+    harness::eval(&tab, &beside("#readingBtn"));
+    let reading = harness::probe(&tab, state);
+    assert!(
+        reading["shut"] == true && reading["reading"] == "true",
+        "a tap on the pill whose click lands on Aa closes the sheet and opens Aa: {reading}"
+    );
+}
+
 /// #313, the owner: "the control of outline pane selection is not usable via fingers … move the
 /// controls of the three panes to the top area (showing the icons, press-open drop down for
 /// selection)". Since #s37 the icons float in the pill at the foot and each pane is a sheet rising
