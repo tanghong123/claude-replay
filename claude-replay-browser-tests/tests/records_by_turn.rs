@@ -2249,10 +2249,19 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
 /// had, a text or a node's markup replaced by its own copy, the virtual window's units and pads
 /// included (#s755: a unit drawn again into the markup it had, a pad sized and sized back). Each is
 /// named by its target (a node moved within its parent, a remove and an add, is not judged here).
-/// A search's marks taken out and put back in a unit the window kept are not seen: each record
-/// replaces a mark with its text, or a text with marks, never a markup with its own copy.
+/// A search's marks taken out and put back in a record the window kept are one too (#s760), though
+/// each of their records replaces a mark with its text, or a text with marks, and never a markup with
+/// its own copy: the record root a batch took a mark out of, still in the page at its end, holds the
+/// markup it held at the end of the last batch that touched it.
 const NOOP_WRITES: &str = r#"(function(){
   window.__noops = [];
+  window.__markedAt = new WeakMap();
+  var rootOf = function (n) {
+    var top = null;
+    for (var e = n && (n.nodeType === 1 ? n : n.parentElement); e; e = e.parentElement) if (e.hasAttribute('data-block-index')) top = e;
+    return top && top.isConnected ? top : null;
+  };
+  var isMark = function (n) { return n.nodeType === 1 && n.tagName === 'MARK' && n.classList.contains('search-mark'); };
   var named = function (n) {
     if (!n || n.nodeType !== 1) return n ? n.nodeName : '?';
     var parts = [];
@@ -2300,6 +2309,19 @@ const NOOP_WRITES: &str = r#"(function(){
         window.__noops.push(named(t) + ' (children' + (unit ? ': ' + (unit.dataset.kind || unit.className.split(/\s+/).slice(0, 2).join('.')) + ')' : ')'));
       }
     }
+    var touched = new Set(), stripped = new Set();
+    records.forEach(function (r) {
+      var root = rootOf(r.target);
+      if (!root) return;
+      touched.add(root);
+      if (r.type === 'childList' && Array.prototype.some.call(r.removedNodes, isMark)) stripped.add(root);
+    });
+    stripped.forEach(function (root) {
+      if (window.__markedAt.get(root) === root.innerHTML) window.__noops.push(named(root) + ' (marks taken out and put back)');
+    });
+    touched.forEach(function (root) {
+      if (root.querySelector('mark.search-mark')) window.__markedAt.set(root, root.innerHTML); else window.__markedAt.delete(root);
+    });
   }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
   return 'ok';
 })()"#;
@@ -2443,6 +2465,62 @@ fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
         quiet.len(),
         sheet.len(),
         all.len()
+    );
+    // #s760: what is left alone is still marked right. One hit is the current one; a step moves it
+    // to another record, rewriting only the two records it changes; and a text written in place
+    // inside a marked record is marked at the next reconcile.
+    // The rest of the head let in first, so a step's hit is never behind a read the shim holds; each
+    // piece's fill is watched as the ones before were.
+    release_until(&tab, WHOLE, "the whole head in under the query");
+    const CURRENT: &str = "(function(){ var c = document.querySelectorAll('.transcript mark.search-mark.current'); if (c.length !== 1) return 'current marks: ' + c.length; var e = c[0], top = null; for (; e; e = e.parentElement) if (e.hasAttribute && e.hasAttribute('data-block-index')) top = e; return top ? top.dataset.blockIndex : 'no record'; })()";
+    harness::until(
+        &tab,
+        &format!("/^\\d+$/.test({CURRENT})"),
+        "one current hit, in a record, under the query",
+        Duration::from_secs(10),
+        CURRENT,
+    );
+    let filled = noops(&tab);
+    assert!(
+        filled.len() == all.len(),
+        "the rest of the head's fills under the query wrote nothing that changes nothing: {:?}",
+        &filled[all.len()..]
+    );
+    let before = harness::eval(&tab, CURRENT);
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('transcriptSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1; })()",
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var now = {CURRENT}; return /^\\d+$/.test(now) && now !== {:?}; }})()", before.as_str().unwrap()),
+        "the step's current hit in another record",
+        Duration::from_secs(10),
+        CURRENT,
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let stepped = noops(&tab);
+    assert!(
+        stepped.len() == filled.len(),
+        "a step takes out and puts back only the marks it changes: {:?}",
+        &stepped[filled.len()..]
+    );
+    let written = harness::eval(
+        &tab,
+        "(function(){ var m = document.querySelector('.transcript mark.search-mark:not(.current)'); if (!m) return 'no mark'; var p = m.parentElement; p.id = 'writtenInPlace'; p.textContent = p.textContent + ' written in place, another turn'; return p.querySelectorAll('mark').length + ' marks left'; })()",
+    );
+    assert_eq!(
+        written.as_str(),
+        Some("0 marks left"),
+        "a text written in place over a marked element"
+    );
+    tail(&tab, "a third turn the session tails");
+    harness::until(
+        &tab,
+        "(function(){ var p = document.getElementById('writtenInPlace'); if (!p) return false; var n = p.textContent.toLowerCase().split('turn').length - 1; return n > 0 && p.querySelectorAll('mark.search-mark').length === n; })()",
+        "every hit of the text written in place marked at the next reconcile",
+        Duration::from_secs(10),
+        "(function(){ var p = document.getElementById('writtenInPlace'); return p ? p.innerHTML : 'gone'; })()",
     );
     let violations = harness::eval(&tab, VIOLATIONS);
     assert_eq!(violations.as_str(), Some("[]"), "no invariant broken");

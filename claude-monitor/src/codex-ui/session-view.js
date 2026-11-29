@@ -303,6 +303,9 @@ function unwriteStyle(node, name) {
 // The view's own stores, fresh for this mount (stage 7): the open session's records and how they are
 // drawn, and how the view is laid out and read, with the reader's remembered choices.
 const recordState = createRecordState();
+// What each record root's search marks were made for and what the root held once marked (#s760,
+// `markRoots`): a root whose marks would come out the same is left as it is.
+const searchMarked = new WeakMap();
 if (options.backend) useBackend(options.backend);
 useAssets(options.assets);
 // The view builds its three parts inside its element from its own markup (stage 4), so a host's
@@ -2755,13 +2758,38 @@ function revealSideways(mark) {
   }
 }
 function markSearch() {
-  viewport.window.querySelectorAll("mark.search-mark").forEach(mark => mark.replaceWith(mark.textContent));
-  viewport.window.normalize();
-  markRoots(viewport.window);
+  if (recordState.search) { markRoots(viewport.window); return; }
+  // The query gone: only the roots holding marks are written.
+  const held = new Set();
+  viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
+  held.forEach(root => unmarkRoot(root));
+}
+/** The outermost record root holding `node` in the window, or null. */
+function topRecordRoot(node) {
+  let top = null;
+  for (let e = node.parentElement; e && e !== viewport.window; e = e.parentElement) if (e.dataset?.blockIndex !== undefined) top = e;
+  return top;
+}
+/** Takes the search's marks out of `root`, gives their text back and joins the text they split. */
+function unmarkRoot(root) {
+  searchMarked.delete(root);
+  const marks = root.querySelectorAll("mark.search-mark");
+  if (!marks.length) return;
+  marks.forEach(mark => mark.replaceWith(mark.textContent));
+  root.normalize();
 }
 /** The search's marks in `scope`: the mounted window, or a unit just drawn and not yet in the page,
  *  which the engine compares with the unit it would replace (#s755: drawn with the marks the window
- *  holds, a unit whose markup is unchanged is kept rather than swapped). */
+ *  holds, a unit whose markup is unchanged is kept rather than swapped).
+ *
+ *  A root is marked again only where its marks would change (#s760): it was drawn again (a new node,
+ *  marked as it was drawn), the query, its whole words or its scope changed, the current hit came to
+ *  it or left it, it came into the hits or left them, or what it holds was written in place (its
+ *  text, or its marks taken out by a writer). Each reconcile under a query used to take every mark in
+ *  the window out and put it back, which rewrote the text around every hit on screen in units the
+ *  window kept, and iOS WebKit withholds a tap's click when what is shown changes just after the
+ *  tap's synthetic mousemove (#s753). What a root held once marked is read back, never written: its
+ *  text (marks change none of it) and its count of marks. */
 function markRoots(scope) {
   if (!recordState.search) return;
   // Every hit in the mounted window is marked, the current record's first one stronger (#111,
@@ -2771,8 +2799,18 @@ function markRoots(scope) {
   const roots = [...scope.querySelectorAll("[data-block-index]")];
   if (scope.matches?.("[data-block-index]")) roots.unshift(scope);
   for (const root of roots) {
+    if (root.parentElement?.closest("[data-block-index]")) continue;
     const index = Number(root.dataset.blockIndex);
-    if (!Number.isInteger(index) || !matched.has(index) || root.parentElement?.closest("[data-block-index]")) continue;
+    if (!Number.isInteger(index) || !matched.has(index)) {
+      if (searchMarked.has(root) || root.querySelector("mark.search-mark")) unmarkRoot(root);
+      continue;
+    }
+    const key = `${index}\u0000${needle}\u0000${whole}\u0000${wanted}\u0000${index === current}`;
+    const was = searchMarked.get(root);
+    if (was && was.key === key && was.marks === root.querySelectorAll("mark.search-mark").length && was.text === root.textContent) continue;
+    unmarkRoot(root);
+    root.normalize();
+    let count = 0;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const texts = [];
     while (walker.nextNode()) if (walker.currentNode.parentElement && !walker.currentNode.parentElement.closest(".mermaid-diagram") && !["SCRIPT", "STYLE", "MARK"].includes(walker.currentNode.parentElement.tagName) && walker.currentNode.nodeValue.toLowerCase().includes(needle) && (!wanted || kindInScope(walker.currentNode.parentElement.closest("[data-record-kind]"), wanted))) texts.push(walker.currentNode);
     let first = index === current;
@@ -2783,11 +2821,13 @@ function markRoots(scope) {
         if (whole && !wholeAt(lower, at, needle.length)) { from = at + needle.length; continue; }
         if (at > from) frag.appendChild(document.createTextNode(value.slice(from, at)));
         const mark = document.createElement("mark"); mark.className = "search-mark" + (first ? " current" : ""); mark.textContent = value.slice(at, at + needle.length); frag.appendChild(mark);
-        first = false; from = at + needle.length;
+        first = false; from = at + needle.length; count++;
       }
       if (from < value.length) frag.appendChild(document.createTextNode(value.slice(from)));
-      text.replaceWith(frag);
+      // A text with no whole-word hit is left as it is rather than written again from its own copy.
+      if (frag.childNodes.length > 1 || frag.firstChild?.nodeType === Node.ELEMENT_NODE) text.replaceWith(frag);
     }
+    searchMarked.set(root, { key, marks: count, text: root.textContent });
   }
 }
 /** Live search while the haystack is small; above the shared limit the box searches on Enter (#104). */

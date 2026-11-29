@@ -1090,8 +1090,13 @@ has stays as it is (`keepsEqualUnits`, the app shell's alone, since the classic 
 links close over bytes, paths and stamps they never draw), a unit just drawn takes the search's marks
 and the code bars' paint before the engine compares it (the viewport's `drawn`), a group not stuck
 carries no `data-prod-sticky`, and the pads are written only where they change, a bottom pad that
-only grows waiting for the mount that writes it. The marks `markSearch` takes out and puts back in a
-kept unit are #s760. The Turns pane is written by ROWS (#s753,
+only grows waiting for the mount that writes it. Under a query a record root is marked again only
+where its marks would change (#s760, `markRoots` and `searchMarked`): it was drawn again, the query,
+its whole words, its scope or the current hit moved for it, it came into the hits or left them, or what
+it holds was written in place (its text, or its marks taken out by a writer), read back from its text
+and its count of marks, never written; `markSearch` used to take every mark in the window out and put
+it back at each reconcile. The case counts marks taken out and put back in a record root the batch
+kept, and walks the current hit, a step and a text written in place. The Turns pane is written by ROWS (#s753,
 `writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
 phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4
