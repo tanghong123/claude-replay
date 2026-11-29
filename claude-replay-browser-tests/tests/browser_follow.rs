@@ -12682,6 +12682,10 @@ fn the_app_shell_collapses_a_prompt_only_when_that_hides_several_lines() {
     // pass, where the clamp is decided at the new width. Headless Chrome keeps a window at least
     // 500px wide, so the narrow window is an emulated mouse viewport.
     let wide = harness::eval(&tab, "document.querySelector('.turn.user[data-turn=\"1\"] .user-prompt').getBoundingClientRect().width").as_f64().unwrap_or(0.0);
+    harness::eval(
+        &tab,
+        "window.__s755Turn1 = document.querySelector('.turn.user[data-turn=\"1\"]'); 'ok'",
+    );
     harness::mouse_window(&tab, 390, 844);
     harness::until(
         &tab,
@@ -12703,6 +12707,15 @@ fn the_app_shell_collapses_a_prompt_only_when_that_hides_several_lines() {
         "narrowed from {wide}px, the 620 characters collapse: {narrow}"
     );
     assert!(hidden_of(&narrow["1"]["label"]) >= 4.0, "{narrow}");
+    assert_eq!(
+        harness::eval(
+            &tab,
+            "(function(){ var t = window.__s755Turn1; return !!t && t.isConnected && t === document.querySelector('.turn.user[data-turn=\"1\"]'); })()"
+        )
+        .as_bool(),
+        Some(true),
+        "the prompt collapsed in the node the engine kept, not in a copy swapped in for it"
+    );
 
     // A phone: the same 620 characters are long there.
     let (_phone_browser, phone) = harness::chrome_tab();

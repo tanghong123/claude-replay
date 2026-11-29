@@ -530,7 +530,8 @@ class VirtualWindow {
     this.lastContentTop = null;
     // Set while the scroller has had no box since the last transaction that had one (`laidOut`).
     this.wasHidden = false;
-    // What was mounted while hidden, owed the page's pass over fresh elements (`cameBack`).
+    // What was mounted or kept while hidden, owed the page's mount pass (`afterMount`, from
+    // `cameBack`).
     this.mountedHidden = [];
     this.outerObserver = new ResizeObserver(() => this.displaced());
     // BORDER-box, not the default content-box: what moves the run is often the chrome's own
@@ -1491,14 +1492,16 @@ class VirtualWindow {
    *  close over bytes, paths and stamps they never draw, so it keeps the swap. */
   get keepsEqualUnits() { return false; }
 
-  /** The elements just mounted, ATTACHED, before anything has measured them (#140 step 4). A page
-   *  that must write to a fresh element before its height counts does it here — the classic page
-   *  clamps a long user turn there. Clamping after the measure would remember the UNCLAMPED
-   *  height and then shrink it, which is the shrink above the reader that rule 5 forbids;
-   *  `afterRender` is too late (it fires past `measureMounted`) and `renderItem` too early (the
-   *  element is still detached, so `scrollHeight` reads 0). A no-op here so a subclass that has
-   *  nothing to do — the app shell has nothing — needs no change. */
-  afterMount(_fresh) {}
+  /** The units a mount drew again, ATTACHED, before anything has measured them (#140 step 4): the
+   *  fresh elements and, where `keepsEqualUnits`, the mounted ones it kept (#s755), since a kept
+   *  unit may now sit at another width. A page that must write to a unit before its height
+   *  counts does it here — both pages clamp a long prompt, and the app shell draws diagrams — and
+   *  writes nothing where it decides nothing has changed. Clamping after the measure would
+   *  remember the UNCLAMPED height and then shrink it, which is the shrink above the reader that
+   *  rule 5 forbids; `afterRender` is too late (it fires past `measureMounted`) and `renderItem`
+   *  too early (the element is still detached, so `scrollHeight` reads 0). A no-op here so a
+   *  subclass with nothing to do needs no change. */
+  afterMount(_units) {}
 
   /** The page's records changed (framework §4.11). `mutate` is the page's own model change — a
    *  batch of records applied, a units list swapped, what its estimator bookkeeping forgets —
