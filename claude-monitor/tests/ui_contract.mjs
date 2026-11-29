@@ -684,7 +684,7 @@ assert.match(viewSource, /row && row\.costOwn != null \? Number\(row\.costOwn\) 
 assert.doesNotMatch(shellSource, /const own = display\.known - subs/, "the app footer must not manufacture an own zero from total minus children");
 assert.match(viewSource, /const usageCostLabel = usage => usage && \(usage\.cost \|\| \(usage\.cost_partial \? "unpriced" : null\)\)/, "direct transcript usage must distinguish wholly unpriced from no usage");
 assert.match(viewSource, /\["est\. cost", usageCostLabel\(usage\) \|\| "—"\]/, "the Usage panel must show this transcript's cost, not its family roll-up");
-assert.match(viewSource, /footerCost\.textContent = display\.label \|\| ownCost \|\| "—"/, "a direct sub-agent footer must fall back to its own four-state usage cost");
+assert.match(viewSource, /setText\(footerCost, display\.label \|\| ownCost \|\| "—"\)/, "a direct sub-agent footer must fall back to its own four-state usage cost");
 assert.match(classicExportSource, /var usageCost = u\.cost \|\| \(u\.cost_partial \? "unpriced" : null\)/, "the classic transcript Usage panel must distinguish wholly unpriced from no usage");
 assert.match(classicExportSource, /if \(usageCost\) row\("est\. cost", usageCost, "total"\)/, "the classic transcript Usage row must render the four-state cost label");
 
@@ -1680,7 +1680,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // whole hint where it fits, else the first shorter text that does; refitted whenever the strip's
   // room changes (the magnifier gives way, the keyboard, a pane), through the view's own observer.
   assert.match(viewSource, /const SEARCH_PLACEHOLDERS = \["Search this session", "Search"\];/, "the shorter texts, longest first");
-  assert.match(viewSource, /input\.placeholder = \[hint, \.\.\.SEARCH_PLACEHOLDERS\]\.find\(fits\) \|\| SEARCH_PLACEHOLDERS\[SEARCH_PLACEHOLDERS\.length - 1\];\n    input\.style\.width = `\$\{room\}px`;\n    searchField\.scrollLeft = chips \? searchField\.scrollWidth : 0;/, "an empty field fills its room, from its start");
+  assert.match(viewSource, /setAttr\(input, "placeholder", \[hint, \.\.\.SEARCH_PLACEHOLDERS\]\.find\(fits\) \|\| SEARCH_PLACEHOLDERS\[SEARCH_PLACEHOLDERS\.length - 1\]\);\n    input\.style\.width = `\$\{room\}px`;\n    searchField\.scrollLeft = chips \? searchField\.scrollWidth : 0;/, "an empty field fills its room, from its start");
   // At once in a phone's open box, which follows the keyboard; elsewhere at the next frame, since that
   // fit writes the cluster's floor and the heading's classes, above the field in the page, and a write
   // there inside the delivery raised a "ResizeObserver loop" error event a host's page receives (#s624).
@@ -2155,7 +2155,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
 // #64: the app shell's jump control carries the classic page's "N new messages" count as text.
 {
-  assert.match(viewSource, /count\.textContent = n \? `\$\{n\} new message\$\{n === 1 \? "" : "s"\}` : "";/, "the pill says how many");
+  assert.match(viewSource, /setText\(count, n \? `\$\{n\} new message\$\{n === 1 \? "" : "s"\}` : ""\);/, "the pill says how many");
   assert.match(viewSource, /button\.classList\.toggle\("has-new", n > 0\)/, "…and widens only when there is something to say");
   const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
   assert.match(css, /\.jump-to-bottom\.has-new\{/, "the pill's shape is production chrome, not the generated reference");
@@ -2896,7 +2896,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /recordState\.landed = target != null && jumpToRecord\(target, "filter"\) \? target : null;\n\s*recordState\.landedAt = performance\.now\(\);/, "…and the tool filter's landing is stamped the same way (#s259)");
   // #s259: the jump stamps intent itself, so its own scroll must not count as the reader moving off.
   assert.match(viewSrc, /if \(viewport\.lastUserInput > recordState\.landedAt && performance\.now\(\) - viewport\.lastUserInput < viewport\.userIntentMs\) recordState\.landed = null;/, "…and only input later than the landing clears it");
-  assert.match(viewSrc, /const count = hits \? `\$\{hits\} \$\{hits === 1 \? "match" : "matches"\}` : "";\n\s*byId\("transcriptSearchCount"\)\.textContent = text \|\| \(waiting \? "Searching…" : failed \? `\$\{count \|\| "0 matches"\} · earlier turns not searched` : count\);/, "the box counts what the filter found, the way it counts a search — and says it is searching while the server's part is out (#s278), never the tail's part alone, and when it gave up");
+  assert.match(viewSrc, /const count = hits \? `\$\{hits\} \$\{hits === 1 \? "match" : "matches"\}` : "";\n\s*setText\(byId\("transcriptSearchCount"\), text \|\| \(waiting \? "Searching…" : failed \? `\$\{count \|\| "0 matches"\} · earlier turns not searched` : count\)\);/, "the box counts what the filter found, the way it counts a search — and says it is searching while the server's part is out (#s278), never the tail's part alone, and when it gave up");
   console.log("#110 / #133 tool filter cases passed");
 }
 
@@ -3961,7 +3961,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // `#stickybar` rule in the app shell's chrome.
 {
   assert.match(viewSource, /const on = !!unit && viewport\.scroller\.scrollTop > 8;/, "off only at the very top, where the turn names itself");
-  assert.match(viewSource, /turnStickyText\.textContent = `Turn \$\{unit\.turn\} — \$\{unit\.label \|\| ""\}`\.trimEnd\(\);/, "…and reads 'Turn N — label', the classic page's own words");
+  assert.match(viewSource, /setText\(turnStickyText, `Turn \$\{unit\.turn\} — \$\{unit\.label \|\| ""\}`\.trimEnd\(\)\);/, "…and reads 'Turn N — label', the classic page's own words");
   assert.match(viewSource, /const index = currentUserUnitIndex\(atKey\);\s*\n\s*const unit = index >= 0 \? userUnits\(\)\[index\] : null;\s*\n\s*\/\/ Off at the very top/, "fed by the same current-turn rule the outline pane and the keys use (#199), with the engine's key when the transaction boundary gives one (#209)");
   assert.match(viewSource, /turnStickyBar\.onclick = \(\) => \{ if \(turnStickyAt != null\) \{ setTurnsFollow\(true\); jumpToRecord\(turnStickyAt, "turn"\); \} \};/, "a click returns to that turn's record, the Turns pane locked to the session again (#s207)");
   assert.match(viewSource, /updateStickyHeaders\(\); updateOutlineFocus\(\); updateTurnBar\(\);/, "…and it is refreshed on every scroll");
@@ -4534,7 +4534,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // elements (the swap here, `postRender` on the classic page, and `rerender` rebuilds all). A
   // new mutation path must re-stamp too; these pins are where that shows.
   assert.match(shell, /renderItem\(index\) \{ return this\.stampNeighbours\(renderUnit\(this\.units\[index\], this\.state\), index\); \}/, "a rendered unit is stamped with its neighbours' types");
-  assert.match(shell, /stampNeighbours\(root, index\) \{\n\s*const prev = this\.units\[index - 1\], next = this\.units\[index \+ 1\];\n\s*if \(prev\) root\.dataset\.prevType = prev\.type; else delete root\.dataset\.prevType;\n\s*if \(next\) root\.dataset\.nextType = next\.type; else delete root\.dataset\.nextType;/, "the stamps are the neighbours' unit types, cleared at the ends");
+  assert.match(shell, /stampNeighbours\(root, index\) \{\n\s*const prev = this\.units\[index - 1\], next = this\.units\[index \+ 1\];\n(?:\s*\/\/[^\n]*\n)*\s*if \(!prev\) delete root\.dataset\.prevType; else if \(root\.dataset\.prevType !== prev\.type\) root\.dataset\.prevType = prev\.type;\n\s*if \(!next\) delete root\.dataset\.nextType; else if \(root\.dataset\.nextType !== next\.type\) root\.dataset\.nextType = next\.type;/, "the stamps are the neighbours' unit types, cleared at the ends, and written only where they change (#s753)");
   assert.match(shell, /this\.units = units;\n(\s*\/\/.*\n)*\s*for \(const child of this\.window\.children\) this\.stampNeighbours\(child, Number\(child\.dataset\.unitIndex\)\);/, "a units swap re-stamps every kept element");
   assert.match(productionCss, /\.virtual-window>\*:has\(\+ \.process-surface\),\.virtual-window>\[data-next-type="process"\]\{margin-bottom:8px\}/, "the bottom margin before a process surface is keyed on the model too");
   assert.match(productionCss, /\.virtual-window>\.turn\.assistant\[data-prev-type="process"\]\{padding-top:4px\}/, "the tuck under a process surface is keyed on the model too");
@@ -6309,7 +6309,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // The view: the box between the states and Include hidden, shown for more than one machine, the
   // choice remembered; under a machine's head no project or row repeats its machine.
   assert.match(listViewSource, /if \(shows\("filter"\)\) sheetParts\[0\] \+= `\n<div data-machine-part>/, "the box comes right after the states, before Include hidden, hidden by the code alone");
-  assert.match(listViewSource, /machinePart\.hidden = machineCount\(\) < 2;/, "and is offered only over more than one machine");
+  assert.match(listViewSource, /if \(machinePart\.hidden !== machineCount\(\) < 2\) machinePart\.hidden = machineCount\(\) < 2;/, "and is offered only over more than one machine");
   assert.match(listViewSource, /filterSheet\.innerHTML = [^\n]*sheetParts\.join\([^\n]*\);\n(?:\/\/[^\n]*\n)*paintMachinePart\(\);/, "hidden from the mount on, before the first answer draws the list");
   assert.match(listViewSource, /function toggleFilterSheet\(open\) \{\n(?:  [^\n]*\n){0,3}  if \(open\) paintMachinePart\(\);/, "and painted again as the sheet opens");
   assert.match(listViewSource, /collapseBtn\.onclick = \(\) => \{\n  if \(drawnGroupedFlat\) \{ for \(const entry of indexState\.machines\) indexState\.collapsed\.add\(`m:\$\{entry\.machine\}`\); persist\(\); renderTree\(\); return; \}/, "in the list by activity grouped by machine, Collapse all folds the machines' heads alone");

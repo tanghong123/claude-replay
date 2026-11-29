@@ -1072,7 +1072,14 @@ holds the page's own stylesheets to it (ours is a sibling selector now). And a p
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,
-`a_herdr_session_takes_images_from_the_compose_box`. The Turns pane is written by ROWS (#s753,
+`a_herdr_session_takes_images_from_the_compose_box`. Since #s753 that holds over the whole page and
+for attributes too (`setAttr`, `setHidden`, `setTitle`, `setClass`, `setMarkupAs` in `session-view.js`;
+`toggle(name, false)`, never `remove`, which writes the list whether or not it held the class): on a
+phone, measured on iOS 27.0, a write that changed nothing just after a tap's synthetic mousemove cost
+the tap its click as a change does, and the head's pieces and a live session's turns write the page
+about every 45ms. Over three fills, two tailed turns and a search the page made 408 such writes
+(`a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing` counts them over the whole page, and
+leaves the engine's swap of a unit drawn again with the same markup to #s755). The Turns pane is written by ROWS (#s753,
 `writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
 phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4

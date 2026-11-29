@@ -14,7 +14,7 @@
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
 //! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
-//! pane written by rows (#s753).
+//! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753).
 
 mod harness;
 
@@ -2243,4 +2243,135 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
         first - lift < 2000.0,
         "a finger whose lift went unheard does not hold the next tap's panes to the 5s cap: {after}"
     );
+}
+
+/// Every write the page makes from now on that changes nothing: an attribute set to the value it
+/// had, a text or a node's markup replaced by its own copy. Each is named by its target (a node
+/// moved within its parent, a remove and an add, is not judged here, nor yet the virtual window's
+/// swap of a unit it drew again with the same markup, which is the engine's: #s755).
+const NOOP_WRITES: &str = r#"(function(){
+  window.__noops = [];
+  var named = function (n) {
+    if (!n || n.nodeType !== 1) return n ? n.nodeName : '?';
+    var parts = [];
+    for (var e = n; e && e.nodeType === 1 && parts.length < 3; e = e.parentElement) {
+      var c = typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+      parts.unshift(e.id ? '#' + e.id : e.tagName.toLowerCase() + c);
+      if (e.id) break;
+    }
+    return parts.join(' > ');
+  };
+  var copy = function (nodes) { return Array.prototype.map.call(nodes, function (n) { return n.nodeType === 1 ? n.outerHTML : n.textContent; }).join(''); };
+  new MutationObserver(function (records) {
+    // The value after a record is the next record's old value for that target and name, else the
+    // value now: so the batch is read from its end.
+    var after = new Map(), textAfter = new Map();
+    for (var i = records.length - 1; i >= 0; i--) {
+      var r = records[i], t = r.target;
+      if (r.type === 'attributes') {
+        var mine = after.get(t) || new Map(); after.set(t, mine);
+        var now = mine.has(r.attributeName) ? mine.get(r.attributeName) : t.getAttribute(r.attributeName);
+        if (r.oldValue === now) window.__noops.push(named(t) + ' [' + r.attributeName + ']');
+        mine.set(r.attributeName, r.oldValue);
+      } else if (r.type === 'characterData') {
+        var data = textAfter.has(t) ? textAfter.get(t) : t.data;
+        if (r.oldValue === data) window.__noops.push(named(t.parentElement) + ' (text)');
+        textAfter.set(t, r.oldValue);
+      } else if (t.classList && t.classList.contains('virtual-window')) {
+        // The engine's own swap of a unit it drew again, the same markup or not: #s755.
+      } else if (r.addedNodes.length && r.removedNodes.length && copy(r.addedNodes) === copy(r.removedNodes)) {
+        window.__noops.push(named(t) + ' (children)');
+      }
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
+  return 'ok';
+})()"#;
+
+/// #s753: on a phone the head's pieces and the turns a live session tails change the page about every
+/// 45ms, and iOS WebKit withholds a tap's click when what is shown changes just after its synthetic
+/// mousemove. Measured on iOS 27.0, a write that changed nothing cost the click as a change does: the
+/// search filter's scope and tool rows rebuilt, the empty state's `hidden` and the heading's class set
+/// again, the turn strip, the subtitle and the jump written with what they held. So no fill, no turn
+/// the session tails and no search over them writes what changes nothing, anywhere in the page.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(2795, "by-turn-noops", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    harness::eval(&tab, NOOP_WRITES);
+    let noops = |tab: &headless_chrome::Tab| -> Vec<String> {
+        serde_json::from_str(
+            harness::eval(tab, "JSON.stringify(window.__noops)")
+                .as_str()
+                .unwrap_or("[]"),
+        )
+        .unwrap_or_default()
+    };
+    let fill = |tab: &headless_chrome::Tab, what: &str| {
+        harness::until(
+            tab,
+            "window.__heldReads.length >= 1",
+            &format!("a piece of the head held by the shim ({what})"),
+            Duration::from_secs(10),
+            STATE,
+        );
+        let pending = state(tab)["pending"].as_i64().unwrap();
+        harness::eval(tab, "window.__release(1)");
+        harness::until(
+            tab,
+            &format!(
+                "document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"
+            ),
+            &format!("the piece filled in ({what})"),
+            Duration::from_secs(10),
+            STATE,
+        );
+    };
+    let tail = |tab: &headless_chrome::Tab, text: &str| {
+        harness::append(
+            &path,
+            &harness::user_at(text, &harness::rfc3339_secs_ago(0)),
+        );
+        harness::until(
+            tab,
+            &format!("document.querySelector('.transcript').textContent.includes({text:?})"),
+            &format!("the turn the session tailed: {text}"),
+            Duration::from_secs(10),
+            STATE,
+        );
+    };
+    for n in 0..3 {
+        fill(&tab, &format!("fill {n}"));
+    }
+    tail(&tab, "a turn the session tails");
+    std::thread::sleep(Duration::from_millis(600));
+    let quiet = noops(&tab);
+    // Then with a query in the box, whose counts each records change writes again.
+    let count = search_on_enter(&tab, "turn");
+    fill(&tab, "fill with a query");
+    tail(&tab, "a second turn the session tails");
+    std::thread::sleep(Duration::from_millis(600));
+    let all = noops(&tab);
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    for n in &all {
+        match seen.iter_mut().find(|(k, _)| k == n) {
+            Some((_, c)) => *c += 1,
+            None => seen.push((n.clone(), 1)),
+        }
+    }
+    assert!(
+        all.is_empty(),
+        "every write a fill, a tailed turn or a search over them made changed something ({} before the query, {} in all; the query counted {count:?}): {seen:?}",
+        quiet.len(),
+        all.len()
+    );
+    let violations = harness::eval(&tab, VIOLATIONS);
+    assert_eq!(violations.as_str(), Some("[]"), "no invariant broken");
 }

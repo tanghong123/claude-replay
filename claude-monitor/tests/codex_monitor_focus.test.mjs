@@ -19,6 +19,8 @@ for (const shared of [false, true]) test(`${shared ? "shared" : "ordinary"} phon
       composer: { contains: node => node === input, classList: { contains: name => name === "production-show" } },
       composeFab: { classList: { contains: () => false } },
       dockCompose: { classList: { toggle() {} }, setAttribute() {} },
+      // #s753: the view's compare-first writers, which the dock's state goes through.
+      setHidden: (node, hidden) => { node.hidden = !!hidden; }, setAttr: (node, name, value) => node.setAttribute(name, value),
       app: { classList: { toggle: (name, value) => calls.push([name, value]) } },
       // #s429: the view's state is on its own element, and its focus is read through its root.
       sessionView: { classList: { toggle: (name, value) => calls.push([name, value]) } },

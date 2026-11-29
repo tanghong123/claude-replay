@@ -173,7 +173,7 @@ export class ControlStore {
   }
   paintImages() {
     const allowed = this.imagesAllowed() && byId("composer").classList.contains("production-show");
-    this.attachButton.hidden = !allowed;
+    if (this.attachButton.hidden !== !allowed) this.attachButton.hidden = !allowed;
     byId("composer").classList.toggle("attachable", allowed);
     const items = allowed ? this.imagesFor() : [];
     // Every poll paints the box again: the same tiles for the same session are not drawn again (#s731),
@@ -185,7 +185,9 @@ export class ControlStore {
       this.imageStrip.replaceChildren(...items.map(item => this.imageTile(target, item)));
     }
     // The dock's draft dot counts images too, for the session the dock writes to.
-    byId("composer").dataset.imageDraft = this.imagesFor(this.actions.selectedRow()?.id).length ? "1" : "";
+    // Written only where it changes (#s753): a set of the value an attribute holds is still a write.
+    const draft = this.imagesFor(this.actions.selectedRow()?.id).length ? "1" : "";
+    if (byId("composer").dataset.imageDraft !== draft) byId("composer").dataset.imageDraft = draft;
     byId("composer").dispatchEvent(new Event("compose-images"));
   }
   imageTile(target, item) {
@@ -212,18 +214,22 @@ export class ControlStore {
     // its own composer for its sessions, so it is left to say what it says.
     const why = this.writeOn() && row && !available && !page.body()?.dataset.sharedCodex ? blockReason(row) : "";
     const fab = byId("composeFab");
-    byId("sendBtn").disabled = !!this.pendingSends?.has(this.compose.row?.id);
+    // Each poll writes only what changed (#s753): a set of the value an attribute holds is still a
+    // write, and a remove of a class the list does not hold writes the list.
+    const sending = !!this.pendingSends?.has(this.compose.row?.id);
+    if (byId("sendBtn").disabled !== sending) byId("sendBtn").disabled = sending;
     fab.classList.toggle("show", this.writeOn() && (available || !!why) && !byId("composer").classList.contains("production-show"));
     fab.classList.toggle("disabled", !!why);
-    fab.setAttribute("aria-disabled", String(!!why));
+    if (fab.getAttribute("aria-disabled") !== String(!!why)) fab.setAttribute("aria-disabled", String(!!why));
     // #s298: the button says when the session waits on an answer the box can give.
     fab.classList.toggle("asks", !!row?.dialog && canInject(row));
-    fab.title = why || (row?.dialog && canInject(row) ? "Claude is asking: answer it" : "Open the compose box");
+    const title = why || (row?.dialog && canInject(row) ? "Claude is asking: answer it" : "Open the compose box");
+    if (fab.title !== title) fab.title = title;
     const notice = byId("writeNotice");
     if (notice.textContent !== why) notice.textContent = why;
     notice.classList.toggle("show", !!why);
     if (!available) {
-      byId("composer").classList.remove("production-show");
+      byId("composer").classList.toggle("production-show", false);
       this.compose.row = null;
     }
     this.paintImages();

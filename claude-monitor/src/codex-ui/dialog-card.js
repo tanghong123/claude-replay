@@ -48,8 +48,9 @@ export class DialogCard {
   }
   clear() {
     this.key = ""; this.row = null; this.dialog = null;
-    this.box.hidden = true;
-    this.box.replaceChildren();
+    // Every poll of a session with no dialog comes here: it writes only what changes (#s753).
+    if (!this.box.hidden) this.box.hidden = true;
+    if (this.box.firstChild) this.box.replaceChildren();
     this.box.dispatchEvent(new Event("compose-dialog", { bubbles: true }));
   }
   // The view is unmounted (#s429 stage 7): a read or an answer still out does nothing when it comes

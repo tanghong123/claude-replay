@@ -914,8 +914,8 @@ function renderParent(meta) {
   const hint = parentHints.get(selectedId()) || sessionRow(selectedId())?.startedBy;
   const parent = known || (hint ? { id: hint, title: sessionRow(hint)?.name || hint } : null);
   parentBtn.classList.toggle("is-live", !!parent);
-  parentBtn.dataset.parent = parent?.id || "";
-  parentBtn.title = parent ? `Back to the parent session: ${parent.title || parent.id}  ( ${hintFor("parent")} )` : "Back to the parent session";
+  setAttr(parentBtn, "data-parent", parent?.id || "");
+  setTitle(parentBtn, parent ? `Back to the parent session: ${parent.title || parent.id}  ( ${hintFor("parent")} )` : "Back to the parent session");
   // A deep-linked child gets a history entry for its parent, so the browser's own Back goes there
   // too: the app's to write, since the session's address is its (`parentShown` in app-mount.js).
   if (parent) options.parentShown?.(parent.id);
@@ -971,7 +971,7 @@ var headingFrame = 0;
 function fitHeading() {
   const heading = sessionTitle.parentElement, crumb = byId("sessionCrumb"), chip = byId("statusChip");
   if (!heading?.classList.contains("session-heading") || !crumb) return;
-  heading.classList.remove("crumb-off", "chip-dot");
+  heading.classList.toggle("crumb-off", false); heading.classList.toggle("chip-dot", false);
   if (sessionView.classList.contains("pl-phone") || sessionView.classList.contains("pl-outline-bar") || !heading.closest(".topbar")) return;
   const cut = node => node.scrollWidth > node.clientWidth + 1;
   const cap = parseFloat(getComputedStyle(sessionTitle).maxWidth);
@@ -1002,9 +1002,33 @@ function fitHeadingSoon() {
  *  node's text, and beside a large guest in the pane (mdrev's view of a 1,500-line file) one such
  *  write cost a restyle of the whole page, about 280ms, at every poll of the session list. */
 function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+/** #s753: the same for an attribute, and for the properties that write one (`hidden`, `title`,
+ *  `className`): each is written only where it changes, and `null` removes the attribute. Setting
+ *  an attribute to the value it holds is still a write, and on a phone, measured on iOS 27.0, a write
+ *  that changed nothing just after a tap's synthetic mousemove cost the tap its click as a change
+ *  does: the head's pieces and a live session's turns write the page about every 45ms. Held by
+ *  `a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing`, over the whole page. */
+function setAttr(node, name, value) {
+  if (!node) return;
+  if (value == null) node.removeAttribute(name);
+  else if (node.getAttribute(name) !== String(value)) node.setAttribute(name, String(value));
+}
+function setHidden(node, hidden) { if (node && node.hidden !== !!hidden) node.hidden = !!hidden; }
+function setTitle(node, title) { if (node && node.title !== title) node.title = title; }
+function setClass(node, name) { if (node && node.className !== name) node.className = name; }
 /** The same for markup: kept as written and as the browser serialized it, so a node another write
  *  changed since is written again. `var`: a header can be drawn before the mount reaches this line. */
 var markupOf = null;
+/** `setMarkup` for a node whose own parts are written after it (the scope rows' counts, by
+ *  `updateSearch`): compared by the markup as written alone, so those parts never read as a change. */
+var writtenAs = null;
+function setMarkupAs(node, html) {
+  if (!node) return;
+  writtenAs ||= new WeakMap();
+  if (writtenAs.get(node) === html) return;
+  node.innerHTML = html;
+  writtenAs.set(node, html);
+}
 function setMarkup(node, html) {
   if (!node) return;
   markupOf ||= new WeakMap();
@@ -1058,7 +1082,7 @@ function writeRows(node, rows) {
   return true;
 }
 function paintHeader() {
-  if (sessionNewTab) sessionNewTab.hidden = !selectedId();
+  setHidden(sessionNewTab, !selectedId());
   renderArtifacts();
   const row = selectedRow();
   const liveMeta = recordState.session === selectedId() ? recordState.meta : null;
@@ -1067,11 +1091,11 @@ function paintHeader() {
     // A sub-agent child: not a row, so everything the header shows comes from its own meta.
     setText(byId("sessionTitle"), liveMeta.title || liveMeta.sid || selectedId());
     setText(byId("sessionCrumb"), `${agentName(liveMeta.agent)} · sub-agent of ${parent.title || parent.id}`);
-    byId("statusChip").className = "status-chip idle";
+    setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), liveMeta.agent_type ? `Sub-agent · ${liveMeta.agent_type}` : "Sub-agent");
-    byId("statusChip").title = "";
-    sessionTitle.tabIndex = 0;
-    sessionCopyMenu.hidden = false;
+    setTitle(byId("statusChip"), "");
+    setAttr(sessionTitle, "tabindex", 0);
+    setHidden(sessionCopyMenu, false);
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), liveMeta.sid || selectedId());
     setText(sessionCopyMenu.querySelector('[data-session-copy-value="path"]'), liveMeta.path || "available once the session loads");
     return;
@@ -1079,11 +1103,11 @@ function paintHeader() {
   if (!row) {
     setText(byId("sessionTitle"), "Agent Monitor");
     setText(byId("sessionCrumb"), "Scanning sessions");
-    byId("statusChip").className = "status-chip idle";
+    setClass(byId("statusChip"), "status-chip idle");
     setText(byId("statusChip"), "None selected");
-    byId("statusChip").title = "";
-    sessionTitle.tabIndex = -1;
-    sessionCopyMenu.hidden = true;
+    setTitle(byId("statusChip"), "");
+    setAttr(sessionTitle, "tabindex", -1);
+    setHidden(sessionCopyMenu, true);
     setSessionCopyMenu(false);
     return;
   }
@@ -1094,19 +1118,19 @@ function paintHeader() {
   setText(byId("sessionCrumb"), starter
     ? `${agentName(row.agent)} · worker of ${starter.name || starter.id}`
     : `${agentName(row.agent)} · ${row._group?.label || ""}`);
-  byId("statusChip").className = `status-chip ${state.state} ${state.reason}`;
+  setClass(byId("statusChip"), `status-chip ${state.state} ${state.reason}`);
   setMarkup(byId("statusChip"), `<span class="state-dot ${escapeText(state.state)} ${escapeText(state.reason)}" style="margin:0"></span>${escapeText(state.label)}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   // The chip's words are its title too, for a bar that cuts them short.
-  byId("statusChip").title = `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`;
+  setTitle(byId("statusChip"), `${row.stateDetail || state.label}${row.stateConfidence === "inferred" ? " · inferred" : ""}`);
   const meta = recordState.session === row.id ? (recordState.meta || {}) : {};
   const sid = meta.sid || row.id || "";
   const path = meta.path || "";
-  sessionTitle.tabIndex = 0;
-  sessionCopyMenu.hidden = false;
+  setAttr(sessionTitle, "tabindex", 0);
+  setHidden(sessionCopyMenu, false);
   setText(sessionCopyMenu.querySelector('[data-session-copy-value="id"]'), sid);
   setText(sessionCopyMenu.querySelector('[data-session-copy-value="path"]'), path || "available once the session loads");
-  sessionCopyMenu.querySelector('[data-copy-session="id"]').disabled = !sid;
-  sessionCopyMenu.querySelector('[data-copy-session="path"]').disabled = !path;
+  setAttr(sessionCopyMenu.querySelector('[data-copy-session="id"]'), "disabled", sid ? null : "");
+  setAttr(sessionCopyMenu.querySelector('[data-copy-session="path"]'), "disabled", path ? null : "");
 }
 
 let lastRecordCount = -1; // -1: nothing applied since the last reset — the next apply is the open, not growth
@@ -2014,13 +2038,13 @@ function renderNavigator() {
   const counted = tasks.filter(task => task.subject || task.title);
   const runningTasks = counted.filter(task => taskStatus(task.status) === "in_progress").length;
   const doneTasks = counted.filter(task => taskStatus(task.status) === "completed").length;
-  byId("navigatorWorkCount").innerHTML = outlineSummary(runningTasks, doneTasks, counted.length);
+  setMarkup(byId("navigatorWorkCount"), outlineSummary(runningTasks, doneTasks, counted.length));
   // Every render marks the current row afresh and reveals it, whether or not a row was written: a
   // render is also how a pane just opened or laid out again (the outline reopened, a phone turned)
   // brings the current turn into view, and the reveal moves nothing where it is in view already.
   outlineCurrent = null;
   updateOutlineFocus();
-  byId("outlineTaskDot").hidden = !runningTasks;
+  setHidden(byId("outlineTaskDot"), !runningTasks);
   // Grouped and ordered (#56): completed, running, pending — then by id within a group; the
   // stream's index rides along on each row because the record targets are keyed by it.
   const taskRow = ({ task, index }) => {
@@ -2096,11 +2120,11 @@ function renderNavigator() {
         : '<div class="activity-empty">No session tasks</div>';
   const followAll = titledRows.reduce((n, group) => n + group.rows.filter(row => row.task.follows_up).length, 0);
   const taskRows = taskShown.map(group => `<div class="work-group" data-task-group="${group.key}"><span>${group.label}</span><span class="work-group-count">${group.rows.length}</span></div>${group.rows.map(taskRow).join("")}`).join("");
-  byId("navigatorWork").innerHTML = taskRows ? phoneTasksFilter(topLevelOnly, followUps, followAll) + taskRows : noTasks;
+  setMarkup(byId("navigatorWork"), taskRows ? phoneTasksFilter(topLevelOnly, followUps, followAll) + taskRows : noTasks);
   const agents = directAgents(), workers = sessionWorkers();
   const activeAgents = agents.filter(agent => agent.running).length + workers.filter(workerRunning).length;
   const allAgents = agents.length + workers.length;
-  byId("navigatorAgentCount").innerHTML = outlineSummary(activeAgents, allAgents - activeAgents, allAgents);
+  setMarkup(byId("navigatorAgentCount"), outlineSummary(activeAgents, allAgents - activeAgents, allAgents));
   lastWorkers = workersKey(workers);
   // A sub-agent row (#61): the click opens the sub-agent's OWN transcript — the whole view
   // switches, the header shows the child with its way back to the parent — and the spawn point
@@ -2117,7 +2141,7 @@ function renderNavigator() {
     const spawn = target == null ? "" : `<button class="outline-agent-spawn" type="button" data-agent-record="${target}" title="Jump to where the parent launched this agent" aria-label="Jump to where the parent launched ${escapeText(agent.title || agent.id)}"><span aria-hidden="true">↳</span></button>`;
     return `<div class="outline-agent-row"><button class="outline-agent" type="button" data-child-outline="${escapeText(agent.id)}" title="Open the sub-agent's transcript"><span class="agent-state ${agent.running ? "running" : "completed"}"></span><span class="outline-agent-copy"><strong>${escapeText(agent.title || agent.description || agent.id)}</strong><small>${escapeText(agent.type || agent.agent_type || "agent")}</small></span><span class="outline-agent-tail"></span></button>${spawn}</div>`;
   }).concat(shownWorkers.map(workerRow)).join("");
-  byId("navigatorAgents").innerHTML = agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, allAgents - activeAgents) + agentRows : noAgents;
+  setMarkup(byId("navigatorAgents"), agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, allAgents - activeAgents) + agentRows : noAgents);
   // Once BOTH lists are drawn: the phone drop-down's jumps name the Tasks groups (#319), and its
   // head mirrors the open list's filter row, Agents' too (#s616), so it never shows the one before.
   mobileShell?.tasksChanged();
@@ -2223,19 +2247,19 @@ function paintOutlineFooter(row, usage) {
   // Split only a COMPLETE roll-up with an affirmative priced root. A partial total is one lower
   // bound, and total == children is not evidence for an own `$0.00`.
   if (display.kind === "priced" && own != null && Number.isFinite(own) && subs != null && Number.isFinite(subs)) {
-    footerCost.textContent = `~$${own.toFixed(2)} + ~$${subs.toFixed(2)} sub`;
-    footerCost.title = `total ${display.label} = this session ~$${own.toFixed(2)} + sub-agents ~$${subs.toFixed(2)}`;
+    setText(footerCost, `~$${own.toFixed(2)} + ~$${subs.toFixed(2)} sub`);
+    setTitle(footerCost, `total ${display.label} = this session ~$${own.toFixed(2)} + sub-agents ~$${subs.toFixed(2)}`);
   } else {
     // The index row is the whole family total. A direct sub-agent view has no row, so its own
     // usage-level signal is the fallback — including the fully-unpriced state.
-    footerCost.textContent = display.label || ownCost || "—";
-    footerCost.title = "";
+    setText(footerCost, display.label || ownCost || "—");
+    setTitle(footerCost, "");
   }
-  footerCost.dataset.short = short.label || ownCost || "—";
+  setAttr(footerCost, "data-short", short.label || ownCost || "—");
   const rt = usage.runtime || {};
   const left = rt.context_left != null ? `${rt.context_left}% left` : "";
-  footerContext.textContent = left;
-  footerContext.hidden = !left;
+  setText(footerContext, left);
+  setHidden(footerContext, !left);
 }
 // classic panel's summary ("24× compacted, 4.0M dropped" — a real fact even at zero tokens).
 function renderSessionInfo(turns, agents) {
@@ -2244,7 +2268,7 @@ function renderSessionInfo(turns, agents) {
   // something — a session with no cost yet shows an em dash rather than a stale figure or a gap.
   paintOutlineFooter(row, usage);
   if (!row) {
-    byId("navigatorSession").innerHTML = '<div class="activity-empty">No session selected</div>';
+    setMarkup(byId("navigatorSession"), '<div class="activity-empty">No session selected</div>');
     return;
   }
   // #170: the card head's cost summary went with the card. Cost is the FOOTER STRIP's now, split
@@ -2265,7 +2289,7 @@ function renderSessionInfo(turns, agents) {
   // within 40px of here — status is the topbar `#statusChip` (with its dot and "inferred"
   // detail) and the sidebar row chip, turns is `#navigatorTurnCount` on the Turns head,
   // children is `#navigatorAgentCount` on the Agents head. Info's copy was duplication.
-  byId("navigatorSession").innerHTML = `<div class="session-info">${group("Usage", [["model", usage.model], ["input", usage.input || usage.input_tokens], ["output", usage.output || usage.output_tokens], ["cache read", usage.cache_read], ...(usage.compacted ? [["compacted", usage.compacted]] : []), ["est. cost", usageCostLabel(usage) || "—"], ...reportedCostRow(usage.reported)])}${group("Runtime", [["cwd", meta.cwd || row._group?.secondary], ...runtimeRows(usage.runtime).filter(r => r.state !== "absent" || RUNTIME_ALWAYS.includes(r.key)).map(r => [r.label, runtimeText(r, agentName(row.agent))])])}</div>`;
+  setMarkup(byId("navigatorSession"), `<div class="session-info">${group("Usage", [["model", usage.model], ["input", usage.input || usage.input_tokens], ["output", usage.output || usage.output_tokens], ["cache read", usage.cache_read], ...(usage.compacted ? [["compacted", usage.compacted]] : []), ["est. cost", usageCostLabel(usage) || "—"], ...reportedCostRow(usage.reported)])}${group("Runtime", [["cwd", meta.cwd || row._group?.secondary], ...runtimeRows(usage.runtime).filter(r => r.state !== "absent" || RUNTIME_ALWAYS.includes(r.key)).map(r => [r.label, runtimeText(r, agentName(row.agent))])])}</div>`);
 }
 
 // #170: the info content MOVED out of this column into the footer popover, so the delegation
@@ -2451,7 +2475,7 @@ function updateSearch(reset) {
   });
   if (toolsChanged) applyToolFilter();
   else if (refilter) refreshFilterHits();
-  for (const k of CLASS_ORDER) { const cell = byId("scopeRow").querySelector(`[data-scope-count="${k}"]`); if (cell) cell.textContent = query ? String(classCounts[k]) : ""; }
+  for (const k of CLASS_ORDER) { const cell = byId("scopeRow").querySelector(`[data-scope-count="${k}"]`); setText(cell, query ? String(classCounts[k]) : ""); }
   if (reset) { recordState.match = recordState.matches.length ? 0 : -1; recordState.landed = null; }
   else {
     // #s278: hits the server answered can arrive in front of the ones counted here; the current hit
@@ -2471,7 +2495,7 @@ function paintMatchCount(text) {
   const filtering = !text && queryTools().length && remoteFilter && !!owedIndex();
   const waiting = filtering && !remoteFilter.found, failed = filtering && !!remoteFilter.found?.failed;
   const count = hits ? `${hits} ${hits === 1 ? "match" : "matches"}` : "";
-  byId("transcriptSearchCount").textContent = text || (waiting ? "Searching…" : failed ? `${count || "0 matches"} · earlier turns not searched` : count);
+  setText(byId("transcriptSearchCount"), text || (waiting ? "Searching…" : failed ? `${count || "0 matches"} · earlier turns not searched` : count));
 }
 /** The scope rows rewrite the box's prefix (the classic page's applyScopeFromMenu). */
 function applyScopeFromMenu() {
@@ -2782,7 +2806,7 @@ function askRemote(mine, q, head, owed) {
 byId("transcriptSearchInput").oninput = () => {
   if (searchIsLive()) { recordState.pendingSearch = false; updateSearch(true); return; }
   recordState.pendingSearch = true;
-  byId("transcriptSearchCount").textContent = byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "";
+  setText(byId("transcriptSearchCount"), byId("transcriptSearchInput").value.trim() ? "⏎ to search" : "");
 };
 byId("transcriptSearchInput").onkeydown = event => {
   // Escape leaves the box as a click outside would (#298, the owner; the classic page's `q.blur()`):
@@ -2848,7 +2872,7 @@ searchClear.addEventListener("click", () => {
   uiState.chips = { scope: "", tools: [] };
   recordState.pendingSearch = false;
   updateSearch(true);
-  if (searchSuggest) searchSuggest.hidden = true;
+  setHidden(searchSuggest, true);
   suggestState = null;
   if (refocus) input.focus();
 });
@@ -2892,7 +2916,7 @@ function fitSearchField() {
   if (!searchField || !fieldMeasure) return;
   const input = byId("transcriptSearchInput");
   const hint = input.dataset.hint || input.placeholder;
-  if (!viewRoot.$(".header-searchbox")?.classList.contains("phone-open")) { input.style.width = ""; input.placeholder = hint; fitDeskSearch(input); return; }
+  if (!viewRoot.$(".header-searchbox")?.classList.contains("phone-open")) { input.style.width = ""; setAttr(input, "placeholder", hint); fitDeskSearch(input); return; }
   const cs = getComputedStyle(input);
   fieldMeasure.style.font = cs.font; fieldMeasure.style.letterSpacing = cs.letterSpacing;
   const chips = searchChips.classList.contains("has-chips") ? searchChips.getBoundingClientRect().width + 4 : 0;
@@ -2901,7 +2925,7 @@ function fitSearchField() {
     // With chips the placeholder is not shown (#355), so the field's room is all it takes, and the
     // strip keeps its end in view as it does while typing.
     const fits = text => { fieldMeasure.textContent = text; return Math.ceil(fieldMeasure.getBoundingClientRect().width) + 8 <= room; };
-    input.placeholder = [hint, ...SEARCH_PLACEHOLDERS].find(fits) || SEARCH_PLACEHOLDERS[SEARCH_PLACEHOLDERS.length - 1];
+    setAttr(input, "placeholder", [hint, ...SEARCH_PLACEHOLDERS].find(fits) || SEARCH_PLACEHOLDERS[SEARCH_PLACEHOLDERS.length - 1]);
     input.style.width = `${room}px`;
     searchField.scrollLeft = chips ? searchField.scrollWidth : 0;
     return;
@@ -2935,7 +2959,9 @@ const TITLE_GIVES_TO = 80;
  *  last floor had taken off, the next fit gave the box more, and a fit made at once again gave it
  *  less. */
 function fitDeskSearch(input) {
-  byId("sessionCrumb")?.parentElement?.classList.remove("crumb-off", "chip-dot");
+  // `toggle(…, false)`, not `remove`: a remove of a class the list does not hold still writes it.
+  const heading = byId("sessionCrumb")?.parentElement;
+  heading?.classList.toggle("crumb-off", false); heading?.classList.toggle("chip-dot", false);
   fitDeskSearchFloor(input);
   fitHeading();
 }
@@ -3230,7 +3256,7 @@ function suggestRows() {
 function renderSuggest() {
   if (!searchSuggest) return;
   const tok = viewRoot.active() === byId("transcriptSearchInput") ? tokenAtCaret() : null;
-  if (!tok) { searchSuggest.hidden = true; suggestState = null; return; }
+  if (!tok) { setHidden(searchSuggest, true); suggestState = null; return; }
   const chosen = new Set(resolveTools(tok.value));
   const rows = suggestRows();
   const active = suggestState ? Math.min(suggestState.active, rows.length - 1) : 0;
@@ -3334,11 +3360,11 @@ function renderFilterMenu() {
   // here can contradict another. The hint reads as the prefix a reader would type (`u:`), not as
   // a bare letter that looks like a keyboard shortcut (#293).
   const scopes = [["u", "User messages"], ["a", "Agent replies"], ["t", "Thinking"], ["o", "Tools"]];
-  byId("scopeRow").innerHTML = scopes.map(([key, label]) => `<button class="scope-option ${uiState.searchScopes.has(key) ? "on" : ""}" data-scope="${key}"><span class="scope-check"></span><span>${label}</span><span class="scope-count" data-scope-count="${key}"></span><span class="scope-key">${key === "o" && uiState.toolFilters.size ? "o(…):" : `${key}:`}</span></button>`).join("");
+  setMarkupAs(byId("scopeRow"), scopes.map(([key, label]) => `<button class="scope-option ${uiState.searchScopes.has(key) ? "on" : ""}" data-scope="${key}"><span class="scope-check"></span><span>${label}</span><span class="scope-count" data-scope-count="${key}"></span><span class="scope-key">${key === "o" && uiState.toolFilters.size ? "o(…):" : `${key}:`}</span></button>`).join(""));
   // Whole words is a MATCH OPTION, not a part of the transcript, so it sits beside the box with
   // the other match controls (#293) instead of below the scope classes it is not one of.
   wholeWords.classList.toggle("on", !!uiState.searchWhole);
-  wholeWords.setAttribute("aria-pressed", uiState.searchWhole ? "true" : "false");
+  setAttr(wholeWords, "aria-pressed", uiState.searchWhole ? "true" : "false");
   // The section's SHAPE is the shared rule (#293, shared/filter.js toolTree): every tool in the
   // session with its count — nested ones included, since a call sits inside an activity record and
   // a top-level scan listed nothing (#110) — and MCP calls collapsed into one expandable family
@@ -3347,7 +3373,7 @@ function renderFilterMenu() {
   const groups = toolTree(sessionToolCounts(), uiState.toolTreeOpen, "count");
   const rows = groups.flatMap(g => g.rows);
   const letterOf = new Map(toolLetters().map(e => [e.key, e.letter]));
-  byId("filterOptions").innerHTML = rows
+  setMarkup(byId("filterOptions"), rows
     .map(r => {
       const token = facetToken(r.select);
       const on = uiState.toolFilters.has(token) ? " on" : "";
@@ -3367,12 +3393,12 @@ function renderFilterMenu() {
       const letter = letterOf.get(token);
       return `<button class="tool-type-option${on}${sub}" role="menuitemcheckbox" aria-checked="${on ? "true" : "false"}" data-tool-filter="${escapeText(token)}" data-label="${escapeText(r.label)}" data-depth="${r.depth}" title="${escapeText(title)}">${bullet}<span>${escapeText(r.label)}</span><span class="count">${r.count}</span><span class="scope-key">${letter ? escapeText(letter) : ""}</span></button>`;
     })
-    .join("") || '<div class="tool-type-empty">No tool events in this session</div>';
+    .join("") || '<div class="tool-type-empty">No tool events in this session</div>');
   // The badge counts every active facet, tools AND classes (#293): a scope narrows the results, so
   // a button that read "inactive" while `u:` was on was telling the reader the opposite of the
   // truth. `searchWhole` is a match option, not a facet, and is not counted.
   const classes = ALL_SCOPES.every(k => uiState.searchScopes.has(k)) ? 0 : [...uiState.searchScopes].filter(k => !(k === "o" && uiState.toolFilters.size)).length;
-  byId("filterBadge").textContent = uiState.toolFilters.size + classes || "";
+  setText(byId("filterBadge"), String(uiState.toolFilters.size + classes || ""));
   // #s49, the owner: the funnel says when a filter is on, and nothing else (not whether its menu is open).
   byId("filterTranscriptBtn").classList.toggle("on", uiState.toolFilters.size + classes > 0);
 }
@@ -3857,16 +3883,16 @@ function paintJump() {
   const n = recordState.newRecords;
   button.classList.toggle("show", jumpWanted());
   button.classList.toggle("has-new", n > 0);
-  button.setAttribute("aria-hidden", String(recordState.following));
+  setAttr(button, "aria-hidden", String(recordState.following));
   let count = button.querySelector(".jump-count");
   if (!count) { count = document.createElement("span"); count.className = "jump-count"; button.append(count); }
-  count.textContent = n ? `${n} new message${n === 1 ? "" : "s"}` : "";
+  setText(count, n ? `${n} new message${n === 1 ? "" : "s"}` : "");
   const label = n ? `${n} new message${n === 1 ? "" : "s"} — jump to the latest` : "Jump to the latest";
-  button.title = label; button.setAttribute("aria-label", label);
+  setTitle(button, label); setAttr(button, "aria-label", label);
   placeDockJump?.();
 }
 byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
-function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); surface.dataset.prodSticky = String(rect.top < top && rect.bottom > top + 40); }); }
+function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", String(rect.top < top && rect.bottom > top + 40)); }); }
 
 // The outline pane has TWO states: open, and collapsed to its icon rail ("off"). #55 shipped a
 // third — HIDDEN, gone altogether with the transcript taking the whole width — and the owner
@@ -4520,14 +4546,14 @@ function updateTurnBar(atKey) {
   // reader sees where a click landed.
   const on = !!unit && viewport.scroller.scrollTop > 8;
   turnStickyBar.classList.toggle("on", on);
-  turnStickyBar.setAttribute("aria-hidden", String(!on));
-  turnStickyBar.tabIndex = on ? 0 : -1;
+  setAttr(turnStickyBar, "aria-hidden", String(!on));
+  setAttr(turnStickyBar, "tabindex", on ? 0 : -1);
   turnStickyAt = on ? unit.from : null;
-  turnSubtitle.hidden = !unit;
-  if (unit) turnSubtitle.textContent = `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd();
+  setHidden(turnSubtitle, !unit);
+  if (unit) setText(turnSubtitle, `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd());
   if (!on) return unit;
-  turnStickyText.textContent = `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd();
-  turnStickyBar.title = `Back to turn ${unit.turn}`;
+  setText(turnStickyText, `Turn ${unit.turn} — ${unit.label || ""}`.trimEnd());
+  setTitle(turnStickyBar, `Back to turn ${unit.turn}`);
   return unit;
 }
 
@@ -4985,7 +5011,7 @@ var phoneDock, placeDockJump;
   });
   for (const box of [transcript, transcriptInner]) deskObserver.observe(box);
   const paintCompose = () => {
-    dockCompose.hidden = !composeFab.classList.contains("show");
+    setHidden(dockCompose, !composeFab.classList.contains("show"));
     const draft = !!composeInput.value.trim() || !!composer.dataset.imageDraft;
     // #s298: the session waits on an answer the box can give (the desktop's button says so too).
     const asks = composeFab.classList.contains("asks");
@@ -4996,8 +5022,8 @@ var phoneDock, placeDockJump;
     dockCompose.classList.toggle("has-draft", draft && !asks && !blocked);
     dockCompose.classList.toggle("asks", asks);
     dockCompose.classList.toggle("blocked", blocked);
-    dockCompose.setAttribute("aria-disabled", String(blocked));
-    dockCompose.setAttribute("aria-label", blocked ? composeFab.title : asks ? "Claude is asking: answer it" : draft ? "Write to this session — a draft is waiting" : "Write to this session");
+    setAttr(dockCompose, "aria-disabled", String(blocked));
+    setAttr(dockCompose, "aria-label", blocked ? composeFab.title : asks ? "Claude is asking: answer it" : draft ? "Write to this session — a draft is waiting" : "Write to this session");
     const keyboardOpen = innerHeight - (window.visualViewport?.height || innerHeight) > 80;
     // Moving a pending button on focus would move it between pointerdown and click.
     const sharedFocus = !!controls.nativeActive && (viewRoot.active() === composeInput || keyboardOpen && (composer.contains(viewRoot.active()) || controls.runtimePanel?.contains(viewRoot.active())));
@@ -5058,20 +5084,22 @@ var phoneDock, placeDockJump;
   // row's did, and the redraw it makes calls this again (`tasksChanged`).
   const renderFilter = () => {
     const row = openPane ? menuBody.querySelector(".tasks-filter-row, .agents-filter-row") : null;
-    for (const name of headFilter.getAttributeNames()) if (name.startsWith("data-") || name === "aria-label") headFilter.removeAttribute(name);
-    headFilter.hidden = !row;
-    headFilter.textContent = row ? row.textContent : "";
-    if (row) for (const name of row.getAttributeNames()) if (name.startsWith("data-") || name === "aria-label") headFilter.setAttribute(name, row.getAttribute(name));
+    const carried = name => name.startsWith("data-") || name === "aria-label";
+    const wanted = row ? row.getAttributeNames().filter(carried) : [];
+    for (const name of headFilter.getAttributeNames()) if (carried(name) && !wanted.includes(name)) headFilter.removeAttribute(name);
+    setHidden(headFilter, !row);
+    setText(headFilter, row ? row.textContent : "");
+    for (const name of wanted) setAttr(headFilter, name, row.getAttribute(name));
   };
   const renderJumps = () => {
     renderFilter();
     const heads = openPane?.key === "tasks" ? [...menuBody.querySelectorAll(".work-group[data-task-group]")] : [];
-    jumps.hidden = !heads.length;
-    jumps.innerHTML = heads.map(head => {
+    setHidden(jumps, !heads.length);
+    setMarkup(jumps, heads.map(head => {
       const key = head.dataset.taskGroup, state = key === "in_progress" ? "running" : key;
       const label = head.firstElementChild?.textContent || key, count = head.querySelector(".work-group-count")?.textContent || "";
       return `<button type="button" class="phone-pane-jump" data-jump-group="${escapeText(key)}"><span class="task-state ${escapeText(state)}" aria-hidden="true"></span>${escapeText(label)} <span class="phone-pane-jump-count">${escapeText(count)}</span></button>`;
-    }).join("");
+    }).join(""));
   };
   // A state's head at the top of the list, its first task right under it. Measured from that
   // first ROW, since a head that is pinned reads where it is held, not where it stands.
@@ -5455,9 +5483,9 @@ var phoneDock, placeDockJump;
     counts(turns, tasks, agents) {
       for (const [pane, n] of [[panes[0], turns], [panes[1], tasks], [panes[2], agents]]) {
         const badge = pane.button.querySelector(".phone-pane-count");
-        badge.hidden = !n;
+        setHidden(badge, !n);
         // #339: a long session's turns and tasks run to hundreds; 99+ hid how many.
-        badge.textContent = n > 999 ? "999+" : String(n);
+        setText(badge, n > 999 ? "999+" : String(n));
       }
     },
     tasksChanged: renderJumps,
