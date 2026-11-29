@@ -838,7 +838,7 @@ useMermaidRuntime(path => assets()?.mermaid || backend().url(path));
 useMermaidTheme(() => sessionView);
 const WINDOWED = (() => { const q = new URLSearchParams(location.search).get("windowed"); return q === "1" ? true : q === "0" ? false : !backend().local; })();
 const recordStore = new RecordStore({
-  reset: () => { lastRecordCount = -1; heldRecords = null; touchRecords = null; touchFills = false; touchSince = 0; heldTurnJump = null; fillWaiting = false; recordState.headIndex = null; viewport.cancelStill(); recordState.headProgress = null; projection.units = []; projection.stub = null; projection.upto = Infinity; hashWait = null; remoteSearch = null; remoteFilter = null; stepWhenFound = null; recordState.records = []; if (controls.nativeActive) { recordState.units = []; turnStickyAt = null; turnStickyBar.classList.remove("on"); turnSubtitle.hidden = true; turnSubtitle.textContent = ""; } recordState.meta = null; recordState.heights.clear(); recordState.folds.clear(); recordState.processFolds.clear(); recordState.processBulk.clear(); recordState.processExpanded.clear(); recordState.processChosen.clear(); recordState.promptExpanded.clear(); recordState.taskTargets.clear(); recordState.agentTargets.clear(); recordState.rawTurns.clear(); recordState.codeOverrides.clear(); recordState.capOpen.clear(); recordState.recSizes = []; recordState.pendingSearch = false; recordState.filterHits = null; recordState.filterDirect = null; recordState.filterSnapshot = null; recordState.search = ""; byId("transcriptSearchInput").value = ""; uiState.chips = { scope: "", tools: [] }; renderChips(); viewport.showEmpty("Loading session…", "Reading the normalized record stream."); renderHeader(); renderNavigator(); },
+  reset: () => { lastRecordCount = -1; heldRecords = null; dropTouchHold(); heldTurnJump = null; fillWaiting = false; recordState.headIndex = null; viewport.cancelStill(); recordState.headProgress = null; projection.units = []; projection.stub = null; projection.upto = Infinity; hashWait = null; remoteSearch = null; remoteFilter = null; stepWhenFound = null; recordState.records = []; if (controls.nativeActive) { recordState.units = []; turnStickyAt = null; turnStickyBar.classList.remove("on"); turnSubtitle.hidden = true; turnSubtitle.textContent = ""; } recordState.meta = null; recordState.heights.clear(); recordState.folds.clear(); recordState.processFolds.clear(); recordState.processBulk.clear(); recordState.processExpanded.clear(); recordState.processChosen.clear(); recordState.promptExpanded.clear(); recordState.taskTargets.clear(); recordState.agentTargets.clear(); recordState.rawTurns.clear(); recordState.codeOverrides.clear(); recordState.capOpen.clear(); recordState.recSizes = []; recordState.pendingSearch = false; recordState.filterHits = null; recordState.filterDirect = null; recordState.filterSnapshot = null; recordState.search = ""; byId("transcriptSearchInput").value = ""; uiState.chips = { scope: "", tools: [] }; renderChips(); viewport.showEmpty("Loading session…", "Reading the normalized record stream."); renderHeader(); renderNavigator(); },
   update: updateRecords,
   // #s276: the map of the records the head still owes — the panes it fills are whole from now on.
   indexed: index => {
@@ -1155,11 +1155,31 @@ let heldRecords = null;
 // (#s753): measured on iOS 27.0 (hd-replay, a live session filling by turn, a task moved every 0.5 s
 // to 1 s), all 12 lost taps of 100 on the dock had the window remounted between touchstart and
 // touchend, and at most 2 of the 88 that clicked had one there. A run of presses holds them no
-// longer than `TOUCH_HOLD_MAX` from the first one held.
-let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0;
+// longer than `TOUCH_HOLD_MAX` from the first one held: then what waits goes in on its own timer,
+// and the rest of that run goes in as it comes.
+let touchRecords = null, touchFills = false, touchSince = 0, touchApply = 0, touchCap = 0;
 const TOUCH_HOLD_MAX = 2000;
-const merged = (held, update) => held ? { records: update.records, meta: update.meta, changedFrom: Math.min(held.changedFrom, update.changedFrom), prepended: held.prepended || update.prepended } : update;
+// Two snapshots of the store as one: the NEWER one's records and meta, the lowest rewritten index.
+const merged = (older, newer) => older ? { records: newer.records, meta: newer.meta, changedFrom: Math.min(older.changedFrom, newer.changedFrom), prepended: older.prepended || newer.prepended } : newer;
 const touchHolds = () => navHeld && !(touchSince && performance.now() - touchSince >= TOUCH_HOLD_MAX);
+function noteTouchHeld() {
+  if (touchSince) return;
+  touchSince = performance.now();
+  clearTimeout(touchCap);
+  touchCap = setTimeout(touchOverdue, TOUCH_HOLD_MAX);
+}
+/** The run of presses has held its first change `TOUCH_HOLD_MAX`: what waits goes in now. */
+function touchOverdue() {
+  touchCap = 0;
+  const held = touchRecords, fills = touchFills;
+  touchRecords = null; touchFills = false;
+  if (held) updateRecords(held);
+  else if (fills) takeFills();
+}
+function dropTouchHold() {
+  clearTimeout(touchApply); clearTimeout(touchCap);
+  touchRecords = null; touchFills = false; touchSince = 0; touchApply = 0; touchCap = 0;
+}
 // #s276: a turn the reader chose in the Turns pane while its records were still on their way: it is
 // landed on once they arrive, unless the reader has moved since (`at` against the engine's input).
 let heldTurnJump = null;
@@ -1169,25 +1189,23 @@ let heldTurnJump = null;
 let remoteSearch = null;
 let remoteFilter = null;
 let stepWhenFound = null;
-function updateRecords(update) {
-  if (touchRecords || navHeld) {
-    touchRecords = merged(touchRecords, update);
-    touchSince ||= performance.now();
-    if (touchHolds()) return;
-    update = touchRecords; touchRecords = null; touchSince = 0;
-  }
+/** `older`: `update` is a snapshot taken before any the touch's hold may hold (a still view's). */
+function updateRecords(update, older = false) {
+  const join = held => !held ? update : older ? merged(update, held) : merged(held, update);
+  if (touchHolds()) { touchRecords = join(touchRecords); noteTouchHeld(); return; }
+  if (touchRecords) { update = join(touchRecords); touchRecords = null; }
   if (!heldRecords && !(update.prepended && (viewport.readerMoving() || viewport.touchGlide))) { applyRecords(update); return; }
   const first = !heldRecords;
   heldRecords = merged(heldRecords, update);
   // Back through the touch's hold: a still view can come between a tap's lift and its click.
-  if (first) viewport.whenStill(() => { const held = heldRecords; heldRecords = null; if (held) updateRecords(held); });
+  if (first) viewport.whenStill(() => { const held = heldRecords; heldRecords = null; if (held) updateRecords(held, true); });
 }
 /** #s758: what waited under a finger, after the click that ended the hold has been handled (a
  *  timer: the click's own handlers act on the transcript the reader tapped). */
 function releaseTouchRecords() {
   if (navHeld) return;
   const held = touchRecords, fills = touchFills;
-  touchRecords = null; touchFills = false; touchSince = 0;
+  dropTouchHold();
   if (held) updateRecords(held);
   else if (fills) takeFills();
 }
@@ -1343,7 +1361,7 @@ let fillWaiting = false;
 function takeFills() {
   if (fillWaiting) return;
   // #s758: under a finger the pieces wait in the store, behind any records change held there.
-  if (recordStore.peekFill() && (touchRecords || touchHolds())) { touchFills = true; touchSince ||= performance.now(); return; }
+  if (recordStore.peekFill() && (touchRecords || touchHolds())) { touchFills = true; if (touchHolds()) noteTouchHeld(); return; }
   for (let next = recordStore.peekFill(); next; next = recordStore.peekFill()) {
     if (heldRecords || fillMustWait(next)) {
       fillWaiting = true;
@@ -2024,7 +2042,7 @@ function releaseNav() {
   if (navWanted) renderNavigator();
   else if (navMarkWanted) updateOutlineFocus();
   // #s758: what the transcript waited for goes in after the handlers of this click, not before them.
-  if (touchRecords || touchFills) { clearTimeout(touchApply); touchApply = setTimeout(releaseTouchRecords, 0); }
+  if (touchRecords || touchFills || touchSince) { clearTimeout(touchApply); touchApply = setTimeout(releaseTouchRecords, 0); }
 }
 addEventListener("pointerdown", event => {
   if (event.pointerType !== "touch") return;
@@ -5611,7 +5629,7 @@ return fenced({
   /** The session whose records the view reads ("" for none). */
   session: () => recordStore.session,
   /** The selected session is gone: the view stops reading it and says why. */
-  close(title, detail) { sessionLoading?.hide(); recordStore.stop(); preview.setSession(""); recordState.session = ""; queueTurn(null); viewport.showEmpty(title, detail, true); },
+  close(title, detail) { sessionLoading?.hide(); recordStore.stop(); heldRecords = null; fillWaiting = false; dropTouchHold(); viewport.cancelStill(); preview.setSession(""); recordState.session = ""; queueTurn(null); viewport.showEmpty(title, detail, true); },
   /** The index has new rows: the top bar and the compose box follow, and so does the Agents pane. */
   indexChanged() {
     renderHeader(); controls.paint();
