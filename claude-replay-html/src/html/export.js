@@ -1969,7 +1969,8 @@
       pos = nearestHitIdx();
     }
     var id = records[hits[pos]].id;
-    goToId(id);
+    // A filter's step keeps the pin nowhere, as a search's does (#s762).
+    goToId(id, "drop");
     setFilterCur(id);
   }
 
@@ -2878,7 +2879,8 @@
     return r.top >= top && r.bottom <= window.innerHeight - 8;
   }
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
-  /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487).
+  /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487); "drop"
+  /// for a search step, which keeps it nowhere (#s762).
   function goTo(target, instant, keepIfVisible, pin) {
     if (!target) return;
     // Any move but a turn step's own ends the step's hold on the current turn (#s487, at stepTurn).
@@ -3350,8 +3352,19 @@
   }
   var scopeLetters = shared.scopeLetters;
   var activeLetters = shared.activeLetters;
+  // A search ended at the session's true end follows the end again (#s762, as the shell's
+  // `followAtTrueEnd`): its steps dropped the pin, and a reader who ends it there is where a jump to
+  // the end takes them.
+  function followAtTrueEnd() {
+    if (vw.following || !records.length || vw.gapToBottom() > vw.slacks.acquire) return;
+    setFollowing(true);
+    vw.followChanged();
+  }
   function search(v) {
     var qc = $("qcount");
+    // A search was running: a needle or scope letters (`clearHl` below empties both), or tools
+    // the box named, as the shell counts its own. A last query with no hits still counts.
+    var wasSearching = !!searchNeedle || !!searchScope || !!searchTools || hitRecs.length > 0;
     showQNav(false);
     clearHl();
     navPos = -1;
@@ -3366,8 +3379,10 @@
       qc.textContent = "";
       classCounts = null;
       updateScopeCounts();
+      if (wasSearching) followAtTrueEnd();
       return;
     }
+    if (wasSearching && !q.lc && !q.set && !(q.tools && q.tools.length)) followAtTrueEnd();
     searchScope = q.set;
     // The box's own `o(…)` (#292, #367): one grammar with the app shell, so typed tools narrow
     // the search here too. The MENU's filter is this page's cut and still narrows beside it
@@ -3632,16 +3647,18 @@
       // is precisely the report #94's `holdLanding` was written for. Since #196 stage 4 the
       // engine holds any revealed target where it landed until the reader moves (framework
       // §4.10), so this path is held exactly as `goToId` is.
-      goTo(m, true, !!had);
+      goTo(m, true, !!had, "drop");
     } else if (el) {
-      goTo(el, true, !!had); // mark-less hit record: land on it, never skip it
+      goTo(el, true, !!had, "drop"); // mark-less hit record: land on it, never skip it
     }
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
     // a still-pinned page converges back to the tail over the landing. By deciding here,
-    // the observers find the pin already correct and heal nothing.
-    setFollowing(atBottom());
+    // the observers find the pin already correct and heal nothing. The pin is dropped wherever
+    // the step lands (#s762, the engine's `pin: "drop"`): the reader asked for that hit, and a pin
+    // kept at the end of a live session let the next turn carry it off the top.
+    setFollowing(false);
     spy();
   }
   // #102: visible prev/next steppers — Shift+Enter always went backward, but

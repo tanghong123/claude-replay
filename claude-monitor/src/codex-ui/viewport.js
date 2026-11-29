@@ -484,7 +484,8 @@ export class Viewport extends VirtualWindow {
     // window is mounted around it, one write lands it, and the engine holds the row there through
     // whatever settles under it until the reader moves — the three-pass loop this replaced saw
     // only the heights that existed when it ran. Stamped, as every jump here always was.
-    // `pin` is the engine's: "acquire" for a turn step, which keeps following only at the end (#s487).
+    // `pin` is the engine's: "acquire" for a turn step, which keeps following only at the end (#s487),
+    // "drop" for a search's or a filter's step, which keeps it nowhere (#s762).
     // Inside a process group it lands below the group's head (#s759); where no head was drawn to
     // measure, the jump mounts the record's own and lands again below it, the first landing leaving
     // the pin to the second, as the search walk's refined landing does (framework §4.11). Not from

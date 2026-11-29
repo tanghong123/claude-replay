@@ -3089,7 +3089,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /const k = matches\.findIndex\(index => index >= top\);/, "…else the first hit at or below the viewport top");
   assert.match(viewSrc, /recordState\.match = delta > 0 \? \(k >= 0 \? k : 0\) : \(k > 0 \? k - 1 : matches\.length - 1\);/, "forward from there, backward from the one above, wrapping");
   assert.match(viewSrc, /function landOnCurrentMark\(\) \{/, "the landing brings the term into view");
-  assert.match(viewSrc, /if \(box\.top >= ceiling && box\.bottom <= floor\) return;\n(?:[^\n]*\n){4}\s*const space = Math\.max\(0, floor - ceiling\);\n\s*revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\) \}\);/, "…between the turn bar and the cover, a third of the way down the space between them (#s263), never crossing the cover (#s267)");
+  assert.match(viewSrc, /if \(box\.top >= ceiling && box\.bottom <= floor\) return;\n(?:[^\n]*\n){4}\s*const space = Math\.max\(0, floor - ceiling\);\n(?:\s*\/\/[^\n]*\n)*\s*revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…between the turn bar and the cover, a third of the way down the space between them (#s263), never crossing the cover (#s267)");
   assert.match(viewSrc, /function searchCeiling\(view, mark\) \{\n\s*let ceiling = view\.top;\n\s*if \(getComputedStyle\(turnStickyBar\)\.display !== "none"\) \{/, "…the bar counted wherever it is drawn, on or off; on a phone it is not");
   assert.match(viewSrc, /const head = mark\?\.closest\("\[data-process-surface\]"\)\?\.querySelector\("\.process-surface-headbar"\);\n\s*if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ head\.getBoundingClientRect\(\)\.height\);/, "…and the head of the process group holding the mark, which sticks there once the match is revealed (#s267)");
   assert.match(viewSrc, /const floor = searchFloor\(view\), ceiling = searchCeiling\(view, mark\);/, "…asked for the mark being landed");
@@ -4463,7 +4463,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.forgetWrites\(\);\n\s*this\.releaseHold\(\);\n\s*\}/, "…and by any input");
   // Intent is the page's, never invented; the follow decision once, at the destination.
   assert.match(engine, /command\(cause, position, options = \{\}\) \{\n\s*if \(!this\.count \|\| !position\) return false;\n\s*if \(options\.intent\) this\.markIntent\(\);/, "a commanded move stamps intent only when the page says so (v1.254.0)");
-  assert.match(engine, /const following = wasFollowing && options\.pin !== "acquire" \? gap <= this\.slacks\.hold : gap <= this\.slacks\.acquire;\n\s*if \(following !== this\.following\) this\.following = following;\n\s*if \(following !== wasFollowing\) this\.followChanged\(\);/, "…keeps the pin within the hold slack, acquires it at the true end, and announces a change once");
+  assert.match(engine, /const following = options\.pin === "drop" \? false : wasFollowing && options\.pin !== "acquire" \? gap <= this\.slacks\.hold : gap <= this\.slacks\.acquire;\n\s*if \(following !== this\.following\) this\.following = following;\n\s*if \(following !== wasFollowing\) this\.followChanged\(\);/, "…keeps the pin within the hold slack, acquires it at the true end, drops it wherever a search step lands (#s762), and announces a change once");
   assert.match(engine, /holdThrough\(mutate\) \{\n\s*return this\.transact\("hold", \{ mutate, measure: true \}\);/, "a fold hold is a transaction on the reader's own position — not on the head (a head above the viewport holds nothing, #176) and not a landing");
   assert.match(engine, /scrollTo\(y, options = \{\}\) \{\n\s*if \(!this\.count\) return false;\n\s*return this\.command\("move", this\.modelAt\(Math\.max\(0, y\)\), options\);/, "an offset move is a model position — never held");
   assert.match(engine, /if \(block != null\) \{ position\.block = String\(block\); position\.blockTop = top; \}/, "a landing given with a row goes in blockTop, which is what offsetOf reads for a row");
@@ -4474,10 +4474,23 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(shell, /return height > 0 \? Math\.max\(landing, Math\.ceil\(height\) \+ GROUP_HEAD_GAP\) : null;/, "…and never above the plain landing, which the desktop's turn bar already keeps below the head");
   assert.match(viewSrc, /viewport\.jumpToRecord\(turns\[next\]\.from, "turn", "acquire"\)/, "…and a turn step keeps following only where it lands at the end (#s502)");
   assert.match(classic, /goToId\(id, "acquire"\);/, "…on the classic page too");
+  // A search's or a filter's step keeps the pin nowhere (#s762): kept at the end of a live session,
+  // the next turn carried the hit the reader asked for off the top.
+  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762)");
+  assert.match(viewSrc, /revealElement\(mark, \{ top: [^\n]*, pin: "drop" \}\);/, "…and so does the landing on its mark, which would acquire it at the true end");
+  assert.match(classic, /goTo\(m, true, !!had, "drop"\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop"\);/, "…on the classic page too");
+  assert.match(classic, /setFollowing\(false\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed");
+  assert.match(classic, /goToId\(id, "drop"\);\n\s*setFilterCur\(id\);/, "…and whose filter's step drops it as the shell's does");
+  // A search ended at the true end follows the end again: its steps took the pin.
+  assert.match(viewSrc, /recordState\.search = query;\n\s*if \(wasSearching && !query && !tools\.length\) followAtTrueEnd\(\);/, "a search ended at the session's true end gives the pin back (#s762)");
+  assert.match(viewSrc, /function followAtTrueEnd\(\) \{\n\s*if \(viewport\.following \|\| !recordState\.units\.length \|\| viewport\.gapToBottom\(\) > viewport\.slacks\.acquire\) return;\n\s*viewport\.following = true;\n\s*viewport\.followChanged\(\);\n\s*\}/, "…only there, the true end a jump to the end acquires it at");
+  assert.match(classic, /function followAtTrueEnd\(\) \{\n\s*if \(vw\.following \|\| !records\.length \|\| vw\.gapToBottom\(\) > vw\.slacks\.acquire\) return;\n\s*setFollowing\(true\);\n\s*vw\.followChanged\(\);\n\s*\}/, "…on the classic page too, announced as a scroll's change is");
+  assert.match(classic, /var wasSearching = !!searchNeedle \|\| !!searchScope \|\| !!searchTools \|\| hitRecs\.length > 0;\n\s*showQNav\(false\);\n\s*clearHl\(\);/, "…for a search that was running, read before clearHl empties the needle and the scope, a last query with no hits included");
+  assert.match(classic, /if \(wasSearching\) followAtTrueEnd\(\);\n\s*return;\n\s*\}\n\s*if \(wasSearching && !q\.lc && !q\.set && !\(q\.tools && q\.tools\.length\)\) followAtTrueEnd\(\);/, "…when its box empties or holds too little to search");
   // Every other commanded move ends a step's hold on the current turn (#s487 review): one that moves
   // nothing left the bar naming a turn the reader had moved away from. A move to a turn's own record
   // (a click on a turn in the list or on the bar) sets it to that turn instead (second review).
-  assert.match(viewSrc, /function jumpToRecord\(recordIndex, reveal\) \{\n  stepLanded = null;\n  const landed = viewport\.jumpToRecord\(recordIndex, reveal\);\n  if \(landed && reveal === "turn"\) holdTurn\(recordState\.units\.find\(unit => unit\.type === "user" && unit\.from === recordIndex\)\);\n  return landed;\n\}\nfunction revealElement\(element, options\) \{\n  stepLanded = null;\n  return viewport\.reveal\(element, options\);\n\}/, "…the shell's through two wrappers that end it, the jump to a turn's own record setting it to that turn");
+  assert.match(viewSrc, /function jumpToRecord\(recordIndex, reveal\) \{\n  stepLanded = null;\n  const landed = viewport\.jumpToRecord\(recordIndex, reveal, [^\n]*\);\n  if \(landed && reveal === "turn"\) holdTurn\(recordState\.units\.find\(unit => unit\.type === "user" && unit\.from === recordIndex\)\);\n  return landed;\n\}\nfunction revealElement\(element, options\) \{\n  stepLanded = null;\n  return viewport\.reveal\(element, options\);\n\}/, "…the shell's through two wrappers that end it, the jump to a turn's own record setting it to that turn");
   assert.match(viewSrc, /if \(!viewport\.jumpToRecord\(turns\[next\]\.from, "turn", "acquire"\)\) return;\n  holdTurn\(turns\[next\]\);/, "…as the turn step's own landing does");
   assert.equal((viewSrc.match(/viewport\.jumpToRecord\(/g) || []).length, 2, "…which every jump to a record but the turn step's own goes through");
   assert.equal((viewSrc.match(/viewport\.reveal\(/g) || []).length, 2, "…and every reveal but a head step's, which moves within the turns");
@@ -4500,7 +4513,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
   assert.match(viewSrc, /revealElement\(nested, \{ top: 18 \}\);/, "a nested hash landing is a reveal");
-  assert.match(viewSrc, /revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\) \}\);/, "…and so is a search mark below the fold (#s248: a third into the space above the floor, #s263: below the turn bar)");
+  assert.match(viewSrc, /revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…and so is a search mark below the fold (#s248: a third into the space above the floor, #s263: below the turn bar)");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ dirtyFrom: ti, intent: true, pin: pin \}\);/, "goToId is one landing, stamped");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: dy \}, \{ intent: true \}\);/, "landOn is one landing, stamped as it always was");
   assert.match(classic, /vw\.jumpTo\(\{ index: idIndex\[anchorId\], top: anchorTop \}\);/, "a filter change re-lands the anchored record with no stamp");
@@ -4591,7 +4604,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // The classic search walk: a record it had to bring in lands its match on the landing line
   // (the reveal is forced); one the reader could already see keeps a visible match where it is.
   assert.match(classic, /had = mountedRecord\(hr\.rec\);\n\s*el = had \|\| matRecord\(hr\.rec\);/, "the walk remembers whether the hit record was mounted before the step");
-  assert.match(classic, /goTo\(m, true, !!had\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had\);/, "a materialized hit's match is revealed to the landing line; a mounted one keeps a visible match where it is");
+  assert.match(classic, /goTo\(m, true, !!had, "drop"\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop"\);/, "a materialized hit's match is revealed to the landing line; a mounted one keeps a visible match where it is");
   // The classic page: both transports run their batch inside the transaction and return the
   // first rewritten index; the epilogue no longer converges a second time.
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*while \(consumed < recs\.length\) \{/, "the whole-text consume is the transaction's mutation");

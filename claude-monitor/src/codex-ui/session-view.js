@@ -2514,6 +2514,14 @@ function activeScopeSet() {
 function markQuery() {
   viewRoot.$(".header-searchbox")?.classList.toggle("has-query", !!boxQuery());
 }
+/** A search ended at the session's true end follows the end again (#s762): its steps dropped the
+ *  follow pin, and a reader who ends the search there is where a jump to the end takes them. One
+ *  that ended anywhere else is left where it is. */
+function followAtTrueEnd() {
+  if (viewport.following || !recordState.units.length || viewport.gapToBottom() > viewport.slacks.acquire) return;
+  viewport.following = true;
+  viewport.followChanged();
+}
 function updateSearch(reset) {
   // #s278: text typed but not submitted (search on Enter) is not searched by a fill, a pull or an
   // answer arriving. A search started any other way — Enter, a scope row, whole words, a chip's ✕ —
@@ -2526,6 +2534,7 @@ function updateSearch(reset) {
     if (remoteSearch?.found?.failed) remoteSearch = null;
     if (remoteFilter?.found?.failed) { remoteFilter = null; refilter = true; }
   } else if (recordState.pendingSearch) return;
+  const wasSearching = !!recordState.search || !!recordState.searchTools?.length;
   // The chips and the typed text together are the query (#303): a chip is a facet frozen out of
   // the text, so it is parsed exactly as the token it was.
   const raw = boxQuery();
@@ -2553,6 +2562,7 @@ function updateSearch(reset) {
   }
   const query = q.tooShort ? "" : q.lc;
   recordState.search = query;
+  if (wasSearching && !query && !tools.length) followAtTrueEnd();
   const set = activeScopeSet();
   const wanted = scopeMask(set), whole = !!(set && set.w);
   recordState.searchMask = wanted; recordState.searchWhole = whole;
@@ -2769,7 +2779,8 @@ function landOnCurrentMark() {
   // match crosses the cover (#s267: a third of a short space under a group's 40px head did), and a
   // cover over the whole column leaves none: the match lands just below the bar or the head.
   const space = Math.max(0, floor - ceiling);
-  revealElement(mark, { top: Math.min(120, ceiling - view.top + Math.min(space / 3, Math.max(0, space - box.height))) });
+  // The pin stays dropped (#s762): at the true end a reveal with no pin given acquires it again.
+  revealElement(mark, { top: Math.min(120, ceiling - view.top + Math.min(space / 3, Math.max(0, space - box.height))), pin: "drop" });
 }
 /** Where a landing may put `mark` at the transcript's top: below the turn bar while it is drawn
  *  (#123; hidden on a phone, where the turn is the top bar's subtitle), on or off, since a landing can
@@ -4838,10 +4849,14 @@ for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) document.ad
  *  own landing does: where the end of the session holds the view the click moves nothing, and the
  *  end rule (#199) named the last turn again, so the next `[` landed where the reader already was.
  *  A head step's reveal (`stepHead`) is not one of them: it moves among the rows inside the turns,
- *  and where it moves the view the hold ends by its own test. */
+ *  and where it moves the view the hold ends by its own test.
+ *
+ *  A search's or a filter's step drops the follow pin wherever it lands (#s762, `pin: "drop"`, as
+ *  its refining landing does in `landOnCurrentMark`): the reader asked for that hit, and kept at
+ *  the end of a live session the pin let the next turn carry it off the top. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" ? "drop" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }

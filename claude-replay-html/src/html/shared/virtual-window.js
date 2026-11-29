@@ -2395,7 +2395,8 @@ class VirtualWindow {
    * scroll event the own-write guard swallows would have done — the memory, and the follow decision
    * the classic page stated (#94, #103): keep the pin within the hold slack when it was held,
    * acquire it only at the true end — except a move passed `pin: "acquire"` (a turn step, #s487, the
-   * owner's #s502), which acquires or keeps it only at the true end. Intent is the PAGE's to stamp (`intent: true` exactly where
+   * owner's #s502), which acquires or keeps it only at the true end, and a move passed `pin: "drop"`
+   * (a search's or a filter's step, #s762), which keeps it nowhere. Intent is the PAGE's to stamp (`intent: true` exactly where
    * the old code stamped) and is never invented here: the rendering audit reaches the fold hold
    * and the sliver nudge by synthetic click, and v1.254.0 is what an invented stamp did there. The
    * two re-land loops and the classic page's 2s `holdLanding` timer are the hold `syncPosition`
@@ -2439,7 +2440,11 @@ class VirtualWindow {
         // A turn step (`pin: "acquire"`, #s487, the owner's #s502) keeps the pin only where a jump
         // to the end would take it, at the true end: a step back from the end can land within the
         // hold slack, and a pin kept there let the tail's converge take the reader back to the end.
-        const following = wasFollowing && options.pin !== "acquire" ? gap <= this.slacks.hold : gap <= this.slacks.acquire;
+        // A search's or a filter's step (`pin: "drop"`, #s762) keeps it nowhere, the true end
+        // included: the reader asked for that hit, and with the pin kept the next turn the session
+        // tailed carried it off the top (measured on an iPhone, 7 of 8 steps at the end of a live
+        // session out of view 0.6 s later).
+        const following = options.pin === "drop" ? false : wasFollowing && options.pin !== "acquire" ? gap <= this.slacks.hold : gap <= this.slacks.acquire;
         if (following !== this.following) this.following = following;
         if (following !== wasFollowing) this.followChanged();
         this.scheduleRemember();
@@ -2461,8 +2466,9 @@ class VirtualWindow {
 
   /** Land item `target.index` (or the item carrying `target.key`) — its row `target.block` when
    *  given — `target.top` px below the viewport's top. `options`: `intent`, `dirtyFrom`,
-   *  `smooth`, `decide: false` for a landing another command refines in the same task, and
-   *  `pin: "acquire"` for a move that keeps the pin only at the true end (a turn step, #s487). */
+   *  `smooth`, `decide: false` for a landing another command refines in the same task,
+   *  `pin: "acquire"` for a move that keeps the pin only at the true end (a turn step, #s487), and
+   *  `pin: "drop"` for one that keeps it nowhere (a search's or a filter's step, #s762). */
   jumpTo(target, options = {}) {
     const index = target.index != null ? target.index : this.indexOfIdentity(target.key);
     if (index < 0 || index >= this.count) return false;
