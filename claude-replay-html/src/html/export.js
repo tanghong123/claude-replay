@@ -3370,6 +3370,7 @@
     navPos = -1;
     navMark = -1;
     curHit = null;
+    heldHit = null;
     hitRecs = [];
     totalHits = 0;
     // The query split — the escape, the pure-scope run, the two-character floor — is the
@@ -3427,21 +3428,32 @@
   // re-running the search over all of them on every apply.
   function countNewRecord(i) {
     if (!searchNeedle) return;
+    var held = heldHit && heldHit.rec === i ? heldHit : null;
+    if (held) heldHit = null;
     if (isHiddenRec(i)) return; // as in `search`: hidden is not on the page (#292)
     var whole = !!(searchScope && searchScope.w);
     var n = countRec(i, searchScope, searchNeedle, whole, classCounts);
     if (!n) return;
     hitRecs.push({ rec: i, count: n, start: totalHits });
     totalHits += n;
+    // The record the reader was stepping in came back with hits: its hit is current again, and
+    // the record's next render marks it (`postMat`).
+    if (held) {
+      navPos = hitRecs.length - 1;
+      navMark = Math.min(held.mark, n - 1);
+      curHit = held.marked ? { rec: i, mark: navMark } : null;
+    }
     updateScopeCounts();
     paintQCount();
   }
   function dropHitsFrom(from) {
     if (!searchNeedle || !hitRecs.length || hitRecs[hitRecs.length - 1].rec < from) return;
+    var at = navPos >= 0 ? hitRecs[navPos] : null;
+    var held = at && at.rec >= from ? { rec: at.rec, mark: navMark, marked: !!curHit } : null;
     while (hitRecs.length && hitRecs[hitRecs.length - 1].rec >= from) hitRecs.pop();
     var last = hitRecs[hitRecs.length - 1];
     totalHits = last ? last.start + last.count : 0;
-    if (navPos >= hitRecs.length) { navPos = -1; navMark = -1; curHit = null; }
+    if (navPos >= hitRecs.length) { navPos = -1; navMark = -1; curHit = null; heldHit = held; }
     if (classCounts) {
       var whole = !!(searchScope && searchScope.w);
       classCounts = shared.zeroCounts();
@@ -3542,8 +3554,14 @@
   // materializations (the boundary cross), never a scan.
   var navPos = -1, navMark = -1; // hit-record position + mark index (Infinity = enter at the END)
   var curHit = null; // {rec, mark} — re-applied on rematerialization (postMat)
+  // The hit the reader was stepping in when a tail rewrite took its record (#s763, #165): the
+  // rewrite emits that record again, and `countNewRecord` makes its hit current again when it
+  // still holds one, as the app shell keeps its current hit by record index (`recordState.landed`).
+  // A step or a new search supersedes it.
+  var heldHit = null; // {rec, mark, marked}
   function stepHit(dir) {
     if (!hitRecs.length) return;
+    heldHit = null;
     // Every step is user-initiated navigation, whatever triggered it — ⏎ in the box
     // (whose keydown the intent listener deliberately ignores: TYPING is not scroll
     // intent), the ▲▼ steppers, anything later. Mark the intent like goToId does, so
