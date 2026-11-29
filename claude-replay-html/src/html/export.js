@@ -3554,10 +3554,12 @@
   // materializations (the boundary cross), never a scan.
   var navPos = -1, navMark = -1; // hit-record position + mark index (Infinity = enter at the END)
   var curHit = null; // {rec, mark} — re-applied on rematerialization (postMat)
-  // The hit the reader was stepping in when a tail rewrite took its record (#s763, #165): the
-  // rewrite emits that record again, and `countNewRecord` makes its hit current again when it
-  // still holds one, as the app shell keeps its current hit by record index (`recordState.landed`).
-  // A step or a new search supersedes it.
+  // The hit the reader was stepping in when a tail rewrite took its record (#s763, #165), or the
+  // resync after a failed apply (`resetFrom(0)`): the rewrite emits that record again, and
+  // `countNewRecord` makes its hit current again when it still holds one, as the app shell keeps
+  // its current hit by record index (`recordState.landed`). The rule is by index, as the shell's
+  // is: a truncate that never emits that index again leaves it held, and a later record there that
+  // holds a hit is current. A step or a new search supersedes it.
   var heldHit = null; // {rec, mark, marked}
   function stepHit(dir) {
     if (!hitRecs.length) return;
