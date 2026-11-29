@@ -1947,6 +1947,172 @@ fn a_fill_rewrites_only_the_turns_pane_rows_it_changed() {
     );
 }
 
+/// Stamps on the page's clock each `/pull` reply that carries `mark`, in `window.__marked` (#s758):
+/// how a case knows a tailed turn reached the page while the page holds it back from the transcript.
+fn watch_pulls_for(tab: &headless_chrome::Tab, mark: &str) {
+    harness::eval(
+        tab,
+        &format!(
+            "(function(){{ var real = window.fetch; window.__marked = []; window.fetch = function (input, init) {{ var url = String(input && input.url || input); return real.apply(this, arguments).then(function (r) {{ if (url.indexOf('/pull?') >= 0) r.clone().text().then(function (b) {{ if (b.indexOf({mark:?}) >= 0) window.__marked.push(performance.now()); }}); return r; }}); }}; return 'ok'; }})()"
+        ),
+    );
+}
+
+/// #s758: nor is the transcript remounted under a finger. On iOS 27.0 every lost tap of 100 on the
+/// dock (hd-replay, a live session filling by turn, a task moved every 0.5 s to 1 s) had the window
+/// remounted between its touchstart and touchend. So a records change that comes while a finger is
+/// down waits, as the outline panes do (#s753): lifted with no click it goes in 400ms after the lift;
+/// a tap's lands once its click has been handled, after it and well before those 400ms. Chrome has no
+/// such observer, so the case holds the rule: no write to the transcript between the press and the
+/// click, and the turn drawn after it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_on_the_page_holds_the_transcript_until_its_click() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(
+        2769,
+        "by-turn-finger-transcript",
+        &session(120),
+        true,
+        false,
+        "",
+    );
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    // Every write to the transcript, the presses, lifts and clicks, each stamped on the page's
+    // clock; and where the finger goes: the dock's Tasks glyph.
+    let at = harness::probe(
+        &tab,
+        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__downs = []; window.__lifts = []; window.__clicks = []; new MutationObserver(function (rs) { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch') window.__downs.push(performance.now()); }, true); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); addEventListener('click', function () { window.__clicks.push(performance.now()); }, true); var r = document.getElementById('phonePane-tasks').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()",
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    let stamps = "JSON.stringify({ writes: window.__writes, downs: window.__downs, lifts: window.__lifts, clicks: window.__clicks, marked: window.__marked, drawn: [document.querySelector('.transcript').textContent.includes('a turn tailed under a press'), document.querySelector('.transcript').textContent.includes('a turn tailed under a tap')] })";
+    let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, stamps).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    // Each part starts from a quiet transcript: nothing written for 600ms.
+    let quiet = |tab: &headless_chrome::Tab| {
+        harness::until(
+            tab,
+            "window.__writes.length === 0 || performance.now() - window.__writes[window.__writes.length - 1] > 600",
+            "a quiet transcript",
+            Duration::from_secs(10),
+            stamps,
+        );
+        harness::eval(
+            tab,
+            "window.__writes = []; window.__downs = []; window.__lifts = []; window.__clicks = []; 'ok'",
+        );
+    };
+    // The writes from the first press on.
+    let since_down = |v: &serde_json::Value| -> Vec<f64> {
+        let down = v["downs"][0].as_f64().unwrap_or(f64::INFINITY);
+        v["writes"]
+            .as_array()
+            .map(|w| {
+                w.iter()
+                    .filter_map(|t| t.as_f64())
+                    .filter(|t| *t >= down)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    // A press with no click (its touchend's default prevented, as a scroll's is), and a turn the
+    // session tails while the finger is down: it reaches the page and is not drawn.
+    quiet(&tab);
+    watch_pulls_for(&tab, "a turn tailed under a press");
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    finger(&tab, Some(point));
+    harness::append(
+        &path,
+        &harness::user_at("a turn tailed under a press", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        "window.__marked.length > 0",
+        "the turn tailed under the press, at the page while the finger is down",
+        Duration::from_secs(4),
+        stamps,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let held = read(&tab);
+    assert!(
+        since_down(&held).is_empty() && held["drawn"][0] == false,
+        "a turn tailed under a finger writes nothing to the transcript while it is down: {held}"
+    );
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        "document.querySelector('.transcript').textContent.includes('a turn tailed under a press')",
+        "the turn that waited, drawn once the finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let lifted = read(&tab);
+    let first = since_down(&lifted).first().copied().unwrap_or(f64::NAN);
+    let lift = lifted["lifts"][0].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        lifted["clicks"].as_array().is_some_and(|c| c.is_empty())
+            && first - lift >= 350.0
+            && first - lift < 1500.0,
+        "with no click, the turn that waited is drawn 400ms after the lift: {lifted}"
+    );
+
+    // A tap: a turn tailed while the finger is down, then the lift and its click 30ms on (sent from
+    // the page, as the panes' case does). The turn is drawn after the click, well before the 400ms.
+    quiet(&tab);
+    watch_pulls_for(&tab, "a turn tailed under a tap");
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') setTimeout(function () { document.getElementById('phonePane-tasks').click(); }, 30); }, { capture: true, once: true }); 'ok'");
+    finger(&tab, Some(point));
+    harness::append(
+        &path,
+        &harness::user_at("a turn tailed under a tap", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        "window.__marked.length > 0",
+        "the turn tailed under the tap, at the page while the finger is down",
+        Duration::from_secs(4),
+        stamps,
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    let down = read(&tab);
+    assert!(
+        since_down(&down).is_empty() && down["drawn"][1] == false,
+        "the tap's turn too wrote nothing to the transcript while the finger was down: {down}"
+    );
+    finger(&tab, None);
+    harness::until(
+        &tab,
+        "window.__clicks.length > 0 && document.querySelector('.transcript').textContent.includes('a turn tailed under a tap')",
+        "the tap's turn, drawn once its click came",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let tapped = read(&tab);
+    let (lift, click) = (
+        tapped["lifts"][0].as_f64().unwrap_or(f64::NAN),
+        tapped["clicks"][0].as_f64().unwrap_or(f64::NAN),
+    );
+    let first = since_down(&tapped).first().copied().unwrap_or(f64::NAN);
+    assert!(
+        first >= click && first - lift < 350.0 && click - lift < 300.0,
+        "nothing is written to the transcript before the tap's click, and the turn goes in right after it: {tapped}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
 /// A finger's touch at `(x, y)`: down (`Some`) or lifted (`None`), and nothing else.
 fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
     use headless_chrome::protocol::cdp::Input::{
@@ -2028,16 +2194,19 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     // session tails: the transcript takes it at once, and nothing of the list moves, not even the
     // current row's mark (`updateOutlineFocus` waits with the render).
     let pending = state(&tab)["pending"].as_i64().unwrap();
+    watch_pulls_for(&tab, "a turn under the finger");
     finger(&tab, Some(point));
     harness::eval(&tab, "window.__release(1)");
     harness::append(
         &path,
         &harness::user_at("a turn under the finger", &harness::rfc3339_secs_ago(0)),
     );
+    // The transcript holds it too while the finger is down (#s758), so its reaching the page is
+    // read off the pull that carried it.
     harness::until(
         &tab,
-        "document.querySelector('.transcript').textContent.includes('a turn under the finger')",
-        "the turn the session tailed, in the transcript while the finger is down (within the hold's 5s cap)",
+        "window.__marked.length > 0",
+        "the turn the session tailed, at the page while the finger is down (within the hold's 5s cap)",
         Duration::from_secs(4),
         STATE,
     );
