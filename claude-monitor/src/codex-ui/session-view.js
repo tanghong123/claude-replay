@@ -1013,6 +1013,50 @@ function setMarkup(node, html) {
   node.innerHTML = html;
   markupOf.set(node, { html, out: node.innerHTML });
 }
+/** #s753: a long list, one element per row, is written by ROWS: only the rows whose markup changed
+ *  are replaced, and nothing when none did. Returns whether anything was written. The Turns pane
+ *  wrote all its rows at every records change, and a session of 10,000 turns read by turn changes at
+ *  every piece of the head and every new turn: shown in a phone's sheet, each write cost about 250ms
+ *  of style and layout in Chrome on a desktop and 1.3-1.7s in Safari on the iOS Simulator, so the
+ *  page was busy for as long as the head filled and a tap's click waited behind it. The markup last
+ *  written is kept for the element; one whose children no longer match it (another write, a row
+ *  string that is not one element) is written whole. `var`: the panes can be drawn before the
+ *  mount reaches this line. */
+var rowsOf = null;
+function writeRows(node, rows) {
+  if (!node) return false;
+  rowsOf ||= new WeakMap();
+  const last = rowsOf.get(node);
+  const whole = () => {
+    node.innerHTML = rows.join("");
+    if (node.childNodes.length === rows.length) rowsOf.set(node, rows); else rowsOf.delete(node);
+    return true;
+  };
+  if (!last || node.childNodes.length !== last.length) return whole();
+  let start = 0, oldEnd = last.length, newEnd = rows.length;
+  while (start < oldEnd && start < newEnd && last[start] === rows[start]) start++;
+  while (oldEnd > start && newEnd > start && last[oldEnd - 1] === rows[newEnd - 1]) { oldEnd--; newEnd--; }
+  if (start === oldEnd && start === newEnd) return false;
+  // Same count between the kept ends (a piece of the head filled in, turns dropped back to waiting):
+  // each changed row is replaced where it stands. Otherwise (turns added or gone) the run between
+  // them is replaced as one.
+  const sameCount = oldEnd - start === newEnd - start;
+  const changed = sameCount ? [] : null;
+  if (sameCount) for (let i = start; i < oldEnd; i++) if (last[i] !== rows[i]) changed.push(i);
+  const fresh = sameCount ? changed.map(i => rows[i]) : rows.slice(start, newEnd);
+  const made = document.createElement("template");
+  made.innerHTML = fresh.join("");
+  if (made.content.childNodes.length !== fresh.length) return whole();
+  const nodes = [...made.content.childNodes];
+  if (sameCount) changed.forEach((i, k) => node.childNodes[i].replaceWith(nodes[k]));
+  else {
+    const after = node.childNodes[oldEnd] || null;
+    for (let i = oldEnd - 1; i >= start; i--) node.childNodes[i].remove();
+    node.insertBefore(made.content, after);
+  }
+  rowsOf.set(node, rows);
+  return true;
+}
 function paintHeader() {
   if (sessionNewTab) sessionNewTab.hidden = !selectedId();
   renderArtifacts();
@@ -1888,7 +1932,7 @@ function renderNavigator() {
   const partial = !index && loading && turns.length > 0;
   const turnCount = partial ? Math.max(...turns.map(unit => unit.turn || 0)) : owed.length + turns.length;
   const earlier = partial ? (turns[0].turn || 1) - 1 : 0;
-  byId("navigatorTurnCount").textContent = turnCount;
+  setText(byId("navigatorTurnCount"), String(turnCount));
   // A compaction is an epoch tick between turns (#69, restyled in #86): a hairline with a glyph
   // for how it happened and the context size from → to, in the rows' own type, no prose — so a
   // session that compacted fifteen times reads as fifteen chapters. The tick jumps to the
@@ -1908,10 +1952,12 @@ function renderNavigator() {
   // #s292: the number column fits the session's widest turn number, the same width on every row, so
   // "150 ·" keeps to one line and the labels stay in line (a 24px column wrapped every row from 100).
   byId("navigatorTurns").style.setProperty("--outline-digits", String(Math.max(2, String(turnCount).length)));
-  byId("navigatorTurns").innerHTML = (earlier > 0 ? `<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>` : "") + rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
+  const turnRows = rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
     ? `<button class="outline-turn-row${r.unit.view?.reply ? " outline-quoted" : ""}${r.unit.pending ? " outline-turn-pending" : ""}" data-turn-record="${r.unit.from}" data-turn-number="${r.unit.turn}" title="${escapeText(r.unit.label)}${r.unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(r.unit.turn).padStart(2, "0")} ·</span>${r.unit.view?.reply ? `<span class="outline-quote-marker" role="img" aria-label="Quoted reply" title="Reply to selected text">│</span>` : ""}<span class="outline-label">${escapeText(r.unit.label)}</span>${r.unit.view?.reply?.items.length > 1 ? `<span class="outline-reply-count" aria-label="${r.unit.view.reply.items.length - 1} more annotations">+${r.unit.view.reply.items.length - 1}</span>` : ""}</button>`
     : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the compaction" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
-  ).join("") || '<div class="activity-empty">No turns</div>';
+  );
+  if (earlier > 0) turnRows.unshift(`<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>`);
+  const turnsChanged = writeRows(byId("navigatorTurns"), turnRows.length ? turnRows : ['<div class="activity-empty">No turns</div>']);
   const tasks = recordState.meta?.tasks || [];
   // #224, the owner: the head counts what the pane SHOWS. A task the session recorded no title for
   // is not listed under any setting (#217), so counting it leaves the reader with "7 active" over a
@@ -1923,7 +1969,7 @@ function renderNavigator() {
   const runningTasks = counted.filter(task => taskStatus(task.status) === "in_progress").length;
   const doneTasks = counted.filter(task => taskStatus(task.status) === "completed").length;
   byId("navigatorWorkCount").innerHTML = outlineSummary(runningTasks, doneTasks, counted.length);
-  outlineCurrent = null; // the rows were rebuilt: mark and reveal the current one afresh
+  if (turnsChanged) outlineCurrent = null; // rows were redrawn: mark and reveal the current one afresh
   updateOutlineFocus();
   byId("outlineTaskDot").hidden = !runningTasks;
   // Grouped and ordered (#56): completed, running, pending — then by id within a group; the

@@ -1072,7 +1072,12 @@ holds the page's own stylesheets to it (ours is a sibling selector now). And a p
 nothing writes nothing (the header through `setText` and `setMarkup`; the filter's counts, the
 compose box's line and its image strip each compare first), held by
 `a_session_list_poll_that_changes_nothing_writes_nothing_to_the_page` and, for the strip,
-`a_herdr_session_takes_images_from_the_compose_box`.
+`a_herdr_session_takes_images_from_the_compose_box`. The Turns pane is written by ROWS (#s753,
+`writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
+every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
+phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4
+Simulator) and iOS 27 dropped the taps that came while it did
+(`a_fill_rewrites_only_the_turns_pane_rows_it_changed`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor

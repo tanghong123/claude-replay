@@ -13,7 +13,8 @@
 //! decides when each piece arrives. Searching the earlier turns on the server while the head is out
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
-//! a pull in flight across a start over (#s562; the sandbox holds 2780–2781).
+//! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
+//! pane written by rows (#s753).
 
 mod harness;
 
@@ -1850,4 +1851,98 @@ fn an_arrow_over_typed_text_enters_it_first() {
         .parse::<u32>()
         .unwrap_or(0);
     assert!(n >= 60, "the whole session's hits: {}", count_text(&tab));
+}
+
+/// #s753 (Hong, on the iOS app: an open Turns sheet on a session of about 10,000 turns, read by turn
+/// and growing, took no tap). The Turns pane wrote ALL its rows at every records change, and each
+/// piece of the head is one, so shown in a phone's sheet every fill restyled and laid out the whole
+/// list: about 250ms in Chrome on a desktop, 1.3-1.7s in Safari on the iOS Simulator. A fill now
+/// replaces only the rows it changed: a row far from it is the same element afterwards, the rows
+/// it filled are no longer marked as coming, and a render that changes nothing writes nothing.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_fill_rewrites_only_the_turns_pane_rows_it_changed() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(2766, "by-turn-rows", &session(120), true, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    tab.find_element("#phonePane-turns")
+        .unwrap()
+        .click()
+        .unwrap();
+    harness::until(
+        &tab,
+        "!document.getElementById('phonePaneMenu').hidden && document.getElementById('phonePaneMenu').contains(document.getElementById('navigatorTurns'))",
+        "the Turns sheet open with the list in it",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Mark the first row, which no fill from the tail backwards reaches first, and count what is
+    // written into the list from here on.
+    let marked = harness::eval(
+        &tab,
+        "(function(){ var list = document.getElementById('navigatorTurns'); window.__firstRow = list.querySelector('.outline-turn-row'); window.__rowWrites = { added: 0, removed: 0 }; new MutationObserver(function (records) { records.forEach(function (r) { window.__rowWrites.added += r.addedNodes.length; window.__rowWrites.removed += r.removedNodes.length; }); }).observe(list, { childList: true }); return window.__firstRow.classList.contains('outline-turn-pending') && window.__firstRow.dataset.turnNumber; })()",
+    );
+    assert_eq!(
+        marked,
+        "1",
+        "the first row is turn 1, still coming: {}",
+        state(&tab)
+    );
+    let before = state(&tab);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!(
+            "document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {}",
+            before["pending"]
+        ),
+        "a piece of the head filled in",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let after = harness::probe(
+        &tab,
+        "{ kept: window.__firstRow.isConnected, still: window.__firstRow.classList.contains('outline-turn-pending'), writes: window.__rowWrites, rows: document.querySelectorAll('#navigatorTurns .outline-turn-row').length, pending: document.querySelectorAll('#navigatorTurns .outline-turn-pending').length }",
+    );
+    let filled = before["pending"].as_i64().unwrap() - after["pending"].as_i64().unwrap();
+    assert!(
+        after["kept"] == true
+            && after["still"] == true
+            && after["rows"] == before["rows"]
+            && after["writes"]["added"].as_i64() == Some(filled)
+            && after["writes"]["removed"].as_i64() == Some(filled),
+        "a fill replaces the rows it filled in ({filled}) and keeps every other row: {after}"
+    );
+    // A new turn adds its row and writes no other.
+    harness::eval(&tab, "window.__rowWrites = { added: 0, removed: 0 }; 'ok'");
+    harness::append(
+        &path,
+        &harness::user_at("one more question", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        &format!(
+            "document.querySelectorAll('#navigatorTurns .outline-turn-row').length === {}",
+            before["rows"].as_i64().unwrap() + 1
+        ),
+        "the new turn's row",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let grown = harness::probe(
+        &tab,
+        "{ kept: window.__firstRow.isConnected, writes: window.__rowWrites }",
+    );
+    assert!(
+        grown["kept"] == true && grown["writes"]["added"] == 1 && grown["writes"]["removed"] == 0,
+        "a new turn adds its own row and writes no other: {grown}"
+    );
 }
