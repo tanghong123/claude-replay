@@ -4226,6 +4226,27 @@ pub fn jump_to_turn(tab: &headless_chrome::Tab, surface: Surface, n: u32) -> boo
     eval(tab, &js).as_bool().unwrap_or(false)
 }
 
+/// #s755: the app shell's engine keeps a mounted unit that a redraw draws into the markup it
+/// already has (`keepsEqualUnits`), so a growth that only commits a turn replaces nothing. A case
+/// whose premise is a unit drawn AGAIN under the reader (a focus followed into new markup, a pressed
+/// node taken out of the page) makes the mounted unit differ from what the next redraw draws: an
+/// attribute on the engine's item, the window's child that holds `element`, which no render writes.
+/// The growth still dirties the unit, the compare fails, and the engine swaps it, as it does for a
+/// unit whose markup really changed. The classic page swaps either way. `element` is a JavaScript
+/// expression naming an element inside the unit; the answer is whether its item was found.
+pub fn unkeep_unit(tab: &headless_chrome::Tab, element: &str) -> bool {
+    eval(
+        tab,
+        &format!(
+            "(function(){{ var u = ({element}); \
+             while (u && u.parentElement && !(u.parentElement.id === 'vwin' || u.parentElement.classList.contains('virtual-window'))) u = u.parentElement; \
+             if (!u || !u.parentElement) return false; u.setAttribute('data-case-unkept', ''); return true; }})()"
+        ),
+    )
+    .as_bool()
+    .unwrap_or(false)
+}
+
 /// Resize the window (the classic case's idiom): every measured height was taken at the old
 /// width and is now a guess.
 pub fn resize(tab: &headless_chrome::Tab, width: f64, height: f64) {

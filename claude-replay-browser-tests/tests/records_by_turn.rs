@@ -2640,9 +2640,11 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
 }
 
 /// Every write the page makes from now on that changes nothing: an attribute set to the value it
-/// had, a text or a node's markup replaced by its own copy. Each is named by its target (a node
-/// moved within its parent, a remove and an add, is not judged here, nor yet the virtual window's
-/// swap of a unit it drew again with the same markup, which is the engine's: #s755).
+/// had, a text or a node's markup replaced by its own copy, the virtual window's units and pads
+/// included (#s755: a unit drawn again into the markup it had, a pad sized and sized back). Each is
+/// named by its target (a node moved within its parent, a remove and an add, is not judged here).
+/// A search's marks taken out and put back in a unit the window kept are not seen: each record
+/// replaces a mark with its text, or a text with marks, never a markup with its own copy.
 const NOOP_WRITES: &str = r#"(function(){
   window.__noops = [];
   var named = function (n) {
@@ -2669,8 +2671,6 @@ const NOOP_WRITES: &str = r#"(function(){
     });
     first.forEach(function (names, t) {
       names.forEach(function (seen, name) {
-        // The engine's pads, sized and sized back inside one reconcile: #s755 too.
-        if (name === 'style' && t.classList && t.classList.contains('virtual-pad')) return;
         if (seen.count > 1 && seen.old === t.getAttribute(name)) window.__noops.push(named(t) + ' [' + name + '] (put back)');
       });
     });
@@ -2688,10 +2688,10 @@ const NOOP_WRITES: &str = r#"(function(){
         var data = textAfter.has(t) ? textAfter.get(t) : t.data;
         if (r.oldValue === data) window.__noops.push(named(t.parentElement) + ' (text)');
         textAfter.set(t, r.oldValue);
-      } else if (t.classList && t.classList.contains('virtual-window')) {
-        // The engine's own swap of a unit it drew again, the same markup or not: #s755.
       } else if (r.addedNodes.length && r.removedNodes.length && copy(r.addedNodes) === copy(r.removedNodes)) {
-        window.__noops.push(named(t) + ' (children)');
+        // A unit of the window is named by its kind too, the window holding every unit alike.
+        var unit = t.classList && t.classList.contains('virtual-window') && r.removedNodes[0].nodeType === 1 ? r.removedNodes[0] : null;
+        window.__noops.push(named(t) + ' (children' + (unit ? ': ' + (unit.dataset.kind || unit.className.split(/\s+/).slice(0, 2).join('.')) + ')' : ')'));
       }
     }
   }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });

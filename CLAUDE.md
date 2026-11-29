@@ -1085,8 +1085,16 @@ writer compared first), and the head's pieces and a live session's turns write t
 45ms. `a_fill_and_a_tailed_turn_write_nothing_that_changes_nothing` watches the whole page on a phone
 over four fills, three tailed turns (one drawing a code box), the Tasks sheet opened and closed and a
 search, counting a write that changed nothing and an attribute a batch changed and put back (408 and
-more before #s753); it leaves the engine's own swap of a unit drawn again with the same markup, and
-its pads sized and sized back inside one reconcile, to #s755. The Turns pane is written by ROWS (#s753,
+more before #s753), the virtual window's own included (#s755): a unit drawn again into the markup it
+has stays as it is (`keepsEqualUnits`, the app shell's alone, since the classic page's attachment
+links close over bytes, paths and stamps they never draw) and still goes through the page's mount
+pass, where a prompt that fit at the old width is clamped at the new one, a unit just drawn takes the
+search's marks and the code bars' paint before the engine compares it (the viewport's `drawn`), a
+group not stuck carries no `data-prod-sticky`, and the pads are written only where they change, a
+bottom pad that only grows waiting, in a records transaction, for the mount that writes it. A case
+whose premise is a unit drawn again under the reader makes the mounted one differ first
+(`harness::unkeep_unit`). The marks `markSearch` takes out and puts back in a
+kept unit are #s760. The Turns pane is written by ROWS (#s753,
 `writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a
 phone, restyled the whole list at every piece of the head (1.3-1.7 s each in Safari on the iOS 26.4

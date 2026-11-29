@@ -17256,6 +17256,12 @@ fn scenario_a_focused_fold_head_keeps_its_focus_through_growth(
         "{surface:?}: k focuses the last head, with one before it: {before}"
     );
     eval(tab, "window.__s504 = document.activeElement; 'kept'");
+    // #s755: the commit draws the head's unit into the markup it has, which the app shell keeps;
+    // the restore is for a unit whose markup changed, so the case makes the mounted one differ.
+    assert!(
+        harness::unkeep_unit(tab, "window.__s504"),
+        "{surface:?}: the focused head is inside an item of the window"
+    );
     let grown = format!("{}.scrollHeight", surface.scroller());
     let height = eval(tab, &grown).as_i64().unwrap_or(0);
     harness::append(
@@ -17299,8 +17305,9 @@ fn scenario_a_focused_fold_head_keeps_its_focus_through_growth(
 /// The fixture for #s504: a short session whose last turn is still running, its steps a Bash call,
 /// a line of progress and a Read. The app shell draws the Bash call and the Read as process units
 /// either side of that prose, and a prompt arriving commits the running turn, so every unit from its
-/// prompt on is drawn again (`Projection.rebuild` from `committed_from`): the Read's head is the last
-/// head, the Bash call's the one before.
+/// prompt on is drawn again (`Projection.rebuild` from `committed_from`; since #s755 the app shell
+/// keeps a unit drawn into the markup it has, so the cases make the mounted one differ,
+/// `harness::unkeep_unit`): the Read's head is the last head, the Bash call's the one before.
 fn growth_focus_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -17423,6 +17430,13 @@ fn app_shell_a_focus_restored_after_growth_counts_no_search_mark() {
         "premise, the first link has the focus with a search mark before it: {before}, marked {marked}"
     );
     eval(tab, "window.__s504r = document.activeElement; 'kept'");
+    // #s755: as in the case above, the mounted unit is made to differ so the growth swaps it. Its
+    // fresh copy is marked before the engine compares it (the view's `drawn`), so here the restore
+    // meets the search's marks in the new markup as well as the old.
+    assert!(
+        harness::unkeep_unit(tab, "window.__s504r"),
+        "the focused link is inside an item of the window"
+    );
     review_grow(tab, &fx, "now the burrows", "Twelve burrows.", 40);
     let after = review_focus(tab);
     let gone = eval(tab, "!window.__s504r.isConnected");
