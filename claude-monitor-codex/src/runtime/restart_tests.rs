@@ -214,11 +214,16 @@ fn copy_runtime(runtime: &NativeRuntime) -> Arc<NativeRuntime> {
     })
     .unwrap()
 }
-/// A turn-off right after an activation, retried as a person told to "retry after it settles"
-/// would (#s757). The activation hands the connection to a worker that publishes Connected on its
-/// own clock (measured: in 116 of 150 runs it had not yet when the turn-off began). A publish that
-/// lands between the turn-off's two reads moves the event sequence, and the turn-off answers Busy,
-/// as it should. Any other refusal is returned at once.
+
+/// The answer a forced turn-off gives when native work moved while it looked (`disconnect_inner`).
+const SETTLE_BUSY: &str = "Native work changed or a request is running; retry after it settles.";
+
+/// A forced turn-off right after an activation, retried as a person told to "retry after it
+/// settles" would (#s757). Only `force_deactivate` goes through the gateway's busy fence (a plain
+/// `deactivate` closes without it). The activation hands the connection to a worker that publishes
+/// Connected on its own clock (measured: in 116 of 150 runs it had not yet when the turn-off
+/// began). A publish that lands between the fence's two reads moves the event sequence, and the
+/// fence answers Busy, as it should. Any other answer is returned at once.
 fn settled(
     turn_off: impl Fn() -> std::result::Result<Value, crate::DisconnectError>,
 ) -> std::result::Result<Value, crate::DisconnectError> {
@@ -226,8 +231,7 @@ fn settled(
     loop {
         match turn_off() {
             Err(crate::DisconnectError::Busy(message))
-                if message.contains("retry after it settles")
-                    && std::time::Instant::now() < deadline =>
+                if message == SETTLE_BUSY && std::time::Instant::now() < deadline =>
             {
                 std::thread::sleep(Duration::from_millis(20))
             }
@@ -238,12 +242,12 @@ fn settled(
 
 #[test]
 fn a_turn_off_is_retried_only_while_it_says_to_retry_after_it_settles() {
+    assert!(
+        include_str!("../lib.rs").contains(&format!("\"{SETTLE_BUSY}\"")),
+        "the helper retries the fence's own words"
+    );
     let tries = std::cell::Cell::new(0);
-    let busy = || {
-        crate::DisconnectError::Busy(
-            "Native work changed or a request is running; retry after it settles.".into(),
-        )
-    };
+    let busy = || crate::DisconnectError::Busy(SETTLE_BUSY.into());
     let answer = settled(|| {
         tries.set(tries.get() + 1);
         if tries.get() < 3 {
@@ -268,6 +272,15 @@ fn a_turn_off_is_retried_only_while_it_says_to_retry_after_it_settles() {
         1,
         "a refusal that is not a settle is never retried"
     );
+    tries.set(0);
+    let failed = settled(|| {
+        tries.set(tries.get() + 1);
+        Err(crate::DisconnectError::Worker(
+            "RPC worker panicked while closing".into(),
+        ))
+    });
+    assert!(failed.is_err());
+    assert_eq!(tries.get(), 1, "a worker failure is never retried");
 }
 
 fn install_fixture(runtime: &NativeRuntime) {
@@ -362,7 +375,7 @@ fn authenticated_websocket_restart_recovers_and_stops_its_server() {
     let status = next.activate(false).unwrap();
     assert_eq!(status["ownedServerPid"], pid);
     assert_eq!(status["authentication"]["type"], "bearer");
-    settled(|| next.deactivate()).unwrap();
+    next.deactivate().unwrap();
     // Observe this exact child immediately; a released TCP port can be reused.
     let reaped = unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
     assert_eq!(
@@ -388,7 +401,7 @@ fn host_exit_preserves_server_and_restart_recovers_it_for_explicit_close() {
         observer.activate(false).unwrap()["ownedServerPid"].is_null(),
         "another Monitor cannot steal the live lease"
     );
-    settled(|| observer.deactivate()).unwrap();
+    observer.deactivate().unwrap();
     drop(observer);
     assert_eq!(runtime.shutdown().unwrap()["serverListening"], true);
     drop(runtime);
@@ -428,7 +441,7 @@ fn host_exit_preserves_server_and_restart_recovers_it_for_explicit_close() {
         pid,
         "reconnect keeps its lease"
     );
-    settled(|| next.deactivate()).unwrap();
+    next.deactivate().unwrap();
     assert!(!next.listening());
     guard.assert_exited();
     assert!(!root.join("receipts.owner.json").exists());
@@ -455,7 +468,7 @@ fn invalid_receipt_or_token_cannot_authorize_stopping_external_process() {
             )
             .unwrap();
             assert!(next.activate(false).unwrap()["ownedServerPid"].is_null());
-            settled(|| next.deactivate()).unwrap();
+            next.deactivate().unwrap();
         }
         assert!(next.listening(), "unverified server must stay alive");
         let address = next.addresses[0];
@@ -511,7 +524,7 @@ fn executable_removal_preserves_status_restart_and_explicit_stop() {
         pid,
         "a fresh host must recover an authenticated server with a removed executable"
     );
-    settled(|| recovered.deactivate()).unwrap();
+    recovered.deactivate().unwrap();
     assert!(!recovered.listening());
     guard.assert_exited();
     drop(recovered);
