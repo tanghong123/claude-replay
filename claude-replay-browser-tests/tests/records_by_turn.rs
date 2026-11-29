@@ -1987,11 +1987,10 @@ fn a_finger_on_the_page_holds_the_transcript_until_its_click() {
         STATE,
     );
     // Every write to the transcript, the presses, lifts and clicks, each stamped on the page's
-    // clock; and where the finger goes: the dock's Turns glyph (a session with no tasks shows no
-    // Tasks glyph).
+    // clock; and where the finger goes: the dock's Turns glyph.
     let at = harness::probe(
         &tab,
-        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__downs = []; window.__lifts = []; window.__clicks = []; new MutationObserver(function (rs) { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch') window.__downs.push(performance.now()); }, true); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); addEventListener('click', function () { window.__clicks.push(performance.now()); }, true); var r = document.getElementById('phonePane-turns').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()",
+        "(function(){ var t = document.querySelector('.transcript'); window.__writes = []; window.__downs = []; window.__lifts = []; window.__clicks = []; new MutationObserver(function (rs) { window.__writes.push(performance.now()); }).observe(t, { subtree: true, childList: true, attributes: true, characterData: true }); addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch') window.__downs.push(performance.now()); }, true); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true); addEventListener('click', function () { window.__clicks.push(performance.now()); }, true); var r = document.getElementById('phonePane-turns').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
     );
     let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
     let stamps = "JSON.stringify({ writes: window.__writes, downs: window.__downs, lifts: window.__lifts, clicks: window.__clicks, marked: window.__marked, drawnAt: window.__drawnAt, drawn: [document.querySelector('.transcript').textContent.includes('a turn tailed under a press'), document.querySelector('.transcript').textContent.includes('a turn tailed under a tap')] })";
@@ -2147,7 +2146,7 @@ fn a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it() {
     );
     let at = harness::probe(
         &tab,
-        "(function(){ var r = document.querySelector('#phonePaneMenu .phone-pane-head strong').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()",
+        "(function(){ var r = document.querySelector('#phonePaneMenu .phone-pane-head strong').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
     );
     let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
     // The tap's click, 30ms after its lift and sent from the page; whether its own dispatch rewrote
