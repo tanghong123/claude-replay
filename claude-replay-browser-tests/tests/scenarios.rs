@@ -751,20 +751,33 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
         2,
         "the query counts its two hits"
     );
-    let (mark, band) = match surface {
+    let (current, marks, band) = match surface {
         Surface::Classic => (
             "document.querySelector('#stream mark.hl.cur')",
+            "document.querySelectorAll('#stream mark.hl')",
             "[document.getElementById('topbar').getBoundingClientRect().bottom, innerHeight]",
         ),
         Surface::AppShell => (
             "document.querySelector('.virtual-window mark.search-mark.current')",
+            "document.querySelectorAll('.virtual-window mark.search-mark')",
             "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return [r.top, r.bottom]; })()",
         ),
     };
     let s = surface.scroller();
-    let js = format!("(function(){{ var m = {mark}, b = {band}, s = {s}; var r = m && m.getBoundingClientRect(), mid = r ? (r.top + r.bottom) / 2 : null; return JSON.stringify({{ text: m ? (m.parentElement.textContent.match(/needle \\w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), band: [Math.round(b[0]), Math.round(b[1])], seen: mid != null && mid >= b[0] && mid <= b[1], gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) }}); }})()");
+    let facts = |mark: &str| {
+        format!("(function(){{ var m = {mark}, b = {band}, s = {s}; var r = m && m.getBoundingClientRect(), mid = r ? (r.top + r.bottom) / 2 : null; return JSON.stringify({{ text: m ? (m.parentElement.textContent.match(/needle \\w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), band: [Math.round(b[0]), Math.round(b[1])], seen: mid != null && mid >= b[0] && mid <= b[1], gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) }}); }})()")
+    };
+    // The current hit, and the mark in the last hit's own record: the classic page loses which
+    // hit is current when an append rewrites the hit's record, which is not what this holds.
+    let js = facts(current);
+    let held = facts(&format!(
+        "[...{marks}].find(function (m) {{ return /needle last/.test(m.parentElement.textContent); }})"
+    ));
     let read = || -> serde_json::Value {
         serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    let read_held = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, &held).as_str().unwrap_or("{}")).unwrap_or_default()
     };
     for _ in 0..3 {
         harness::search_next(tab, surface);
@@ -791,7 +804,7 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
     );
     // > every consumer's poll: the last apply lands.
     std::thread::sleep(Duration::from_millis(4000));
-    let after = read();
+    let after = read_held();
     assert!(
         after["text"] == "needle last" && after["seen"] == true,
         "the hit stays in view as the session writes on below it (landed {landed}): {after}"
