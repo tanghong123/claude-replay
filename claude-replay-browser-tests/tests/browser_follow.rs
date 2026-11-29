@@ -11626,11 +11626,10 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         .expect("touch event");
     };
     send(Touch::TouchStart, vec![finger]);
-    // The task renamed while the finger is down, in its file and by the call the session records.
+    // The task renamed while the finger is down, in its file, and the session growing: a pull sends
+    // the meta, which reads the task files afresh, only with something new.
     std::fs::write(dir.join("2.json"), r#"{"id":"2","subject":"two, renamed under the finger","description":"two","activeForm":"two","status":"in_progress","blocks":[],"blockedBy":[]}"#).unwrap();
-    let ts = harness::rfc3339_secs_ago(0);
-    append(&src, &format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tu756\",\"name\":\"TaskUpdate\",\"input\":{{\"taskId\":\"2\",\"subject\":\"two, renamed under the finger\"}}}}]}},\"timestamp\":\"{ts}\"}}"));
-    append(&src, &format!("{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tu756\",\"content\":\"Updated task #2 subject\"}}]}},\"timestamp\":\"{ts}\"}}"));
+    append(&src, &user("asked while a task was renamed", 50));
     harness::until(
         &tab,
         "window.__renamed.length > 0",
