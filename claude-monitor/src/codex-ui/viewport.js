@@ -480,10 +480,13 @@ export class Viewport extends VirtualWindow {
     // `pin` is the engine's: "acquire" for a turn step, which keeps following only at the end (#s487).
     // Inside a process group it lands below the group's head (#s759); where no head was drawn to
     // measure, the jump mounts the record's own and lands again below it, the first landing leaving
-    // the pin to the second, as the search walk's refined landing does (framework §4.11).
+    // the pin to the second, as the search walk's refined landing does (framework §4.11). Not from
+    // inside a running transaction, which queues both before either runs: the second would measure
+    // nothing, and decide on a pin the first had already dropped without telling the page.
     const top = this.groupLanding(index, recordIndex, reveal);
-    this.jumpTo({ index, block: recordIndex, top: top ?? this.landing }, { dirtyFrom: index, intent: true, pin, decide: top == null ? false : undefined });
-    if (top == null) this.jumpTo({ index, block: recordIndex, top: this.groupLanding(index, recordIndex, reveal) ?? this.landing }, { intent: true, pin });
+    const refine = top == null && !this.transacting;
+    this.jumpTo({ index, block: recordIndex, top: top ?? this.landing }, { dirtyFrom: index, intent: true, pin, decide: refine ? false : undefined });
+    if (refine) this.jumpTo({ index, block: recordIndex, top: this.groupLanding(index, recordIndex, reveal) ?? this.landing }, { intent: true, pin });
     this.window.querySelector(`[data-block-index="${recordIndex}"]`)?.classList.add("source-flash");
     return true;
   }
