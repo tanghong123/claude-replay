@@ -1109,7 +1109,12 @@ timer of its own, never the clock again) from the first one held, and a press af
 press's release holds again (`a_finger_on_the_page_holds_the_transcript_until_its_click`,
 `a_finger_resting_on_the_page_holds_the_transcript_no_longer_than_its_cap`). A
 pane render no records change asks for (the index landing) is still what the click's own dispatch
-writes (`a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it`).
+writes (`a_finger_holds_a_pane_render_the_index_asks_for_and_its_click_writes_it`). So a handler may
+be given a row that write took out of the page, and an index read against the list before the tap: a
+task card is for the task the row's key names now (`data-task-key`; a task gone opens nothing), beside
+the row drawn for it, else beside the list, never at the corner a node out of the page measures at,
+and focus goes back to that row as it closes (#s756,
+`a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
