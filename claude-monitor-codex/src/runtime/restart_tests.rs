@@ -214,6 +214,75 @@ fn copy_runtime(runtime: &NativeRuntime) -> Arc<NativeRuntime> {
     })
     .unwrap()
 }
+
+/// The answer a forced turn-off gives when native work moved while it looked (`disconnect_inner`).
+const SETTLE_BUSY: &str = "Native work changed or a request is running; retry after it settles.";
+
+/// A forced turn-off right after an activation, retried as a person told to "retry after it
+/// settles" would (#s757). Only `force_deactivate` goes through the gateway's busy fence (a plain
+/// `deactivate` closes without it). The activation hands the connection to a worker that publishes
+/// Connected on its own clock (measured: in 116 of 150 runs it had not yet when the turn-off
+/// began). A publish that lands between the fence's two reads moves the event sequence, and the
+/// fence answers Busy, as it should. Any other answer is returned at once.
+fn settled(
+    turn_off: impl Fn() -> std::result::Result<Value, crate::DisconnectError>,
+) -> std::result::Result<Value, crate::DisconnectError> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match turn_off() {
+            Err(crate::DisconnectError::Busy(message))
+                if message == SETTLE_BUSY && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            other => return other,
+        }
+    }
+}
+
+#[test]
+fn a_turn_off_is_retried_only_while_it_says_to_retry_after_it_settles() {
+    assert!(
+        include_str!("../lib.rs").contains(&format!("\"{SETTLE_BUSY}\"")),
+        "the helper retries the fence's own words"
+    );
+    let tries = std::cell::Cell::new(0);
+    let busy = || crate::DisconnectError::Busy(SETTLE_BUSY.into());
+    let answer = settled(|| {
+        tries.set(tries.get() + 1);
+        if tries.get() < 3 {
+            Err(busy())
+        } else {
+            Ok(json!({"ok": true}))
+        }
+    });
+    assert_eq!(answer.unwrap()["ok"], true);
+    assert_eq!(tries.get(), 3);
+    tries.set(0);
+    let refused = settled(|| {
+        tries.set(tries.get() + 1);
+        Err(crate::DisconnectError::Busy(
+            "A native turn or approval is active; finish or interrupt it before disconnecting."
+                .into(),
+        ))
+    });
+    assert!(refused.is_err());
+    assert_eq!(
+        tries.get(),
+        1,
+        "a refusal that is not a settle is never retried"
+    );
+    tries.set(0);
+    let failed = settled(|| {
+        tries.set(tries.get() + 1);
+        Err(crate::DisconnectError::Worker(
+            "RPC worker panicked while closing".into(),
+        ))
+    });
+    assert!(failed.is_err());
+    assert_eq!(tries.get(), 1, "a worker failure is never retried");
+}
+
 fn install_fixture(runtime: &NativeRuntime) {
     let quote =
         |path: &std::path::Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
@@ -351,7 +420,7 @@ fn host_exit_preserves_server_and_restart_recovers_it_for_explicit_close() {
     let status = next.activate(false).unwrap();
     assert_eq!(status["ownedServerPid"], pid);
     assert_eq!(status["homeProvenance"], "monitor-started");
-    next.force_deactivate().unwrap();
+    settled(|| next.force_deactivate()).unwrap();
     // Model a transiently unreachable listener without killing the owned process.
     let endpoint = std::mem::replace(
         &mut Arc::get_mut(&mut next).unwrap().endpoint,
