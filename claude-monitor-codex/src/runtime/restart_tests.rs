@@ -388,6 +388,16 @@ fn authenticated_websocket_restart_recovers_and_stops_its_server() {
     assert!(!root.join("receipts.owner.json").exists());
 }
 
+/// A measurement for #s757, never to land: the test that flaked, fifty times in a row.
+#[test]
+fn s757_measure_fifty_in_a_row() {
+    for run in 1..=50 {
+        eprintln!("s757 run {run} of 50");
+        host_exit_preserves_server_and_restart_recovers_it_for_explicit_close();
+    }
+    eprintln!("s757: 50 of 50 in a row");
+}
+
 #[test]
 fn host_exit_preserves_server_and_restart_recovers_it_for_explicit_close() {
     let (root, runtime) = restart_fixture();
