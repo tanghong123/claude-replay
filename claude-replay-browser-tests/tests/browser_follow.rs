@@ -12676,6 +12676,33 @@ fn the_app_shell_collapses_a_prompt_only_when_that_hides_several_lines() {
     );
     prompt_screenshots(&tab, "desktop", &["1", "2"]);
 
+    // #s755: the window narrowed to a phone's width under the prompt drawn whole collapses it, as
+    // the phone below collapses it from the start. Its unit is drawn again into the markup it has,
+    // which the engine keeps rather than swaps, and a kept unit still goes through the page's mount
+    // pass, where the clamp is decided at the new width.
+    let wide = harness::eval(&tab, "document.querySelector('.turn.user[data-turn=\"1\"] .user-prompt').getBoundingClientRect().width").as_f64().unwrap_or(0.0);
+    harness::resize(&tab, 390.0, 844.0);
+    harness::until(
+        &tab,
+        "window.innerWidth <= 400",
+        "the window to narrow",
+        Duration::from_secs(5),
+        "window.innerWidth",
+    );
+    harness::until(
+        &tab,
+        "!!document.querySelector('.turn.user[data-turn=\"1\"] .prompt-expand')",
+        "the prompt drawn whole at the wide window to collapse once the window narrows",
+        Duration::from_secs(5),
+        "(function(){ var p = document.querySelector('.turn.user[data-turn=\"1\"] .user-prompt'); if (!p) return 'turn 1 not mounted'; var b = p.querySelector('.prompt-copy-shell'), body = b && b.firstElementChild, s = body && getComputedStyle(body); return JSON.stringify({ width: Math.round(p.getBoundingClientRect().width), lines: body ? Math.round((body.scrollHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight)) : null, collapsible: p.closest('.turn.user').classList.contains('prompt-collapsible') || !!p.querySelector('.prompt-collapsible') }); })()",
+    );
+    let narrow = harness::probe(&tab, probe);
+    assert_eq!(
+        narrow["1"]["collapsed"], true,
+        "narrowed from {wide}px, the 620 characters collapse: {narrow}"
+    );
+    assert!(hidden_of(&narrow["1"]["label"]) >= 4.0, "{narrow}");
+
     // A phone: the same 620 characters are long there.
     let (_phone_browser, phone) = harness::chrome_tab();
     harness::phone(&phone, 390, 844);
@@ -32654,6 +32681,12 @@ fn a_click_in_a_growing_transcript_leaves_its_keys_a_scroller_no_redraw_takes() 
     for round in 0..4 {
         click_paragraph_clear_of(&format!("in round {round}"), 8);
         let pressed = read(&format!("round {round}, after the click"));
+        // #s755: the growth draws the clicked reply into the markup it has, which the engine keeps;
+        // made to differ, it is swapped as a unit whose markup changed is.
+        assert!(
+            harness::unkeep_unit(&tab, "window.__clicked"),
+            "round {round}: the clicked paragraph is inside an item of the window"
+        );
         // Up to one turn's time for the clicked paragraph to be redrawn.
         let deadline = Instant::now() + Duration::from_millis(2500);
         while Instant::now() < deadline
@@ -32809,7 +32842,12 @@ fn escape_from_the_search_gives_the_keys_back_to_the_transcript_it_took_them_fro
     );
     escape();
     focus_on("Escape from the field", "the transcript");
-    // A turn every second: the commit draws the clicked reply again.
+    // A turn every second: the commit draws the clicked reply again. It draws it into the markup it
+    // has, which the engine keeps since #s755, so the mounted reply is made to differ and is swapped.
+    assert!(
+        harness::unkeep_unit(&tab, "window.__clicked"),
+        "the clicked paragraph is inside an item of the window"
+    );
     let script = (0..4)
         .flat_map(|i| {
             [
