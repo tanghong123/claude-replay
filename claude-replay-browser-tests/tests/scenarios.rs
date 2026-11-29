@@ -853,10 +853,11 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
         0,
         "a query with no hits"
     );
-    assert_eq!(
-        harness::search(tab, surface, "o(W):"),
-        0,
-        "a query of tools alone with no hits"
+    // Neither page draws a count for tools alone that match nothing (read as -1).
+    let tools_alone = harness::search(tab, surface, "o(W):");
+    assert!(
+        tools_alone <= 0 && harness::search_marks(tab, surface) == 0,
+        "a query of tools alone with no hits: {tools_alone}"
     );
     harness::search(tab, surface, "");
     harness::append(
