@@ -1081,9 +1081,9 @@ Simulator) and iOS 27 dropped the taps that came while it did
 finger** (#s753, `navHeld` in `session-view.js`): iOS WebKit withholds a tap's click when what is
 shown changes just after the tap's synthetic mousemove, and with the Turns sheet open the head
 replaced a shown row about every 39ms, so measured on iOS 27.0 the glyph's tap got no click, every
-time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one, the
-panes' render only notes that it is wanted, and one render after the click writes what waited; a
-mouse or a pen is never held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
+time. From a touch's press until its click, or 400ms after it lifts or is cancelled without one (the
+last finger's, with two down), the panes' render and the current row's mark only note that they are
+wanted, and one render after the click writes what waited; a mouse or a pen is never held (`a_finger_on_the_page_holds_the_outline_panes_until_its_click`).
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor

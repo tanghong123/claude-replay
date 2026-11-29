@@ -1993,7 +1993,7 @@ fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     let _serial = serial();
-    let (_m, _b, tab, _path) = open(2767, "by-turn-finger", &session(120), true, false, "");
+    let (_m, _b, tab, path) = open(2767, "by-turn-finger", &session(120), true, false, "");
     harness::until(
         &tab,
         LAID_OUT,
@@ -2024,10 +2024,23 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
             .unwrap_or_default()
     };
 
-    // A finger down on the sheet's title, and a piece of the head released under it.
+    // A finger down on the sheet's title, a piece of the head released under it, and a turn the
+    // session tails: the transcript takes it at once, and nothing of the list moves, not even the
+    // current row's mark (`updateOutlineFocus` waits with the render).
     let pending = state(&tab)["pending"].as_i64().unwrap();
     finger(&tab, Some(point));
     harness::eval(&tab, "window.__release(1)");
+    harness::append(
+        &path,
+        &harness::user_at("a turn under the finger", &harness::rfc3339_secs_ago(0)),
+    );
+    harness::until(
+        &tab,
+        "document.querySelector('.transcript').textContent.includes('a turn under the finger')",
+        "the turn the session tailed, in the transcript while the finger is down",
+        Duration::from_secs(10),
+        STATE,
+    );
     std::thread::sleep(Duration::from_millis(450));
     let held = read(&tab);
     assert!(
@@ -2109,6 +2122,67 @@ fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     assert!(
         tapped["sheet"] == true && first >= click && first - click < 100.0 && click - lift < 300.0,
         "nothing is written before the tap's click, and what waited is written as it is dispatched: {tapped}"
+    );
+
+    // Two fingers down, the first lifted: the second's press is still held (pointer events made in
+    // the page, since a CDP touch cannot lift one finger of two).
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "a third piece of the head held by the shim",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let pending = state(&tab)["pending"].as_i64().unwrap();
+    let reads = harness::eval(&tab, "window.__readLog.length")
+        .as_i64()
+        .unwrap();
+    let press = |kind: &str, id: u32| {
+        harness::eval(&tab, &format!("(function(){{ document.querySelector('#phonePaneMenu .phone-pane-head strong').dispatchEvent(new PointerEvent('{kind}', {{ pointerType: 'touch', pointerId: {id}, isPrimary: {}, bubbles: true, cancelable: true }})); return 'ok'; }})()", id == 11));
+    };
+    harness::eval(
+        &tab,
+        "window.__listWrites = []; window.__lifts = []; window.__clicks = []; 'ok'",
+    );
+    press("pointerdown", 11);
+    press("pointerdown", 12);
+    press("pointerup", 11);
+    harness::eval(&tab, "window.__release(1)");
+    harness::until(
+        &tab,
+        &format!("window.__readLog.length > {reads}"),
+        "the third piece handed over",
+        Duration::from_secs(5),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let one = read(&tab);
+    assert!(
+        one["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "one finger of two lifted leaves the list held for the other: {one}"
+    );
+    press("pointerup", 12);
+    harness::until(
+        &tab,
+        &format!("window.__listWrites.length > 0 && document.querySelectorAll('#navigatorTurns .outline-turn-pending').length < {pending}"),
+        "the piece that waited, written once the second finger lifted",
+        Duration::from_secs(5),
+        stamps,
+    );
+    let both = read(&tab);
+    let (lift, first) = (
+        both["lifts"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_f64()
+            .unwrap(),
+        both["writes"][0].as_f64().unwrap(),
+    );
+    assert!(
+        first - lift >= 350.0 && first - lift < 1500.0,
+        "with both fingers lifted, what waited is written 400ms on: {both}"
     );
 }
 

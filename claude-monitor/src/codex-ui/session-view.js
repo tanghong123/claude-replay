@@ -1926,14 +1926,16 @@ function indexedTurn(t) {
  * without one, the panes' render only notes that it is wanted, and one render once the click has been
  * dispatched writes what waited. A mouse or a pen is never held. `var`: the mount renders the panes
  * before it reaches these lines. */
-var navHeld = false, navWanted = false, navRelease = 0;
+var navHeld = false, navWanted = false, navRelease = 0, navTouches = null;
 function releaseNav() {
   clearTimeout(navRelease);
   navHeld = false;
+  navTouches?.clear();
   if (navWanted) renderNavigator();
 }
 addEventListener("pointerdown", event => {
   if (event.pointerType !== "touch") return;
+  (navTouches ||= new Set()).add(event.pointerId);
   clearTimeout(navRelease);
   navHeld = true;
   // A press that never lifts, as far as the page hears, holds no longer than this.
@@ -1941,6 +1943,9 @@ addEventListener("pointerdown", event => {
 }, { capture: true, signal });
 const liftNav = event => {
   if (event.pointerType !== "touch" || !navHeld) return;
+  // One finger of two lifting leaves the other's press held.
+  navTouches?.delete(event.pointerId);
+  if (navTouches?.size) return;
   clearTimeout(navRelease);
   navRelease = setTimeout(releaseNav, 400);
 };
@@ -1995,7 +2000,7 @@ function renderNavigator() {
     : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the compaction" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
   );
   if (earlier > 0) turnRows.unshift(`<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>`);
-  const turnsChanged = writeRows(byId("navigatorTurns"), turnRows.length ? turnRows : ['<div class="activity-empty">No turns</div>']);
+  writeRows(byId("navigatorTurns"), turnRows.length ? turnRows : ['<div class="activity-empty">No turns</div>']);
   const tasks = recordState.meta?.tasks || [];
   // #224, the owner: the head counts what the pane SHOWS. A task the session recorded no title for
   // is not listed under any setting (#217), so counting it leaves the reader with "7 active" over a
@@ -2007,7 +2012,10 @@ function renderNavigator() {
   const runningTasks = counted.filter(task => taskStatus(task.status) === "in_progress").length;
   const doneTasks = counted.filter(task => taskStatus(task.status) === "completed").length;
   byId("navigatorWorkCount").innerHTML = outlineSummary(runningTasks, doneTasks, counted.length);
-  if (turnsChanged) outlineCurrent = null; // rows were redrawn: mark and reveal the current one afresh
+  // Every render marks the current row afresh and reveals it, whether or not a row was written: a
+  // render is also how a pane just opened or laid out again (the outline reopened, a phone turned)
+  // brings the current turn into view, and the reveal moves nothing where it is in view already.
+  outlineCurrent = null;
   updateOutlineFocus();
   byId("outlineTaskDot").hidden = !runningTasks;
   // Grouped and ordered (#56): completed, running, pending — then by id within a group; the
@@ -4521,6 +4529,9 @@ function updateTurnBar(atKey) {
 }
 
 function updateOutlineFocus() {
+  // The current row's mark is the panes' too, so it waits under a finger as their render does
+  // (`navHeld`), and the render that ends the hold marks it afresh.
+  if (navHeld) { navWanted = true; return; }
   const rows = byId("navigatorTurns").querySelectorAll(".outline-turn-row");
   if (!rows.length) { outlineCurrent = null; return; }
   const index = currentUserUnitIndex();
@@ -4530,7 +4541,9 @@ function updateOutlineFocus() {
   rows.forEach(row => {
     const on = key != null && row.dataset.turnRecord === key;
     row.classList.toggle("current", on);
-    if (on) { row.setAttribute("aria-current", "true"); target = row; } else row.removeAttribute("aria-current");
+    // Written only where it changes: a set of the same value is still a write to the row.
+    if (on) { if (row.getAttribute("aria-current") !== "true") row.setAttribute("aria-current", "true"); target = row; }
+    else row.removeAttribute("aria-current");
   });
   if (key === outlineCurrent) return;
   outlineCurrent = key;
@@ -5285,7 +5298,7 @@ var phoneDock, placeDockJump;
     const width = jump.offsetWidth, onRow = room.left - pill.right >= width + 12 - 0.5;
     // Lifted, a wider label (the "N new messages" pill) is kept 8px inside the session's box, which
     // a host's narrow pane makes no wider than the pill's own room.
-    const x = Math.min(Math.max((pill.right + room.left) / 2 - box.left, width / 2 + 8), box.width - width / 2 - 8);
+    const x = Math.max(Math.min((pill.right + room.left) / 2 - box.left, box.width - width / 2 - 8), width / 2 + 8);
     setJump("--jump-x", `${Math.round(x)}px`);
     setJump("--jump-bottom", `${Math.round(onRow ? box.bottom - (row.top + row.bottom + jump.offsetHeight) / 2 : box.bottom - row.top + 10)}px`);
   };

@@ -31041,6 +31041,44 @@ fn the_turns_pane_stays_where_the_reader_scrolled_it_until_they_go_back_to_the_s
         Duration::from_secs(10),
         TURNS_PANE_JS,
     );
+    // 5. With the outline folded to its rail, the jump to the latest makes the last turn current
+    // where no list can show it; reopened, the pane shows it. Every render reveals the current row,
+    // whether or not it wrote one (the review of #s753's rows: a render that changed nothing left
+    // the list where it was).
+    let workspace = "document.querySelector('.workspace').className";
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('navigatorClose').click(); return 'ok'; })()",
+    );
+    harness::until(
+        &tab,
+        "document.querySelector('.workspace').classList.contains('navigator-off')",
+        "the outline folded to its rail",
+        Duration::from_secs(10),
+        workspace,
+    );
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('jumpToBottom').click(); return 'ok'; })()",
+    );
+    harness::until(
+        &tab,
+        "(function(){ var last = [...document.querySelectorAll('#navigatorTurns .outline-turn-row')].pop(); return !!last && last.classList.contains('current'); })()",
+        "the last turn current while the outline is folded",
+        Duration::from_secs(10),
+        TURNS_PANE_JS,
+    );
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('navigatorRailExpand').click(); return 'ok'; })()",
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = JSON.parse(({TURNS_PANE_JS})); var last = [...document.querySelectorAll('#navigatorTurns .outline-turn-row')].pop(); return !document.querySelector('.workspace').classList.contains('navigator-off') && p.scroller && p.currentShown && p.current === last.dataset.turnRecord; }})()"),
+        "the outline reopened with the current turn in view",
+        Duration::from_secs(10),
+        TURNS_PANE_JS,
+    );
     drop(monitor);
 }
 
