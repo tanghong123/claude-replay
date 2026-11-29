@@ -1087,10 +1087,13 @@ over four fills, three tailed turns (one drawing a code box), the Tasks sheet op
 search, counting a write that changed nothing and an attribute a batch changed and put back (408 and
 more before #s753), the virtual window's own included (#s755): a unit drawn again into the markup it
 has stays as it is (`keepsEqualUnits`, the app shell's alone, since the classic page's attachment
-links close over bytes, paths and stamps they never draw), a unit just drawn takes the search's marks
-and the code bars' paint before the engine compares it (the viewport's `drawn`), a group not stuck
-carries no `data-prod-sticky`, and the pads are written only where they change, a bottom pad that
-only grows waiting for the mount that writes it. The marks `markSearch` takes out and puts back in a
+links close over bytes, paths and stamps they never draw) and still goes through the page's mount
+pass, where a prompt that fit at the old width is clamped at the new one, a unit just drawn takes the
+search's marks and the code bars' paint before the engine compares it (the viewport's `drawn`), a
+group not stuck carries no `data-prod-sticky`, and the pads are written only where they change, a
+bottom pad that only grows waiting, in a records transaction, for the mount that writes it. A case
+whose premise is a unit drawn again under the reader makes the mounted one differ first
+(`harness::unkeep_unit`). The marks `markSearch` takes out and puts back in a
 kept unit are #s760. The Turns pane is written by ROWS (#s753,
 `writeRows`): only the rows whose markup changed, nothing when none did. It wrote every row at
 every records change, so a session of 10,000 turns read by turn, with its Turns sheet open on a

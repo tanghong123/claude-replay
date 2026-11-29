@@ -412,6 +412,8 @@ class VirtualWindow {
     // reader is when nothing else says (`topBelief`) — never a read made for the history.
     this.topSeen = null;
     this.padsWritten = [0, 0];
+    // The pads' heights as last written, unrounded (#s755: each is written only where it changes).
+    this.padsSet = null;
     // #372: how far the top pad is SHORTER than the sums say — corrections absorbed while a touch
     // glide was under way (`place`), settled by one write once the view is still (`settleDebt`).
     // The model's origin moves up with it (`contentTop`), so every offset ↔ record conversion stays
@@ -1467,15 +1469,18 @@ class VirtualWindow {
       this.trace("debt:clamped", { debt: Math.round(this.padDebt), pad: Math.round(pads.top) });
       this.padDebt = pads.top;
     }
-    // Written only where they change (#s755): a set of the value a style holds is still a write.
-    const top = `${pads.top - this.padDebt}px`, bottom = `${pads.bottom}px`;
-    // `holdGrowth`, for a mount about to follow (#s755): a bottom pad that only grows waits for the
-    // mount, which writes it, when the top pad does not shrink, so the page is no shorter meanwhile
-    // than it was and the browser has no offset to clamp (I6).
-    const was = { top: parseFloat(this.topPad.style.height) || 0, bottom: parseFloat(this.bottomPad.style.height) || 0 };
-    const hold = holdGrowth && pads.bottom > was.bottom && pads.top - this.padDebt >= was.top - 0.5;
-    if (this.topPad.style.height !== top) this.topPad.style.height = top;
-    if (!hold && this.bottomPad.style.height !== bottom) this.bottomPad.style.height = bottom;
+    // Written only where they change (#s755): a set of the value a style holds is still a write. The
+    // engine compares the heights it wrote last, never the style read back, which the browser
+    // serializes rounded.
+    const top = pads.top - this.padDebt, bottom = pads.bottom;
+    const was = this.padsSet;
+    // `holdGrowth`, the records transaction's, with a mount to follow (#s755): a bottom pad that only
+    // grows waits for the mount, which writes it, while the top pad does not shrink, so the pads
+    // leave the page no shorter meanwhile than it was and the browser has no offset to clamp (I6).
+    const hold = holdGrowth && !!was && bottom > was.bottom && top >= was.top;
+    if (!was || was.top !== top) this.topPad.style.height = `${top}px`;
+    if (!hold && (!was || was.bottom !== bottom)) this.bottomPad.style.height = `${bottom}px`;
+    this.padsSet = { top, bottom: hold ? was.bottom : bottom };
     this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : pads.bottom)];
   }
 
@@ -1538,6 +1543,8 @@ class VirtualWindow {
       translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : p0),
       dirtyFrom: from => bounded || from,
       range: p0 => this.count ? this.rangeFor(p0) : { lo: 0, hi: 0 },
+      // The records it brings in count at the bottom before the mount takes them in (#s755).
+      holdGrowth: true,
       after,
     });
   }
@@ -1651,7 +1658,9 @@ class VirtualWindow {
       if (index < lo || index >= hi || this.skipAt(index)) child.remove();
     }
 
-    const fresh = [];
+    // `fresh` are the units this mount put into the page; `again`, every unit it drew again, the
+    // ones it kept included, in the window's order.
+    const fresh = [], again = [];
     let cursor = this.mount.firstElementChild;
     for (let index = lo; index < hi; index++) {
       // A skipped item is not mounted at all — the range walks OVER it and the pads, which count
@@ -1677,18 +1686,24 @@ class VirtualWindow {
         // tap's synthetic mousemove (#s753, iOS 27.0), at a fill's or a tailed turn's pace. What
         // `afterMount` adds (a long prompt clamped, a diagram drawn) and what the engine adds (a
         // placeholder's height) are in the mounted node and not the fresh one, so such a unit is
-        // still drawn again and passed through it; one with none of it is the node it would leave.
-        // The DOM's own comparison stops at the first difference and serializes nothing: the live
-        // turn's unit can hold a whole process group.
+        // still drawn again. One with none of it is the node the redraw would leave, and still goes
+        // through `afterMount` with the fresh ones: a prompt that fit at the old width may need its
+        // clamp at the new one (a remeasure draws every mounted unit again for that), and the
+        // page's pass writes nothing where it decides nothing has changed. The DOM's own
+        // comparison stops at the first difference and serializes nothing: the live turn's unit can
+        // hold a whole process group.
         if (this.keepsEqualUnits && cursor.isEqualNode(item)) {
+          again.push(cursor);
           cursor = next;
           continue;
         }
         fresh.push(item);
+        again.push(item);
         cursor.replaceWith(item);
         cursor = next;
       } else {
         fresh.push(item);
+        again.push(item);
         this.mount.insertBefore(item, cursor);
       }
     }
@@ -1727,8 +1742,8 @@ class VirtualWindow {
     this.fitPlaceholders(fresh);
     // Hidden, the page's pass would read boxes with no size (a long prompt's lines counted as none,
     // so none clamped): it runs for these once the box is back (`cameBack`).
-    if (this.laidOut()) this.afterMount(fresh);
-    else this.mountedHidden = [...this.mountedHidden.filter(element => element.isConnected), ...fresh];
+    if (this.laidOut()) this.afterMount(again);
+    else this.mountedHidden = [...this.mountedHidden.filter(element => element.isConnected && !again.includes(element)), ...again];
     this.measureMounted();
     this.updatePads();
     for (const child of this.mount.children) this.observer.observe(child, { box: "border-box" });
@@ -1736,7 +1751,7 @@ class VirtualWindow {
     // After the page's own pass, so the new markup is painted as the old one was (a code box's bar,
     // the search's marks) when the two records are compared.
     this.refocus(focused);
-    this.trace("reconciled", { dirtyFrom: dirtyFrom === Infinity ? null : dirtyFrom, anchor: p0 && p0.key ? p0.key : null, fresh: fresh.length, estimate: this.count ? Math.round(this.estimateAt(0)) : null });
+    this.trace("reconciled", { dirtyFrom: dirtyFrom === Infinity ? null : dirtyFrom, anchor: p0 && p0.key ? p0.key : null, fresh: fresh.length, kept: again.length - fresh.length, estimate: this.count ? Math.round(this.estimateAt(0)) : null });
     return { lo, hi, fresh: fresh.length };
   }
 
@@ -1841,11 +1856,15 @@ class VirtualWindow {
       // range unchanged writes nothing. Left stale, the DOM and the sums disagree, the placement
       // sees nothing to correct, and the coverage test below reads the new sums against the old
       // page (measured: the estimate transaction after a jump mounted a window 400 records above
-      // the reader on the classic page). Where a mount follows, a bottom pad that only grows waits
-      // for it (#s755): a record appended while following counted at the bottom here, its estimate
-      // written into the pad, and the mount took it back out as it drew the record, a write that
-      // changed nothing. The top pad, which moves where every record IS, is written now.
-      if (options.mutate) this.updatePads({ holdGrowth: !!options.range });
+      // the reader on the classic page). In a records transaction with a mount to follow, a bottom
+      // pad that only grows waits for it (#s755): a record appended while following counted at the
+      // bottom here, its estimate written into the pad, and the mount took it back out as it drew
+      // the record, a write that changed nothing. Only there: an estimates transaction's own
+      // mutation can shrink what is mounted (a placeholder fitted to a smaller estimate), and so can
+      // coming back from hidden (a prompt clamped once measurable), and a page made shorter with
+      // its bottom pad held would have its offset clamped. The top pad, which moves where every
+      // record IS, is written now.
+      if (options.mutate) this.updatePads({ holdGrowth: !!options.holdGrowth && !!options.range && !returning });
       let mounted = null;
       let quiet = false;
       if (returning) this.cameBack();
