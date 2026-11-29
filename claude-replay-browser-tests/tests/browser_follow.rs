@@ -7553,14 +7553,16 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
          inset: {wide_full}"
     );
     // #s703: beside the column the dock sits at the session's right, 12px inside the right-hand inset
-    // (62px sideways), the pill right beside the search's circle and inside the view. Before, the dock
+    // (62px sideways), the pill beside the search's circle and inside the view. Before, the dock
     // spanned the session from 12px inside the view, the pill at its left and the circle at its right.
+    // #s751: the circle keeps the jump to the latest its room on the row between them, 52px and the
+    // dock's 8px gap.
     assert!(
         wide_dock["dockRight"].as_i64() == wide_dock["width"].as_i64().map(|w| w - 12 - 62)
             && wide_dock["pillLeft"].as_i64() > wide_dock["viewLeft"].as_i64().map(|x| x + 12)
-            && wide_dock["searchLeft"].as_i64().zip(wide_dock["pillRight"].as_i64()).is_some_and(|(q, p)| q >= p && q - p <= 16),
+            && wide_dock["searchLeft"].as_i64().zip(wide_dock["pillRight"].as_i64()).is_some_and(|(q, p)| q - p == 60),
         "beside the column the dock sits at the session's right inside the right-hand inset, the pill \
-         beside the search's circle: {wide_dock}"
+         beside the search's circle with the jump's room between them: {wide_dock}"
     );
     assert_eq!(
         rows["minHeight"], "44px",
@@ -22813,47 +22815,46 @@ fn app_shell_a_search_typed_before_the_head_lands_finds_it_after() {
     );
 }
 
+/// Where the phone's jump to the latest sits against the dock (#s751): `off` is its centre's distance
+/// from the middle of the room between the pill and the search circle, `room` that room's width,
+/// `clearPill` and `clearSearch` what is left of it either side, `rowDy` its centre's height off the
+/// dock's own centre, and `aboveDock` the gap under it to the dock's top (negative on the row).
+const DOCK_JUMP: &str = "(function(){ var j = document.getElementById('jumpToBottom'), r = j.getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(), p = document.getElementById('dockPill').getBoundingClientRect(), s = document.querySelector('#phoneDock>.header-search-cluster').getBoundingClientRect(); return { show: j.classList.contains('show') && getComputedStyle(j).opacity === '1', hasNew: j.classList.contains('has-new'), off: Math.round((r.left + r.right) / 2 - (p.right + s.left) / 2), room: Math.round(s.left - p.right), clearPill: Math.round(r.left - p.right), clearSearch: Math.round(s.left - r.right), rowDy: Math.round((r.top + r.bottom) / 2 - (d.top + d.bottom) / 2), aboveDock: Math.round(d.top - r.bottom), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth }; })()";
+
 /// #332, the owner: "move to the tail button is on the bottom right and hard to click, instead,
-/// move it to bottom center for mobile version". On a phone the jump to the latest sits at the
-/// bottom CENTRE of the view, finger-sized — and so does the pill it becomes when new messages
-/// arrive below the reader — and a tap on it follows the tail again. Since #s37 it floats just above
-/// the dock, never on it (the owner, on the redesign: "Jump to last should be positioned in the
-/// middle"). The desktop keeps its corner.
+/// move it to bottom center for mobile version"; then #s751, Hong on the iOS app upright: "move the
+/// going to the end button to somewhere between the outline glyphs pill and the search pill". On a
+/// phone the jump to the latest is finger-sized and centred in the room between the dock's pill and
+/// the search circle: ON the dock's row where that room holds it with 8px either side, just above
+/// the dock where it does not (the pill it becomes when new messages arrive below the reader, and
+/// the narrower room write mode's ✎ leaves), and a tap on it follows the tail again. The desktop
+/// keeps its corner.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn a_phone_jumps_to_the_latest_from_the_bottom_centre() {
+fn a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search() {
     let _serial = serial();
     let (m, _b, tab, path) = phone_world_at(2706, "phone-jump", 390, 844, "");
     harness::wheel_scroll(&tab, harness::APP_SCROLLER, "s.scrollTop = 0");
-    let shown = format!(
-        "(function(){{ var j = document.querySelector('.jump-to-bottom'); return j.classList.contains('show') && getComputedStyle(j).opacity === '1' && ({PHONE_HITTABLE})(j); }})()"
-    );
+    let placed = |on_row: bool, has_new: bool| {
+        let place = if on_row {
+            "Math.abs(g.rowDy) <= 1 && g.clearPill >= 8 && g.clearSearch >= 8"
+        } else {
+            "g.aboveDock >= 4 && g.aboveDock <= 40 && g.left >= 0 && g.right <= g.vw"
+        };
+        format!(
+            "(function(){{ var g = {DOCK_JUMP}; return g.show && g.hasNew === {has_new} && Math.abs(g.off) <= 1 && g.w >= 44 && g.h >= 44 && {place} && ({PHONE_HITTABLE})(document.getElementById('jumpToBottom')); }})()"
+        )
+    };
+    let facts = format!("JSON.stringify({DOCK_JUMP})");
     harness::until(
         &tab,
-        &shown,
-        "the jump to the latest to show once the reader has moved up",
+        &placed(true, false),
+        "the jump to the latest, once the reader has moved up, on the dock's row midway between the pill and the search",
         Duration::from_secs(10),
-        "document.querySelector('.jump-to-bottom').className",
+        &facts,
     );
-    let geometry = harness::eval(
-        &tab,
-        "(function(){ var r = document.querySelector('.jump-to-bottom').getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(); return JSON.stringify({ centre: Math.round((r.left + r.right) / 2 - innerWidth / 2), w: Math.round(r.width), h: Math.round(r.height), aboveDock: Math.round(d.top - r.bottom) }); })()",
-    );
-    let g: serde_json::Value = serde_json::from_str(geometry.as_str().unwrap_or("{}")).unwrap();
-    assert!(
-        g["centre"].as_i64().unwrap_or(99).abs() <= 2,
-        "the jump sits at the bottom centre: {g}"
-    );
-    assert!(
-        g["w"].as_i64().unwrap_or(0) >= 44 && g["h"].as_i64().unwrap_or(0) >= 44,
-        "a finger-sized target: {g}"
-    );
-    assert!(
-        (4..=40).contains(&g["aboveDock"].as_i64().unwrap_or(-1)),
-        "just above the dock, clear of it: {g}"
-    );
-    // New messages below the reader: the jump becomes a pill that counts them, still centred above
-    // the dock.
+    // New messages below the reader: the jump becomes a pill that counts them, too wide for the
+    // room, so it rises just above the dock, still centred on the room.
     harness::append(
         &path,
         &[
@@ -22862,15 +22863,12 @@ fn a_phone_jumps_to_the_latest_from_the_bottom_centre() {
         ]
         .concat(),
     );
-    let pill = format!(
-        "(function(){{ var j = document.querySelector('.jump-to-bottom'), r = j.getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(); return j.classList.contains('has-new') && Math.abs((r.left + r.right) / 2 - innerWidth / 2) <= 2 && r.bottom <= d.top && r.height >= 44 && r.right <= innerWidth && ({PHONE_HITTABLE})(j); }})()"
-    );
     harness::until(
         &tab,
-        &pill,
-        "the pill counting new messages, at the bottom centre above the dock",
+        &placed(false, true),
+        "the pill counting new messages, above the dock, centred on the room between the pill and the search",
         Duration::from_secs(15),
-        "(function(){ var j = document.querySelector('.jump-to-bottom'), r = j.getBoundingClientRect(); return j.className + ' ' + Math.round(r.left) + '..' + Math.round(r.right) + ' of ' + innerWidth; })()",
+        &facts,
     );
     let (x, y) = phone_point(&tab, "(function(){ var r = document.querySelector('.jump-to-bottom').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
     phone_tap_at(&tab, x, y);
@@ -22880,6 +22878,32 @@ fn a_phone_jumps_to_the_latest_from_the_bottom_centre() {
         "a tap on it to bring the reader to the latest",
         Duration::from_secs(10),
         "(function(){ var t = document.querySelector('.transcript'); return t.scrollTop + '+' + t.clientHeight + ' of ' + t.scrollHeight; })()",
+    );
+    // Write mode's ✎ joins the dock after the search, which moves the search left: at 390 the room
+    // left (44px) cannot hold the jump with 8px either side, so it rises above the dock there.
+    harness::eval(&tab, "document.getElementById('writeSwitch').click(); 'ok'");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var b = document.getElementById('dockCompose'); return !b.hidden && ({PHONE_HITTABLE})(b); }})()"),
+        "write mode to put ✎ in the dock",
+        Duration::from_secs(10),
+        "document.getElementById('dockCompose').hidden",
+    );
+    harness::wheel_scroll(&tab, harness::APP_SCROLLER, "s.scrollTop = 0");
+    harness::until(
+        &tab,
+        &format!("{} && ({DOCK_JUMP}).room < 60", placed(false, false)),
+        "the jump above the dock, centred on the room ✎ narrowed",
+        Duration::from_secs(10),
+        &facts,
+    );
+    harness::eval(&tab, "document.getElementById('writeSwitch').click(); 'ok'");
+    harness::until(
+        &tab,
+        &placed(true, false),
+        "the jump back on the row once ✎ has gone",
+        Duration::from_secs(10),
+        &facts,
     );
     // The desktop keeps the corner.
     let (_d, desk) = desktop_tab(&m);
@@ -29137,21 +29161,15 @@ fn a_wide_phone_held_sideways_keeps_its_sheets_beside_the_column_and_its_head_wh
         "Info sits beside the column and ends above the dock: {info}"
     );
     phone_tap(&tab, "#phoneInfo");
-    // The jump to the latest: centred in the session, above the dock, whose pill reaches the middle of
-    // its row beside the column since #s703 (on its row with the column hidden, #s41).
+    // The jump to the latest: on the dock's row, in the room the search keeps it beside the pill
+    // (#s751: "somewhere between the outline glyphs pill and the search pill").
     harness::wheel_scroll(&tab, harness::APP_SCROLLER, "s.scrollTop = 0");
     harness::until(
         &tab,
-        "document.querySelector('.jump-to-bottom').classList.contains('show')",
-        "the jump to the latest once the reader has moved up",
+        &format!("(function(){{ var g = {DOCK_JUMP}; return g.show && Math.abs(g.off) <= 1 && Math.abs(g.rowDy) <= 1 && g.clearPill >= 8 && g.clearSearch >= 8 && ({PHONE_HITTABLE})(document.getElementById('jumpToBottom')); }})()"),
+        "the jump to the latest, once the reader has moved up, on the dock's row between the pill and the search",
         Duration::from_secs(10),
-        "document.querySelector('.jump-to-bottom').className",
-    );
-    let jump = harness::eval(&tab, "(function(){ var j = document.querySelector('.jump-to-bottom').getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(), w = document.querySelector('#sessionView>.workspace').getBoundingClientRect(); return JSON.stringify({ above: Math.round(d.top - j.bottom), dx: Math.round(Math.abs((j.left + j.right) / 2 - (w.left + w.right) / 2)) }); })()");
-    let jump: serde_json::Value = serde_json::from_str(jump.as_str().unwrap_or("{}")).unwrap();
-    assert!(
-        jump["above"].as_i64().unwrap_or(-99) >= 0 && jump["dx"].as_i64().unwrap_or(99) <= 2,
-        "the jump sits above the dock at the session's centre: {jump}"
+        &format!("JSON.stringify({DOCK_JUMP})"),
     );
     // The search: the jump steps aside, the funnel is there while typing, one tap opens the filter,
     // and the ✕ ends the search and its filter with it.
@@ -33907,8 +33925,10 @@ fn dock_panes_hold(tab: &headless_chrome::Tab, what: &str) {
     let seen = find_targets(tab, &PILL);
     find_controls_hold(&seen, what, "the dock's pill");
     // Where they sit: at the foot, beside the column, inside the safe area (the insets the harness
-    // gives the page: left and right 62, bottom 20), the pill right beside the search and centred right
-    // of the session's middle (beside the column the session is too narrow for every glyph to be).
+    // gives the page: left and right 62, bottom 20), the pill beside the search with the jump to the
+    // latest's room between them (#s751: 44px and 8px either side, and the pill's own 6px padding),
+    // and centred right of the session's middle (beside the column the session is too narrow for every
+    // glyph to be).
     let list = serde_json::to_string(&PILL).unwrap();
     let place = harness::eval(
         tab,
@@ -33935,9 +33955,9 @@ fn dock_panes_hold(tab: &headless_chrome::Tab, what: &str) {
                 l >= col.max(62) && r <= w - 62 && bt <= h - 20 && t >= h - 90
             })
             && (first + last) / 2 > mid
-            && last <= n(&place["search"])
-            && last >= n(&place["search"]) - 24,
-        "{what}: the pill's glyphs sit at the foot, beside the column ({col}) and inside the safe area, the pill right beside the search and centred right of the session's middle ({mid}): {place}"
+            && last <= n(&place["search"]) - 60
+            && last >= n(&place["search"]) - 72,
+        "{what}: the pill's glyphs sit at the foot, beside the column ({col}) and inside the safe area, the pill beside the search with the jump's room between them and centred right of the session's middle ({mid}): {place}"
     );
     // Each pane opens its sheet from the pill: beside the column, inside the safe area, above the dock.
     for (key, title) in [("turns", "Turns"), ("tasks", "Tasks"), ("agents", "Agents")] {

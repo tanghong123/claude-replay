@@ -363,11 +363,14 @@ toolbar pill's (Aa, the panes) at the pill's end (left on a narrow phone, right 
 find pill's at its right by the funnel, Info under Info; there the height is what is short (330px in
 Safari with its tab bar), so they may rise over the top bar
 (`a_wide_phone_held_sideways_keeps_its_sheets_beside_the_column_and_its_head_whole`). The jump to the
-latest sits at the bottom CENTRE of the session (#332): just above the dock upright, ON the dock's
-row sideways, where the middle of that row is free (the owner: "should move to the bottom"; above it
-again while the pane is a second column, whose half puts the pill in that middle, #s645, and beside
-a wide phone's column, whose pill sits at the session's right since #s703), and
-gone while the find pill holds the dock (#s41). Whether it shows is asked again on every scroll and
+latest sits between the dock's pill and its search circle (#s751, Hong: "somewhere between the
+outline glyphs pill and the search pill"; #332 had it at the session's centre, which upright is under
+the pill): centred in the room between them, ON the dock's row where that room holds it with 6px
+either side (12 from the last glyph, with the pill's padding), and just above the dock on the same
+line where it does not (write mode's ✎ narrows it on a smaller phone, and the "N new messages"
+pill is wider), as `placeDockJump` measures it in every hold, beside a pane too; a wide
+phone's search keeps it 52px of room beside the pill (`a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search`).
+It is gone while the find pill holds the dock (#s41), and Codex native mode keeps its own place. Whether it shows is asked again on every scroll and
 after a fold (#s700: painted only when the follow pin flipped or records came, a fold opened at the
 end drew it hidden with nothing below yet, and no scroll up brought it back). Inputs are 16px (iOS zooms into anything
 smaller), targets 44px — a reading row's whole width flips its switch, a facet suggestion is a 44px

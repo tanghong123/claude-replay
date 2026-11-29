@@ -3756,6 +3756,7 @@ function paintJump() {
   count.textContent = n ? `${n} new message${n === 1 ? "" : "s"}` : "";
   const label = n ? `${n} new message${n === 1 ? "" : "s"} — jump to the latest` : "Jump to the latest";
   button.title = label; button.setAttribute("aria-label", label);
+  placeDockJump?.();
 }
 byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
 function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); surface.dataset.prodSticky = String(rect.top < top && rect.bottom > top + 40); }); }
@@ -4728,7 +4729,7 @@ var sessionLoading;
 // The drawer and a wide phone's column are the app's (app-mount.js); the rest of the shell is the view's.
 var mobileShell;
 var infoPopoverToggle, addInfoTrigger;
-var phoneDock;
+var phoneDock, placeDockJump;
 {
   const PHONE = layout.query("phone");
   const TOUCH = layout.query("touch");
@@ -5137,9 +5138,44 @@ var phoneDock;
     if (bottom > 0) writeStyle(viewRoot.styleRoot(), "--phone-top", `${bottom}px`);
     const rise = Math.round(box.bottom - dock.getBoundingClientRect().top);
     if (getComputedStyle(dock).display !== "none" && rise > 0) writeStyle(viewRoot.styleRoot(), "--phone-bottom", `${rise}px`);
+    placeDockJump();
+  };
+  // #s751 (Hong, on the iOS app upright: "move the going to the end button to somewhere between the
+  // outline glyphs pill and the search pill"): the jump to the latest is centred in the room between
+  // the pill and the control after it (the search circle), ON the dock's row where that room holds it
+  // with 6px either side (the pill's own padding makes it 12 from the last glyph), and just above the
+  // dock where it does not, on the same line, so a longer label only lifts it (the "N new messages"
+  // pill; write mode's ✎ on a phone under 402pt). Upright the pill reaches past the session's middle,
+  // where #332 had it above the dock. Measured, since the pill's width and what follows it change with
+  // a host's controls, write mode and the hold. Where the dock is not drawn (the reply box, a wide
+  // phone's pane over the session) or the find pill holds it (the jump steps aside then), the rules'
+  // own place stands; Codex native mode keeps its own (monitor.css), its rule reading none of this.
+  const jump = byId("jumpToBottom");
+  const setJump = (name, value) => {
+    if (jump.style.getPropertyValue(name) === value) return;
+    if (value) jump.style.setProperty(name, value); else jump.style.removeProperty(name);
+  };
+  placeDockJump = () => {
+    const home = jump.offsetParent, pill = dockPill.getBoundingClientRect();
+    const next = PHONE.matches && home && pill.width > 0 && getComputedStyle(dock).display !== "none"
+      ? [searchCluster, searchDone, dockCompose].find(node => node.parentNode === dock && node.getClientRects().length) : null;
+    if (!next) {
+      setJump("--jump-x", "");
+      setJump("--jump-bottom", "");
+      return;
+    }
+    const room = next.getBoundingClientRect(), row = dock.getBoundingClientRect(), box = home.getBoundingClientRect();
+    const onRow = room.left - pill.right >= jump.offsetWidth + 12 - 0.5;
+    setJump("--jump-x", `${Math.round((pill.right + room.left) / 2 - box.left)}px`);
+    setJump("--jump-bottom", `${Math.round(onRow ? box.bottom - (row.top + row.bottom + jump.offsetHeight) / 2 : box.bottom - row.top + 10)}px`);
   };
   new ResizeObserver(place).observe(topbar);
   new ResizeObserver(place).observe(dock);
+  // What moves the room without resizing the dock: the pill (Aa moved in or out, the find pill's
+  // hold), the search and ✎ (write mode), the jump's own label, and the session's box it is placed in
+  // (a wide phone's column shown or hidden).
+  const jumpRoom = new ResizeObserver(() => placeDockJump());
+  for (const node of [dockPill, searchCluster, dockCompose, jump, jump.parentElement]) jumpRoom.observe(node);
   addEventListener("resize", place, { signal });
   // #s37 (design/phone-landscape.md §3.5): the dock rides the keyboard. iOS never lifts a fixed bottom
   // element above its keyboard — the layout viewport keeps its height and the keyboard covers its foot
