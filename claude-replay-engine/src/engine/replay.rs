@@ -68,6 +68,18 @@ pub struct Shaping {
     pub finish_turns: fn(Vec<Block>) -> Vec<Block>,
 }
 
+/// A notice that joined a turn, until the duration of its own work arrives (#s754).
+#[derive(Debug, Clone, Copy)]
+struct NoticeMark {
+    /// The turn it joined, by its place in `user_times`.
+    turn: usize,
+    /// When it came.
+    at: Option<EpochSeconds>,
+}
+
+/// How far ahead of a notice's record its own work may begin and still be its own (#s754).
+const NOTICE_SLACK: f64 = 0.5;
+
 /// **Layer 2 — the stateful replayer** (design §3.3). `apply` folds a batch of messages
 /// into the running block buffer (the `id → block index` back-patch, the thinking clock,
 /// the queue lifecycle, user-turn stamping); `into_blocks` finalizes (the final user-turn
@@ -143,7 +155,7 @@ pub struct Replayer<'a> {
     /// than put in its place. A notice picked up mid-turn sets none, having no work of its own.
     /// Never persisted: a resume starts at a turn's head, and the client closes a notice's work
     /// before the next one opens.
-    notice_turn: Option<(usize, Option<EpochSeconds>)>,
+    notice_turn: Option<NoticeMark>,
     /// The sessions that wrote to this one, by address (#s355): each peer message's `addr` ->
     /// the name it arrived under, the latest winning. A message this session sends to one of
     /// those addresses names its recipient from here. Persisted through the meta stream
@@ -527,7 +539,10 @@ impl<'a> Replayer<'a> {
                     // as the text it is, a prompt like any other.
                     if self.notice_ids.insert(notice.id.clone()) {
                         if !*mid_turn {
-                            self.notice_turn = Some((self.user_times.len(), self.pending_ts));
+                            self.notice_turn = Some(NoticeMark {
+                                turn: self.user_times.len(),
+                                at: self.pending_ts,
+                            });
                         }
                         self.out.push(Block::AccountNotice {
                             text: text.clone(),
@@ -817,7 +832,8 @@ impl<'a> Replayer<'a> {
                         result: result.clone(),
                     });
                 }
-                Message::TurnDuration { secs, at } => {
+                Message::TurnDuration { ms, at } => {
+                    let secs = *ms / 1000;
                     // It CLOSES the turn it describes, so it lands on the head already stamped.
                     // `user_times` is whole-session and never truncated by the window, so the
                     // last entry is that head however much has already been committed.
@@ -829,21 +845,24 @@ impl<'a> Replayer<'a> {
                     // taken a minute if it opened 10 ms ago, so those are dropped rather than
                     // shown against the wrong turn — a missing chip is honest, a wrong one lies.
                     let fresh = match (at, self.user_times.last().copied().flatten()) {
-                        (Some(at), Some(head)) => at - head < 1.0 && *secs > 1,
+                        (Some(at), Some(head)) => at - head < 1.0 && secs > 1,
                         _ => false,
                     };
                     if !fresh {
                         // After a notice (#s754), the duration of its own work is added to the
-                        // turn it joins. Which one that is goes by when it was written: one
-                        // written within a second of the notice is the work the notice followed
-                        // (a notice delivered as the turn ends arrives a few ms ahead of that
-                        // work's own duration), folded as ever, since an answer to the notice
-                        // takes a round trip at least; the next is the notice's. Never by how long
-                        // the work took, which is whole seconds rounded down.
+                        // turn it joins. Which one that is goes by when the work BEGAN, the
+                        // duration's time less its milliseconds: work that began before the notice
+                        // is the work it followed, folded as ever (Claude Code writes that work's
+                        // duration just before or just after a notice it delivers as the work
+                        // ends), and the first that began with the notice or later is the
+                        // notice's, however short. A turn's clock starts a few ms ahead of its
+                        // prompt's record (measured on 2.1.332: typed prompts 55 ms ahead at the
+                        // first percentile, queued ones 10 to 38 ms), so half a second is slack
+                        // enough. A duration or a notice with no time is the notice's.
                         let joins = match self.notice_turn {
-                            Some((turn, since)) if turn == self.user_times.len() => !matches!(
-                                (at, since),
-                                (Some(at), Some(since)) if at - since < 1.0
+                            Some(mark) if mark.turn == self.user_times.len() => !matches!(
+                                (at, mark.at),
+                                (Some(at), Some(since)) if at - *ms as f64 / 1000.0 < since - NOTICE_SLACK
                             ),
                             _ => false,
                         };
@@ -852,8 +871,8 @@ impl<'a> Replayer<'a> {
                         }
                         if let Some(slot) = self.turn_durations.last_mut() {
                             *slot = Some(match *slot {
-                                Some(had) if joins => had + *secs,
-                                _ => *secs,
+                                Some(had) if joins => had + secs,
+                                _ => secs,
                             });
                         }
                     }

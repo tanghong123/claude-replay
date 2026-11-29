@@ -575,3 +575,87 @@ fn a_duration_written_just_after_a_notice_is_the_work_it_followed_however_short(
     assert_eq!(folded.durations, [Some(6)]);
     assert_eq!(durations_without(&lines, &[4, 6, 7, 9, 10]), [Some(1)]);
 }
+
+/// A notice typed while the agent was idle, whose own work ended within a second of it (an API
+/// call refused at once, say): its duration is still its own, so it is added to the turn's 60 s
+/// (the third re-review of #s754: judged by when it was written alone, it replaced them).
+#[test]
+fn a_notice_typed_while_idle_owns_the_next_duration_however_soon() {
+    claude_notice::install_key_source(zero_key);
+    let n = paste_of(&notice("aa-11-000011"));
+    let lines = [
+        user_at("start the release", "2026-11-29T08:00:00.000Z"),
+        answer_at("2026-11-29T08:00:59.000Z", "m1"),
+        took_at(60, "2026-11-29T08:01:00.000Z"),
+        user_at(&n, "2026-11-29T08:01:30.000Z"),
+        answer_at("2026-11-29T08:01:30.700Z", "m2"),
+        at(
+            json!({"type": "system", "subtype": "turn_duration", "durationMs": 800}),
+            "2026-11-29T08:01:30.800Z",
+        ),
+    ];
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-11-000011"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(60)]);
+}
+
+/// The `wait` notice as Claude Code 2.1.332 really delivers one queued while the agent works and
+/// picked up only once that turn has ended (captured by agent-accounts' maintainers on 2026-11-29
+/// with the format's zero-key sample; only the fields the fold reads are kept). The queue's
+/// `enqueue` carries the paste, the `dequeue` carries nothing, the outgoing turn's duration is
+/// written BEFORE the notice's user record, whose content is the bare paste, and the notice's own
+/// work writes the next duration. One notice, no queued marker left, and the turn's 30 s plus the
+/// notice's 5 s.
+fn captured_queued_wait(own_ms: u64, own_at: &str) -> Vec<String> {
+    let paste = r##"<pasted_content id=\"310f\">\n<agent-accounts v=\"1\" kind=\"wait\" at=\"2026-11-29T07:18:00+08:00\" id=\"aa-1795907880000-9a6b13\" on=\"A\" until=\"2026-11-29T10:18:00+08:00\" sig=\"b419161cf8360e8122cf1217480943fe\">\n<headline>Claude account A is at 100% of its week, and no account has room until Sun 10:18.</headline>\n<note>That is when B's limit resets (if no move to it follows, until Mon 09:18, when A's own limit resets).</note>\n<note>Nothing is stopped.</note>\n<note>Once an account has room, you are either moved to it with your conversation, or told here to carry on.</note>\n<ask>Write down your on-going work where you'll find it again, and tell your subagents to do the same.</ask>\n<ask>Finish the step you're on.</ask>\n<ask>Then wait at your prompt and start nothing new.</ask>\n</agent-accounts>\n</pasted_content id=\"310f\">"##;
+    vec![
+        user_at("start the release", "2026-11-29T10:10:33.600Z"),
+        format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-29T10:11:03.376Z","content":"{paste}"}}"#),
+        answer_at("2026-11-29T10:11:04.004Z", "m1"),
+        r#"{"type":"queue-operation","operation":"dequeue","timestamp":"2026-11-29T10:11:04.557Z"}"#.to_string(),
+        r#"{"isSidechain":false,"type":"system","subtype":"stop_hook_summary","hookCount":2,"hookErrors":[],"preventedContinuation":false,"stopReason":"","hasOutput":true,"level":"suggestion","timestamp":"2026-11-29T10:11:04.541Z"}"#.to_string(),
+        r#"{"isSidechain":false,"type":"system","subtype":"turn_duration","durationMs":30849,"messageCount":1176,"timestamp":"2026-11-29T10:11:04.546Z","isMeta":false}"#.to_string(),
+        format!(r#"{{"isSidechain":false,"type":"user","message":{{"role":"user","content":"{paste}"}},"timestamp":"2026-11-29T10:11:04.574Z","origin":{{"kind":"human"}},"promptSource":"queued","turnOrigin":"human"}}"#),
+        answer_at("2026-11-29T10:11:09.404Z", "m2"),
+        r#"{"isSidechain":false,"type":"system","subtype":"stop_hook_summary","hookCount":2,"hookErrors":[],"preventedContinuation":false,"stopReason":"","hasOutput":true,"level":"suggestion","timestamp":"2026-11-29T10:11:09.988Z"}"#.to_string(),
+        format!(r#"{{"isSidechain":false,"type":"system","subtype":"turn_duration","durationMs":{own_ms},"messageCount":1182,"timestamp":"{own_at}","isMeta":false}}"#),
+    ]
+}
+
+#[test]
+fn a_wait_notice_queued_and_delivered_after_the_turn_as_claude_code_writes_it() {
+    claude_notice::install_key_source(zero_key);
+    let lines = captured_queued_wait(5434, "2026-11-29T10:11:09.992Z");
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(
+        notice_ids(&folded.blocks),
+        ["aa-1795907880000-9a6b13"],
+        "{:#?}",
+        folded.blocks
+    );
+    assert!(
+        !folded
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::QueueEvent { .. })),
+        "no queued marker left: {:#?}",
+        folded.blocks
+    );
+    assert_eq!(folded.durations, [Some(35)]);
+}
+
+/// The same, with the notice's own work ending within a second of it (the account at 100%, its
+/// call refused at once): that duration is still the notice's, so the turn keeps its 30 s.
+#[test]
+fn a_queued_notice_whose_own_work_ends_at_once_keeps_the_turns_time() {
+    claude_notice::install_key_source(zero_key);
+    let lines = captured_queued_wait(600, "2026-11-29T10:11:05.200Z");
+    let (folded, _) = every_resume_point(&lines);
+    assert_eq!(notice_ids(&folded.blocks), ["aa-1795907880000-9a6b13"]);
+    assert_eq!(folded.durations, [Some(30)]);
+}

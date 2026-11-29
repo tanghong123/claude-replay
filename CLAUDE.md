@@ -1666,7 +1666,21 @@ Claude Code 2.1.332: the queue's `enqueue`, the `queued_command` pickup, the que
 absorbed mid-turn); its sig verifies; no sub-agent wrote it and its origin is a person's; and its
 id is new to the session (`Replayer::notice_ids`, through the meta stream). A verified one is
 `Block::AccountNotice` (`--json` keeps kind `user` and adds `notice`). It opens no turn: the work
-after it, its duration and its answer speed count toward the turn before. It is in no search
+after it, its duration and its answer speed count toward the turn before. Its own duration is added
+to that turn's, which otherwise keeps the client's last (`NoticeMark`). Which duration is its own
+goes by when the work BEGAN, the duration's time less its milliseconds:
+- work that began before the notice is the work it followed, folded as ever. Claude Code writes
+  that work's duration just before a notice it delivers as the work ends (measured on 2.1.332, a
+  queued `wait`: 28 ms ahead, with a `dequeue` that names nothing), and ordinary queued prompts
+  show it just after (2 to 16 ms);
+- the first duration whose work began with the notice or later is the notice's, however short. A
+  turn's clock starts a few ms ahead of its prompt's record (measured over one Mac's transcripts:
+  typed prompts 9 ms ahead at the median and 55 ms at the first percentile, queued ones 10 to
+  38 ms), so the slack is half a second;
+- a notice picked up mid-turn has no work of its own and changes no duration.
+
+An answer to a notice that opens the session is the session's, in its answer speed, and no turn's.
+It is in no search
 scope class, so `u:` misses it and a plain search finds it. It is drawn as a compaction is: in the
 TUI a dim rule over what it says, on the classic page a folded divider with a tick in the turn
 list, in the app shell a folded step with a tick in the Turns pane (from the turn index's
