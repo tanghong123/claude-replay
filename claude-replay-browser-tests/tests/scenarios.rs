@@ -688,6 +688,138 @@ fn app_shell_holds_when_unpinned_through_growth() {
     scenario_holds_when_unpinned(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────
+
+/// Forty turns, a hit seven exchanges from the end and the last one in the session's last answer.
+fn live_search_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(40, Shape::default());
+    let mut at = 59u64;
+    let mut pair = |ask: &str, answer: &str| {
+        transcript += &user_at(ask, &now_minus(at));
+        transcript += &assistant_at(answer, &now_minus(at - 1));
+        at -= 2;
+    };
+    pair("the early one", "needle early is here.");
+    for k in 0..6 {
+        pair(&format!("filler {k}"), "plain words.");
+    }
+    pair("the last one", "needle last is here.");
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 48,
+    }
+}
+
+/// Six live turns long enough that the four after the hit's take more than a window's height.
+fn long_growth_script() -> Vec<String> {
+    (0..6)
+        .flat_map(|k| {
+            vec![
+                user_at(
+                    &format!("live question {k}: keep going"),
+                    &now_minus(30 - k * 4),
+                ),
+                assistant_at(
+                    &format!(
+                        "live answer {k}: {}",
+                        "streamed prose for the tail, plain words only. ".repeat(40)
+                    ),
+                    &now_minus(28 - k * 4),
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// A search step that lands a hit at the end of a live session drops the follow pin, on both
+/// pages (#s762): the turns the session goes on writing land below the hit, which stays in view,
+/// and the view does not follow them. The step used to keep the pin there, since it landed within
+/// the hold slack, and the tail's converge carried the hit off the top.
+fn scenario_a_search_hit_at_the_end_stays_through_growth(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    let (mark, band) = match surface {
+        Surface::Classic => (
+            "document.querySelector('#stream mark.hl.cur')",
+            "[document.getElementById('topbar').getBoundingClientRect().bottom, innerHeight]",
+        ),
+        Surface::AppShell => (
+            "document.querySelector('.virtual-window mark.search-mark.current')",
+            "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return [r.top, r.bottom]; })()",
+        ),
+    };
+    let s = surface.scroller();
+    let js = format!("(function(){{ var m = {mark}, b = {band}, s = {s}; var r = m && m.getBoundingClientRect(), mid = r ? (r.top + r.bottom) / 2 : null; return JSON.stringify({{ text: m ? (m.parentElement.textContent.match(/needle \\w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), band: [Math.round(b[0]), Math.round(b[1])], seen: mid != null && mid >= b[0] && mid <= b[1], gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) }}); }})()");
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    for _ in 0..3 {
+        harness::search_next(tab, surface);
+        if read()["text"] == "needle last" {
+            break;
+        }
+    }
+    let landed = read();
+    assert!(
+        landed["text"] == "needle last"
+            && landed["seen"] == true
+            && landed["gap"].as_i64().unwrap_or(999) <= 80,
+        "premise: the step lands the last hit in view, at the session's end: {landed}"
+    );
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        long_growth_script(),
+        Duration::from_millis(1200),
+    );
+    assert_eq!(
+        growth.finish(Duration::from_secs(40)),
+        12,
+        "the driver appended the whole script"
+    );
+    // > every consumer's poll: the last apply lands.
+    std::thread::sleep(Duration::from_millis(4000));
+    let after = read();
+    assert!(
+        after["text"] == "needle last" && after["seen"] == true,
+        "the hit stays in view as the session writes on below it (landed {landed}): {after}"
+    );
+    assert!(
+        !at_tail(tab, surface) && after["gap"].as_i64().unwrap_or(0) > 80,
+        "the step dropped the follow pin, so the view did not follow the turns: {after}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_keeps_a_search_hit_at_the_end_through_growth() {
+    let _serial = serial();
+    let fx = live_search_fixture("scenario-search-live-end-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_search_hit_at_the_end_stays_through_growth(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_keeps_a_search_hit_at_the_end_through_growth() {
+    let _serial = serial();
+    let fx = live_search_fixture("scenario-search-live-end-app");
+    let page = open(Surface::AppShell, &fx, 3223);
+    scenario_a_search_hit_at_the_end_stays_through_growth(&page.tab, Surface::AppShell, &fx);
+}
+
 /// A fixture whose tail holds a slash command whose output carries terminal styling — the dim
 /// pair Claude Code really writes around `/compact`'s line (#130).
 fn fixture_styled_command(name: &str) -> Fixture {

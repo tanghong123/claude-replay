@@ -30077,6 +30077,163 @@ fn a_phone_held_sideways_puts_the_keyboard_down_on_return_where_the_find_pill_ca
     );
 }
 
+/// #s762: a search step that lands a hit at the end of a live session drops the follow pin, so the
+/// turns the session goes on writing land below the hit and leave it where the reader asked for
+/// it; with no search, a reader at the end still follows. Measured on an iPhone before it: 7 of 8
+/// steps at the end of a session growing by a turn a second were out of view 0.6 s later, and held
+/// sideways the first hit after Return went behind the top bar as the next turn came, both carried
+/// by the tail's converge. Upright the step is the find pill's ↓; held sideways in Safari, with
+/// 16px above the keyboard, it is Return, which puts the keyboard down.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_hit_at_the_end_of_a_live_session_stays_in_view_as_turns_arrive() {
+    let _serial = serial();
+    for (port, case, w, h, sideways) in [
+        (3217, "phone-search-live-end", 390, 844, false),
+        (3222, "phone-search-live-end-sideways", 874, 292, true),
+    ] {
+        search_hit_at_a_live_end(port, case, w, h, sideways);
+    }
+}
+
+/// Where the current search hit sits: its middle against the band between the top bar's foot and
+/// the find pill's top (or the visible viewport's foot), and the transcript's gap to its end.
+const LIVE_END_HIT: &str = r#"(function(){ var t = document.querySelector('#sessionView .transcript'), tb = t.getBoundingClientRect(); var bar = document.querySelector('.workspace > .topbar').getBoundingClientRect().bottom; var p = document.querySelector('.header-searchbox'), pr = p && p.getBoundingClientRect(); var pill = pr && pr.height ? pr.top : tb.bottom; var lo = Math.max(tb.top, bar), hi = Math.min(tb.bottom, pill, visualViewport.height); var m = document.querySelector('.virtual-window mark.search-mark.current'), r = m && m.getBoundingClientRect(); var mid = r ? (r.top + r.bottom) / 2 : null; var b = m && m.closest('[data-block-index]'); return JSON.stringify({ text: b ? (b.textContent.match(/needle \w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), lo: Math.round(lo), hi: Math.round(hi), seen: mid != null && mid >= lo && mid <= hi, gap: Math.round(t.scrollHeight - t.clientHeight - t.scrollTop), height: t.scrollHeight }); })()"#;
+
+fn search_hit_at_a_live_end(port: u16, case: &str, w: u32, h: u32, sideways: bool) {
+    let mut extra = String::new();
+    let mut at = 59u64;
+    let mut pair = |ask: &str, answer: &str| {
+        extra += &harness::user_at(ask, &harness::now_minus(at));
+        extra += &harness::assistant_at(answer, &harness::now_minus(at - 1));
+        at -= 2;
+    };
+    pair("the early one", "needle early is here.");
+    for k in 0..6 {
+        pair(&format!("filler {k}"), "plain words.");
+    }
+    pair("the last one", "needle last is here.");
+    let (_m, _b, tab, path) = phone_world_at(port, case, w, h, &extra);
+    let live_turn = |k: u64| {
+        harness::append(
+            &path,
+            &format!(
+                "{}{}",
+                harness::user_at(
+                    &format!("live question {k}: keep going"),
+                    &harness::rfc3339_secs_ago(30 - k)
+                ),
+                harness::assistant_at(
+                    &format!(
+                        "live answer {k}: {}",
+                        "streamed prose for the tail, plain words only. ".repeat(14)
+                    ),
+                    &harness::rfc3339_secs_ago(29 - k)
+                ),
+            ),
+        );
+    };
+    let read = || -> serde_json::Value {
+        serde_json::from_str(harness::eval(&tab, LIVE_END_HIT).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let gap = "(function(){ var t = document.querySelector('#sessionView .transcript'); return Math.round(t.scrollHeight - t.clientHeight - t.scrollTop); })()";
+    harness::until(
+        &tab,
+        &format!("{gap} <= 2"),
+        &format!("{case}: the session to open at its end"),
+        Duration::from_secs(10),
+        gap,
+    );
+    // No search: a turn the session writes is followed.
+    live_turn(0);
+    harness::until(
+        &tab,
+        &format!("/live answer 0/.test(document.querySelector('.virtual-window').textContent) && {gap} <= 2"),
+        &format!("{case}: a reader at the end with no search to follow the turn that came"),
+        Duration::from_secs(20),
+        gap,
+    );
+    let (gx, gy) = phone_point(&tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+    phone_tap_at(&tab, gx, gy);
+    harness::until(
+        &tab,
+        "document.querySelector('.header-searchbox').classList.contains('phone-open')",
+        &format!("{case}: a tap on the search to open the find pill"),
+        Duration::from_secs(5),
+        "document.querySelector('.header-searchbox').className",
+    );
+    if sideways {
+        // Held sideways in Safari the keyboard leaves 16px (#s287); Return lands on the hit nearest
+        // the view and puts the keyboard down.
+        harness::eval(&tab, "(function(){ Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return 16; } }); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; })()");
+        harness::until(
+            &tab,
+            "(function(){ var d = document.getElementById('phoneDock').getBoundingClientRect(); return Math.abs(d.bottom - 8) <= 1; })()",
+            &format!("{case}: the find pill at the foot of what the keyboard leaves"),
+            Duration::from_secs(5),
+            "JSON.stringify(document.getElementById('phoneDock').getBoundingClientRect())",
+        );
+        harness::eval(&tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.focus(); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 'ok'; })()");
+        harness::until(
+            &tab,
+            "document.activeElement !== document.getElementById('transcriptSearchInput') && !!document.querySelector('.virtual-window mark.search-mark.current')",
+            &format!("{case}: Return to land on a hit and put the keyboard down"),
+            Duration::from_secs(5),
+            LIVE_END_HIT,
+        );
+        harness::eval(&tab, "(function(){ delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return 'ok'; })()");
+        harness::pause("the keyboard to go", Duration::from_millis(500));
+    } else {
+        harness::eval(&tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
+        harness::until(
+            &tab,
+            "/^2\\b/.test(document.getElementById('transcriptSearchCount').textContent)",
+            &format!("{case}: the query to count its two hits"),
+            Duration::from_secs(10),
+            "document.getElementById('transcriptSearchCount').textContent",
+        );
+        for _ in 0..3 {
+            harness::eval(&tab, "document.getElementById('findNext').click(); 'ok'");
+            harness::pause("the step to land", Duration::from_millis(500));
+            if read()["text"] == "needle last" {
+                break;
+            }
+        }
+    }
+    let landed = read();
+    assert!(
+        landed["text"] == "needle last"
+            && landed["seen"] == true
+            && landed["gap"].as_i64().unwrap_or(999) <= 80,
+        "{case}: premise: the step lands the last hit in view, at the session's end: {landed}"
+    );
+    let before = landed["height"].as_i64().unwrap_or(0);
+    for k in 1..=4 {
+        live_turn(k);
+    }
+    harness::until(
+        &tab,
+        &format!(
+            "document.querySelector('#sessionView .transcript').scrollHeight > {before} + 600"
+        ),
+        &format!("{case}: the four turns the session wrote to reach the page"),
+        Duration::from_secs(20),
+        LIVE_END_HIT,
+    );
+    // Long enough for the tail's converge, which carried the hit away.
+    harness::pause("the tail to settle", Duration::from_millis(1500));
+    let after = read();
+    assert!(
+        after["text"] == "needle last" && after["seen"] == true,
+        "{case}: the hit stays in view as the session writes on below it (landed {landed}): {after}"
+    );
+    assert!(
+        after["gap"].as_i64().unwrap_or(0) > 80,
+        "{case}: the step dropped the follow pin, so the view did not follow the turns: {after}"
+    );
+}
+
 /// How a workers world's monitor knows who started the workers (#s653).
 #[derive(Clone, Copy)]
 enum Starter {

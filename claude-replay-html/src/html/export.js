@@ -2878,7 +2878,8 @@
     return r.top >= top && r.bottom <= window.innerHeight - 8;
   }
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
-  /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487).
+  /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487); "drop"
+  /// for a search step, which keeps it nowhere (#s762).
   function goTo(target, instant, keepIfVisible, pin) {
     if (!target) return;
     // Any move but a turn step's own ends the step's hold on the current turn (#s487, at stepTurn).
@@ -3632,16 +3633,18 @@
       // is precisely the report #94's `holdLanding` was written for. Since #196 stage 4 the
       // engine holds any revealed target where it landed until the reader moves (framework
       // §4.10), so this path is held exactly as `goToId` is.
-      goTo(m, true, !!had);
+      goTo(m, true, !!had, "drop");
     } else if (el) {
-      goTo(el, true, !!had); // mark-less hit record: land on it, never skip it
+      goTo(el, true, !!had, "drop"); // mark-less hit record: land on it, never skip it
     }
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
     // a still-pinned page converges back to the tail over the landing. By deciding here,
-    // the observers find the pin already correct and heal nothing.
-    setFollowing(atBottom());
+    // the observers find the pin already correct and heal nothing. The pin is dropped wherever
+    // the step lands (#s762, the engine's `pin: "drop"`): the reader asked for that hit, and a pin
+    // kept at the end of a live session let the next turn carry it off the top.
+    setFollowing(false);
     spy();
   }
   // #102: visible prev/next steppers — Shift+Enter always went backward, but
