@@ -302,6 +302,11 @@ fn open_page(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
             {
                 std::env::set_var(key, value);
             }
+            // #s754: the in-process server reads a notice's key as `agent-replay` does, from the
+            // case's stores (`AGENT_ACCOUNTS_STATE`, the format's test key).
+            claude_replay_core::claude_notice::install_key_source(
+                claude_replay_core::claude_notice::key_from_state_dir,
+            );
             let args = Args {
                 no_cache: true,
                 ..Default::default()
@@ -21772,6 +21777,169 @@ fn app_shell_shows_a_relayed_message_as_his_card_and_a_copy_as_text() {
     let fx = inbox_fixture("scenario-inbox-app");
     let page = open(Surface::AppShell, &fx, 3086);
     scenario_a_relayed_message_is_his_card_and_a_copy_is_text(&page.tab, Surface::AppShell, &fx);
+}
+
+/// The headline of the notice in `notice_fixture`.
+const NOTICE_HEADLINE: &str = "This session moved from Claude account A to B at 07:18.";
+
+/// Twelve turns, then a notice agent-accounts typed between turns, signed with the format\x27s test
+/// key (every case\x27s stores hold it), answered; then the same notice again and one no key signed,
+/// each answered — #s754.
+fn notice_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &harness::notice_at("aa-1-scenario", NOTICE_HEADLINE, true, &now_minus(60));
+    transcript += &assistant_at("git status is clean, carrying on", &now_minus(55));
+    transcript += &harness::notice_at("aa-1-scenario", NOTICE_HEADLINE, true, &now_minus(40));
+    transcript += &assistant_at("that notice again", &now_minus(35));
+    transcript += &harness::notice_at("aa-2-scenario", NOTICE_HEADLINE, false, &now_minus(30));
+    transcript += &assistant_at("an unsigned one", &now_minus(25));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 14,
+    }
+}
+
+/// #s754: a notice agent-accounts typed, signed with this Mac\x27s key and the first of its id, is
+/// the tool\x27s, never the person\x27s: a muted divider headed by the tool and what it says, folded
+/// over its notes, quotes and asks, a tick (not a turn) in the Turns pane, outside the `u:` class
+/// and found by a plain search. A later copy and one no key signed are the person\x27s turns, the
+/// text they are. Written once, run on both pages.
+fn scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (rows, tick, card, head, open, users) = match surface {
+        Surface::Classic => (
+            "#turnlist .side-item",
+            "#turnlist .side-epoch",
+            "#stream .fold[data-kind=\"notice\"]",
+            ":scope > .fold-h",
+            ":scope > .fold-h",
+            "#stream .uturn",
+        ),
+        Surface::AppShell => (
+            "#navigatorTurns .outline-turn-row",
+            "#navigatorTurns .outline-epoch",
+            ".renderer-turn[data-record-kind=\"notice\"]",
+            ".renderer-head",
+            ".renderer-head",
+            ".turn.user",
+        ),
+    };
+    let json = |js: String| -> serde_json::Value {
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let read = format!(
+        "(function(){{ var c = [...document.querySelectorAll(\x27{card}\x27)]; var t = [...document.querySelectorAll(\x27{tick}\x27)]; \
+         var u = [...document.querySelectorAll(\x27{users}\x27)]; var h = c[0] && c[0].querySelector(\x27{head}\x27); \
+         var shown = s => {{ var e = c[0] && c[0].querySelector(s); return !!(e && e.offsetHeight > 0); }}; \
+         var body = c[0] ? c[0].innerText : \x27\x27; \
+         return JSON.stringify({{ n: c.length, rows: document.querySelectorAll(\x27{rows}\x27).length, ticks: t.map(e => e.textContent + \x27|\x27 + (e.title || \x27\x27)), \
+           head: h ? h.textContent : null, inUser: !!(c[0] && c[0].closest(\x27{users}\x27)), asks: body.includes(\x27Check git status before going on.\x27), \
+           quote: body.includes(\x27tidy the fixtures\x27), note: body.includes(\x27compacted first, on A\x27), \
+           copies: u.filter(e => e.textContent.includes(\x27aa-1-scenario\x27)).length, unsigned: u.filter(e => e.textContent.includes(\x27aa-2-scenario\x27)).length }}); }})()"
+    );
+    let got = json(read.clone());
+    assert_eq!(
+        got["n"], 1,
+        "{surface:?}: one notice, the copy and the unsigned one are not: {got}"
+    );
+    assert_eq!(
+        got["rows"], fx.turns,
+        "{surface:?}: the notice is no turn, the copy and the unsigned one are: {got}"
+    );
+    let ticks = got["ticks"].as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        ticks.len(),
+        1,
+        "{surface:?}: one tick for the notice: {got}"
+    );
+    let tick_text = ticks[0].as_str().unwrap_or("");
+    assert!(
+        tick_text.contains("This session moved") || tick_text.contains("moved"),
+        "{surface:?}: the tick names it: {tick_text:?}"
+    );
+    let head_text = got["head"].as_str().unwrap_or("");
+    assert!(
+        head_text.contains(NOTICE_HEADLINE),
+        "{surface:?}: the divider is headed by what it says: {head_text:?}"
+    );
+    assert_eq!(
+        got["inUser"], false,
+        "{surface:?}: not inside a turn of the person\x27s: {got}"
+    );
+    assert_eq!(
+        got["asks"], false,
+        "{surface:?}: its asks start folded: {got}"
+    );
+    assert_eq!(
+        got["copies"], 1,
+        "{surface:?}: a later copy is the text it is: {got}"
+    );
+    assert_eq!(
+        got["unsigned"], 1,
+        "{surface:?}: and so is one no key signed: {got}"
+    );
+    let opened = eval(
+        tab,
+        &format!("(function(){{ var c = document.querySelector(\x27{card}\x27); var h = c && c.querySelector(\x27{open}\x27); if (!h) return false; h.click(); return true; }})()"),
+    );
+    assert_eq!(opened, true, "{surface:?}: the divider has a control");
+    settle();
+    let got = json(read);
+    assert_eq!(
+        (
+            got["note"].clone(),
+            got["quote"].clone(),
+            got["asks"].clone()
+        ),
+        (
+            serde_json::json!(true),
+            serde_json::json!(true),
+            serde_json::json!(true)
+        ),
+        "{surface:?}: one click shows its notes, the words it quotes and its asks: {got}"
+    );
+    // A plain search finds its headline; `u:` reads the person\x27s turns alone, the copy and the
+    // unsigned one, which carry the headline as text.
+    let plain = harness::search(tab, surface, "moved from Claude account");
+    let mine = harness::search(tab, surface, "u: moved from Claude account");
+    assert_eq!(
+        (plain, mine),
+        (3, 2),
+        "{surface:?}: the notice is searched, but outside the person\x27s class"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_shows_an_agent_accounts_notice_as_the_tools_divider() {
+    let _serial = serial();
+    let fx = notice_fixture("scenario-notice-classic");
+    // The classic page\x27s server runs in this process: its key source, as `agent-replay`\x27s.
+    claude_replay_core::claude_notice::install_key_source(
+        claude_replay_core::claude_notice::key_from_state_dir,
+    );
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_shows_an_agent_accounts_notice_as_the_tools_divider() {
+    let _serial = serial();
+    let fx = notice_fixture("scenario-notice-app");
+    let page = open(Surface::AppShell, &fx, 3196);
+    scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(&page.tab, Surface::AppShell, &fx);
 }
 
 /// Twelve turns, a thirteenth whose agent says what it is doing at some length before it calls a

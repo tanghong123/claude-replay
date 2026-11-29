@@ -7,8 +7,8 @@
 //! sentence sized by a calibration the case measures on the surface it replays on.
 
 use super::{
-    command_at, compaction_at, edit_tool_at, now_minus, queued_at, read_tool_at, thinking_at,
-    tool_open_at, tool_result_lines, user_at, write_tool_at, Surface,
+    command_at, compaction_at, edit_tool_at, notice_at, now_minus, queued_at, read_tool_at,
+    thinking_at, tool_open_at, tool_result_lines, user_at, write_tool_at, Surface,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -540,6 +540,12 @@ pub fn synthetic_record(
         "queue" => queued_at(&prose(40, seed), ts),
         "command" => command_at("/context", "", "", ts),
         "compaction" => compaction_at(ts),
+        "notice" => notice_at(
+            &format!("aa-sandbox-{index}"),
+            "This session moved to B.",
+            true,
+            ts,
+        ),
         "attachment" | "image" => image_only_at(
             calib.rows_for(height(calib.image_chrome + calib.image_scale)),
             ts,

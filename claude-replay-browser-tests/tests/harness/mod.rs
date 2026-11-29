@@ -202,6 +202,43 @@ pub fn queued_at(t: &str, ts: &str) -> String {
     format!("{{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"{ts}\",\"content\":\"{t}\"}}\n")
 }
 /// A context compaction (Claude's `system` / `compact_boundary` record), as the client writes it.
+/// #s754: a notice agent-accounts typed between turns, signed with the format's test key (which
+/// every case's stores hold), as Claude Code records the paste: the whole prompt. `id` is the
+/// notice's own (the first of an id is the tool's, a later copy text); `signed: false` gives it
+/// a sig no key made, so it stays text.
+pub fn notice_at(id: &str, headline: &str, signed: bool, ts: &str) -> String {
+    let element = claude_replay_core::claude_notice::sign_for_test(
+        &[0; 32],
+        &format!(
+            "<agent-accounts v=\"1\" kind=\"moved\" at=\"{ts}\" id=\"{id}\" on=\"B\" from=\"A\" sig=\"-\">\n\
+             <headline>{headline}</headline>\n\
+             <note>Your conversation was compacted first, on A.</note>\n\
+             <quote of=\"draft\">tidy the fixtures</quote>\n\
+             <ask>Check git status before going on.</ask>\n\
+             <ask>Then carry on.</ask>\n\
+             </agent-accounts>"
+        ),
+    );
+    let element = if signed {
+        element
+    } else {
+        let at = element.find(" sig=\"").unwrap() + " sig=\"".len();
+        format!(
+            "{}{}{}",
+            &element[..at],
+            "0".repeat(32),
+            &element[at + 32..]
+        )
+    };
+    let paste =
+        format!("\n\n<pasted_content id=\"aa1\">\n{element}\n</pasted_content id=\"aa1\">\n");
+    format!(
+        "{}\n",
+        serde_json::json!({"type": "user", "cwd": "/r", "timestamp": ts, "origin": {"kind": "human"},
+            "message": {"role": "user", "content": paste}})
+    )
+}
+
 pub fn compaction_at(ts: &str) -> String {
     format!("{{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"timestamp\":\"{ts}\",\"content\":\"Conversation compacted\",\"compactMetadata\":{{\"trigger\":\"auto\",\"preTokens\":594718,\"postTokens\":8617}}}}\n")
 }
@@ -1189,6 +1226,17 @@ impl Stores {
         for d in ["claude", "qoderwork", "qoder", "codex"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
+        // #s754: every case's notice key is the format's test key, 32 zero bytes, 0600 as
+        // agent-accounts makes it, so a notice a builder signed (`notice_at`) verifies anywhere,
+        // the sandbox's replays included, and nothing else does.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = root.join("agent-accounts");
+            std::fs::create_dir_all(&dir).unwrap();
+            let key = dir.join("notice-key");
+            std::fs::write(&key, [0u8; 32]).unwrap();
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         // #s387 (the review): every monitor's herdr is this stand-in, so no case runs this
         // machine's real herdr. It answers from fixture files beside it — `herdr-sessions.json`
         // for `session list`, `herdr-snapshot.json` for `api snapshot` — and with nothing else.
@@ -1221,6 +1269,8 @@ impl Stores {
             ("CLAUDE_SCRATCH_ROOT", self.root.join("claude-scratch")),
             // #s272: where a relayed message's key is read, so no case reads this Mac's own.
             ("ARIES_STATE_DIR", self.root.join("aries")),
+            // #s754: where agent-accounts' notice key is read: the case's own, the test key.
+            ("AGENT_ACCOUNTS_STATE", self.root.join("agent-accounts")),
             // #s340: the Claude desktop app's session records, so no case reads this Mac's own.
             (
                 "CLAUDE_DESKTOP_SESSIONS_DIR",
