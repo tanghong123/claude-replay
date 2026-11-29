@@ -11651,7 +11651,8 @@ fn a_task_card_opens_beside_its_row_when_the_tap_redrew_it() {
         Duration::from_secs(5),
         "document.getElementById('taskPopover').hidden",
     );
-    // Where `openTaskPopover` places the card beside the row drawn now (the window is its box here).
+    // Where `openTaskPopover` puts the card's top beside the row drawn now: its box is the view's,
+    // which starts at the window's top here (its left edge does not, so only the top is compared).
     let placed = harness::probe(
         &tab,
         &format!("(function(){{ var b = {row}, p = document.getElementById('taskPopover'), r = b.getBoundingClientRect(), c = p.getBoundingClientRect(); var top = Math.max(12, Math.min(innerHeight - 24 - p.offsetHeight, r.top)); return {{ renamed: b.textContent.includes('renamed under the finger'), subject: p.querySelector('.task-popover-head strong').textContent, top: c.top, left: c.left, want: top, rowTop: r.top }}; }})()"),
