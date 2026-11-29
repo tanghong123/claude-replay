@@ -846,6 +846,10 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
         again["text"] == "needle again" && again["gap"].as_i64().unwrap_or(999) <= 2,
         "premise: the step lands the newest hit at the session's true end: {again}"
     );
+    // The last query before the box empties finds nothing: the search still ended.
+    // A page may say "0 hits" or "no hits" (read as -1).
+    let none = harness::search(tab, surface, "needlez");
+    assert!(none <= 0, "a query with no hits: {none}");
     harness::search(tab, surface, "");
     harness::append(
         &fx.path,

@@ -3356,11 +3356,15 @@
   // `followAtTrueEnd`): its steps dropped the pin, and a reader who ends it there is where a jump to
   // the end takes them.
   function followAtTrueEnd() {
-    if (!vw.following && records.length && vw.gapToBottom() <= vw.slacks.acquire) setFollowing(true);
+    if (vw.following || !records.length || vw.gapToBottom() > vw.slacks.acquire) return;
+    setFollowing(true);
+    vw.followChanged();
   }
   function search(v) {
     var qc = $("qcount");
-    var wasSearching = hitRecs.length > 0;
+    // A search was running: a needle (`clearHl` below empties it), or a query of scope letters
+    // alone, whose hits are records with no needle. A last query with no hits still counts.
+    var wasSearching = !!searchNeedle || hitRecs.length > 0;
     showQNav(false);
     clearHl();
     navPos = -1;
