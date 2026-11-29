@@ -281,6 +281,7 @@ What a page implements (the contract), and what the engine owns outright.
 | `skipAt(i)` | default none; a skipped record has no height and is never mounted |
 | `renderAll()` | default never; mount everything (the classic page's small filtered set) |
 | `renderItem(i)` | index → a detached element stamped with its identity (`data-unit-key`) and, for the anchor's row form, `[data-block-index]` rows |
+| `keepsEqualUnits` | default false; true where a unit is all markup (no handler closes over data it does not draw), so a unit drawn again into the markup it has keeps its node rather than being swapped for its copy (#s755: the app shell, whose `renderItem` paints a fresh unit as `afterRender` paints the window before the compare) |
 | `afterMount(fresh)` | the elements just mounted, attached, before measurement (the classic page clamps long turns here; a no-op elsewhere) |
 | `afterRender()` / `afterScroll()` / `afterTransaction()` / `followChanged()` / `remember()` | the page's hooks. **A spy that reads the DOM belongs in `afterTransaction`** (#209), not in the other two: a transaction mounts, measures, then PLACES, and both of those fire before the placement, so a spy that ran there can hold a reading from a window the place has since moved. Measured on the walk fixture — the sums swung ±15k px as estimates landed, the offset was corrected by ±5k to hold the reader's record still, and the app shell's turn bar sat three turns behind the engine's own belief until a one-pixel nudge repainted it. `afterTransaction` fires once, after the last of a queued run, and never while a smooth write travels — the arrival calls it instead. **What runs there must not read layout**: the app shell repaints its bar from the engine's own belief (the position's key), because forcing a rect read at the boundary moved the reader by 190px in the smooth-step case, and the classic page — whose spy has only rects to measure — keeps its spy on the scroll frame. |
 | `following` | a get/set pair over the page's own flag |
@@ -432,8 +433,12 @@ transact(cause, { mutate, range, measure, position, spontaneous, tail, commanded
   drift = P0.at != null ? startTop - P0.at : 0                        // the reader's scroll since
   mutate()                     // heights, estimates, skips, records
   rebuildPrefix()              // I3
-  if mutate: updatePads()      // the pads follow the sums BEFORE a mount decides it has nothing to do
+  if mutate: updatePads()      // the pads follow the sums BEFORE a mount decides it has nothing to do;
+                               // before a mount, a bottom pad that only grows waits for it while the top
+                               // does not shrink (#s755: an append wrote its estimate there and the mount
+                               // took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
+  if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191

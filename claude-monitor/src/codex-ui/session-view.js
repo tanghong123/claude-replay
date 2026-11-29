@@ -602,6 +602,9 @@ sessionCopyMenu.addEventListener("click", async event => {
 let pendingAnswerRefresh = false;
 const viewport = new Viewport(transcript, byId("transcriptInner"), recordState, {
   afterRender: () => { applyFilters(); markSearch(); paintCodeBars(); updateStickyHeaders(); updateOutlineFocus(); updateTurnBar(); },
+  // A unit just drawn, before the engine compares it with the one mounted (#s755): painted as
+  // `afterRender` paints the window, so a unit whose markup is unchanged reads as the same.
+  drawn: root => { markRoots(root); paintCodeBars(root); },
   // The window is where it will stay (#209): repaint the bar from the engine's OWN belief of where
   // the reader is. `afterRender` fires before the transaction's placement, so a bar painted there
   // can name a window the place has since moved — measured at three turns behind, until a
@@ -2754,12 +2757,20 @@ function revealSideways(mark) {
 function markSearch() {
   viewport.window.querySelectorAll("mark.search-mark").forEach(mark => mark.replaceWith(mark.textContent));
   viewport.window.normalize();
+  markRoots(viewport.window);
+}
+/** The search's marks in `scope`: the mounted window, or a unit just drawn and not yet in the page,
+ *  which the engine compares with the unit it would replace (#s755: drawn with the marks the window
+ *  holds, a unit whose markup is unchanged is kept rather than swapped). */
+function markRoots(scope) {
   if (!recordState.search) return;
   // Every hit in the mounted window is marked, the current record's first one stronger (#111,
   // the classic page's rule): a reader sees how many hits a screen holds, not one at a time.
   const needle = recordState.search, matched = new Set(recordState.matches), current = recordState.matches[recordState.match];
   const wanted = recordState.searchMask || 0, whole = !!recordState.searchWhole;
-  for (const root of viewport.window.querySelectorAll("[data-block-index]")) {
+  const roots = [...scope.querySelectorAll("[data-block-index]")];
+  if (scope.matches?.("[data-block-index]")) roots.unshift(scope);
+  for (const root of roots) {
     const index = Number(root.dataset.blockIndex);
     if (!Number.isInteger(index) || !matched.has(index) || root.parentElement?.closest("[data-block-index]")) continue;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const texts = [];
@@ -3738,8 +3749,8 @@ function setCodeOverride(key, patch) {
 }
 /** The per-pane code bars show what THEIR OWN block reads at (#115, #173); fresh panes are
  *  painted here, and so is every pane when the baseline underneath them moves. */
-function paintCodeBars() {
-  for (const box of viewport.window.querySelectorAll("[data-codebox]")) {
+function paintCodeBars(scope = viewport.window) {
+  for (const box of scope.querySelectorAll("[data-codebox]")) {
     const shown = effectiveCode(box.querySelector("[data-code-record]")?.dataset.codeRecord || "");
     // #s8: the step shows only off the default — "0" stays in the DOM, as the classic page's does.
     const value = box.querySelector("[data-code-size-val]"); if (value) { const step = sizeStepLabel(shown.size); setText(value, step); value.toggleAttribute("data-default", step === "0"); }
@@ -3931,7 +3942,9 @@ function paintJump() {
   placeDockJump?.();
 }
 byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
-function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", String(rect.top < top && rect.bottom > top + 40)); }); }
+// A group not stuck carries no stamp (#s755): the unit drawn again carries none, and a stamp "false"
+// made every group the window drew again a different markup, swapped for its own copy.
+function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", rect.top < top && rect.bottom > top + 40 ? "true" : null); }); }
 
 // The outline pane has TWO states: open, and collapsed to its icon rail ("off"). #55 shipped a
 // third — HIDDEN, gone altogether with the transcript taking the whole width — and the owner

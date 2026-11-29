@@ -309,7 +309,14 @@ export class Viewport extends VirtualWindow {
   scaleHeights(ratio) {
     for (const [key, height] of this.state.heights) this.state.heights.set(key, Math.max(ESTIMATE, height * ratio));
   }
-  renderItem(index) { return this.stampNeighbours(renderUnit(this.units[index], this.state), index); }
+  renderItem(index) {
+    const root = this.stampNeighbours(renderUnit(this.units[index], this.state), index);
+    this.actions.drawn?.(root);
+    return root;
+  }
+  /** A unit here is its markup (#s755): its handlers are delegated from the scroll host and read the
+   *  unit's attributes, so a unit drawn again into the same markup may stay as it is. */
+  get keepsEqualUnits() { return true; }
   afterMount(fresh) {
     clampPrompts(fresh, this.state);
     // A diagram's source toggle releases the pin before the source grows the page; the host hears of

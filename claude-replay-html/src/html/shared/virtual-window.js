@@ -1458,7 +1458,7 @@ class VirtualWindow {
     return this.contentTop() + (this.prefix[index] || 0);
   }
 
-  updatePads() {
+  updatePads({ holdGrowth = false } = {}) {
     const pads = padHeights(this.prefix, this.lo, this.hi, this.count);
     // #372: a debt larger than the pad it is carried in (the window reached the top of a session
     // whose content above was estimated far too short) cannot be carried: the rest of it is given
@@ -1467,10 +1467,24 @@ class VirtualWindow {
       this.trace("debt:clamped", { debt: Math.round(this.padDebt), pad: Math.round(pads.top) });
       this.padDebt = pads.top;
     }
-    this.topPad.style.height = `${pads.top - this.padDebt}px`;
-    this.bottomPad.style.height = `${pads.bottom}px`;
-    this.padsWritten = [Math.round(pads.top), Math.round(pads.bottom)];
+    // Written only where they change (#s755): a set of the value a style holds is still a write.
+    const top = `${pads.top - this.padDebt}px`, bottom = `${pads.bottom}px`;
+    // `holdGrowth`, for a mount about to follow (#s755): a bottom pad that only grows waits for the
+    // mount, which writes it, when the top pad does not shrink, so the page is no shorter meanwhile
+    // than it was and the browser has no offset to clamp (I6).
+    const was = { top: parseFloat(this.topPad.style.height) || 0, bottom: parseFloat(this.bottomPad.style.height) || 0 };
+    const hold = holdGrowth && pads.bottom > was.bottom && pads.top - this.padDebt >= was.top - 0.5;
+    if (this.topPad.style.height !== top) this.topPad.style.height = top;
+    if (!hold && this.bottomPad.style.height !== bottom) this.bottomPad.style.height = bottom;
+    this.padsWritten = [Math.round(pads.top), Math.round(hold ? was.bottom : pads.bottom)];
   }
+
+  /** Whether a unit drawn again into the markup it has is the unit it was (#s755): true where a
+   *  page binds nothing to a unit's elements that its markup does not carry (no closure over data
+   *  it does not draw), so the engine may keep the mounted node rather than swap in an equal one.
+   *  The app shell's units are markup, its handlers delegated; the classic page's attachment links
+   *  close over bytes, paths and stamps they never draw, so it keeps the swap. */
+  get keepsEqualUnits() { return false; }
 
   /** The elements just mounted, ATTACHED, before anything has measured them (#140 step 4). A page
    *  that must write to a fresh element before its height counts does it here — the classic page
@@ -1655,12 +1669,26 @@ class VirtualWindow {
       }
       const item = this.renderItem(index);
       item.dataset.unitIndex = index;
-      fresh.push(item);
       if (cursor && Number(cursor.dataset.unitIndex) === index) {
         const next = cursor.nextElementSibling;
+        // #s755: a unit drawn again into the same markup stays as it is, where the page says its
+        // markup is all a unit holds (`keepsEqualUnits`). A swap is a change to the page all the
+        // same, and iOS WebKit withholds a tap's click when what is shown changes just after the
+        // tap's synthetic mousemove (#s753, iOS 27.0), at a fill's or a tailed turn's pace. What
+        // `afterMount` adds (a long prompt clamped, a diagram drawn) and what the engine adds (a
+        // placeholder's height) are in the mounted node and not the fresh one, so such a unit is
+        // still drawn again and passed through it; one with none of it is the node it would leave.
+        // The DOM's own comparison stops at the first difference and serializes nothing: the live
+        // turn's unit can hold a whole process group.
+        if (this.keepsEqualUnits && cursor.isEqualNode(item)) {
+          cursor = next;
+          continue;
+        }
+        fresh.push(item);
         cursor.replaceWith(item);
         cursor = next;
       } else {
+        fresh.push(item);
         this.mount.insertBefore(item, cursor);
       }
     }
@@ -1813,8 +1841,11 @@ class VirtualWindow {
       // range unchanged writes nothing. Left stale, the DOM and the sums disagree, the placement
       // sees nothing to correct, and the coverage test below reads the new sums against the old
       // page (measured: the estimate transaction after a jump mounted a window 400 records above
-      // the reader on the classic page).
-      if (options.mutate) this.updatePads();
+      // the reader on the classic page). Where a mount follows, a bottom pad that only grows waits
+      // for it (#s755): a record appended while following counted at the bottom here, its estimate
+      // written into the pad, and the mount took it back out as it drew the record, a write that
+      // changed nothing. The top pad, which moves where every record IS, is written now.
+      if (options.mutate) this.updatePads({ holdGrowth: !!options.range });
       let mounted = null;
       let quiet = false;
       if (returning) this.cameBack();
@@ -1823,6 +1854,8 @@ class VirtualWindow {
         mounted = this.mountRange(range.lo, range.hi, dirtyFrom, p0);
         // Back from hidden with the window as it was: what was mounted while hidden is measured now.
         if (returning && !mounted) this.measureMounted();
+        // The pads a mount that kept its range did not write (each only where it changes).
+        if (options.mutate) this.updatePads();
       } else if (options.measure) {
         // An observer that heard nothing new — the notification every freshly observed element
         // sends — changes nothing, and a tail that is placed anyway snaps back a following reader
