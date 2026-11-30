@@ -890,8 +890,16 @@ class VirtualWindow {
     // Hidden, or just shown again: the offset is not the reader's, and `P` stands (`laidOut`).
     if (!this.laidOut() || this.wasHidden) return this.position;
     // While a smooth write is travelling the offset is moving because of the engine, not the
-    // reader: `P` is the destination and is kept (§4.10).
-    if (!this.position || (this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();
+    // reader: `P` is the destination and is kept (§4.10). A position a command set is kept, while its
+    // anchor resolves, through a move of a pixel or less, the scroll handler's own echo (`ownScroll`):
+    // read again there, a search step's hold at the session's end was lost when iOS settled the step's
+    // write a pixel up by itself (#s767), the next turn's transaction took the item above the hit as
+    // `P`, and that item's rewrite carried the hit off the screen. Nor is that pixel the reader's
+    // drift: the hold is placed on its line again. A larger move no event has told of yet is read
+    // as before.
+    const held = this.position && this.position.commanded && this.position.at != null
+      && Math.abs(this.position.at - this.readTop()) <= 1 && this.anchorResolves(this.position);
+    if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();
     return this.position;
   }
 
@@ -1842,8 +1850,9 @@ class VirtualWindow {
       // transaction and this one's start (see `place`). Zero after a re-read, and for a page's own
       // capture; the reader's motion for a spontaneous change; zero while a smooth write is in
       // flight, where the offset is moving because of the engine (§4.10); zero as the view is shown
-      // again, where the browser moved it.
-      const drift = p0 && p0.at != null && !this.inFlight() && !returning ? startTop - p0.at : 0;
+      // again, where the browser moved it; and zero for a held position, which stands only through
+      // the engine's own pixel of echo (`positionFor`).
+      const drift = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -2650,10 +2659,10 @@ function documentFrame() {
     // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
     // 223, each letting the offset go further). A desktop's `innerHeight` also holds a horizontal
     // scrollbar, which the box does not, so the box's height bounds it there, as does the visual
-    // viewport's, the zoomed-out height on iOS (more than a pixel over the box, or the box's own).
+    // viewport's where the page is zoomed out below 1 (more than a pixel over the box).
     maxTop: () => {
-      const box = el().clientHeight, inner = window.innerHeight || 0;
-      const seen = window.visualViewport && window.visualViewport.height > box + 1 ? Math.ceil(window.visualViewport.height) : box;
+      const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
+      const seen = vv && vv.scale < 1 && vv.height > box + 1 ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
     viewportTop: () => 0,

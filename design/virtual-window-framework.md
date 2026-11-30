@@ -721,7 +721,12 @@ while its anchor still resolves AT ITS INDEX (never through `fallback`: a held m
 measures is #191 again), only refreshing `at`. Every later transaction — a measure, a growth, an
 estimate application — places the TARGET where the reader put it. The hold is released on the
 READER'S OWN SIGNAL, not on the offset: `onScroll`'s non-own path and `markIntent` clear
-`commanded`, after which `syncPosition` re-reads as usual. Not on the offset, because a spontaneous
+`commanded`, after which `syncPosition` re-reads as usual. The transaction's own read of `P`
+(`positionFor`) keeps it too through a move of a pixel or less, the scroll handler's own echo, with
+no drift: iOS settled a search step's write at the session's end a pixel up by itself, the next
+transaction read `P` again from the offset onto the item above the hit, and that item's rewrite
+carried the hit off the screen (#s767). A larger move no event has told of yet is read as before.
+Not on the offset, because a spontaneous
 transaction between the reader's wheel and the deferred `update` places with the drift (a no-op)
 and would refresh `at` to the new offset — the `update` would then find `at === scrollTop`, keep
 the held `top`, and the next growth above would put the target back where it landed, undoing the
