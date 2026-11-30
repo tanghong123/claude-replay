@@ -516,6 +516,10 @@ fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
     );
     const FILLS: &str =
         "(window.__viewportHistory.deltas || []).filter(function (d) { return d.to != null; })";
+    // When the read let in last (`__relFrom`) had its reply whole, from the page's resource timing:
+    // each half holds only if its piece arrived while the wheel turned or the thumb was held.
+    const ARRIVED: &str = "(function(){ var t = -1; performance.getEntriesByType('resource').forEach(function (e) { if (/\\/records\\?/.test(e.name) && new URL(e.name).searchParams.get('from') === String(window.__relFrom)) t = Math.max(t, e.responseEnd); }); return t; })()";
+    harness::eval(&tab, "performance.setResourceTimingBufferSize(100000); 1");
     // Up to the head's edge with the wheel: the last placeholders mounted above the reader.
     for _ in 0..40 {
         let up = harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top; return [].slice.call(document.querySelectorAll('.virtual-window > .unit-placeholder')).some(function (e) { return e.getBoundingClientRect().bottom > top - 600; }); })()");
@@ -538,13 +542,19 @@ fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
     let before = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
-    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), n = 0, id = null; window.__wheelT1 = null; window.__wheelT0 = performance.now(); function step() { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true })); s.scrollTo({ top: Math.max(0, s.scrollTop - 30), behavior: 'instant' }); if (++n >= 24) { clearInterval(id); window.__wheelT1 = performance.now(); } } step(); id = setInterval(step, 50); setTimeout(function () { window.__release(1); }, 40); return 1; })()");
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), n = 0, id = null; window.__relFrom = window.__heldReads[0].from; window.__wheelT1 = null; window.__wheelT0 = performance.now(); function step() { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true })); s.scrollTo({ top: Math.max(0, s.scrollTop - 30), behavior: 'instant' }); if (++n >= 24) { clearInterval(id); window.__wheelT1 = performance.now(); } } step(); id = setInterval(step, 50); setTimeout(function () { window.__release(1); }, 40); return 1; })()");
     harness::until(
         &tab,
         "window.__wheelT1 != null",
         "the wheel run over",
         Duration::from_secs(10),
         STATE,
+    );
+    let arrived = harness::eval(&tab, ARRIVED).as_f64().unwrap_or(-1.0);
+    let end = harness::eval(&tab, "window.__wheelT1").as_f64().unwrap();
+    assert!(
+        arrived >= 0.0 && arrived < end,
+        "the piece arrived while the wheel turned (the case's premise): at {arrived}, the run ended at {end}"
     );
     let during = harness::eval(&tab, &format!("{FILLS}.filter(function (d) {{ return d.t >= window.__wheelT0 && d.t <= window.__wheelT1; }}).length")).as_i64().unwrap();
     assert_eq!(
@@ -581,12 +591,18 @@ fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
     let before = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
-    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), r = s.getBoundingClientRect(); var x = Math.round(r.left + s.clientWidth - 6), y = Math.round(r.top + 200); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, buttons: 1, isPrimary: true, pointerType: 'mouse' })); window.__release(1); return 1; })()");
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), r = s.getBoundingClientRect(); var x = Math.round(r.left + s.clientWidth - 6), y = Math.round(r.top + 200); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, buttons: 1, isPrimary: true, pointerType: 'mouse' })); window.__relFrom = window.__heldReads[0].from; window.__release(1); return 1; })()");
     std::thread::sleep(Duration::from_millis(1500));
     let held = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
     let (key, top) = anchor(&tab);
+    let arrived = harness::eval(&tab, ARRIVED).as_f64().unwrap_or(-1.0);
+    assert!(
+        arrived >= 0.0,
+        "the piece arrived while the thumb was held (the case's premise): {}",
+        harness::eval(&tab, STATE)
+    );
     harness::eval(&tab, "window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); 1");
     harness::until(
         &tab,
@@ -706,7 +722,8 @@ fn pieces_that_waited_go_in_together_and_the_targets_are_worked_out_once() {
             .as_i64()
             .unwrap();
         assert_eq!(
-            held, before,
+            held,
+            before,
             "the pieces wait while the finger is down (the case's premise): {}",
             harness::eval(&tab, STATE)
         );
