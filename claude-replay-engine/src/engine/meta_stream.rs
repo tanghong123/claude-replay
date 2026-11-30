@@ -485,10 +485,13 @@ pub const COMPACT_AFTER: usize = 256;
 /// stream holds it as the person's `UserText`, with the turns after it counted one further on;
 /// and a record carries the notice ids committed (`notice_ids`).
 ///
-/// v104: !111 — a `compact_boundary`'s `compactUsage` (the summarization call's real tokens and
-/// credits) folds into the session's per-model tokens and `credits_micro`, where a v103 stream
+/// v104: #s761 — a Claude Code `max_turns_reached` attachment (a headless run stopped at its
+/// `--max-turns`) is a note naming the cap, where a v103 stream holds nothing for it.
+///
+/// v105: !111 — a `compact_boundary`'s `compactUsage` (the summarization call's real tokens and
+/// credits) folds into the session's per-model tokens and `credits_micro`, where a v104 stream
 /// omitted every compaction from both the token and the money totals.
-pub const FOLD_VERSION: u16 = 104;
+pub const FOLD_VERSION: u16 = 105;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

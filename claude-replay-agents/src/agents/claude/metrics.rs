@@ -1627,7 +1627,7 @@ mod tests {
     }
 
     /// A `compact_boundary`'s `compactUsage` is the summarization call's own usage: real
-    /// tokens and credits that never appear on a `/message/usage`, so before v104 the fold
+    /// tokens and credits that never appear on a `/message/usage`, so before v105 the fold
     /// omitted them from both the token and the money totals. On Qoder CLI >= 1.1.86
     /// credits live only here. The line names no model, so the call lands on the session's
     /// active model, and the dropped counter still reads the metadata untouched.

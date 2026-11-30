@@ -721,7 +721,12 @@ while its anchor still resolves AT ITS INDEX (never through `fallback`: a held m
 measures is #191 again), only refreshing `at`. Every later transaction — a measure, a growth, an
 estimate application — places the TARGET where the reader put it. The hold is released on the
 READER'S OWN SIGNAL, not on the offset: `onScroll`'s non-own path and `markIntent` clear
-`commanded`, after which `syncPosition` re-reads as usual. Not on the offset, because a spontaneous
+`commanded`, after which `syncPosition` re-reads as usual. The transaction's own read of `P`
+(`positionFor`) keeps it too through a move of a pixel or less, the scroll handler's own echo, with
+no drift: iOS settled a search step's write at the session's end a pixel up by itself, the next
+transaction read `P` again from the offset onto the item above the hit, and that item's rewrite
+carried the hit off the screen (#s767). A larger move no event has told of yet is read as before.
+Not on the offset, because a spontaneous
 transaction between the reader's wheel and the deferred `update` places with the drift (a no-op)
 and would refresh `at` to the new offset — the `update` would then find `at === scrollTop`, keep
 the held `top`, and the next growth above would put the target back where it landed, undoing the
@@ -744,8 +749,18 @@ not leave drift suspended and re-reads off until the next input). While a range 
 transaction is suspended (`P` is the destination, and it is kept); a placement that runs then is
 issued smooth again toward the recomputed destination, so growth above a target mid-flight
 re-targets the animation rather than cancelling it with an instant write. `want` is clamped to
-`[0, scrollHeight − clientHeight]` before a smooth write so `to` is reachable and the range always
-collapses. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
+`[0, frame.maxTop()]` before every write, smooth or instant, so `to` is reachable and the range
+always collapses (#s767: iOS took an instant write past the end as a rubber band, and its scroll
+events, inside the tap's input window, let go of a search step's hold). The clamp comes before the
+comparison, so a hold the end keeps short of its line writes nothing until the page grows, and I7
+still asks only of a write that was all of `want`. At an end the write was clamped to, a pixel
+either way is the browser's own rounding of where that end is (iOS kept 178288 of a write of
+178289), so nothing is written there. `maxTop` is `scrollHeight − clientHeight` on an
+element, but the document on iOS scrolls by `innerHeight`, measured on iOS 27: zoomed out below 1
+723px against the box's 714 (a write at the box's end went 9px past it), zoomed in 237 against
+292, and with the keyboard up sideways 223. A desktop's `innerHeight` holds a horizontal scrollbar
+the box does not, so the box's height, or the visual viewport's where that is taller, bounds it.
+`clientHeight` stays the box's, so the gaps, the tail and the follow verdicts read as they did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
 or the assignment; the frames' `scrollBy` goes, so the frame has one write and the "one
 `frame.scrollTo(` site" pin means what it says. The inventory also covers the write forms a grep for
 `scrollTo`/`scrollBy`/`scrollTop =` misses: `.scroll(`, `location.hash =` (the browser scrolls the

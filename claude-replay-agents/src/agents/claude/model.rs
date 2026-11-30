@@ -7198,6 +7198,22 @@ fn attachment_note(a: &Value) -> Option<String> {
             })
         }
         "diagnostics" => diagnostics_note(a),
+        // #s761 (client 2.1.332, met by the daily review on 2026-11-29: one record, at the end of a
+        // headless `claude -p` run, after a finished tool call): `{type, maxTurns, turnCount,
+        // exitCommitted}`, no `rendered` key. Read from the 2.1.332 client's code: it is written
+        // where the run would take a turn past its `--max-turns` (the query loop, or a Stop hook
+        // that blocks once more), and the run then ends with reason `max_turns`; `turnCount` is
+        // that turn, `maxTurns` + 1 (41 for 40 in the one met). `exitCommitted` is the value of one
+        // of the client's feature flags when the record was written, nothing about the run, so it
+        // draws nothing, and nor does `turnCount`. The note names the cap; a record whose
+        // `maxTurns` is not a number still says the run stopped there. REVISIT on another key
+        // beside these, `exitCommitted` true, or one in a sub-agent transcript (2.1.332's
+        // sub-agent loop stops at the record without writing it to its own transcript).
+        "max_turns_reached" => Some(match a.get("maxTurns").and_then(Value::as_u64) {
+            Some(1) => "stopped: reached the turn limit (1 turn)".to_string(),
+            Some(n) => format!("stopped: reached the turn limit ({n} turns)"),
+            None => "stopped: reached the turn limit".to_string(),
+        }),
         _ => hook_note(a),
     }
 }
@@ -14868,6 +14884,82 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s16"))
             .collect();
         assert!(seen.is_empty(), "diagnostics is known: {seen:?}");
+    }
+
+    /// #s761: a headless run's `max_turns_reached` (client 2.1.332), after a finished tool call, is
+    /// one note naming the cap, on both parse paths, opening no turn; a cap that is not a number
+    /// still draws the note, without it; `exitCommitted` and `turnCount` say nothing; and the type
+    /// is not reported as new. Without the arm, nothing is drawn and the type is reported.
+    #[test]
+    fn a_run_stopped_at_its_turn_limit_is_a_note() {
+        let session = |sid: &str, attachment: &str| {
+            format!(
+                r#"{{"type":"user","version":"2.1.332","entrypoint":"sdk-cli","sessionId":"{sid}","uuid":"u1","timestamp":"2026-11-29T01:00:00.000Z","message":{{"role":"user","content":"count the plover nests"}}}}
+{{"type":"assistant","version":"2.1.332","entrypoint":"sdk-cli","sessionId":"{sid}","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-29T01:00:01.000Z","message":{{"id":"msg_1","role":"assistant","model":"claude-opus-5-5","content":[{{"type":"tool_use","id":"t1","name":"Bash","input":{{"command":"ls nests"}}}}],"usage":{{"input_tokens":1,"output_tokens":1}}}}}}
+{{"type":"user","version":"2.1.332","entrypoint":"sdk-cli","sessionId":"{sid}","uuid":"r1","parentUuid":"a1","timestamp":"2026-11-29T01:00:02.000Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"north\nsouth"}}]}},"toolUseResult":{{"stdout":"north\nsouth","stderr":"","interrupted":false}}}}
+{{"type":"attachment","version":"2.1.332","entrypoint":"sdk-cli","sessionId":"{sid}","uuid":"m1","parentUuid":"r1","timestamp":"2026-11-29T01:00:03.000Z","attachment":{attachment}}}
+"#
+            )
+        };
+        let notes = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::ToolResult(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for (sid, attachment, want) in [
+            (
+                "s-s761",
+                r#"{"type":"max_turns_reached","maxTurns":40,"turnCount":41,"exitCommitted":false}"#,
+                "stopped: reached the turn limit (40 turns)",
+            ),
+            (
+                "s-s761-one",
+                r#"{"type":"max_turns_reached","maxTurns":1,"turnCount":2,"exitCommitted":true}"#,
+                "stopped: reached the turn limit (1 turn)",
+            ),
+            (
+                "s-s761-none",
+                r#"{"type":"max_turns_reached","maxTurns":"forty","turnCount":41}"#,
+                "stopped: reached the turn limit",
+            ),
+        ] {
+            let jsonl = session(sid, attachment);
+            let blocks = parse(&jsonl);
+            let found = notes(&blocks);
+            assert_eq!(
+                found.last().map(String::as_str),
+                Some(want),
+                "{sid}: {blocks:#?}"
+            );
+            assert_eq!(
+                found.iter().filter(|t| t.starts_with("stopped:")).count(),
+                1,
+                "{sid}: one note: {blocks:#?}"
+            );
+            assert!(
+                !found.iter().any(|t| t.contains("41") || t.contains("exit")),
+                "{sid}: nothing from turnCount or exitCommitted: {found:?}"
+            );
+            assert_eq!(
+                blocks.iter().filter(|b| b.opens_turn()).count(),
+                1,
+                "{sid}: the prompt opens the one turn; the note opens none: {blocks:#?}"
+            );
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "{sid}: both parse paths agree"
+            );
+            let seen: Vec<_> = unknown_shapes()
+                .into_iter()
+                .filter(|s| s.example.as_deref() == Some(sid))
+                .collect();
+            assert!(seen.is_empty(), "{sid}: not reported as new: {seen:?}");
+        }
     }
 
     /// #361: every key of the census, on every record type it was met on, is known — so the

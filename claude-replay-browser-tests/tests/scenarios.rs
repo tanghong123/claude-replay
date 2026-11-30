@@ -751,15 +751,13 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
         2,
         "the query counts its two hits"
     );
-    let (current, marks, band) = match surface {
+    let (current, band) = match surface {
         Surface::Classic => (
             "document.querySelector('#stream mark.hl.cur')",
-            "document.querySelectorAll('#stream mark.hl')",
             "[document.getElementById('topbar').getBoundingClientRect().bottom, innerHeight]",
         ),
         Surface::AppShell => (
             "document.querySelector('.virtual-window mark.search-mark.current')",
-            "document.querySelectorAll('.virtual-window mark.search-mark')",
             "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return [r.top, r.bottom]; })()",
         ),
     };
@@ -767,17 +765,11 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
     let facts = |mark: &str| {
         format!("(function(){{ var m = {mark}, b = {band}, s = {s}; var r = m && m.getBoundingClientRect(), mid = r ? (r.top + r.bottom) / 2 : null; return JSON.stringify({{ text: m ? (m.parentElement.textContent.match(/needle \\w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), band: [Math.round(b[0]), Math.round(b[1])], seen: mid != null && mid >= b[0] && mid <= b[1], gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) }}); }})()")
     };
-    // The current hit, and the mark in the last hit's own record: the classic page loses which
-    // hit is current when an append rewrites the hit's record, which is not what this holds.
+    // The current hit. An append rewrites the hit's own record here, and the classic page used to
+    // lose which hit was current with it (#s763).
     let js = facts(current);
-    let held = facts(&format!(
-        "[...{marks}].find(function (m) {{ return /needle last/.test(m.parentElement.textContent); }})"
-    ));
     let read = || -> serde_json::Value {
         serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
-    };
-    let read_held = || -> serde_json::Value {
-        serde_json::from_str(eval(tab, &held).as_str().unwrap_or("{}")).unwrap_or_default()
     };
     for _ in 0..3 {
         harness::search_next(tab, surface);
@@ -804,14 +796,30 @@ fn scenario_a_search_hit_at_the_end_stays_through_growth(
     );
     // > every consumer's poll: the last apply lands.
     std::thread::sleep(Duration::from_millis(4000));
-    let after = read_held();
+    let after = read();
     assert!(
         after["text"] == "needle last" && after["seen"] == true,
-        "the hit stays in view as the session writes on below it (landed {landed}): {after}"
+        "the hit stays in view, and current, as the session writes on below it (landed {landed}): {after}"
     );
     assert!(
         !at_tail(tab, surface) && after["gap"].as_i64().unwrap_or(0) > 80,
         "the step dropped the follow pin, so the view did not follow the turns: {after}"
+    );
+    // The classic page's count names the current hit's place; the app shell's names the total.
+    if matches!(surface, Surface::Classic) {
+        let count = eval(tab, "document.getElementById('qcount').textContent");
+        assert_eq!(
+            count.as_str(),
+            Some("2/2"),
+            "the count still names the current hit through the growth"
+        );
+    }
+    // The next step goes on from that hit, wrapping to the first.
+    harness::search_next(tab, surface);
+    let next = read();
+    assert!(
+        next["text"] == "needle early",
+        "the next step goes on from the current hit and wraps to the first: {next}"
     );
     // A reader who ends the search at the session's true end follows the end again.
     harness::search(tab, surface, "");
@@ -19829,6 +19837,71 @@ fn scenario_diagnostics_after_a_tool_call_are_a_note() {
             seen["model"],
             serde_json::json!(false),
             "{surface:?}: never the reminder addressed to the model: {seen}"
+        );
+    }
+}
+
+/// A headless run that stopped at its turn limit (#s761: a `max_turns_reached` attachment, client
+/// 2.1.332): its last turn ends with a finished tool call and the record, and no reply after it.
+fn max_turns_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    t += &user_at("first prompt", &now_minus(300));
+    t += &assistant_at(&answer, &now_minus(295));
+    t += &user_at("count the plover nests", &now_minus(280));
+    t += &harness::tool_open_at("b1", &now_minus(278));
+    t += &harness::tool_result_at("b1", &now_minus(276));
+    let attachment = serde_json::json!({
+        "type": "attachment", "version": "2.1.332", "entrypoint": "sdk-cli",
+        "timestamp": now_minus(275),
+        "attachment": {"type": "max_turns_reached", "maxTurns": 40, "turnCount": 41,
+            "exitCommitted": false}
+    });
+    t += &format!("{attachment}\n");
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 2,
+    }
+}
+
+/// #s761 — a headless run that stopped at its turn limit says so at its end, on both pages: a note
+/// naming the cap after its last tool call. Found by the daily unknown review: `max_turns_reached`
+/// (client 2.1.332) drew nothing, so the run read as if it had simply stopped after a finished
+/// command. (That the note says nothing from `turnCount` or `exitCommitted` is the adapter's unit
+/// test: a page's text holds clock times a number could match.)
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_run_stopped_at_its_turn_limit_says_so() {
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let fx = max_turns_fixture(match surface {
+            Surface::Classic => "max-turns-classic",
+            Surface::AppShell => "max-turns-app",
+        });
+        let port = if surface == Surface::Classic { 0 } else { 3089 };
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        open_everything(&page.tab, surface);
+        settle();
+        let seen: serde_json::Value = eval(
+            &page.tab,
+            "(function(){ var t = document.body.innerText; return JSON.stringify({ \
+               note: t.indexOf('stopped: reached the turn limit (40 turns)') >= 0 }); })()",
+        )
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(serde_json::Value::Null);
+        assert_eq!(
+            seen["note"],
+            serde_json::json!(true),
+            "{surface:?}: the run's end names the turn limit: {seen}"
         );
     }
 }

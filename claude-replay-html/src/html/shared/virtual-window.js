@@ -752,16 +752,18 @@ class VirtualWindow {
     // Against where the offset IS — or, while a smooth write travels, where it is GOING: mid-flight
     // every offset differs from the destination, and comparing against it re-issued the animation
     // on every observer notification of the records the jump had just mounted.
-    const delta = correction(this.inFlight() ? this.wrote.to : this.readTop(), want, PLACE_EPSILON);
-    if (!delta) return true;
+    const current = this.inFlight() ? this.wrote.to : this.readTop();
     // #372: during a TOUCH glide a write does not stick — iOS carries the glide on from its own
     // offset (#340), the next transaction reads that as the reader somewhere else (I11, I10) and
     // places again: the jitter. So a correction made then is absorbed instead: the top pad gives up
     // (or takes) exactly the shift, the reader's content stays where the screen shows it, and the
     // debt is settled with one write once the view is still. Only a correction — a command's
     // destination, a smooth write and the tail are written as ever — and only where the pad can
-    // hold it; the page decides what a glide is (`absorbCorrections`).
+    // hold it; the page decides what a glide is (`absorbCorrections`). The pad moves the content,
+    // not the offset, so the whole shift is absorbed, past the end or not.
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
+      const delta = correction(current, want, PLACE_EPSILON);
+      if (!delta) return true;
       const shift = -delta; // how far the content moved down under the reader
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
@@ -782,10 +784,28 @@ class VirtualWindow {
       this.trace("yield", { source: position.source, anchor: position.key || null, shift: Math.round(shift), pad: Math.round(pad) });
       return true;
     }
+    // The write goes only as far as the offset can go, in either form (#s767): a landing line below
+    // the session's end (a search step onto its last hit) asks for more than the page holds, and iOS
+    // took an instant write past the end as a rubber band, whose scroll events came inside the tap's
+    // input window, were read as the reader's and let go of the step's hold. Clamped before the
+    // comparison, a hold the end keeps short of its line writes nothing until the page grows; a
+    // smooth write's `to` is reachable, so its range always collapses (§4.10).
+    const to = Math.max(0, Math.min(want, this.furthestTop()));
+    // At the bottom end the write was clamped to, a pixel either way is the browser's own rounding
+    // of where that end is (iOS kept 178288 of a write of 178289 and fired it as an event, #s767):
+    // written again at every transaction while a hold stands, it is only settled back. The top, 0,
+    // is exact.
+    const delta = to < want && Math.abs(current - to) <= 1 ? 0 : correction(current, to, PLACE_EPSILON);
+    if (!delta) {
+      // Held short of `want` with nothing to write: I7 asks only of a write the browser kept, so
+      // the record says what was asked and where the page let the offset stay (§4.12), however
+      // little short, or an earlier record kept whole would be measured against an offset the
+      // browser has since settled.
+      if (to !== want) this.lastWrite = { want, got: current };
+      return true;
+    }
     if (smooth) {
-      // Clamped so `to` is reachable and the range always collapses; the animation is the
-      // browser's, and `ownScroll` walks its events (§4.10).
-      const to = Math.max(0, Math.min(want, Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight())));
+      // The animation is the browser's, and `ownScroll` walks its events (§4.10).
       const from = this.frame.scrollTop();
       this.frame.scrollTo(to, true);
       this.wrote = { from, to, last: from };
@@ -793,7 +813,7 @@ class VirtualWindow {
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
     } else {
-      this.frame.scrollTo(want);
+      this.frame.scrollTo(to);
       this.wrote = this.frame.scrollTop();
       const now = performance.now();
       this.recentWrites = this.recentWrites.filter(write => now - write.at < ECHO_MS);
@@ -802,11 +822,11 @@ class VirtualWindow {
       // A write after the reader's input starts the writes `echoOf` knows again (#s524).
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
-      // The browser may keep less than asked at either end of the page; I7 is checked only when it
-      // kept the write (§4.12).
+      // What was asked, not the clamp: I7 is checked only when the write was all of it and the
+      // browser kept it (§4.12).
       this.lastWrite = { want, got: this.wrote };
     }
-    this.trace("place", { source: position.source, anchor: position.key || null, index: position.index == null ? null : position.index, want: Math.round(want), delta: Math.round(delta), drift: Math.round(drift), smooth });
+    this.trace("place", { source: position.source, anchor: position.key || null, index: position.index == null ? null : position.index, want: Math.round(want), to: Math.round(to), delta: Math.round(delta), drift: Math.round(drift), smooth });
     return true;
   }
 
@@ -876,8 +896,16 @@ class VirtualWindow {
     // Hidden, or just shown again: the offset is not the reader's, and `P` stands (`laidOut`).
     if (!this.laidOut() || this.wasHidden) return this.position;
     // While a smooth write is travelling the offset is moving because of the engine, not the
-    // reader: `P` is the destination and is kept (§4.10).
-    if (!this.position || (this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();
+    // reader: `P` is the destination and is kept (§4.10). A position a command set is kept, while its
+    // anchor resolves, through a move of a pixel or less, the scroll handler's own echo (`ownScroll`):
+    // read again there, a search step's hold at the session's end was lost when iOS settled the step's
+    // write a pixel up by itself (#s767), the next turn's transaction took the item above the hit as
+    // `P`, and that item's rewrite carried the hit off the screen. Nor is that pixel the reader's
+    // drift: the hold is placed on its line again. A larger move no event has told of yet is read
+    // as before.
+    const held = this.position && this.position.commanded && this.position.at != null
+      && Math.abs(this.position.at - this.readTop()) <= 1 && this.anchorResolves(this.position);
+    if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();
     return this.position;
   }
 
@@ -1828,8 +1856,11 @@ class VirtualWindow {
       // transaction and this one's start (see `place`). Zero after a re-read, and for a page's own
       // capture; the reader's motion for a spontaneous change; zero while a smooth write is in
       // flight, where the offset is moving because of the engine (§4.10); zero as the view is shown
-      // again, where the browser moved it.
-      const drift = p0 && p0.at != null && !this.inFlight() && !returning ? startTop - p0.at : 0;
+      // again, where the browser moved it; and zero for a held position, which the reader's own move
+      // would have released (`releaseHold`), so the offset moved without them: a pixel of the
+      // browser's settling (`positionFor`), or a clamp as the page shrank, where the hold is placed
+      // on its line again rather than the clamp's move added to the anchor's own.
+      const drift = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -2281,6 +2312,12 @@ class VirtualWindow {
     return this.frame.scrollHeight() - this.frame.clientHeight() - this.frame.scrollTop();
   }
 
+  /** The furthest the offset can go, the bound of every write (#s767): the frame's own answer, which
+   *  on iOS's document is not always `scrollHeight - clientHeight` (`documentFrame`'s `maxTop`). */
+  furthestTop() {
+    return this.frame.maxTop ? this.frame.maxTop() : Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+  }
+
   /** Measured on the EVENT'S clock, never on the handler's (#156). A scroll event carries the
    *  time it was CREATED, and the handler can run much later because a long task on the main
    *  thread holds the queue. Measured on the classic page, which had the same bug: a 908ms
@@ -2624,6 +2661,18 @@ function documentFrame() {
     scrollTo: (y, smooth) => { if (smooth) window.scrollTo({ top: y, behavior: "smooth" }); else el().scrollTop = y; },
     clientHeight: () => el().clientHeight,
     scrollHeight: () => el().scrollHeight,
+    // The furthest the document's offset can go, the bound of every write (#s767): not always
+    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight` (measured on
+    // iOS 27 at every hold: zoomed out below 1, 723 where the box is 714, so a write at the box's end
+    // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
+    // 223, each letting the offset go further). A desktop's `innerHeight` also holds a horizontal
+    // scrollbar, which the box does not, so the box's height bounds it there, as does the visual
+    // viewport's where the page is zoomed out below 1 (more than a pixel over the box).
+    maxTop: () => {
+      const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
+      const seen = vv && vv.scale < 1 && vv.height > box + 1 ? Math.ceil(vv.height) : box;
+      return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
+    },
     viewportTop: () => 0,
     // The document is always laid out.
     laidOut: () => true,
@@ -2648,6 +2697,7 @@ function elementFrame(scroller) {
     scrollTop: () => scroller.scrollTop,
     scrollTo: (y, smooth) => { if (smooth) scroller.scrollTo({ top: y, behavior: "smooth" }); else scroller.scrollTop = y; },
     clientHeight: () => scroller.clientHeight,
+    maxTop: () => Math.max(0, scroller.scrollHeight - scroller.clientHeight),
     scrollHeight: () => scroller.scrollHeight,
     viewportTop: () => scroller.getBoundingClientRect().top,
     // A box inside a page can be hidden (its host's `hidden`, #s464, or a hidden ancestor): it then
