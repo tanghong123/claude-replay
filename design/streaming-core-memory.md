@@ -1,6 +1,6 @@
 # Design: streaming core memory — O(N) indices allowed, O(N) content is a consumer policy
 
-> **Status:** built, by v1.0.0 (2026-07-29). Stage 1 landed as the `Session<BV>` seam
+> **Status:** built by v1.0.0 (2026-07-29), but for stage 4's dump half. Stage 1 landed as the `Session<BV>` seam
 > (`BlockStore`, `SessionAccumulator`) rather than a `Sink` on `SessionBuilder`; stage 2 as written
 > below; stage 3's
 > tier-b mechanism, its emit-and-drop (#30) and the live tier-b in the `SessionCache` (#31) landed
