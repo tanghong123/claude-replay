@@ -63,9 +63,11 @@ tells its host comes out as optional handlers with plain data, never a node (`on
 choice, said once as the mount returns and on each press that changes it, never for a fold the width
 forced, #s479), through one emitter that reports a handler's throw rather than raising it and holds
 what is said during the mount until it returns: the app passes all seven; its toast and `onOutline`
-(which lays out its list again) do something so far (its phone bar takes the rest at embedding's
-step 6). **The owner's order** decides how the session, the right pane, the outline and the list
-share a window (#s431 stage 3, `design/pane-layout.md`, #s462 and #s472–#s480): the session at `M`
+(which lays out its list again) do something, and the rest are no-ops: the view draws its own top
+bar in the app as in a host, on a phone too, since the phone reader is the view's own (#s781;
+`the_app_shell_hears_what_its_session_view_tells_its_host` records the events on their way to the
+app's handlers). **The owner's order** decides how the session, the right pane, the outline and the
+list share a window (#s431 stage 3, `design/pane-layout.md`, #s462 and #s472–#s480): the session at `M`
 (480px), the pane beside it at `M`, the outline's glyphs in their column, the list (232px at least),
 the outline (290px), each shown where it fits beside the parts before it, the rest going to the
 session and the pane by the share the pane's drag sets (`am-demo-pane-share`, equal until dragged).

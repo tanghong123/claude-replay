@@ -8,10 +8,13 @@
 > to v1.523.0, the kit (#s432) in v1.524.0, and detached views (#s433) and the web app as one
 > mount (#s551) in v1.535.0. The session list over several machines came in v1.533.0 (#s541,
 > #s561), the mount over them in v1.539.0 (#s595), and the native app's options in v1.541.0
-> (#s596). Left: a link a host supplies for a record, and Copy link in the native app (#s772); and
-> the app's phone bar drawing the view's title, turn and Info from its events, which step 6 was to
-> bring and did not (#s781). Its companion is `design/monitor-hub.md` (#s407, the native app over
-> many monitors), which is one more host of the same components.
+> (#s596). The mount takes each machine's own page, for Copy link in the native app (#s772; the
+> app passes it in its own queue's #s123); a link a host supplies waits until a host asks (the
+> owner, #s788). The app's phone bar drawing the view's
+> title, turn and Info from its events, which step 6 was to bring, is dropped: the view keeps its
+> own top bar in the app, on a phone too (#s781; "The standalone app becomes a host" says why). Its
+> companion is `design/monitor-hub.md` (#s407, the native app over many monitors), which is one
+> more host of the same components.
 
 ## What it is for
 
@@ -138,8 +141,8 @@ their look to each host. What a host can do:
   the host serves them;
 - **events out:** opening a session, opening a file, copying a link and a toast go to the host's
   handlers. The session view also tells its host its title, its current turn and a request to
-  open the session's Info, which a host's own top bar shows: the standalone app on a phone does
-  exactly this, as a host like any other;
+  open the session's Info, for a host's own top bar to show. The standalone app draws no such bar:
+  the view's own top bar serves it, on a phone too (#s781);
 - **keys:** a component answers its keyboard shortcuts only while the reader is working in it,
   so they never take the host's keys.
 
@@ -201,8 +204,19 @@ belongs to an app:
 - the brand and the version;
 - pairing;
 - the theme toggle;
-- the drawer and the top bar on a phone;
+- the drawer on a phone, and the handle that opens it;
 - placing the two components side by side.
+
+The top bar stays the session view's, on a phone too (#s781, 2026-11-30). This draft first gave the
+app a phone bar of its own, drawing the view's title, turn and Info from its events. Step 6 made the
+phone reader the view's own instead, decided from the view's own box (`design/pane-layout.md`), so a
+host's narrow pane gets it as the app does, and its top bar comes with it: one row whose title and
+turn are one target opening the view's session menu, beside Info and the right pane, as the owner
+set it on the phone (#s37). An app-drawn bar would be a second copy for one host, and would need an
+option to hide the view's bar and handle calls to open its menu and Info, new contract for nothing a
+reader sees. The events are held from outside the view all the same: the app passes a handler for
+each, `the_app_shell_hears_what_its_session_view_tells_its_host` records every call on its way to
+them, and the kit's host page in `kit.rs` hears the title as a host does.
 
 Its server keeps answering the contract it already answers. Its auth, pairing and the file gate
 do not change.

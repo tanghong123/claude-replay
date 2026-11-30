@@ -3,10 +3,11 @@
 > **DRAFT 1** (#s429, 2026-11-08). Step 4 of `design/embedding.md` ("The order of the work").
 > **Built:** stages 1 and 2 shipped in v1.496.0, stage 3 in v1.497.0, stage 4 in v1.498.0, 5a in
 > v1.499.0, 5b in v1.500.0, the class renames in v1.502.0, stage 6 in v1.504.0 and stage 7 in
-> v1.507.0. There is no shadow root (the owner, #s438). Left, both given to embedding's step 6
-> and not built there: the link a host supplies for a record (#s772), and the app's phone bar
-> taking the title, turn and Info from the view's events, which the app still passes as no-ops
-> (#s781).
+> v1.507.0. There is no shadow root (the owner, #s438). Two things given to embedding's step 6
+> were not built there, and both are settled: a link a host supplies for a record waits until a
+> host asks (the owner, #s788; the native app's own is #s772's), and the app's phone bar is
+> dropped, the view keeping its own top bar in the app, on a phone too (#s781, "The phone top
+> bar").
 
 ## What it is for
 
@@ -109,10 +110,13 @@ tracks.
 
 ### The phone top bar
 
-On a phone, the top bar's title, turn and Info belong to the app (`design/embedding.md`, "The
-standalone app becomes a host"). In this step the view keeps drawing its top bar, and the events
-are added beside it. The app's own phone bar comes with step 6, which decides by pane size which
-bar a phone shows, and is walked on the Simulator then.
+This step planned to give the top bar's title, turn and Info on a phone to the app, the view
+keeping its own bar meanwhile and adding the events beside it. That is dropped (#s781,
+2026-11-30): the view keeps its top bar in the app, on a phone too. Step 6 made the phone reader
+the view's own, decided from its own box, so the bar comes with it in any host's narrow pane, and
+an app-drawn bar would need new options and handle calls for nothing a reader sees
+(`design/embedding.md`, "The standalone app becomes a host", has the whole reason). The events
+stay, for a host with a bar of its own.
 
 On a phone the dock and its sheets are fixed to the window. In a host's pane they would escape the
 pane, so step 6 also makes the view's root what they are placed against.
@@ -424,8 +428,8 @@ pane, so step 6 also makes the view's root what they are placed against.
        the family. A host that leaves it out hears nothing of what the view says this way, a send the
        compose box held or the server refused among it.
      The app passes all six. It shows the toasts; the other five do nothing, since today's page does
-     nothing with them (it never set `document.title` from the session). The app's phone bar takes
-     the title, the turn and Info at embedding's step 6.
+     nothing with them (it never set `document.title` from the session). The app's phone bar was to
+     take the title, the turn and Info at embedding's step 6; that is dropped (#s781).
    - **The reading options on the view's element.** `applyReading` writes `--code-size` and
      `--measure` on `#sessionView`, and their defaults are a rule on it
      (`#sessionView{--code-size:12px;--measure:820px}`, which moved from `app-shell.css` to
@@ -534,10 +538,11 @@ pane, so step 6 also makes the view's root what they are placed against.
      monitor serves nothing new and no reader can reach either.
 
    **Left for later:**
-   - The app's own phone bar, which shows the title, the turn and Info from these events and decides
-     by pane size which bar a phone shows; `grid`'s two remaining roles and the phone's tokens on
-     `#app`; and a host-supplied link for a record (the view copies the page's own address with the
-     record's hash, which in a host is the host's address). All are embedding's step 6.
+   - The app's own phone bar, which was to show the title, the turn and Info from these events and
+     decide by pane size which bar a phone shows (dropped, #s781); `grid`'s two remaining roles and
+     the phone's tokens on `#app`; and a host-supplied link for a record (the view copies the page's
+     own address with the record's hash, which in a host is the host's address; waiting until a host
+     asks, #s788). All are embedding's step 6.
    - **The unmount** (built by stage 7). The handle had none. It must remove what the view adds to
      the document for its keys, the four capture listeners of engaged mode (`pointerdown`, `mousedown`, `focusin`,
      `keydown`), beside the view's other listeners on the window and the document (its Escape
@@ -707,9 +712,9 @@ pane, so step 6 also makes the view's root what they are placed against.
      taken away with the engine's, and a call made with another `this` is passed through as given.
      Neither happens today. The contract's scan of the view's listeners on the page names the
      targets it knows (the document, the window, the visual viewport, the media queries).
-   - Everything stage 6 left for embedding's step 6: the app's own phone bar, `grid`'s two roles and
-     the phone's tokens on `#app`, a host-supplied link for a record, and the task card's layer under
-     the view's element.
+   - Everything stage 6 left for embedding's step 6: the app's own phone bar (dropped, #s781),
+     `grid`'s two roles and the phone's tokens on `#app`, a host-supplied link for a record (waiting
+     until a host asks, #s788), and the task card's layer under the view's element.
 
 The shadow root this draft first planned as stage 6, and the app shell moved into it as stage 8, are
 dropped (#s438, above). The isolation test of `design/embedding.md` still runs, in the terms the
