@@ -4079,6 +4079,26 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   vw.place(hold);
   assert.deepEqual(writes.at(-1), { y: 0, smooth: false }, "…nor above the top");
   assert.ok(writes.every(w => w.y >= 0 && w.y <= Math.max(0, 3000 - H)), `no write past either end: ${JSON.stringify(writes)}`);
+  // An end the browser settles a pixel short of the write (iOS kept 178288 of 178289, #s767) is its
+  // own rounding: the hold standing there writes nothing more, where every transaction wrote it again.
+  {
+    const asked = [];
+    let at = 0;
+    const settles = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => 2000, clientHeight: () => 400, viewportTop: () => 0,
+        scrollTo: y => { asked.push(y); at = Math.min(y, 1599); } },
+      recentWrites: [], wrote: null, lastWrite: null, padDebt: 0, offsetOf: () => 2413,
+    });
+    for (let i = 0; i < 3; i++) settles.place(hold);
+    assert.deepEqual(asked, [1600], "a clamped end the browser kept a pixel short of is written once (#s767)");
+    assert.ok(Math.abs(settles.lastWrite.got - settles.lastWrite.want) > 1, "…and the record still says less than asked was kept");
+    settles.offsetOf = () => 1200;
+    settles.place(hold);
+    assert.deepEqual(asked, [1600, 1200], "…while a hold within reach is written to its line as ever");
+    at = 1201;
+    settles.place(hold);
+    assert.deepEqual(asked, [1600, 1200, 1200], "…to the pixel");
+  }
   // A hold outlives an offset the reader did not move (#s767): measured on iOS 27, the step's write at
   // the end came back a pixel up in an event the engine took as its own, and the next transaction
   // read `P` again from the offset, onto the item above the hit, whose rewrite then carried the hit

@@ -791,7 +791,10 @@ class VirtualWindow {
     // comparison, a hold the end keeps short of its line writes nothing until the page grows; a
     // smooth write's `to` is reachable, so its range always collapses (§4.10).
     const to = Math.max(0, Math.min(want, this.furthestTop()));
-    const delta = correction(current, to, PLACE_EPSILON);
+    // At an end the write was clamped to, a pixel either way is the browser's own rounding of where
+    // that end is (iOS kept 178288 of a write of 178289 and fired it as an event, #s767): written
+    // again at every transaction while a hold stands, it is only settled back.
+    const delta = to !== want && Math.abs(current - to) <= 1 ? 0 : correction(current, to, PLACE_EPSILON);
     if (!delta) {
       // Held short of `want` with nothing to write: I7 asks only of a write the browser kept, so
       // the record says what was asked and where the page let the offset stay (§4.12).
@@ -1850,8 +1853,10 @@ class VirtualWindow {
       // transaction and this one's start (see `place`). Zero after a re-read, and for a page's own
       // capture; the reader's motion for a spontaneous change; zero while a smooth write is in
       // flight, where the offset is moving because of the engine (§4.10); zero as the view is shown
-      // again, where the browser moved it; and zero for a held position, which stands only through
-      // the engine's own pixel of echo (`positionFor`).
+      // again, where the browser moved it; and zero for a held position, which the reader's own move
+      // would have released (`releaseHold`), so the offset moved without them: a pixel of the
+      // browser's settling (`positionFor`), or a clamp as the page shrank, where the hold is placed
+      // on its line again rather than the clamp's move added to the anchor's own.
       const drift = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
