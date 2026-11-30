@@ -13089,6 +13089,36 @@ mod tests {
         );
     }
 
+    /// #s776 (v105): `compactUsage` is in the family's key census, so the family's `--unknown`
+    /// sweep no longer reports `system.compactUsage`, while Claude Code's own census still
+    /// reports it on a record carrying it. Removing the census entry turns this red.
+    #[test]
+    fn compact_usage_is_known_to_the_family_but_new_to_claude_code() {
+        let sorted = |mut v: Vec<&str>| {
+            v.sort_unstable();
+            v.into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        let none: Vec<String> = Vec::new();
+        let boundary: Value = serde_json::from_str(
+            r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":2.0,"billable":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            sorted(unknown_record_keys(
+                &boundary,
+                "system",
+                crate::agents::qoderwork::discover::FAMILY_RECORD_KEYS
+            )),
+            none,
+            "for the family, its own compaction usage key"
+        );
+        assert_eq!(
+            sorted(unknown_record_keys(&boundary, "system", &[])),
+            vec!["compactUsage".to_string()],
+            "on a Claude Code record the family's compaction usage key is new"
+        );
+    }
+
     /// #s377: the QoderWork family's `api_retry` folds, for the family's adapters (and the Qoder
     /// store's, #s468) alone, to the one failure note Claude Code's `api_error` folds to, in the
     /// same words; through Claude's own decoder it draws nothing and is still reported as a new

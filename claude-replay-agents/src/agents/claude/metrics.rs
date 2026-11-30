@@ -61,8 +61,10 @@ pub(crate) struct MetricsAcc {
     /// How many advisor entries of `last_usage_key`'s `usage.iterations` are credited (#s361). The
     /// repeat lines of a call carry the same list, so this keeps an entry from counting twice.
     credited_advisors: usize,
-    /// The API call the most recent push's usage belonged to, as `message.id/requestId` —
-    /// the seam's `usage_id`, cleared on every push. Transient: never in the cursor.
+    /// The usage unit the most recent push belonged to — the seam's `usage_id`, cleared on
+    /// every push: an API call as `message.id/requestId`, or a compaction's summarization
+    /// call as `compact:<record uuid>` (v105), a namespace no `message.id/requestId` can
+    /// collide with. Transient: never in the cursor.
     usage_id: Option<String>,
     /// The billing class of the most recent push's credit — the seam's `request_pricing`,
     /// cleared on every push. Transient: never in the cursor.
@@ -1629,8 +1631,10 @@ mod tests {
     /// A `compact_boundary`'s `compactUsage` is the summarization call's own usage: real
     /// tokens and credits that never appear on a `/message/usage`, so before v105 the fold
     /// omitted them from both the token and the money totals. On Qoder CLI >= 1.1.86
-    /// credits live only here. The line names no model, so the call lands on the session's
-    /// active model, and the dropped counter still reads the metadata untouched.
+    /// credits live only here. The line names no model, so its tokens land on the last
+    /// real model seen — before any assistant line, the head's pick; with neither, they go
+    /// uncounted while the credits still land — and the dropped counter still reads the
+    /// metadata untouched.
     #[test]
     fn compaction_usage_folds_its_tokens_and_credits() {
         let jsonl = r#"
@@ -1641,7 +1645,7 @@ mod tests {
         let t = m
             .per_model
             .get("ultimate")
-            .expect("compaction attributed to the active model");
+            .expect("compaction attributed to the last real model");
         assert_eq!(t.input, 100 + 168685);
         assert_eq!(t.output, 10 + 9309);
         assert_eq!(t.cache_read, 167287);
