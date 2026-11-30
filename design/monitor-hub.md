@@ -3,10 +3,12 @@
 > **DRAFT 3 — the shape is decided; phases 0a to 3 are built, phase 4 is under way.** By section 6's
 > phases: 0a measured in the app repository's `docs/phase-0a.md`, its physical iPhone on
 > agent-monitor-app #s7; 0b is embedding's steps, v1.491.0 to v1.524.0; 1 the iOS app (app #s2, #s5,
-> #s13) over the merged source (#s541, v1.533.0 to v1.539.0); 2 the list by machine (#s561,
+> #s13) over the merged source (#s541, v1.533.0; the mount over it, #s595, v1.539.0); 2 the list by
+> machine (#s561,
 > v1.533.0; one head per project, #s738, v1.575.0); 3 writes, which came with the web-app mount
 > (#s551, v1.535.0; app #s13). Phase 4's first Mac slice is app #s24, and slices 2 to 4 are app
-> #s118 to #s120. Phase 5, notifications, waits on the owner's D11 (app #s121).
+> #s118 to #s120. Phase 5, notifications: the owner is asked D11 once those slices land (app
+> #s121).
 >
 > Draft 1 proposed a hub, one server that relays
 > to every monitor. The owner chose a native app instead (#s411, 2026-11-07): "I have devices spread
