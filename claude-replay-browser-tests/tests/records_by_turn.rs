@@ -569,10 +569,11 @@ fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
         STATE,
     );
     let arrived = harness::eval(&tab, ARRIVED).as_f64().unwrap_or(-1.0);
+    let start = harness::eval(&tab, "window.__wheelT0").as_f64().unwrap();
     let end = harness::eval(&tab, "window.__wheelT1").as_f64().unwrap();
     assert!(
-        arrived >= 0.0 && arrived < end,
-        "the piece arrived while the wheel turned (the case's premise): at {arrived}, the run ended at {end}"
+        arrived >= start && arrived < end,
+        "the piece arrived while the wheel turned (the case's premise): at {arrived}, the run from {start} to {end}"
     );
     let during = harness::eval(&tab, &format!("{FILLS}.filter(function (d) {{ return d.t >= window.__wheelT0 && d.t <= window.__wheelT1; }}).length")).as_i64().unwrap();
     assert_eq!(
@@ -609,16 +610,17 @@ fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
     let before = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
-    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), r = s.getBoundingClientRect(); var x = Math.round(r.left + s.clientWidth - 6), y = Math.round(r.top + 200); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, buttons: 1, isPrimary: true, pointerType: 'mouse' })); window.__relFrom = window.__heldReads[0].from; window.__release(1); return 1; })()");
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), r = s.getBoundingClientRect(); var x = Math.round(r.left + s.clientWidth - 6), y = Math.round(r.top + 200); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, buttons: 1, isPrimary: true, pointerType: 'mouse' })); window.__thumbT0 = performance.now(); window.__relFrom = window.__heldReads[0].from; window.__release(1); return 1; })()");
     std::thread::sleep(Duration::from_millis(1500));
     let held = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
     let (key, top) = anchor(&tab);
     let arrived = harness::eval(&tab, ARRIVED).as_f64().unwrap_or(-1.0);
+    let pressed = harness::eval(&tab, "window.__thumbT0").as_f64().unwrap();
     assert!(
-        arrived >= 0.0,
-        "the piece arrived while the thumb was held (the case's premise): {}",
+        arrived >= pressed,
+        "the piece arrived while the thumb was held (the case's premise): at {arrived}, pressed at {pressed}: {}",
         harness::eval(&tab, STATE)
     );
     harness::eval(&tab, "window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); 1");

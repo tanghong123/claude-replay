@@ -1173,6 +1173,43 @@ assert.deepEqual(store.cursor, { epoch: 0, committed: 0, gen: 0, index: 0 });
     for (let i = 0; i < 20 && renamed === 0; i++) await new Promise(resolve => setImmediate(resolve));
     assert.equal(renamed, 1, "a record that is not the one the index described starts over, and fills nothing");
     assert.ok(!other.fills.length, "…not a piece of it");
+
+    // #s785, #s789: in the background order a read takes the untouched turns before its own with it,
+    // as one range, and a page that takes each piece as it arrives (inside `filled`) sees the head end
+    // as the last one goes in. A drop part way through a span keeps what it finished: the turn it cut
+    // goes on from its own place, read alone, and the untouched turn behind it is read on its own.
+    const spanRun = async (respond, options = {}) => {
+      const asked = [], ended = [];
+      let resets = 0;
+      globalThis.fetch = async url => { const q = new URL(url, "http://x").searchParams; const from = Number(q.get("from")), len = Number(q.get("len")); asked.push(from); return respond(bytes.slice(from, from + len), asked.length); };
+      const spanning = new RecordStore({ update: () => {}, reset: () => resets++, headFailed: () => {}, filled: () => { while (spanning.peekFill()) spanning.takeFill(); }, headRead: () => ended.push(true) }, { tailBudget: 1024, windowed: true, ...options });
+      spanning.session = "s"; spanning.records = R.map((r, i) => (i < upto ? PENDING : r));
+      const whole = { count: upto, len: bytes.length, epoch: 1 };
+      spanning.head = whole;
+      spanning.index = { facts };
+      spanning.startReads(spanning.generation, whole, { turns: options.turns || rowsWithBytes });
+      for (let i = 0; i < 400 && spanning.head && !resets; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      return { asked, ended: ended.length, resets, store: spanning };
+    };
+    const plain = await spanRun(slice => new Response(slice, { status: 200 }));
+    assert.deepEqual(plain.asked, [0], "three small turns in one range, from the first");
+    assert.deepEqual(plain.store.records.map(r => r.id), R.map(r => r.id), "every record where it belongs");
+    assert.equal(plain.store.head, null, "taken as each piece arrives, the head ends as the last goes in");
+    assert.equal(plain.ended, 1, "…and the page hears it once");
+    const oneByOne = await spanRun(slice => new Response(slice, { status: 200 }), { spanBytes: 1 });
+    assert.deepEqual(oneByOne.asked, [offsets[8], offsets[6], 0], "spanBytes 1 reads a turn at a time, from the tail backwards");
+    assert.equal(oneByOne.ended, 1, "…and ends the head too");
+    // The first range is cut after record 6, the first of the middle turn.
+    const cutRange = (slice, n) => n > 1 ? new Response(slice, { status: 200 }) : new Response(new ReadableStream({ start(c) { c.enqueue(slice.slice(0, offsets[7])); }, pull(c) { c.error(new TypeError("dropped")); } }), { status: 200 });
+    const dropped = await spanRun(cutRange);
+    assert.deepEqual(dropped.asked, [0, offsets[8], offsets[7]], "after the drop: the untouched turn alone, then the cut one from where it stopped");
+    assert.deepEqual(dropped.store.records.map(r => r.id), R.map(r => r.id), "every record where it belongs");
+    assert.equal(dropped.resets, 0, "a drop starts nothing over");
+    assert.equal(dropped.ended, 1, "…and the head ends once");
+    // A turn whose count ends where a piece ends, while its bytes hold more: the index counted it
+    // short, and the session starts over rather than skip the rest.
+    const miscounted = await spanRun(slice => new Response(slice, { status: 200 }), { turns: [{ ...rowsWithBytes[2], last: 8 }], headPieceBytes: offsets[9] - offsets[8] });
+    assert.equal(miscounted.resets, 1, "a turn whose bytes hold records past its count starts over");
   } finally {
     globalThis.fetch = realFetch;
   }

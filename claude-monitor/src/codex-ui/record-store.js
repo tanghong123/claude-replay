@@ -458,14 +458,15 @@ export class RecordStore {
     return { from, to };
   }
 
-  /** One range of `read`'s turn: its whole records wait in `fills`, as each completes (#s274's
+  /** One range of the log for `span`, the turns read together, in order (#s785): one turn, or
+   *  untouched turns that follow on. Its whole records wait in `fills`, as each completes (#s274's
    *  resuming reader: a drop keeps every record the read finished, and the next read starts at the
-   *  first it did not). A drop is read again for as long as it lasts; a 409, a range that does not
-   *  parse, a record that is not the one the index's facts describe there, a turn whose records do
-   *  not come out at its count, or a server that keeps refusing (`HEAD_REFUSALS`) starts the session
-   *  over. `span` is the turns read together, in order (#s785): one, or untouched turns that follow
-   *  on, read as one range; each takes its records as they come, and a turn whose records are all
-   *  here is done at once, so the page taking the last piece as it arrives sees the head read. */
+   *  first it did not). Each turn takes its records as they come, and a turn whose records are all
+   *  here is done at once, so the page taking the last piece as it arrives sees the head read. A drop
+   *  is read again for as long as it lasts; a 409, a range that does not parse, a record that is not
+   *  the one the index's facts describe there, a span whose records do not come out at its count or
+   *  end where its bytes end, or a server that keeps refusing (`HEAD_REFUSALS`) starts the session
+   *  over. */
   async readPiece(generation, head, span) {
     const current = () => generation === this.generation && this.head === head;
     const first = span[0], last = span[span.length - 1];
@@ -490,6 +491,9 @@ export class RecordStore {
       // rewritten under the same epoch, and nothing is filled from it (framework I12).
       const facts = this.index?.facts;
       if (facts && records.some((record, j) => { const fact = facts[from + j]; return !fact || fact[0] !== record.kind || (fact[1] || "") !== (record.id || ""); })) return false;
+      // The span's last record ends where its last turn's bytes end, or the index counted that turn's
+      // records short of what its bytes hold.
+      if (from + records.length === last.last + 1 && at + whole.length !== last.end) return false;
       this.fills.push({ from, records });
       at += whole.length;
       head.held += whole.length;

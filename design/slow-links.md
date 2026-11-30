@@ -474,7 +474,7 @@ What changed between this design and the code, each decided in the build:
 - **The task and agent targets are worked out once for each pass of pieces** (#s769), with the
   landings, the panes, the filter and search; the projection and the redraw go by the run, as §6.3
   says. They were worked out for each piece, a scan of every record held, and the 260 pieces that had
-  waited for a desktop open to stop moving cost 3.4 s in one task.
+  waited for a desktop open to stop moving cost 3.3 to 3.5 s in one task.
 - **The head ends once every turn is read and every piece taken, whichever comes last** (#s789,
   `endIfRead`). A turn was marked read only after its range's stream ended, while the page takes a
   piece as it arrives: the last piece went in with its turn still unread, the head never ended, and
@@ -551,7 +551,9 @@ server keeps no lowercased text.
   sums'); the filter applies to its unit once it fills.
 - The classic page is unchanged: it holds every record. The desktop reads by turn since #s769, so
   its search runs on Enter too while the head is out; it reads the rest of the head behind the
-  window (§6.7), so that lasts only as long as the open.
+  window (§6.7), so that lasts only as long as the open. A query typed while the head was out keeps
+  "⏎ to search" once it is in, until the next key or Enter: the box answers as the reader types, and
+  the head's landing is not a key.
 
 ### 7.4 What proves it
 
