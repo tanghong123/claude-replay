@@ -1358,8 +1358,8 @@ delivered is offered (`ToolUse::delivered` → `head.files`), not only the first
   OUTSIDE `default-members` — its `headless_chrome` dep is the heaviest thing the workspace
   compiles, so the LOCAL root gates (`cargo test`, `cargo clippy --all-targets`) never resolve
   it; CI's `cargo test --all` compiles it, its clippy step lints it with `--all` (#318), and the
-  `browser` job runs it (visible, not yet a required check — it becomes one once it has been
-  stable for a while). Read Chrome's console
+  `browser` job runs it (its one result, `browser (real Chrome)`, is a required check on main
+  since 2026-11-30, Hong's choice on #s787 after #s770 measured it). Read Chrome's console
   before diagnosing a "timed out waiting for …" on a shell:
   `chrome --headless=new --enable-logging=stderr --v=0 <url>` prints `CONSOLE … Uncaught …`.
   **The width study (#s517)** is a study, not a gate: `cargo run -p claude-replay-browser-tests
