@@ -902,8 +902,9 @@ const recordStore = new RecordStore({
 // #314 (design/tail-first-open.md): a first open asks for the last 512 KB of the committed log and
 // draws it, then reads the head behind it; the server sends a log under twice that whole. A case
 // sets `?tailBudget=` so a small fixture exercises it, as `?trace=` and `?historyMs=` serve cases;
-// `?keepBytes=` does the same for what a reader keeps of the head (#s285), here or across a network.
-}, { tailBudget: Number(new URLSearchParams(location.search).get("tailBudget")) || 512 * 1024, headPieceBytes: Number(new URLSearchParams(location.search).get("headPiece")) || 0, keepBytes: Number(new URLSearchParams(location.search).get("keepBytes")) || KEEP_BYTES_HERE, windowed: WINDOWED, emptySession: null, sessionFailure: null });
+// `?keepBytes=` does the same for what a reader keeps of the head (#s285), here or across a network,
+// and `?spanBytes=` for how much of it one background read takes (#s785; 1 reads a turn at a time).
+}, { tailBudget: Number(new URLSearchParams(location.search).get("tailBudget")) || 512 * 1024, headPieceBytes: Number(new URLSearchParams(location.search).get("headPiece")) || 0, spanBytes: Number(new URLSearchParams(location.search).get("spanBytes")) || 0, keepBytes: Number(new URLSearchParams(location.search).get("keepBytes")) || KEEP_BYTES_HERE, windowed: WINDOWED, emptySession: null, sessionFailure: null });
 
 const workerRunning = row => displayState(row).state !== "idle";
 

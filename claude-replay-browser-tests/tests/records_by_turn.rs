@@ -17,7 +17,8 @@
 //! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753);
 //! 2769 and 2697 for the transcript held under a finger, and 2765 for a pane render the index asks
 //! for under one (#s758); 2698 for a fill held under a mouse's wheel and thumb, and 2694 for the
-//! pieces that waited going in in one pass (#s769).
+//! pieces that waited going in in one pass (#s769); 2693 for a background read taking small turns
+//! together (#s785), and 2692 for a head read by turn that ends (#s789).
 
 mod harness;
 
@@ -398,12 +399,23 @@ fn a_reader_at_the_tail_stays_there_and_following_through_every_fill() {
 /// still view. Here the reader sits on the tail's first turn, with the head's last placeholders
 /// mounted above it; a piece of them arrives during an iOS glide, and again while a finger rests on
 /// the glass. Neither is filled in until the view is still: nothing is written into the glide, and
-/// once it lands the reader's turn is where the glide left it.
+/// once it lands the reader's turn is where the glide left it. One turn a read (#s785's
+/// `spanBytes=1`): the case's next read must be the next turn mounted above the reader, and a read
+/// spanning turns takes every one mounted there at once (the next is then off the window, and goes
+/// in under the engine's rule; a real finger's press holds it too, #s758, which this synthetic touch
+/// does not make).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_fill_at_or_above_the_reader_waits_for_a_still_view() {
     let _serial = serial();
-    let (_m, _b, tab, _) = open(2772, "by-turn-still", &session(60), true, false, "");
+    let (_m, _b, tab, _) = open(
+        2772,
+        "by-turn-still",
+        &session(60),
+        true,
+        false,
+        "&spanBytes=1",
+    );
     harness::until(
         &tab,
         LAID_OUT,
@@ -469,14 +481,20 @@ fn a_fill_at_or_above_the_reader_waits_for_a_still_view() {
         Duration::from_secs(10),
         STATE,
     );
-    let before = harness::eval(&tab, &format!("{FILLS}.length"))
-        .as_i64()
-        .unwrap();
-    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'); var t = new Touch({ identifier: 2, target: s, clientX: 200, clientY: 400 }); s.dispatchEvent(new TouchEvent('touchstart', { touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true })); window.__finger = t; window.__release(1); return 1; })()");
+    let before = harness::eval(
+        &tab,
+        &format!("window.__beforeT = performance.now(); {FILLS}.length"),
+    )
+    .as_i64()
+    .unwrap();
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'); var t = new Touch({ identifier: 2, target: s, clientX: 200, clientY: 400 }); window.__fingerT0 = performance.now(); s.dispatchEvent(new TouchEvent('touchstart', { touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true })); window.__finger = t; window.__release(1); return 1; })()");
     std::thread::sleep(Duration::from_millis(1500));
     let held = harness::eval(&tab, &format!("{FILLS}.length"))
         .as_i64()
         .unwrap();
+    // What a failure needs: each fill since `before` (its time, its run), when `before` was read and
+    // when the finger went down.
+    let fills_since = harness::eval(&tab, &format!("JSON.stringify({{ before: Math.round(window.__beforeT), finger: Math.round(window.__fingerT0), fills: {FILLS}.slice(Math.max(0, {before} - 1)).map(function (d) {{ return [Math.round(d.t), d.from, d.to]; }}) }})"));
     harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), t = window.__finger; s.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t], bubbles: true })); return 1; })()");
     harness::until(
         &tab,
@@ -487,7 +505,7 @@ fn a_fill_at_or_above_the_reader_waits_for_a_still_view() {
     );
     assert_eq!(
         held, before,
-        "nothing above the reader is filled while a finger is down"
+        "nothing above the reader is filled while a finger is down: {fills_since}"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),
@@ -658,13 +676,14 @@ fn pieces_that_waited_go_in_together_and_the_targets_are_worked_out_once() {
             jsonl += &harness::assistant_at(&format!("step {i}.{k}"), &ts);
         }
     }
+    // One turn a read (#s785's `spanBytes=1`): the case counts pieces, each a read it lets in.
     let (_m, _b, tab, _) = open_with_tasks(
         2694,
         "by-turn-one-pass",
         &jsonl,
         true,
         false,
-        "",
+        "&spanBytes=1",
         &[("zz769", "a task no turn names", "pending")],
     );
     harness::until(
@@ -1941,6 +1960,108 @@ fn a_search_while_the_head_is_out_counts_the_whole_session() {
     assert!(
         n(&held).parse::<u32>().unwrap_or(0) >= 60,
         "every turn's prompt: {held}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// How many turns start in the head, before the byte the tail was read from, by the turn index.
+fn head_turns(tab: &headless_chrome::Tab) -> i64 {
+    harness::eval(
+        tab,
+        &format!("(async function(){{ var r = await fetch('/turn-index?session={SID}&epoch=1&upto=1000000'); var j = await r.json(); return (j.turns || []).filter(function (t) {{ return t.o < window.__tailFrom; }}).length; }})()"),
+    )
+    .as_i64()
+    .expect("the head's turns in the index")
+}
+
+/// #s785 (`design/slow-links.md` §6.11): a read in the background order takes the small turns
+/// before its own with it, as one range, so the head of a session of many small turns comes in a
+/// handful of requests rather than one a turn; every turn still arrives whole and nothing is broken.
+/// One request a turn made a session of 10,000 small turns 4,873 requests and over four minutes on a
+/// desktop.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_background_read_takes_small_turns_together() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = open(
+        2693,
+        "by-turn-span",
+        &session(60),
+        false,
+        false,
+        "&headPiece=262144",
+    );
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let turns = head_turns(&tab);
+    assert!(turns >= 40, "the premise: a head of many turns ({turns})");
+    harness::eval(&tab, "performance.setResourceTimingBufferSize(100000); 1");
+    release_until(&tab, WHOLE, "the whole head to arrive");
+    let reads = harness::eval(&tab, "(window.__readLog || []).length")
+        .as_i64()
+        .unwrap_or(-1);
+    // Each read is asked for as the one before it ends: a read that came back whole and was still
+    // counted a failure waits a second or more before the next (#s274's backoff).
+    let gap = harness::eval(&tab, "(function(){ var log = window.__readLog, at = window.__readT, ends = {}, worst = 0; performance.getEntriesByType('resource').forEach(function (e) { if (!/\\/records\\?/.test(e.name)) return; var f = new URL(e.name).searchParams.get('from'); (ends[f] = ends[f] || []).push(e.responseEnd); }); for (var i = 1; i < log.length; i++) { var prev = (ends[String(log[i - 1])] || []).filter(function (t) { return t <= at[i]; }); if (prev.length) worst = Math.max(worst, at[i] - Math.max.apply(null, prev)); } return Math.round(worst); })()").as_i64().unwrap_or(-1);
+    assert!(
+        (0..600).contains(&gap),
+        "each read is asked for as the one before it ends, with no retry's wait between: the longest gap was {gap} ms"
+    );
+    assert!(
+        reads >= 1 && reads * 2 <= turns,
+        "{turns} turns of the head came in {reads} reads, where a read in the background order takes the turns before its own: {}",
+        harness::eval(&tab, STATE)
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s789: once every turn of a records-by-turn head is read and taken as it arrives, the head ends
+/// and the page searches as the reader types, as a session read whole does. A turn was marked read
+/// only after its range's stream ended, while the page took the last piece as it came: the head
+/// never ended, and search waited for Enter for the life of the page.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_head_read_by_turn_ends_and_search_answers_as_you_type() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = open(2692, "by-turn-head-ends", &session(60), false, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let typed = "(function(q){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })";
+    harness::eval(&tab, &format!("{typed}('lorem')"));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        count_text(&tab).contains('⏎'),
+        "the premise: while the head is out a search waits for Enter: {}",
+        count_text(&tab)
+    );
+    harness::eval(&tab, &format!("{typed}('')"));
+    release_until(&tab, WHOLE, "the whole head to arrive");
+    std::thread::sleep(Duration::from_millis(600));
+    harness::eval(&tab, &format!("{typed}('lorem')"));
+    harness::until(
+        &tab,
+        "/^\\d+ (hit|match)/.test(document.getElementById('transcriptSearchCount').textContent)",
+        "with the whole head in, a search answers as the reader types, with no Enter",
+        Duration::from_secs(5),
+        "document.getElementById('transcriptSearchCount').textContent",
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),

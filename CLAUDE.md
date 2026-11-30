@@ -2082,7 +2082,14 @@ has arrived; the landing tells the engine its new key (`renamed`), found by its 
 (`startReads`): a jump's turn first, then what the window shows (`wantWindow`, after every
 transaction), then the rest from the tail backwards, in pieces of `headPiece` whose records must be the
 ones the facts describe (else the session starts over), each waiting until the page takes it
-(`takeFills`). A fill is a rewrite in place of its own units (`Projection.fill`; a records change
+(`takeFills`). A read in that background order takes the untouched turns before its own with it, one
+range of at most `SPAN_BYTES` (256 KB; `?spanBytes=1` reads a turn at a time for a case), each ending
+where the next begins (#s785: one request per turn made a session of 10,000 small turns 4,873
+requests and over four minutes on a desktop); a turn the reader asks for is still read alone. A turn
+is read as its last record lands, before the page is told, and the head ends once every turn is read
+and every piece taken, whichever comes last (`endIfRead`, #s789: marked after the range's stream
+ended, the last piece went in with its turn unread and the head never ended, so search stayed on
+Enter). A fill is a rewrite in place of its own units (`Projection.fill`; a records change
 naming its run, `{from, to}`, redraws only that run); one that would redraw a mounted unit at or above
 the reader waits for a still view and no thumb held (D5). The pieces waiting go in in one pass, and
 what they change beyond their units (the task and agent targets, a link or held jump that can land,

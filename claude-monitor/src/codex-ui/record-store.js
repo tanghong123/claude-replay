@@ -15,6 +15,13 @@ const WAITING_AFTER_MS = 1200;
  *  records, and a dropped read keeps the records it finished. */
 export const HEAD_PIECE_BYTES = 1024 * 1024;
 
+/** A read of the head in the background order takes the turns before its own with it, as one range of
+ *  at most this many bytes (and never more than a piece), while they are untouched and follow on in
+ *  the log (#s785). One request per turn made a session of 10,000 small turns 4,873 requests and more
+ *  than four minutes on a desktop, where read whole it took six and under two seconds. A turn the
+ *  reader asks for (the window's, a jump's) is still read alone, so it waits at most one span. */
+export const SPAN_BYTES = 256 * 1024;
+
 /** How much of the head a page reading it turn by turn keeps, in bytes of the log (#s285,
  *  design/slow-links.md §6.6; Hong on #s290: "Read up to about 16 MB, then only what I visit"). The
  *  rest behind the reader is read in the background until the turns read hold this much; after that
@@ -48,6 +55,7 @@ export class RecordStore {
     this.handlers = handlers;
     this.tailBudget = options.tailBudget || 0;
     this.headPieceBytes = options.headPieceBytes || HEAD_PIECE_BYTES;
+    this.spanBytes = Math.min(options.spanBytes || SPAN_BYTES, this.headPieceBytes);
     this.keepBytes = options.keepBytes || KEEP_BYTES;
     this.emptySession = options.emptySession;
     this.sessionFailure = options.sessionFailure;
@@ -349,14 +357,20 @@ export class RecordStore {
   /** The bytes of the log the head's reads hold now, those waiting in `fills` included (#s285). */
   get held() { return this.head?.held || 0; }
 
-  /** The read that holds record `r`, or null. */
-  readFor(r) {
+  /** Where in the head's reads the one that holds record `r` stands, or -1. */
+  readIndexFor(r) {
     const reads = this.head?.reads;
-    if (!reads) return null;
+    if (!reads) return -1;
     let lo = 0, hi = reads.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (reads[mid].r <= r) lo = mid; else hi = mid - 1; }
     const read = reads[lo];
-    return read && read.r <= r && r <= read.last ? read : null;
+    return read && read.r <= r && r <= read.last ? lo : -1;
+  }
+
+  /** The read that holds record `r`, or null. */
+  readFor(r) {
+    const i = this.readIndexFor(r);
+    return i < 0 ? null : this.head.reads[i];
   }
 
   /** The page needs records `[from, to)`: `priority` 0 for a jump, 1 for what the window shows. The
@@ -402,13 +416,27 @@ export class RecordStore {
       if (head.full && read.want === Infinity) continue;
       if (!pick || read.want < pick.want || (read.want === pick.want && (read.want < Infinity ? read.asked > pick.asked : read.r > pick.r))) pick = read;
     }
-    if (!pick) return;
+    if (!pick) { this.endIfRead(); return; }
     // The background read ends before the turn that would take the page past what it keeps (#s285):
     // reaching the budget stops it, and only what the reader visits makes the page let go of a turn.
     if (pick.want === Infinity && head.held + pick.end - pick.at > this.keepBytes) { head.full = true; return; }
+    // In the background order the turns before it come with it (#s785): untouched, each ending where
+    // the next begins, in the log and in the records, within a span and what the page keeps.
+    const span = [pick];
+    if (pick.want === Infinity && pick.at === pick.o) {
+      let bytes = pick.end - pick.o;
+      for (let i = this.readIndexFor(pick.r) - 1; i >= 0; i--) {
+        const read = head.reads[i], next = span[0];
+        if (read.done || read.want !== Infinity || read.at !== read.o || read.end !== next.o || read.last + 1 !== next.r) break;
+        const more = read.end - read.o;
+        if (bytes + more > this.spanBytes || head.held + bytes + more > this.keepBytes) break;
+        span.unshift(read);
+        bytes += more;
+      }
+    }
     head.reading = true;
-    head.current = pick;
-    this.readPiece(generation, head, pick).finally(() => {
+    head.current = span;
+    this.readPiece(generation, head, span).finally(() => {
       head.reading = false;
       head.current = null;
       this.readNext(generation, head);
@@ -421,7 +449,7 @@ export class RecordStore {
    *  records let go, `{from, to}`, or null. */
   drop(read) {
     const head = this.head;
-    if (!head?.reads || read.next === read.r || head.current === read) return null;
+    if (!head?.reads || read.next === read.r || head.current?.includes(read)) return null;
     if (this.fills.some(fill => fill.from <= read.last && fill.from + fill.records.length > read.r)) return null;
     const from = read.r, to = read.next;
     for (let i = from; i < to; i++) this.records[i] = PENDING;
@@ -435,30 +463,45 @@ export class RecordStore {
    *  first it did not). A drop is read again for as long as it lasts; a 409, a range that does not
    *  parse, a record that is not the one the index's facts describe there, a turn whose records do
    *  not come out at its count, or a server that keeps refusing (`HEAD_REFUSALS`) starts the session
-   *  over. */
-  async readPiece(generation, head, read) {
+   *  over. `span` is the turns read together, in order (#s785): one, or untouched turns that follow
+   *  on, read as one range; each takes its records as they come, and a turn whose records are all
+   *  here is done at once, so the page taking the last piece as it arrives sees the head read. */
+  async readPiece(generation, head, span) {
     const current = () => generation === this.generation && this.head === head;
-    const before = read.at;
-    // Take the whole records `bytes` completes into `fills`; false when they are not this turn's.
+    const first = span[0], last = span[span.length - 1];
+    const before = first.at;
+    // Where the bytes taken so far end in the log, and which turn of the span takes the next record.
+    let at = before, k = 0;
+    // Take the whole records `bytes` completes into `fills`; false when they are not this span's.
     let pending = [], pendingLength = 0;
     const take = bytes => {
       const cut = bytes.lastIndexOf(10);
       if (cut < 0) { pending.push(bytes); pendingLength += bytes.length; return true; }
       const whole = new Uint8Array(pendingLength + cut + 1);
-      let at = 0;
-      for (const chunk of pending) { whole.set(chunk, at); at += chunk.length; }
-      whole.set(bytes.subarray(0, cut + 1), at);
+      let put = 0;
+      for (const chunk of pending) { whole.set(chunk, put); put += chunk.length; }
+      whole.set(bytes.subarray(0, cut + 1), put);
       pending = [bytes.slice(cut + 1)]; pendingLength = bytes.length - cut - 1;
       const records = parseRecords(new TextDecoder().decode(whole));
-      if (!records.length || read.next + records.length > read.last + 1) return false;
+      if (!records.length || k >= span.length) return false;
+      const from = span[k].next;
+      if (from + records.length > last.last + 1) return false;
       // Each record is the one the index described there — its kind and id — or the log was
       // rewritten under the same epoch, and nothing is filled from it (framework I12).
       const facts = this.index?.facts;
-      if (facts && records.some((record, k) => { const fact = facts[read.next + k]; return !fact || fact[0] !== record.kind || (fact[1] || "") !== (record.id || ""); })) return false;
-      this.fills.push({ from: read.next, records });
-      read.next += records.length;
-      read.at += whole.length;
+      if (facts && records.some((record, j) => { const fact = facts[from + j]; return !fact || fact[0] !== record.kind || (fact[1] || "") !== (record.id || ""); })) return false;
+      this.fills.push({ from, records });
+      at += whole.length;
       head.held += whole.length;
+      // The span's turns take the records in order: one whose last record is here is done, and the
+      // one part way through goes on from where these bytes end.
+      for (let left = records.length; left > 0;) {
+        const read = span[k], n = Math.min(left, read.last + 1 - read.next);
+        read.next += n;
+        left -= n;
+        if (read.next > read.last) { read.at = read.end; read.done = true; k++; }
+        else read.at = at;
+      }
       // A visit that takes the page past what it keeps ends the background read too: what is let go
       // for it is never read again behind the reader's back.
       if (head.held > this.keepBytes) head.full = true;
@@ -466,8 +509,8 @@ export class RecordStore {
       return true;
     };
     try {
-      const len = Math.min(this.headPieceBytes, read.end - read.at);
-      const response = await backend().fetch(`/records?${recordsQuery(this.session, { offset: read.at, len }, head.epoch)}`, { cache: "no-store" });
+      const len = span.length > 1 ? last.end - first.at : Math.min(this.headPieceBytes, first.end - first.at);
+      const response = await backend().fetch(`/records?${recordsQuery(this.session, { offset: first.at, len }, head.epoch)}`, { cache: "no-store" });
       if (!current()) return;
       if (response.status === 409) { this.recover(); return; }
       if (!response.ok) throw new Error(`records HTTP ${response.status}`);
@@ -484,8 +527,11 @@ export class RecordStore {
           if (!take(value)) { reader.cancel().catch(() => {}); this.recover(); return; }
         }
       }
-      if (read.at === before) throw new Error("records: a range brought no whole record");
-      if (read.at >= read.end) {
+      if (at === before) throw new Error("records: a range brought no whole record");
+      // A turn whose bytes are all here and whose records did not come out at its count is not the
+      // turn the index describes.
+      for (const read of span) {
+        if (read.done || read.at < read.end) continue;
         read.done = true;
         if (read.next !== read.last + 1) { this.recover(); return; }
       }
@@ -494,7 +540,7 @@ export class RecordStore {
       if (!current()) return;
       if (error instanceof SyntaxError) { this.recover(); return; }
       // What the read finished is kept; a record it was part way through is read again.
-      if (read.at > before) { head.refusals = 0; head.drops = 0; }
+      if (at > before) { head.refusals = 0; head.drops = 0; }
       if (error instanceof TypeError) head.drops = (head.drops || 0) + 1;
       else head.refusals = (head.refusals || 0) + 1;
       if (head.refusals > HEAD_REFUSALS) { this.recover(); return; }
@@ -517,11 +563,18 @@ export class RecordStore {
     const fill = this.fills.shift();
     if (!fill) return null;
     for (let i = 0; i < fill.records.length; i++) this.records[fill.from + i] = fill.records[i];
-    if (!this.fills.length && this.head?.reads?.every(read => read.done)) {
-      this.head = null; this.index = null;
-      this.handlers.headRead?.();
-    }
+    this.endIfRead();
     return { from: fill.from, to: fill.from + fill.records.length };
+  }
+
+  /** Once every turn is read and every piece taken, the head and its index go: every record is here.
+   *  Asked as a piece goes in and as the reads run out, so the head ends whichever comes last (#s789:
+   *  a turn was marked read only after the page had taken its last piece, so the head never ended and
+   *  search stayed on Enter). */
+  endIfRead() {
+    if (this.fills.length || !this.head?.reads?.every(read => read.done)) return;
+    this.head = null; this.index = null;
+    this.handlers.headRead?.();
   }
 
   /** Apply a pull's reply; false when it made the store start over instead (`recover`). */

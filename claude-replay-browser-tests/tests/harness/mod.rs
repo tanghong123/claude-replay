@@ -5442,7 +5442,7 @@ pub fn queue_the_head(tab: &headless_chrome::Tab, hold_index: bool) {
     use headless_chrome::protocol::cdp::Page;
     let source = r#"(function(){
       var real = window.fetch;
-      window.__tailFrom = null; window.__heldReads = []; window.__readLog = []; window.__answer409 = 0;
+      window.__tailFrom = null; window.__heldReads = []; window.__readLog = []; window.__readT = []; window.__answer409 = 0;
       window.__holdIndex = HOLD; window.__heldIndex = []; window.__tailPulls = 0;
       window.__holdSearch = false; window.__heldSearch = [];
       window.__release = function (n) { var k = n == null ? Infinity : n; while (k-- > 0 && window.__heldReads.length) window.__heldReads.shift().go(); return window.__heldReads.length; };
@@ -5457,7 +5457,7 @@ pub fn queue_the_head(tab: &headless_chrome::Tab, hold_index: bool) {
           var from = Number(new URL(url, location.href).searchParams.get('from'));
           if (window.__tailFrom == null) { window.__tailFrom = from; return real.call(self, input, init); }
           if (from < window.__tailFrom) {
-            window.__readLog.push(from);
+            window.__readLog.push(from); window.__readT.push(performance.now());
             return new Promise(function (res) { window.__heldReads.push({ from: from, go: function () {
               if (window.__answer409 > 0) { window.__answer409--; res(new Response('stale epoch', { status: 409 })); }
               else res(real.call(self, input, init));

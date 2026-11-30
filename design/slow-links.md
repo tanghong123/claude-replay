@@ -4,9 +4,9 @@
 (#s274), shipped in v1.429.0; stage 1, the turn index (#s276), in v1.430.0; stage 2, records by turn
 (#s277, as designed in §6, Hong's option 1 on #s279, with the changes in §6.11), in v1.431.0 to
 v1.433.0; stage 3, search on the server (#s278, §7), in v1.434.0; and §6.6's 16 MB budget (#s285,
-Hong on #s290) in v1.438.0. Left: D3's second half, the desktop reading records by turn too
-(#s769). Hong's direction, from a phone over the
-tailnet: a server-side turn index, fetching only the records the view needs, and server-side search.
+Hong on #s290) in v1.438.0; and D3's second half, the desktop reading records by turn too (#s769,
+§6.7). Hong's direction, from a phone over the tailnet: a server-side turn index, fetching only the
+records the view needs, and server-side search.
 
 ## 1. What it is for
 
@@ -233,7 +233,8 @@ can be a scroll batch old while the reader moves, so "below the reader" is not k
 
 - **The reads** are `/records` byte ranges from the index's offsets: at most 1 MB each, in whole
   records, with #s274's resuming reader. One read at a time; a nearer need goes ahead of a farther
-  one at the next read.
+  one at the next read. A read in the background order takes small turns before its own with it
+  (§6.11, #s785).
 - **The order:**
   1. the turn a jump or a link names;
   2. the turns in the mounted window, then a screen beyond it either way;
@@ -346,8 +347,10 @@ had come from a reader since 2026-11-17. The Mac app had already run it on This 
 What still differs by where the reader is:
 - **What is kept.** A reader over the network keeps about 16 MB of the head (§6.6, Hong's choice
   for a phone's memory on #s290). A reader at the monitor's own machine reads the rest behind it,
-  as it held every record before. So the only change it meets is the order and the placeholders,
-  and a turn it has read is never drawn as a placeholder again. `?keepBytes=` sets either for a case.
+  as it held every record before, and a turn it has read is never drawn as a placeholder again.
+  `?keepBytes=` sets either for a case. What it meets while the head is out is the order, the
+  placeholders, and search on Enter answered by the server (§7.3); once the head is in, the page is
+  as stage 1 left it.
 - **Nothing else.** Every input waits the same way. A fill that would redraw a unit mounted at or
   above the reader waits for a wheel run and a held scrollbar thumb as it waits for a glide and a
   finger (`a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb`).
@@ -361,7 +364,9 @@ worked out once for the pass. By turn the same session was then drawn in 1.0 to 
 task 113 to 122 ms, and the pieces cost under 100 ms of the main thread over the whole open.
 
 Stage 1, the head read whole and landed once, is what every page falls back to when the index
-cannot be read. `?windowed=0` picks it for a case.
+cannot be read. The desktop now meets it only after the index's five tries, about 10 s, where it
+used to read the head beside the index at once; the tail is drawn meanwhile. `?windowed=0` picks
+it for a case.
 
 ### 6.8 What changes where
 
@@ -466,8 +471,24 @@ What changed between this design and the code, each decided in the build:
   desktop was on it until #s769.
 - **Agents still on their way get their targets from the index**, so an agent's jump reads its turn
   and lands; a task's says "still loading" while the head is out.
-- **The task and agent targets are recomputed on each fill** (a scan of the records, cheap beside a
-  render); the projection and the redraw go by the run, as §6.3 says.
+- **The task and agent targets are worked out once for each pass of pieces** (#s769), with the
+  landings, the panes, the filter and search; the projection and the redraw go by the run, as §6.3
+  says. They were worked out for each piece, a scan of every record held, and the 260 pieces that had
+  waited for a desktop open to stop moving cost 3.4 s in one task.
+- **The head ends once every turn is read and every piece taken, whichever comes last** (#s789,
+  `endIfRead`). A turn was marked read only after its range's stream ended, while the page takes a
+  piece as it arrives: the last piece went in with its turn still unread, the head never ended, and
+  search stayed on Enter for the life of the page. A turn is now read as its last record lands,
+  before the page is told.
+- **In the background order a read takes the turns before its own with it** (#s785, `SPAN_BYTES`,
+  256 KB): untouched, each ending where the next begins in the log and in the records, within the
+  span and what the page keeps. One request per turn made a session of many small turns as many
+  round trips. Measured on a desktop with synthetic sessions of small turns: 2,000 turns (1.5 MB)
+  came in 4 requests and were whole in 1.1 s (read whole, 1.0 s; a turn a read, 1,086 requests and
+  7.5 s), and 10,000 turns (7.3 MB) in 21 requests and 1.6 s (read whole, 1.5 s), where a turn a
+  read had made 4,873 requests and was not whole after four minutes. A turn the reader asks for (the
+  window's, a jump's) is still read alone, so it waits at most for one span. `?spanBytes=1` reads a
+  turn at a time for a case.
 - **The sandbox replays a records-by-turn walk** (#s281): an export names where its tail began and
   when it filled (`Export::tail_start`, `Export::fills`); the replay opens the synthetic session records
   by turn with its tail there and lets in one queued piece of the head per recorded fill, on the
@@ -528,7 +549,9 @@ server keeps no lowercased text.
 - The filter: a record still on its way is in the filter's matches when the server says it holds such a
   call. A placeholder is never hidden or dimmed (it holds nothing to filter, and its height is the
   sums'); the filter applies to its unit once it fills.
-- The desktop and the classic page are unchanged: they hold every record.
+- The classic page is unchanged: it holds every record. The desktop reads by turn since #s769, so
+  its search runs on Enter too while the head is out; it reads the rest of the head behind the
+  window (§6.7), so that lasts only as long as the open.
 
 ### 7.4 What proves it
 
