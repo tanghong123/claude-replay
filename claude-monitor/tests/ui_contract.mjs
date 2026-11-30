@@ -4079,16 +4079,41 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   vw.place(hold);
   assert.deepEqual(writes.at(-1), { y: 0, smooth: false }, "…nor above the top");
   assert.ok(writes.every(w => w.y >= 0 && w.y <= Math.max(0, 3000 - H)), `no write past either end: ${JSON.stringify(writes)}`);
-  // The document scrolls by its layout viewport's height, which iOS makes taller than its client box
-  // when zoomed out below 1 (measured on iOS 27: 723px shown and scrolled, `clientHeight` 714); a
-  // zoom in, the keyboard and a desktop leave the box's own height to the pixel.
+  // The engine bounds its writes by the frame's own answer where it gives one.
+  {
+    const asked = [];
+    let at = 0;
+    const own = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => 2000, clientHeight: () => 400, viewportTop: () => 0, maxTop: () => 1591,
+        scrollTo: y => { asked.push(y); at = y; } },
+      recentWrites: [], wrote: null, lastWrite: null, padDebt: 0, offsetOf: () => 1800,
+    });
+    own.place(hold);
+    assert.deepEqual(asked, [1591], "the frame's furthest offset bounds the write, not `scrollHeight - clientHeight` (#s767)");
+  }
+  // iOS scrolls the document by `innerHeight`, measured on iOS 27 at each hold: zoomed out below 1
+  // (a page wider than the phone pinched back) 723 where the box is 714; zoomed in 237 where it is
+  // 292; the keyboard up sideways 223 (its visual viewport 3). A desktop's `innerHeight` holds a
+  // horizontal scrollbar the box does not. The box's height stays the frame's `clientHeight`, so the
+  // gaps and the follow verdicts read as before.
   const savedDocument = globalThis.document, savedWindow = globalThis.window;
   try {
     const page = { clientHeight: 714, scrollHeight: 179024, scrollTop: 178301 };
     globalThis.document = { scrollingElement: page, documentElement: page };
-    for (const [seen, want] of [[722.67, 723], [714, 714], [714.6, 714], [237, 714], [null, 714]]) {
-      globalThis.window = seen == null ? {} : { visualViewport: { height: seen } };
-      assert.equal(documentFrame().clientHeight(), want, `the document's height with a visual viewport of ${seen} (#s767)`);
+    for (const [box, seen, inner, by, what] of [
+      [714, 722.67, 723, 723, "iOS zoomed out below 1"],
+      [292, 237, 237, 237, "iOS zoomed in"],
+      [292, 3, 223, 223, "iOS with the keyboard up, sideways"],
+      [714, 714, 714, 714, "a desktop"],
+      [714, 714, 729, 714, "a desktop with a horizontal scrollbar"],
+      [714, 714.6, 715, 714, "a fraction over the box"],
+      [714, null, 714, 714, "no visual viewport"],
+      [714, 714, 0, 714, "no innerHeight"],
+    ]) {
+      page.clientHeight = box;
+      globalThis.window = Object.assign({ innerHeight: inner }, seen == null ? {} : { visualViewport: { height: seen } });
+      assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
+      assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
     }
   } finally {
     globalThis.document = savedDocument;

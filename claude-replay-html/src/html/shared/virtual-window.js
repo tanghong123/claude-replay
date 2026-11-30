@@ -696,7 +696,7 @@ class VirtualWindow {
     // The tail is the furthest the offset can go, not `scrollHeight`: written as `scrollHeight`
     // the browser clamps it and every placement reads as a full-viewport correction that was
     // never made (the trace showed twelve in a row at the bottom of a quiet page).
-    if (position.source === "tail") return this.furthestTop();
+    if (position.source === "tail") return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
     if (position.source === "model") return this.documentTopOf(position.index) + position.offset;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) {
@@ -2295,9 +2295,10 @@ class VirtualWindow {
     return this.frame.scrollHeight() - this.frame.clientHeight() - this.frame.scrollTop();
   }
 
-  /** The furthest the offset can go: the tail's place, and the bound of every write (#s767). */
+  /** The furthest the offset can go, the bound of every write (#s767): the frame's own answer, which
+   *  on iOS's document is not always `scrollHeight - clientHeight` (`documentFrame`'s `maxTop`). */
   furthestTop() {
-    return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+    return this.frame.maxTop ? this.frame.maxTop() : Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
   }
 
   /** Measured on the EVENT'S clock, never on the handler's (#156). A scroll event carries the
@@ -2641,17 +2642,20 @@ function documentFrame() {
     // The frame's ONE write (framework I2, §4.10): an assignment, or the browser's own animation
     // toward the same offset when the engine asks for a smooth move.
     scrollTo: (y, smooth) => { if (smooth) window.scrollTo({ top: y, behavior: "smooth" }); else el().scrollTop = y; },
-    // The height the document scrolls by, its layout viewport's, which can be taller than its own
-    // client box (#s767): iOS zoomed out below 1 (a page a few pixels wider than the phone, pinched
-    // back) shows and scrolls 723px where `clientHeight` said 714, so every placement at the end,
-    // the tail's included, went 9px past it and bounced. The visual viewport is that height there;
-    // anywhere else (a zoom in, the keyboard up, a desktop) it is the box's or less, and the box's
-    // own height is kept to the pixel.
-    clientHeight: () => {
-      const box = el().clientHeight, seen = window.visualViewport ? window.visualViewport.height : 0;
-      return seen > box + 1 ? Math.ceil(seen) : box;
-    },
+    clientHeight: () => el().clientHeight,
     scrollHeight: () => el().scrollHeight,
+    // The furthest the document's offset can go, the bound of every write (#s767): not always
+    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight` (measured on
+    // iOS 27 at every hold: zoomed out below 1, 723 where the box is 714, so a write at the box's end
+    // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
+    // 223, each letting the offset go further). A desktop's `innerHeight` also holds a horizontal
+    // scrollbar, which the box does not, so the box's height bounds it there, as does the visual
+    // viewport's, the zoomed-out height on iOS (more than a pixel over the box, or the box's own).
+    maxTop: () => {
+      const box = el().clientHeight, inner = window.innerHeight || 0;
+      const seen = window.visualViewport && window.visualViewport.height > box + 1 ? Math.ceil(window.visualViewport.height) : box;
+      return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
+    },
     viewportTop: () => 0,
     // The document is always laid out.
     laidOut: () => true,
@@ -2676,6 +2680,7 @@ function elementFrame(scroller) {
     scrollTop: () => scroller.scrollTop,
     scrollTo: (y, smooth) => { if (smooth) scroller.scrollTo({ top: y, behavior: "smooth" }); else scroller.scrollTop = y; },
     clientHeight: () => scroller.clientHeight,
+    maxTop: () => Math.max(0, scroller.scrollHeight - scroller.clientHeight),
     scrollHeight: () => scroller.scrollHeight,
     viewportTop: () => scroller.getBoundingClientRect().top,
     // A box inside a page can be hidden (its host's `hidden`, #s464, or a hidden ancestor): it then
