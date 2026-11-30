@@ -50,8 +50,8 @@ jobs:
         run: node claude-monitor/tests/ui_contract.mjs
 
   # The real-Chrome harness (claude-replay-browser-tests): hermetic fixtures, both pages,
-  # the classic page as the reference. Visible on every PR; NOT yet a required check — it
-  # becomes one once it has been stable for a while (CLAUDE.md, "Browser (real Chrome)").
+  # the classic page as the reference. Its one result, `browser (real Chrome)`, is a required
+  # check on main since 2026-11-30 (#s787; CLAUDE.md, "Browser (real Chrome)").
   # `known_red_<task>` cases are queued bugs' repros and are skipped by the gate on purpose.
   #
   # The suite runs as LEGS on separate runners (#s448): every case takes `serial()`, so on one

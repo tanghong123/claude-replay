@@ -65,6 +65,13 @@ let appMounted = false;
  *    pane's tabs, the search). The ids the list and the view pass each other are mapped (the address
  *    and the list hold `<machine>/<id>`, the view the machine's own); write mode follows the open
  *    session's machine (off, with no session open); ⌘K's rows name their machine. It takes `assets`.
+ *    An entry may also give the machine's own `address` (#s772, design/app-mount.md, "Copy link"), an
+ *    http(s) address with no user or password in it: the monitor's page there, its root (such as
+ *    `https://<name>.ts.net:2727/`, never the `/pair` page the app paired at). A record's Copy link then
+ *    copies that page for the session (`<address>?session=<its own id>#<record>`, the address's own
+ *    path kept, its query and hash not), which opens outside the app.
+ *    A machine with none offers no Copy link on a page that is not http(s), the native app's scheme,
+ *    whose own address is useless outside it.
  *  - `assets`: where mdrev's bundle and the Mermaid runtime load from when the app carries them
  *    itself, `{ mdrev, mdrevVersion, mermaid }`, passed to the view as it is (the view's doc comment
  *    says each); `machines` requires it, since no one machine's bundle may serve every machine. The
@@ -96,6 +103,16 @@ if (options.backend != null && options.machines != null) throw new Error("mountA
 if (options.backend == null && options.machines == null) throw new Error("mountApp needs its backend: the server the web app reads, as a backend handle (backendHandle()), or the machines it reads");
 if (options.backend != null && typeof options.backend.fetch !== "function") throw new Error(`mountApp takes its backend as a backend handle (backendHandle()), not ${said(options.backend)}`);
 if (options.machines != null && !(Array.isArray(options.machines) && options.machines.length)) throw new Error(`mountApp takes its machines as a list of { machine, label, handle }, never empty, not ${said(options.machines)}`);
+for (const entry of options.machines || []) {
+  if (entry?.address == null) continue;
+  let url = null;
+  try { url = new URL(String(entry.address)); } catch (_) { /* refused below */ }
+  // A user or password in it would be copied into every link the reader shares; the refusal names the
+  // address without them, since a host may log what a mount says.
+  const credentials = !!url && !!(url.username || url.password);
+  const shown = credentials ? said(`${url.protocol}//…@${url.host}${url.pathname}`) : said(entry.address);
+  if (typeof entry.address !== "string" || !url || (url.protocol !== "http:" && url.protocol !== "https:") || credentials) throw new Error(`mountApp takes a machine's address as its own http(s) address, the page a copied link opens, with no user or password in it, not ${shown}`);
+}
 if (options.machines != null && options.assets == null) throw new Error("mountApp takes its machines with its assets: where mdrev's bundle and the Mermaid runtime load from, which no one machine may serve for every machine");
 checkAssets(options.assets ?? undefined, "mountApp");
 if (options.version != null && typeof options.version !== "string") throw new Error(`mountApp takes its version as a string, the release its brand names, not ${said(options.version)}`);
@@ -131,6 +148,23 @@ let viewMachine = merged ? options.machines[0].machine : "";
  *  its own: a host that changes its list afterwards changes neither. */
 const handles = new Map((options.machines || []).map(entry => [entry.machine, entry.handle]));
 const handleOf = machine => (merged ? handles.get(machine) : options.backend);
+/** Each machine's own address (#s772), as the app gave it: the monitor's page there. A machine the
+ *  app gave none has no entry, nor has the one server, whose page is the monitor's own. */
+const addresses = new Map((options.machines || []).filter(entry => entry.address != null).map(entry => [entry.machine, new URL(entry.address)]));
+/** The link a record's Copy link copies on `machine` (#s772): the machine's own page for the
+ *  session, by the machine's own id, with the record's id as its hash. Undefined for a machine with
+ *  no address, so the view decides by the page's own address, which on the native app's scheme is none. */
+const linkOn = machine => {
+  const at = addresses.get(machine);
+  if (!at) return undefined;
+  return ({ session, record }) => {
+    const url = new URL(at.href);
+    url.search = ""; url.hash = "";
+    url.searchParams.set("session", session);
+    url.hash = record;
+    return url.href;
+  };
+};
 /** Where a list id is read: its machine and the machine's own id (`<machine>/<id>` over several
  *  machines, the id itself for the one server); null for an id no machine of the list holds. */
 const place = id => {
@@ -1046,6 +1080,8 @@ viewHandle = mountSessionView(viewRoot.element(), {
   show: showFor(VIEW_CONTROLS),
   reviewSheet: options.reviewSheet ?? undefined,
   frame: options.frame ?? undefined,
+  // #s772: Copy link copies the machine's own page for the record, where the app gave its address.
+  linkFor: linkOn(viewMachine),
   grid: app,
   keyboard: "page",
   write: { on: writeOn, confirm: confirmWrite },

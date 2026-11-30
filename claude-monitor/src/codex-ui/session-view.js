@@ -30,7 +30,7 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, peerHue, peerLabelRest, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, replyContext } from "./view-model.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, peerHue, peerLabelRest, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
 import { Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
@@ -50,7 +50,7 @@ export const KEYBOARD_MODES = Object.freeze(["engaged", "page"]);
 /** Every option `mountSessionView` takes; any other name is refused, so a misspelt or retired one
  *  (the old `toast`, `keys` or `controls`) fails loudly rather than being dropped. */
 export const MOUNT_OPTIONS = Object.freeze([
-  "theme", "grid", "backend", "show", "keyboard", "write", "frame", "assets", "reviewSheet", "detachTo",
+  "theme", "grid", "backend", "show", "keyboard", "write", "frame", "assets", "reviewSheet", "detachTo", "linkFor",
   "selectedId", "sessionRow", "sessionWorkers", "selectSession", "renderList", "refreshIndex", "pauseIndex", "resumeIndex",
   "onTitle", "onTurn", "onInfo", "onFile", "onLinkCopied", "onToast", "onOutline",
   "room", "parentShown", "openList", "openSidebar", "paneLayout",
@@ -72,9 +72,9 @@ export const MOUNT_OPTIONS = Object.freeze([
  *  Options, each named in `MOUNT_OPTIONS`; any other name is refused. Required: `grid`, `selectedId`,
  *  `sessionRow`, `sessionWorkers`, `selectSession`, `renderList`, `refreshIndex`, `pauseIndex` and
  *  `resumeIndex`. The rest are optional: a host may leave out `theme`, `backend`, `show` and
- *  `keyboard` (each has a default), `write` (writes are not offered without it), `frame`, `assets`
- *  and `reviewSheet` (the native app's), `detachTo` (tabs open at the server's own pages), and every
- *  handler of what the view tells it.
+ *  `keyboard` (each has a default), `write` (writes are not offered without it), `frame`, `assets`,
+ *  `reviewSheet` and `linkFor` (the native app's), `detachTo` (tabs open at the server's own pages),
+ *  and every handler of what the view tells it.
  *  - `theme`: "light" (the default) or "dark", carried by the view's element, where its stylesheet
  *    reads it; the handle's `setTheme` changes it.
  *  - `grid`: the box around the view (the app's `#app`). The phone's sheets are measured against it
@@ -138,6 +138,13 @@ export const MOUNT_OPTIONS = Object.freeze([
  *    needed: the native app keeps every address it gave for the life of the page, unless it decides
  *    otherwise itself. An answer that is not an address, or a refusal,
  *    shows the pane's own error (and is asked again the next time the tab is shown).
+ *  - `linkFor({ session, record })`: the native app's, which the kit's guide does not list (#s772,
+ *    design/app-mount.md, "Copy link"): the address a record's Copy link copies, given the view's
+ *    own id of the session and the record's id, as an http(s) address, or null for none. Without it
+ *    the view copies the page's own address with the record's id as its hash, the record's link on
+ *    the monitor's page; on a page that is not http(s) (the native app's own scheme) that is no link,
+ *    so there, without it, no record offers Copy link. An answer that is no http(s) address, or a
+ *    throw, copies nothing and says so; a throw is also reported (`reportError`).
  *  - `assets`: the native app's, which the kit's guide does not list (#s595, design/app-mount.md,
  *    "Kept for the native app"): where mdrev's bundle and the Mermaid runtime load from when the
  *    host carries them itself, rather than from the server: `{ mdrev, mdrevVersion, mermaid }`,
@@ -170,7 +177,7 @@ export const MOUNT_OPTIONS = Object.freeze([
  *  - `onInfo({ session })`: the reader pressed for the session's Info (the view opens it itself).
  *  - `onFile({ name, path, text })`: a file opened in the artifact pane: the file's name, its path
  *    ("" for none), and the text the transcript carries for it (null for none).
- *  - `onLinkCopied({ url, record })`: the reader copied a link to a record.
+ *  - `onLinkCopied({ url, record })`: the reader copied a link to a record; `url` is the link copied.
  *  - `onToast(message)`: say something briefly. A host that leaves it out hears nothing of what the
  *    view says this way, a send the compose box held or the server refused among it.
  *  - `onOutline({ wanted })`: whether the reader wants the outline open (#s431 stage 3,
@@ -218,6 +225,7 @@ if (!KEYBOARD_MODES.includes(keyboardMode)) throw new Error(`mountSessionView ta
 if (options.write !== undefined && !(typeof options.write?.on === "function" && typeof options.write?.confirm === "function")) throw new Error("mountSessionView takes its write as { on, confirm }, two functions, or none for a host that offers no writes");
 if (options.room !== undefined && typeof options.room !== "function") throw new Error("mountSessionView takes its room as a function answering how many pixels its host could give, or none");
 if (options.frame !== undefined && typeof options.frame !== "function") throw new Error("mountSessionView takes its frame as a function from a page's HTML to the address its frame loads");
+if (options.linkFor !== undefined && typeof options.linkFor !== "function") throw new Error("mountSessionView takes its linkFor as a function answering the address a record's Copy link copies, or none");
 if (options.reviewSheet !== undefined && typeof options.reviewSheet !== "boolean") throw new Error(`mountSessionView offers its review sheet at every width or not by true or false, not ${JSON.stringify(options.reviewSheet)}`);
 checkAssets(options.assets, "mountSessionView");
 if (options.detachTo !== undefined && !((typeof options.detachTo === "string" && options.detachTo) || typeof options.detachTo === "function")) throw new Error("mountSessionView takes its detachTo as the address of the page its tabs open at, or a function answering one, or none");
@@ -303,6 +311,9 @@ function unwriteStyle(node, name) {
 // The view's own stores, fresh for this mount (stage 7): the open session's records and how they are
 // drawn, and how the view is laid out and read, with the reader's remembered choices.
 const recordState = createRecordState();
+// #s772: whether a record offers Copy link. A host's `linkFor` answers for it; without one the page's
+// own address is the link, which on a page that is not http(s) (the native app's scheme) is none.
+recordState.noLinks = options.linkFor === undefined && recordLink(location.href, "") === null;
 // What each record root's search marks were made for and what the root held once marked (#s760,
 // `markRoots`): a root whose marks would come out the same is left as it is.
 const searchMarked = new WeakMap();
@@ -683,12 +694,18 @@ bindComponentEvents(transcript, recordState, {
   codeWrap: key => setCodeOverride(key, { wrap: !effectiveCode(key).wrap }),
   remember: () => viewport.scheduleRemember(),
   copySpot: async (id, button) => {
-    const url = new URL(location.href);
-    url.hash = id;
-    const copied = await copyText(url.href);
+    // #s772: the host's link where it supplies one (the native app's: the machine's own address),
+    // else the page's address with the record's id as its hash.
+    let chosen;
+    if (options.linkFor) {
+      try { chosen = options.linkFor({ session: recordState.session || "", record: String(id) }) ?? null; } catch (error) { (globalThis.reportError || console.error)(error); chosen = null; }
+    }
+    const link = recordLink(location.href, id, chosen);
+    if (!link) { toast("This record has no link to copy here"); return; }
+    const copied = await copyText(link);
     if (unmounted) return;
     if (!copied) { toast("Copy failed — check the browser's clipboard permission"); return; }
-    say(options.onLinkCopied, { url: url.href, record: String(id) });
+    say(options.onLinkCopied, { url: link, record: String(id) });
     clearTimeout(button._spotTimer);
     button.classList.add("copied");
     button.querySelector("span").textContent = "✓";

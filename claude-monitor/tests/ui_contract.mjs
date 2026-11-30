@@ -25,7 +25,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -608,7 +608,22 @@ assert.doesNotMatch(productionCss, /image-lightbox/, "the app shell enlarges ima
 assert.match(productionCss, /\.tree-project-more\{/, "projects with many sessions need an inline disclosure control");
 assert.match(productionCss, /\.prompt-copy-shell\.collapsed/, "long prompts need a bounded collapsed surface");
 assert.match(productionCss, /\.spot-link\{/, "message permalinks need a subtle production treatment");
-assert.match(viewSource, /url\.hash = id/, "message permalinks must copy a session URL with a stable record hash");
+assert.match(viewSource, /const link = recordLink\(location\.href, id, chosen\);/, "message permalinks must copy a session URL with a stable record hash");
+// #s772: the link a record's Copy link copies. The page's own address with the record's hash where
+// the host gives none; the host's own where it does; and only an http(s) address is a link, so the
+// native app's scheme, a host's null and an answer that is no address copy nothing.
+for (const [page, record, chosen, link, why] of [
+  ["http://127.0.0.1:2727/?session=abc", "b12", undefined, "http://127.0.0.1:2727/?session=abc#b12", "the page's address with the record's hash"],
+  ["https://mini.example.ts.net:2727/?session=abc#b3", "b12", undefined, "https://mini.example.ts.net:2727/?session=abc#b12", "a hash the page had is replaced"],
+  ["app://monitor/index.html?session=m%2Fabc", "b12", undefined, null, "the native app's scheme is no link"],
+  ["app://monitor/index.html", "b12", "https://book.example.ts.net:2727/?session=abc#b12", "https://book.example.ts.net:2727/?session=abc#b12", "the host's link, as it gave it"],
+  ["http://127.0.0.1:2727/", "b12", null, null, "a host's null is none, whatever the page"],
+  ["http://127.0.0.1:2727/", "b12", "app://monitor/x", null, "a host's answer on another scheme is none"],
+  ["http://127.0.0.1:2727/", "b12", "not an address", null, "and one that is no address"],
+]) assert.equal(recordLink(page, record, chosen), link, `recordLink: ${why}`);
+assert.match(viewSource, /^recordState\.noLinks = options\.linkFor === undefined && recordLink\(location\.href, ""\) === null;$/m, "#s772: with no host link, a page whose own address is none offers no Copy link");
+assert.match(componentsText, /\$\{head\}\$\{view\.id && !state\?\.noLinks \? `<button class="spot-link renderer-spot"/, "#s772: a call's Copy link is drawn only where there is a link");
+assert.match(componentsText, /const spot = unit\.view\?\.id && !state\?\.noLinks\n/, "#s772: and a turn's");
 assert.match(viewSource, /function landOnHash\(\)/, "record hashes must land through the virtual viewport");
 assert.match(viewportSource, /jumpToRecord\(recordIndex, reveal = "record", pin = undefined\)/, "deep links must materialize virtualized records before scrolling");
 assert.match(viewportSource, /reveal = "record"/, "navigation must carry an explicit reveal depth");
@@ -5923,6 +5938,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(mount({ machines, assets, theme: "dark", show: { detach: false, arrangements: false }, onMachines: () => {}, reviewSheet: true, frame: () => "app-frame://page/1" }), "drawn", "the native app's: a start theme, controls off, its Machines row, Review at every width and its frame");
   assert.equal(mount({ backend: handle, theme: "light", show: {}, reviewSheet: false }), "drawn", "a light start, no control off, no sheet");
   assert.equal(mount({ backend: handle, theme: null, show: null, onMachines: null, reviewSheet: null, frame: null }), "drawn", "each left empty is none");
+  // #s772: a machine's own address, for the link a record's Copy link copies; http(s) only, or none.
+  assert.equal(mount({ machines: [{ ...machines[0], address: "https://tern-mini.example.ts.net:2727" }, { ...machines[1], address: null }], assets }), "drawn", "a machine's address, and one with none");
+  assert.equal(mount({ machines: [{ ...machines[0], address: "http://192.0.2.7:2727/" }], assets }), "drawn", "plain http too");
   for (const [options, why] of [
     [{}, "needs its backend"],
     [{ backend: "/m" }, "backend handle.*\"/m\""],
@@ -5936,6 +5954,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     [{ machines: [{ machine: "mini/1", handle }], assets }, "no \"/\" in it"],
     [{ machines: [machines[0], machines[0]], assets }, "two machines named mini"],
     [{ machines: [{ machine: "mini" }], assets }, "through a backend handle"],
+    [{ machines: [{ ...machines[0], address: "app://monitor/" }], assets }, "address as its own http\\(s\\) address.*\"app://monitor/\""],
+    [{ machines: [{ ...machines[0], address: "tern-mini" }], assets }, "address as its own http\\(s\\) address.*\"tern-mini\""],
+    [{ machines: [{ ...machines[0], address: 2727 }], assets }, "address as its own http\\(s\\) address.*2727"],
+    // Assembled at run time: CI's secret scan reads every line, and a password in an address is its shape.
+    [{ machines: [{ ...machines[0], address: ["https://reader", "not-a-secret@tern-mini.example.ts.net:2727/"].join(":") }], assets }, "address as its own http\\(s\\) address.*no user or password"],
+    [{ machines: [{ ...machines[0], address: "https://reader@tern-mini.example.ts.net:2727/" }], assets }, "address as its own http\\(s\\) address.*no user or password"],
     [{ backend: handle, assets: "app://monitor" }, "assets as \\{ mdrev, mdrevVersion, mermaid \\}"],
     [{ backend: handle, assets: { ...assets, styles: "x" } }, "no asset named styles"],
     [{ backend: handle, assets: { ...assets, mdrevVersion: "" } }, "mdrevVersion as a string that is not empty"],
@@ -5952,6 +5976,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     [{ backend: handle, reviewSheet: "yes" }, "review sheet at every width or not by true or false, not \"yes\""],
     [{ backend: handle, frame: "app-frame://x" }, "frame as a function"],
   ]) assert.match(String(mount(options)), new RegExp(`^refused: .*${why}`), `refused: ${why}`);
+  // #s772: the refusal names the address without its user and password, which a host may log.
+  const withCredentials = String(mount({ machines: [{ ...machines[0], address: ["https://reader", "not-a-secret@tern-mini.example.ts.net:2727/x"].join(":") }], assets }));
+  assert.match(withCredentials, /not "https:\/\/…@tern-mini\.example\.ts\.net:2727\/x"$/, "the address is named with its credentials left out");
+  assert.doesNotMatch(withCredentials, /reader|not-a-secret/, "neither the user nor the password is in the refusal");
   for (const [options, why] of [[null, "as an object, not null"], ["/m", "as an object, not \"/m\""], [[handle], "as an object"]]) {
     assert.match(String(mount(options)), new RegExp(`^refused: .*${why}`), `options that are no object are refused: ${why}`);
   }
@@ -5971,7 +5999,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(mountSource, /^const showFor = controls => Object\.fromEntries\(Object\.entries\(options\.show \|\| \{\}\)\.filter\(\(\[name\]\) => controls\.includes\(name\)\)\);$/m, "show is split by the controls each part declares");
   assert.match(mountSource, /^listHandle = mountSessionList\([\s\S]*?^  show: showFor\(LIST_CONTROLS\),$/m, "the list gets its own");
   const viewCall = /^viewHandle = mountSessionView\(viewRoot\.element\(\), \{\n([\s\S]*?)\n\}\);/m.exec(mountSource)[1];
-  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
+  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,", "  linkFor: linkOn(viewMachine),"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
+  // #s772: the link on a machine with an address is that machine's page for the session, by its own id.
+  const linkOnSource = /^const addresses = [^\n]*\n[\s\S]*?^const linkOn = (machine => \{[\s\S]*?^\};)$/m.exec(mountSource);
+  assert.ok(linkOnSource, "the mount builds each machine's link");
+  const linkOn = new Function("addresses", `return ${linkOnSource[1].slice(0, -1)};`)(new Map([["book", new URL("https://skua-book.example.ts.net:2727/?x=1#y")]]));
+  assert.equal(linkOn("mini"), undefined, "a machine with no address gives the view no link, so the page's own decides");
+  assert.equal(linkOn("book")({ session: "cccc-1", record: "b7" }), "https://skua-book.example.ts.net:2727/?session=cccc-1#b7", "one with an address: its page for the session by its own id, the record's hash, nothing else of the address's query or hash");
   assert.match(mountSource, /^if \(options\.onMachines\) drawMachines\(options\.onMachines\);$/m, "the Machines row and glyph are drawn only for onMachines");
   assert.match(mountSource, /^  row\.onclick = head\.onclick = rail\.onclick = \(\) => onMachines\(\);\n  page\.byId\("searchBtn"\)\.after\(row\);\n  page\.byId\("themeBtn"\)\.before\(head\);\n  \(railFilter \|\| page\.byId\("sidebarMiniSearch"\)\)\.after\(rail\);$/m, "the row after Search, the drawer head's glyph before the theme (#s705), the rail's after its filter (or Search, with no filter), each calling it");
   const themeToStart = new Function(`return ${/^export const themeToStart = (.*);$/m.exec(mountSource)[1]}`)();

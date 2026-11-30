@@ -14,6 +14,21 @@ export const escapeText = value => String(value ?? "").replace(/[&<>"']/g, ch =>
 // Character references preserve CR through HTML parser newline normalization.
 export const literalText = value => escapeText(value).replace(/\r/g, "&#13;");
 
+/** The address a record's Copy link copies (#s772): `chosen`, the host's answer, where the host
+ *  gave one (`undefined` where it did not ask); else the page's own address, `page`, with the
+ *  record's id as its hash, which is the record's link on the monitor's page. Only an http(s) address
+ *  is a link: anything else (the native app's own scheme, an answer that is no address, a host's
+ *  null) is null, nothing to copy. */
+export function recordLink(page, record, chosen) {
+  if (chosen === null) return null;
+  try {
+    const url = new URL(chosen === undefined ? page : String(chosen));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (chosen === undefined) url.hash = String(record);
+    return url.href;
+  } catch { return null; }
+}
+
 /** An agent's name as the shell writes it: the session list's heads and the session view's top bar
  *  and runtime rows read the same one. */
 export const agentName = id => ({ claude: "Claude Code", codex: "Codex", qoder: "Qoder", qoderwork: "QoderWork", qwenwork: "Qwenwork", antigravity: "Antigravity" })[id] || id;

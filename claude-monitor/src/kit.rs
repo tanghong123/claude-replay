@@ -418,12 +418,15 @@ mod tests {
     /// owner to rule on first. `assets` is the native app's too (#s595, design/app-mount.md): where
     /// mdrev's bundle and the Mermaid runtime load from when the app carries them itself; and so is
     /// `reviewSheet` (#s596, Hong on #s555: "The phone's Review sheet on an iPad too (native app
-    /// only)"), the pane's Review and its sheet offered at every width.
-    const VIEW_WITHHELD: [&str; 8] = [
+    /// only)"), the pane's Review and its sheet offered at every width; and `linkFor` (#s772, under
+    /// #s551's native integration), the link a record's Copy link copies, which the app builds from
+    /// each machine's own address. Whether every host is offered it is the owner's (#s788).
+    const VIEW_WITHHELD: [&str; 9] = [
         "keyboard",
         "frame",
         "assets",
         "reviewSheet",
+        "linkFor",
         "parentShown",
         "openList",
         "openSidebar",
