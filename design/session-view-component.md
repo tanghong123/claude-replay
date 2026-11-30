@@ -416,8 +416,8 @@ pane, so step 6 also makes the view's root what they are placed against.
        say none at once. The app's own subtitle keeps its old timing.
      - `onInfo({ session })`: the reader pressed for the session's Info: the phone's Info button,
        the outline footer's, or the collapsed rail's, when the press opens it. A hover's peek is not
-       a request. The view still opens its own popover; a host whose bar shows Info is step 6 of
-       `design/embedding.md`.
+       a request. The view still opens its own popover; a host whose own bar shows Info handles it,
+       and the app draws none (#s781).
      - `onFile({ name, path, text })`: the artifact pane was asked to show a file (`Preview.open`,
        and the first of an Open all, the one it shows). `name` is the file's own, not an Open all
        tab's label ("image.png 1/4"); `path` is "" for none, and `text` is the text the transcript

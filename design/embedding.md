@@ -1,8 +1,7 @@
 # agent-monitor as an embeddable module and an app
 
 > **DRAFT 2** (#s406, 2026-11-07). The owner's direction (#s408) replaced the first draft's
-> options. **The nine steps of "The order of the work" have shipped, short of the two pieces named
-> as left below:** the request layer (#s416) in v1.491.0, the contract (#s421) in v1.493.0, the
+> options. **The nine steps of "The order of the work" have shipped:** the request layer (#s416) in v1.491.0, the contract (#s421) in v1.493.0, the
 > backend a host mounts (#s426) in v1.494.0 to v1.496.0, the session view (#s429) in v1.496.0 to
 > v1.507.0, the session list (#s430) in v1.508.0 to v1.512.0, layout by pane (#s431) in v1.514.0
 > to v1.523.0, the kit (#s432) in v1.524.0, and detached views (#s433) and the web app as one
@@ -216,7 +215,7 @@ set it on the phone (#s37). An app-drawn bar would be a second copy for one host
 option to hide the view's bar and handle calls to open its menu and Info, new contract for nothing a
 reader sees. The events are held from outside the view all the same: the app passes a handler for
 each, `the_app_shell_hears_what_its_session_view_tells_its_host` records every call on its way to
-them, and the kit's host page in `kit.rs` hears the title as a host does.
+them, and the kit's host page in `kit.rs` passes an `onTitle` as a host would.
 
 Its server keeps answering the contract it already answers. Its auth, pairing and the file gate
 do not change.
