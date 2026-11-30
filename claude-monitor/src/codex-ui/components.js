@@ -204,7 +204,7 @@ function renderRenderer(view, index, state, inherited) {
   const toolName = view.t === "tool" ? ` data-tool-name="${escapeText(view.name)}"` : "";
   // The tool `o(…)` asks of this record (#367) — session-view.js `toolNameOf`'s reading, for marks and dimming.
   const searchTool = /^(bash|read|write|edit|skill|tool)$/.test(view.raw?.kind || "") ? ` data-search-tool="${escapeText(view.raw.tool || view.raw.head?.name || "")}"` : "";
-  return `<div class="turn assistant renderer-turn"${view.run ? ` data-run="${escapeText(view.run)}"` : ""} data-kind="${escapeText(view.t)}" data-record-kind="${escapeText(view.raw?.kind || view.renderer)}"${toolName}${searchTool} data-block-index="${escapeText(index)}"><div class="renderer ${noninteractive ? "noninteractive" : closed ? "closed" : ""}" data-renderer data-record-id="${escapeText(key)}" data-renderer-kind="${escapeText(view.renderer)}" data-state="${escapeText(status)}"${view.word ? ` data-state-word="${escapeText(view.word)}"` : ""}${state.fullTargets?.has(key) ? ' data-target="full"' : ""}>${head}${view.id ? `<button class="spot-link renderer-spot" type="button" data-spot-link="${escapeText(view.id)}" aria-label="Copy a link to this call" title="Copy a link to this call"><span aria-hidden="true">#</span></button>` : ""}${view.children?.length ? `<button class="renderer-children-toggle" type="button" data-renderer-children-bulk aria-pressed="false" title="Expand all nested levels">${svg("expandStack")}</button>` : ""}${noninteractive ? "" : `<div class="renderer-body"><div class="renderer-output">${bodyMarkup}</div>${children}</div>`}${view.run ? fleetHtml(view.run, state) : ""}</div></div>`;
+  return `<div class="turn assistant renderer-turn"${view.run ? ` data-run="${escapeText(view.run)}"` : ""} data-kind="${escapeText(view.t)}" data-record-kind="${escapeText(view.raw?.kind || view.renderer)}"${toolName}${searchTool} data-block-index="${escapeText(index)}"><div class="renderer ${noninteractive ? "noninteractive" : closed ? "closed" : ""}" data-renderer data-record-id="${escapeText(key)}" data-renderer-kind="${escapeText(view.renderer)}" data-state="${escapeText(status)}"${view.word ? ` data-state-word="${escapeText(view.word)}"` : ""}${state.fullTargets?.has(key) ? ' data-target="full"' : ""}>${head}${view.id && !state?.noLinks ? `<button class="spot-link renderer-spot" type="button" data-spot-link="${escapeText(view.id)}" aria-label="Copy a link to this call" title="Copy a link to this call"><span aria-hidden="true">#</span></button>` : ""}${view.children?.length ? `<button class="renderer-children-toggle" type="button" data-renderer-children-bulk aria-pressed="false" title="Expand all nested levels">${svg("expandStack")}</button>` : ""}${noninteractive ? "" : `<div class="renderer-body"><div class="renderer-output">${bodyMarkup}</div>${children}</div>`}${view.run ? fleetHtml(view.run, state) : ""}</div></div>`;
 }
 
 /** The fleet a workflow call launched (#119), as the classic page's `fillFleet` draws it: one
@@ -387,7 +387,8 @@ export function renderUnit(unit, state) {
     return root;
   }
   if (placeholderUnit(unit)) return renderPlaceholder(unit);
-  const spot = unit.view?.id
+  // #s772: a page whose own address is no link (the native app's scheme) and no host link: none.
+  const spot = unit.view?.id && !state?.noLinks
     ? `<button class="spot-link" type="button" data-spot-link="${escapeText(unit.view.id)}" aria-label="Copy a link to here" title="Copy a link to here"><span aria-hidden="true">#</span></button>`
     : "";
   const raw = rawFor(unit, state);

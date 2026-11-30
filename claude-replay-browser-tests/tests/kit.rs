@@ -3172,3 +3172,127 @@ fn drawer_head_facts(tab: &headless_chrome::Tab) -> serde_json::Value {
     );
     serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default()
 }
+
+/// #s772 (design/app-mount.md, "Copy link"): the native app gives a machine its own address, and a
+/// record's Copy link on that machine copies that machine's page for the session, by the machine's
+/// own id, which opens outside the app; the link names nothing of the app's page. A machine with no
+/// address, on a page that is http(s) as this one is, copies the page's own address with the
+/// record's hash, as the monitor's page does. (A page on the native app's scheme with no address
+/// draws no Copy link; the contract holds that, since no case here serves a page on that scheme.)
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_web_app_over_two_machines_copies_each_machines_own_link() {
+    let _serial = serial();
+    let base = base("kit-app-links");
+    let stores = Stores::new(&base);
+    stores.claude_session(
+        SID_A_TOO,
+        &(harness::user_at(
+            "how many tern chicks fledged?",
+            &harness::rfc3339_secs_ago(300),
+        ) + &harness::assistant_at("thirty, by the last count", &harness::rfc3339_secs_ago(290))),
+    );
+    let monitor = Monitor::spawn(Kind::V1, 3337, &base, Some(&stores), true);
+    let there_base = base.join("machine-b");
+    let there_stores = Stores::new(&there_base);
+    there_stores.claude_session(
+        SID_BOTH,
+        &(harness::user_at(
+            "count the skua burrows on the ridge",
+            &harness::rfc3339_secs_ago(200),
+        ) + &harness::assistant_at("forty-one, by the cairn", &harness::rfc3339_secs_ago(190))),
+    );
+    let there = Monitor::spawn(Kind::V1, 3338, &there_base, Some(&there_stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let entry_b = r#"label: "skua-book.tail5e1f.ts.net", handle:"#;
+    assert!(
+        APP_MACHINES_HOST.contains(entry_b),
+        "the host page names machine b"
+    );
+    let own = "https://skua-book.tail5e1f.ts.net:2727/";
+    let mut answers = kit_answers("");
+    answers.push(Answer {
+        pattern: "*/kit-machines*".into(),
+        path: "/kit-machines".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: APP_MACHINES_HOST
+            .replace(
+                entry_b,
+                &format!(r#"label: "skua-book.tail5e1f.ts.net", address: "{own}", handle:"#),
+            )
+            .replace("{{MDREV}}", claude_monitor::kit::MDREV)
+            .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path()),
+    });
+    harness::answer_and_relay_in_browser(
+        &tab,
+        answers,
+        vec![
+            harness::Relay {
+                prefix: "/machine-b".into(),
+                port: there.port,
+                token: there.token(),
+            },
+            harness::Relay {
+                prefix: "/app-vendor".into(),
+                port: monitor.port,
+                token: monitor.token(),
+            },
+        ],
+    );
+    let address = |id: &str| {
+        format!(
+            "{}?session={}",
+            monitor.url("kit-machines"),
+            id.replace('/', "%2F")
+        )
+    };
+    let now = "JSON.stringify({ host: window.__host, transcript: (document.querySelector('#sessionView .transcript') || {}).innerText, links: document.querySelectorAll('#sessionView .virtual-window [data-spot-link]').length, copied: window.__copied, address: location.href })";
+    // Opens the session at `id`, waits for `text` in its transcript, then presses the first record's
+    // Copy link and answers what it copied and the record it named.
+    let copy_on = |id: &str, text: &str| -> (String, String, String) {
+        tab.navigate_to(&address(id)).unwrap();
+        tab.wait_until_navigated().unwrap();
+        until(
+            &tab,
+            &format!("!!(window.__host && window.__host.mounted) && ((document.querySelector('#sessionView .transcript') || {{}}).innerText || '').includes({text:?}) && !!document.querySelector('#sessionView .virtual-window [data-spot-link]')"),
+            &format!("{id} open, with a record's Copy link"),
+            Duration::from_secs(30),
+            now,
+        );
+        harness::stub_clipboard(&tab);
+        let record = eval(&tab, "(function(){ var b = document.querySelector('#sessionView .virtual-window [data-spot-link]'); b.click(); return b.dataset.spotLink; })()")
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        until(
+            &tab,
+            "window.__copied != null",
+            "the link copied",
+            Duration::from_secs(10),
+            now,
+        );
+        let page = eval(&tab, "location.href.split('#')[0]")
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        (harness::copied_text(&tab), record, page)
+    };
+    let (copied, record, _) = copy_on(&format!("b/{SID_BOTH}"), "forty-one, by the cairn");
+    assert!(!record.is_empty(), "a record of machine b offers Copy link");
+    assert_eq!(
+        copied,
+        format!("{own}?session={SID_BOTH}#{record}"),
+        "machine b's own page for the session, by its own id, with the record's hash"
+    );
+    let (copied, record, page) = copy_on(&format!("a/{SID_A_TOO}"), "thirty, by the last count");
+    assert!(
+        page.contains(&format!("session=a%2F{SID_A_TOO}")),
+        "the page's address names the open session: {page}"
+    );
+    assert_eq!(
+        copied,
+        format!("{page}#{record}"),
+        "machine a gave no address: the page's own address with the record's hash"
+    );
+}
