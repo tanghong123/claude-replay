@@ -7905,7 +7905,7 @@ fn a_view_its_host_hides_keeps_the_reader_s_place() {
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_view_its_host_hides_keeps_the_reader_s_place_as_the_head_lands() {
-    head_lands_while_the_view_is_hidden(3124, "host-hidden-head", false);
+    head_lands_while_the_view_is_hidden(3124, "host-hidden-head", false, false);
 }
 
 /// The same, for a reader at the top of the tail with the "Loading earlier turns" card in view: the
@@ -7915,10 +7915,27 @@ fn a_view_its_host_hides_keeps_the_reader_s_place_as_the_head_lands() {
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_view_its_host_hides_keeps_the_reader_on_the_card_as_the_head_lands() {
-    head_lands_while_the_view_is_hidden(3125, "host-hidden-head-card", true);
+    head_lands_while_the_view_is_hidden(3125, "host-hidden-head-card", true, false);
 }
 
-fn head_lands_while_the_view_is_hidden(port: u16, case: &str, at_card: bool) {
+/// #s769: a host on this machine reads by turn too, where the prepend is the turn index landing (the
+/// card giving way to the placeholders, design/slow-links.md §6.3). The same two readers keep their
+/// place when it lands while the host has the view hidden.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_view_its_host_hides_keeps_the_reader_s_place_as_the_index_lands() {
+    head_lands_while_the_view_is_hidden(2699, "host-hidden-index", false, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_view_its_host_hides_keeps_the_reader_on_the_card_as_the_index_lands() {
+    head_lands_while_the_view_is_hidden(2696, "host-hidden-index-card", true, true);
+}
+
+/// `windowed`: the page reads the head by turn (the default since #s769), and the landing is the turn
+/// index's; otherwise stage 1 (`windowed=0`), the head read whole and landed once.
+fn head_lands_while_the_view_is_hidden(port: u16, case: &str, at_card: bool, windowed: bool) {
     let _serial = serial();
     let base = base(case);
     let stores = Stores::new(&base);
@@ -7928,14 +7945,28 @@ fn head_lands_while_the_view_is_hidden(port: u16, case: &str, at_card: bool) {
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     harness::resize(&tab, 1280.0, 800.0);
-    harness::hold_the_head(&tab);
-    harness::open_host_page(&tab, &monitor, &format!("session={sid}&tailBudget=24576"));
+    if windowed {
+        harness::queue_the_head(&tab, true);
+    } else {
+        harness::hold_the_head(&tab);
+    }
+    let path = if windowed { "" } else { "&windowed=0" };
+    harness::open_host_page(
+        &tab,
+        &monitor,
+        &format!("session={sid}&tailBudget=24576{path}"),
+    );
+    let asked = if windowed {
+        "window.__heldIndex.length >= 1"
+    } else {
+        "window.__headRequested >= 1"
+    };
     harness::until(
         &tab,
-        "window.__headRequested >= 1 && !!document.querySelector('.virtual-window .turn.user')",
-        "the tail drawn, and the head asked for behind it",
+        &format!("{asked} && !!document.querySelector('.virtual-window .turn.user')"),
+        "the tail drawn, and the head (or its index) asked for behind it",
         Duration::from_secs(20),
-        "JSON.stringify({ asked: window.__headRequested, turns: document.querySelectorAll('.virtual-window .turn.user').length })",
+        "JSON.stringify({ asked: window.__headRequested, index: (window.__heldIndex || []).length, turns: document.querySelectorAll('.virtual-window .turn.user').length })",
     );
     let surface = harness::Surface::AppShell;
     let rest = || {
@@ -7978,7 +8009,14 @@ fn head_lands_while_the_view_is_hidden(port: u16, case: &str, at_card: bool) {
         &place,
     );
     rest();
-    harness::eval(&tab, "window.__releaseHead(); 1");
+    harness::eval(
+        &tab,
+        if windowed {
+            "window.__releaseIndex(); 1"
+        } else {
+            "window.__releaseHead(); 1"
+        },
+    );
     harness::until(
         &tab,
         &format!(
@@ -22486,7 +22524,9 @@ fn a_phone_tasks_drop_down_keeps_the_state_line_in_view() {
 }
 
 /// #314's world: a 60-turn session served to the app shell with a small tail budget, so the head
-/// is most of it, and the head HELD until the case lets it go (`harness::hold_the_head`).
+/// is most of it, and the head HELD until the case lets it go (`harness::hold_the_head`). Its cases
+/// hold stage 1, the head read whole and landed once, so they open with `windowed=0`: every reader
+/// reads by turn since #s769, and stage 1 is what one gets where the turn index is not there.
 const TAIL_SID: &str = "dddd4444-0000-4000-8000-000000000314";
 fn tail_first_world(
     port: u16,
@@ -22506,7 +22546,10 @@ fn tail_first_world(
     let (browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     harness::hold_the_head(&tab);
-    m.open(&tab, &format!("?ui=app&session={TAIL_SID}&tailBudget=8192"));
+    m.open(
+        &tab,
+        &format!("?ui=app&session={TAIL_SID}&tailBudget=8192&windowed=0"),
+    );
     harness::until(
         &tab,
         "window.__headRequested >= 1 && !!document.querySelector('.transcript .turn.user')",
@@ -22589,7 +22632,7 @@ fn app_shell_head_cut_mid_transfer_goes_on_from_the_record_it_was_reading() {
     }
     m.open(
         &tab,
-        &format!("?ui=app&session={TAIL_SID}&tailBudget=8192&headPiece=8192"),
+        &format!("?ui=app&session={TAIL_SID}&tailBudget=8192&headPiece=8192&windowed=0"),
     );
     harness::until(
         &tab,
@@ -22766,7 +22809,10 @@ fn app_shell_lists_the_whole_session_before_the_head_lands() {
     let (_browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     harness::hold_the_head(&tab);
-    m.open(&tab, &format!("?ui=app&session={TAIL_SID}&tailBudget=8192"));
+    m.open(
+        &tab,
+        &format!("?ui=app&session={TAIL_SID}&tailBudget=8192&windowed=0"),
+    );
     harness::until(
         &tab,
         "window.__headRequested >= 1 && !!document.querySelector('#navigatorTurns .outline-turn-pending')",
@@ -24205,7 +24251,7 @@ fn tail_first_phone(
     }
     m.open(
         &tab,
-        &format!("?ui=app&session={TAIL_SID}&tailBudget={budget}"),
+        &format!("?ui=app&session={TAIL_SID}&tailBudget={budget}&windowed=0"),
     );
     harness::until(
         &tab,

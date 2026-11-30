@@ -331,10 +331,33 @@ turns are dropped, whose offsets the index knows; never the live tail.
 
 ### 6.7 Who gets it
 
-D3 as decided: a reader over the network (a `Host` that is not the loopback, the test gzip uses)
-gets stage 2. The desktop keeps stage 1, the head read whole and landed once. Stage 1's path is
-also what a reader over the network falls back to when the index cannot be read. `?windowed=1|0`
-picks either path for a case.
+D3 as decided: a reader over the network first (a `Host` that is not the loopback, the test gzip
+uses), and the desktop once stage 2 had run on the phone for a while. The first half shipped with
+stage 2 (v1.433.0, 2026-10-27). The second, #s769, gives it to every reader. Its reading of the 34
+days between found six bugs of the path, all fixed with cases: four a mouse reader could meet
+(#s291, #s562, #s568, #s760) and two only a finger could (#s753, #s758). No report was open, and none
+had come from a reader since 2026-11-17. The Mac app had already run it on This Mac since
+2026-11-22, since its page's handle is never local.
+
+What still differs by where the reader is:
+- **What is kept.** A reader over the network keeps about 16 MB of the head (§6.6, Hong's choice
+  for a phone's memory on #s290). A reader at the monitor's own machine reads the rest behind it,
+  as it held every record before. So the only change it meets is the order and the placeholders,
+  and a turn it has read is never drawn as a placeholder again. `?keepBytes=` sets either for a case.
+- **Nothing else.** Every input waits the same way. A fill that would redraw a unit mounted at or
+  above the reader waits for a wheel run and a held scrollbar thumb as it waits for a glide and a
+  finger (`a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb`).
+
+What the desktop costs, measured on a real 147 MB session in a 1440 by 900 window, the monitor's
+cache warm. Read whole, the session was drawn in 1.1 to 2.8 s, its longest task about 80 ms. Read by
+turn as stage 2 first had it, it took 4.5 to 8.1 s, with one task of 3.3 to 3.5 s. Once the open stopped
+moving, about 260 pieces that had waited went in, and each worked out the task targets over every
+record held. Pieces that waited now go in one pass, and what they change beyond their units is
+worked out once for the pass. By turn the same session was then drawn in 1.0 to 2.8 s, its longest
+task 113 to 122 ms, and the pieces cost under 100 ms of the main thread over the whole open.
+
+Stage 1, the head read whole and landed once, is what every page falls back to when the index
+cannot be read. `?windowed=0` picks it for a case.
 
 ### 6.8 What changes where
 
@@ -434,8 +457,9 @@ What changed between this design and the code, each decided in the build:
   placeholder.
 - **Every piece is read as a stream**, keeping each record it finishes, as #s274's head reader does.
 - **A jump decides whether it must wait from its unit** (it owes records, read or not yet taken), and
-  a link waiting on a unit gives way to a reader who moves, whether or not its record has arrived. The
-  desktop's links keep stage 1's rule, waiting for the head.
+  a link waiting on a unit gives way to a reader who moves, whether or not its record has arrived. A
+  page on stage 1's path (the fallback, `?windowed=0`) keeps stage 1's rule, waiting for the head; the
+  desktop was on it until #s769.
 - **Agents still on their way get their targets from the index**, so an agent's jump reads its turn
   and lands; a task's says "still loading" while the head is out.
 - **The task and agent targets are recomputed on each fill** (a scan of the records, cheap beside a

@@ -2068,9 +2068,10 @@ roster and a link to a file the head offered are the whole session's
 (`app_shell_lists_the_whole_session_before_the_head_lands` reads them held, then landed, and
 compares). Search still reads the records (stage 3). Without the index (a refusal, five failed
 reads) the page reads the tail as before (`a_phone_tail_first_open_counts_the_whole_session`
-refuses it). **Records by turn** (#s277, `design/slow-links.md` §6, Hong's #s279: stage 2) is a
-reader across a network's path (`WINDOWED`: not `revealHere()`; `?windowed=1|0` for a case; the
-desktop keeps stage 1). When the index lands, the card gives way to the units every earlier turn will
+refuses it). **Records by turn** (#s277, `design/slow-links.md` §6, Hong's #s279: stage 2) is every
+reader's path: first a reader's across a network, and the desktop's too since #s769 (D3's second
+half, §6.7); `?windowed=0` gives a case stage 1, which is also every page's fallback when the index
+cannot be read. When the index lands, the card gives way to the units every earlier turn will
 make, keyed as they will be: the index reply carries each record's kind, commentary bit and id
 (`facts`), and the page's own `buildUnits` groups them (`Projection.stub`); a unit owes (`owed`)
 until its last record is here, and is a PLACEHOLDER (`placeholderUnit`, `placeholderAt`), which the
@@ -2083,13 +2084,20 @@ transaction), then the rest from the tail backwards, in pieces of `headPiece` wh
 ones the facts describe (else the session starts over), each waiting until the page takes it
 (`takeFills`). A fill is a rewrite in place of its own units (`Projection.fill`; a records change
 naming its run, `{from, to}`, redraws only that run); one that would redraw a mounted unit at or above
-the reader waits for a still view and no thumb held (D5). A turn tap lands at once on its placeholder;
+the reader waits for a still view and no thumb held (D5). The pieces waiting go in in one pass, and
+what they change beyond their units (the task and agent targets, a link or held jump that can land,
+the panes, the filter and search) is worked out once for the pass (`afterFills`, #s769: a desktop
+reads the whole head, and about 260 pieces of a 147 MB session each working out the task targets
+over every record held were one 3.5 s task; `pieces_that_waited_go_in_together_and_the_targets_are_worked_out_once`
+counts them). A turn tap lands at once on its placeholder;
 a record jump (a task, an agent, an artifact, a link) reads its turn and lands when its unit is whole,
 unless the reader moves first (`jumpOrFetch`, `owedRecordFor`). While the head is out the index answers
 for the records below `upto` and the scans only for those above it (`scanFrom`). The pending card is
 an estimator kind of its own (it used to teach the process mean). A measure the observer delivers late,
-after the reader scrolled into a pad, mounts the window where they are. **A reader keeps about 16 MB
-of the head** (#s285, §6.6; Hong on #s290: "Read up to about 16 MB, then only what I visit"): the
+after the reader scrolled into a pad, mounts the window where they are. **A reader across a network
+keeps about 16 MB of the head** (#s285, §6.6; Hong on #s290, for a phone's memory: "Read up to about
+16 MB, then only what I visit"; a reader at the monitor's own machine reads the rest behind it, as it
+held every record before #s769, `KEEP_BYTES_HERE`): the
 background read stops before the turn that would take the head's reads past `KEEP_BYTES`
 (`?keepBytes=` for a case), every ask lapses after each transaction except what the window shows and
 the jump still waited on (`unwant`), a read starts once every ask made with it is in, and after each

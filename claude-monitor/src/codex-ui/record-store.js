@@ -52,7 +52,8 @@ export class RecordStore {
     this.emptySession = options.emptySession;
     this.sessionFailure = options.sessionFailure;
     // Stage 2 (#s277, design/slow-links.md §6): read the head turn by turn, in the order the reader
-    // needs it, from the turn index's map, instead of whole from the top (stage 1, the desktop's).
+    // needs it, from the turn index's map, instead of whole from the top (stage 1: every page's
+    // fallback when the index cannot be read, and `?windowed=0`'s for a case).
     this.windowed = !!options.windowed;
     // The head still to come after a tail-first open: `{ count, len, epoch }`, or null.
     this.head = null;

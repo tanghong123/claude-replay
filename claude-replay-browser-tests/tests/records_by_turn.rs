@@ -8,15 +8,16 @@
 //! landed on at once and read first, a link lands on its row once it is here, the panes count the
 //! whole session at every point, and a placeholder teaches the estimator nothing.
 //!
-//! The page takes stage 2 for a reader across a network; a case opens a local monitor with
-//! `?windowed=1`, which picks that path, and queues every read of the head (`queue_the_head`) so it
+//! Every page takes stage 2 (a reader across a network since #s277, the desktop since #s769); a case
+//! still names it, `?windowed=1`, and queues every read of the head (`queue_the_head`) so it
 //! decides when each piece arrives. Searching the earlier turns on the server while the head is out
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
 //! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
 //! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753);
 //! 2769 and 2697 for the transcript held under a finger, and 2765 for a pane render the index asks
-//! for under one (#s758).
+//! for under one (#s758); 2698 for a fill held under a mouse's wheel and thumb, and 2694 for the
+//! pieces that waited going in in one pass (#s769).
 
 mod harness;
 
@@ -487,6 +488,264 @@ fn a_fill_at_or_above_the_reader_waits_for_a_still_view() {
     assert_eq!(
         held, before,
         "nothing above the reader is filled while a finger is down"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s769, D3's second half: the desktop reads by turn too, and a mouse moves the view two ways a
+/// finger does not. A fill that would redraw a unit mounted at or above the reader waits through a
+/// WHEEL run (each event the reader's input, each step a scroll) and while the scrollbar THUMB is
+/// held (the engine's `dragging`: it writes nothing under a drag, I14), and lands once the view is
+/// still, the reader's turn where the wheel or the drag left it. A desktop window, not a phone: no
+/// glide, no finger.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_fill_at_or_above_a_mouse_reader_waits_for_the_wheel_and_the_thumb() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = open(2698, "by-turn-mouse", &session(60), false, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    const FILLS: &str =
+        "(window.__viewportHistory.deltas || []).filter(function (d) { return d.to != null; })";
+    // Up to the head's edge with the wheel: the last placeholders mounted above the reader.
+    for _ in 0..40 {
+        let up = harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top; return [].slice.call(document.querySelectorAll('.virtual-window > .unit-placeholder')).some(function (e) { return e.getBoundingClientRect().bottom > top - 600; }); })()");
+        if up.as_bool() == Some(true) {
+            break;
+        }
+        harness::scroll_by(&tab, Surface::AppShell, -900);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "a read of the turns above to be waiting",
+        Duration::from_secs(10),
+        STATE,
+    );
+
+    // A wheel run: 24 steps of 30px up, 50ms apart, the first at once, and the read let in 40ms
+    // after it starts, so the run is under way when the piece arrives.
+    let before = harness::eval(&tab, &format!("{FILLS}.length"))
+        .as_i64()
+        .unwrap();
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), n = 0, id = null; window.__wheelT1 = null; window.__wheelT0 = performance.now(); function step() { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true })); s.scrollTo({ top: Math.max(0, s.scrollTop - 30), behavior: 'instant' }); if (++n >= 24) { clearInterval(id); window.__wheelT1 = performance.now(); } } step(); id = setInterval(step, 50); setTimeout(function () { window.__release(1); }, 40); return 1; })()");
+    harness::until(
+        &tab,
+        "window.__wheelT1 != null",
+        "the wheel run over",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let during = harness::eval(&tab, &format!("{FILLS}.filter(function (d) {{ return d.t >= window.__wheelT0 && d.t <= window.__wheelT1; }}).length")).as_i64().unwrap();
+    assert_eq!(
+        during,
+        0,
+        "no fill above the reader lands while the wheel turns: {} (fills at ms into the run: {})",
+        harness::eval(&tab, STATE),
+        harness::eval(&tab, &format!("JSON.stringify({FILLS}.map(function (d) {{ return Math.round(d.t - window.__wheelT0); }}))"))
+    );
+    let (key, top) = anchor(&tab);
+    harness::until(
+        &tab,
+        &format!("{FILLS}.length > {before}"),
+        "the fill once the wheel stops",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let after = top_of(&tab, &key).expect("the reader's turn is mounted");
+    assert!(
+        (after - top).abs() <= 1.0,
+        "the reader's turn holds through the fill after the wheel: {top} → {after}"
+    );
+
+    // The thumb held: a press on the transcript's scrollbar, the read let in, nothing filled until
+    // the button comes up.
+    harness::until(
+        &tab,
+        "window.__heldReads.length >= 1",
+        "another read waiting",
+        Duration::from_secs(10),
+        STATE,
+    );
+    let before = harness::eval(&tab, &format!("{FILLS}.length"))
+        .as_i64()
+        .unwrap();
+    harness::eval(&tab, "(function(){ var s = document.querySelector('.transcript'), r = s.getBoundingClientRect(); var x = Math.round(r.left + s.clientWidth - 6), y = Math.round(r.top + 200); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, buttons: 1, isPrimary: true, pointerType: 'mouse' })); window.__release(1); return 1; })()");
+    std::thread::sleep(Duration::from_millis(1500));
+    let held = harness::eval(&tab, &format!("{FILLS}.length"))
+        .as_i64()
+        .unwrap();
+    let (key, top) = anchor(&tab);
+    harness::eval(&tab, "window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); 1");
+    harness::until(
+        &tab,
+        &format!("{FILLS}.length > {before}"),
+        "the fill once the thumb is let go",
+        Duration::from_secs(10),
+        STATE,
+    );
+    assert_eq!(
+        held, before,
+        "nothing above the reader is filled while the thumb is held"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let after = top_of(&tab, &key).expect("the reader's turn is mounted");
+    assert!(
+        (after - top).abs() <= 1.0,
+        "the reader's turn holds through the fill after the drag: {top} → {after}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s769: pieces that waited go in together, and what they change beyond their own units (the task
+/// and agent targets, the panes, the filter and search) is worked out once for them all. On the
+/// desktop the whole head is read behind the reader, and the pieces that waited out the open's own
+/// settling (about 260 of a 147 MB session's) each worked out the task targets over every record
+/// held: 3.5 s of one task, before the tail drew. Here a finger holds the pieces (#s758) while one,
+/// then six, arrive, and the lift lets them in. The task targets are counted by what they scan: a
+/// task no turn names is looked for in every task-shaped record held, one regular expression each,
+/// so six pieces in one pass cost about what one does, where a pass per piece costs six times it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn pieces_that_waited_go_in_together_and_the_targets_are_worked_out_once() {
+    let _serial = serial();
+    // Every turn updates another task four times (TaskUpdate, a task record each): records the
+    // task targets scan, and never the session's own task.
+    let mut jsonl = String::new();
+    for i in 0..80u32 {
+        let ts = harness::at(&format!("{:02}:00", i % 60));
+        jsonl += &harness::user_at(
+            &format!(
+                "question {i}: {}",
+                "lorem ipsum dolor sit amet, consectetur. ".repeat(4)
+            ),
+            &ts,
+        );
+        for k in 0..4 {
+            let id = format!("u{i}x{k}");
+            jsonl += &format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"TaskUpdate\",\"input\":{{\"taskId\":\"7\",\"status\":\"in_progress\"}}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"Updated task #7 status\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+            jsonl += &harness::assistant_at(&format!("step {i}.{k}"), &ts);
+        }
+    }
+    let (_m, _b, tab, _) = open_with_tasks(
+        2694,
+        "by-turn-one-pass",
+        &jsonl,
+        true,
+        false,
+        "",
+        &[("zz769", "a task no turn names", "pending")],
+    );
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the turns laid out",
+        Duration::from_secs(20),
+        STATE,
+    );
+    // Count each regular expression built to look for a task by its id (`taskRecordTargets`, the
+    // session's one task): one per task-shaped record held, per working out of the targets. A
+    // touch's end is kept from making a click, so the pieces go in 400ms after the lift (#s758).
+    harness::eval(&tab, "(function(){ window.__scans = 0; window.__regexes = 0; var R = window.RegExp; window.RegExp = new Proxy(R, { construct: function (t, a, n) { window.__regexes++; if (String(a[0]).indexOf('(?:^|[^a-z0-9])#') === 0) window.__scans++; return Reflect.construct(t, a, n); } }); return 1; })()");
+    // What a failure needs: how many regular expressions were built in all, the task's or not.
+    let why = |tab: &headless_chrome::Tab| harness::eval(tab, "window.__regexes");
+    const FILLS: &str =
+        "(window.__viewportHistory.deltas || []).filter(function (d) { return d.to != null; })";
+    let at = harness::probe(
+        &tab,
+        "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    // Let `n` pieces arrive, each read once the one before is in, then say so in `__piecesIn`.
+    let let_in = |n: u32| {
+        harness::eval(&tab, &format!("(function(){{ var left = {n}; window.__piecesIn = false; var id = setInterval(function () {{ if (!window.__heldReads.length) return; if (left === 0) {{ clearInterval(id); window.__piecesIn = true; return; }} window.__heldReads.shift().go(); left--; }}, 2); return 1; }})()"));
+        harness::until(
+            &tab,
+            "window.__piecesIn === true",
+            "the pieces in",
+            Duration::from_secs(20),
+            STATE,
+        );
+    };
+    // Half the session read first, with no finger down, so what six more pieces add to the records
+    // held is small beside what is there.
+    let_in(40);
+    // Under a finger, let `n` pieces arrive, lift it, and return the scans the pieces' pass made and
+    // when each piece went in.
+    let pass = |n: u32| -> (i64, Vec<i64>) {
+        harness::until(
+            &tab,
+            "window.__heldReads.length >= 1",
+            "a read waiting",
+            Duration::from_secs(10),
+            STATE,
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        let before = harness::eval(&tab, &format!("{FILLS}.length"))
+            .as_i64()
+            .unwrap();
+        harness::eval(&tab, "window.__scans = 0; addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 1");
+        finger(&tab, Some(point));
+        let_in(n);
+        let held = harness::eval(&tab, &format!("{FILLS}.length"))
+            .as_i64()
+            .unwrap();
+        assert_eq!(
+            held, before,
+            "the pieces wait while the finger is down (the case's premise): {}",
+            harness::eval(&tab, STATE)
+        );
+        finger(&tab, None);
+        harness::until(
+            &tab,
+            &format!("{FILLS}.length > {before}"),
+            "the pieces in once the finger lifted",
+            Duration::from_secs(10),
+            STATE,
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        let times: Vec<i64> = harness::eval(
+            &tab,
+            &format!("JSON.stringify({FILLS}.slice({before}).map(function (d) {{ return d.t; }}))"),
+        )
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+        (
+            harness::eval(&tab, "window.__scans").as_i64().unwrap(),
+            times,
+        )
+    };
+    let (one, one_times) = pass(1);
+    assert!(
+        one > 0,
+        "a piece going in works out the task targets, scanning the records held: {one} {one_times:?} {}",
+        why(&tab)
+    );
+    let (six, six_times) = pass(6);
+    let spread = six_times.iter().max().unwrap_or(&0) - six_times.iter().min().unwrap_or(&0);
+    assert!(
+        six_times.len() >= 6 && spread < 100,
+        "the six pieces went in in one pass (the case's premise): {six_times:?}"
+    );
+    assert!(
+        six < 2 * one,
+        "six pieces in one pass work out the task targets once, about what one piece costs: {six} scans against {one} for one piece"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),

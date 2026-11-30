@@ -836,15 +836,20 @@ const whileMounted = run => (...args) => (unmounted ? undefined : run(...args));
 const controlActions = { write: options.write, selectedId, selectedRow, renderTree: whileMounted(() => options.renderList()), recordSnapshot: () => ({ session: recordState.session, records: recordState.records }), toast, refreshIndex: whileMounted(() => options.refreshIndex()), pauseIndex: whileMounted(() => options.pauseIndex()), resumeIndex: whileMounted(() => options.resumeIndex()), selectSession: whileMounted(selectSession), refreshEmpty: () => recordStore.refreshEmpty() };
 const ordinaryControls = new ControlStore(controlActions);
 let controls = ordinaryControls;
-// #s277 (design/slow-links.md §6.7, D3): a reader across a network — the test gzip and masking use —
-// reads a tail-first open's head turn by turn, in the order the view needs it; the desktop reads it
-// whole (stage 1). `?windowed=1|0` picks either path for a case.
+// #s277 (design/slow-links.md §6.7, D3): every reader reads a tail-first open's head turn by turn, in
+// the order the view needs it — a reader across a network first (#s277), the desktop too since #s769.
+// `?windowed=0` picks stage 1, the head read whole and landed once, for a case; it is also the path a
+// page falls back to when the turn index cannot be read.
 // The Mermaid runtime the page head names loads through the backend handle, as every other
 // request the page makes does (#s423), unless the host carries it itself (`assets`, #s595).
 useMermaidRuntime(path => assets()?.mermaid || backend().url(path));
 // …and its diagrams are drawn in the view's theme, which the view's element carries (stage 5b).
 useMermaidTheme(() => sessionView);
-const WINDOWED = (() => { const q = new URLSearchParams(location.search).get("windowed"); return q === "1" ? true : q === "0" ? false : !backend().local; })();
+const WINDOWED = new URLSearchParams(location.search).get("windowed") !== "0";
+// #s285 bounds what a reader across a network keeps of the head (about 16 MB, Hong's choice on #s290
+// for a phone's memory). A reader at the monitor's own machine reads the rest behind it, as it held
+// every record before #s769, so a turn it has read is never drawn as a placeholder again.
+const KEEP_BYTES_HERE = backend().local ? Infinity : 0;
 const recordStore = new RecordStore({
   // A task card open on the session before goes with it (#s756): its key could name another
   // session's task, and focus would go back to that task's row.
@@ -897,8 +902,8 @@ const recordStore = new RecordStore({
 // #314 (design/tail-first-open.md): a first open asks for the last 512 KB of the committed log and
 // draws it, then reads the head behind it; the server sends a log under twice that whole. A case
 // sets `?tailBudget=` so a small fixture exercises it, as `?trace=` and `?historyMs=` serve cases;
-// `?keepBytes=` does the same for what a reader across a network keeps of the head (#s285).
-}, { tailBudget: Number(new URLSearchParams(location.search).get("tailBudget")) || 512 * 1024, headPieceBytes: Number(new URLSearchParams(location.search).get("headPiece")) || 0, keepBytes: Number(new URLSearchParams(location.search).get("keepBytes")) || 0, windowed: WINDOWED, emptySession: null, sessionFailure: null });
+// `?keepBytes=` does the same for what a reader keeps of the head (#s285), here or across a network.
+}, { tailBudget: Number(new URLSearchParams(location.search).get("tailBudget")) || 512 * 1024, headPieceBytes: Number(new URLSearchParams(location.search).get("headPiece")) || 0, keepBytes: Number(new URLSearchParams(location.search).get("keepBytes")) || KEEP_BYTES_HERE, windowed: WINDOWED, emptySession: null, sessionFailure: null });
 
 const workerRunning = row => displayState(row).state !== "idle";
 
@@ -1372,19 +1377,27 @@ function unitAt(r) {
 // and no thumb held (D5: a write into an iOS glide does not stick, and absorbing it would pile up in a
 // top pad that runs out near the session's top); one below the reader, or outside the window, goes in
 // at once — it moves nothing. A held prepend goes first: the fills are written against its units.
+// #s769: the pieces waiting go in one after another, and what they change outside their own units is
+// worked out once for all of them (`afterFills`). On the desktop the whole head is read behind the
+// reader, and the pieces that waited out the open's own settling (about 260 of a 147 MB session's)
+// each worked out the task targets over every record held: 3.5 s of one task, before the tail drew.
 let fillWaiting = false;
 function takeFills() {
   if (fillWaiting) return;
   // #s758: under a finger the pieces wait in the store, behind any records change held there.
   if (recordStore.peekFill() && (touchRecords || touchHolds())) { touchFills = true; if (touchHolds()) noteTouchHeld(); return; }
+  let filled = false;
   for (let next = recordStore.peekFill(); next; next = recordStore.peekFill()) {
     if (heldRecords || fillMustWait(next)) {
+      if (filled) afterFills();
       fillWaiting = true;
       viewport.whenStill(() => { fillWaiting = false; takeFills(); });
       return;
     }
-    applyFill(recordStore.takeFill());
+    if (!applyFill(recordStore.takeFill())) return;
+    filled = true;
   }
+  if (filled) afterFills();
   dropFar();
 }
 function fillMustWait({ from, to }) {
@@ -1395,13 +1408,19 @@ function fillMustWait({ from, to }) {
   // be a scroll batch old there, so "below the reader" is not known well enough to let one in.
   return viewport.dragging || viewport.touchGlide || viewport.readerMoving();
 }
+/** One piece in its own units; false when the session starts over instead. */
 function applyFill(fill) {
   // A held jump the reader has moved away from goes first, or the fill's own transaction would ask
   // for its turn again (#s285: once the background read is over nothing else reads it).
   if (heldTurnJump && viewport.lastUserInput > heldTurnJump.at) heldTurnJump = null;
   // Units that did not come out as their placeholders were: the index and the log disagree, and
   // nothing may be renamed (framework I12) — the session starts over.
-  if (!rewriteInPlace(fill)) { recordStore.recover(); return; }
+  if (!rewriteInPlace(fill)) { recordStore.recover(); return false; }
+  return true;
+}
+/** What the pieces just taken change beyond their units: the task and agent targets (each a scan of
+ *  every record held), a link or a held jump that can land now, the panes, the filter and search. */
+function afterFills() {
   recordState.taskTargets = taskRecordTargets(recordState.meta?.tasks || [], recordStore.records);
   recordState.agentTargets = agentTargetsNow(recordStore.records);
   landOnHash();
