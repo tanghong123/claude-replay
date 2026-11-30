@@ -22,6 +22,12 @@ pub(crate) struct MetricsAcc {
     /// discarded, which priced a whole multi-model session at the last model's rate.
     per_model: std::collections::BTreeMap<String, TokenCounts>,
     model: String,
+    /// The last model a real `/message/model` named (non-empty, not the client's API-error
+    /// placeholder `<synthetic>`), head-pick renamed. `model` above can hold `<synthetic>`
+    /// after an error record or still be empty before the first assistant line; a compaction's
+    /// `compactUsage` names no model of its own, and attributing its tokens to either would
+    /// invent a phantom model row. Persisted in the cursor so a resume keeps it.
+    last_real_model: String,
     span: TimeSpan,
     extra: std::collections::BTreeMap<String, u64>,
     /// The API call the last `usage` belonged to — `message.id`, plus the top-level
@@ -149,6 +155,48 @@ impl MetricsAcc {
                     "compact_dropped",
                     field(m, "preTokens").saturating_sub(field(m, "postTokens")),
                 );
+            }
+            // The summarization is a real API call the client bills and counts, but it
+            // arrives on this system line's `compactUsage`, never on a `/message/usage`
+            // an assistant line carries — so the usage fold below never sees it and the
+            // session's token and money totals silently omit every compaction. On Qoder
+            // CLI >= 1.1.86 credits live ONLY here, so without this fold that money is
+            // lost entirely. Tokens and counters are the resumable state, so a resumed
+            // fold keeps them without re-reading.
+            if let Some(cu) = v.get("compactUsage") {
+                // The call's own id: the record's uuid, namespaced so it can never collide
+                // with a `message.id/requestId`. A fork or copy carrying the same compaction
+                // line then merges by id instead of counting it twice (UsageKind::Call).
+                if let Some(uuid) = v.get("uuid").and_then(Value::as_str) {
+                    self.usage_id = Some(format!("compact:{uuid}"));
+                }
+                let tokens = usage_tokens(cu);
+                if tokens != TokenCounts::default() {
+                    // The line names no model. Prefer the last real model seen; before any
+                    // assistant line, the head's pick. `self.model` is unusable here: it can
+                    // hold the API-error placeholder `<synthetic>` or still be empty. With
+                    // neither a real model nor a pick, leave the tokens uncounted (the
+                    // credits below still land) rather than invent a phantom bucket.
+                    let m = if !self.last_real_model.is_empty() {
+                        self.last_real_model.clone()
+                    } else {
+                        self.runtime
+                            .model
+                            .as_deref()
+                            .filter(|p| !p.is_empty() && *p != "<synthetic>")
+                            .map(|p| self.named_model(p))
+                            .unwrap_or_default()
+                    };
+                    if !m.is_empty() {
+                        *self.per_model.entry(m).or_default() += tokens;
+                    }
+                }
+                let billable = cu.get("billable").and_then(Value::as_bool).unwrap_or(true);
+                if let Some(c) = cu.get("credits").and_then(Value::as_f64) {
+                    if billable && c > 0.0 {
+                        self.bump("credits_micro", (c * 1e6).round() as u64);
+                    }
+                }
             }
         }
         // The client's own cost tally (#240). Keyed by `startTime` because each CLI PROCESS
@@ -358,6 +406,9 @@ impl MetricsAcc {
             .and_then(|x| x.as_str())
             .is_some()
         {
+            if !m.is_empty() && m != "<synthetic>" {
+                self.last_real_model = m.clone();
+            }
             self.model = m;
         }
         if let Some(ts) = v.get("timestamp").and_then(|x| x.as_str()) {
@@ -509,6 +560,7 @@ impl MetricsAcc {
             "last_usage_key": self.last_usage_key,
             "last_usage_model": self.last_usage_model,
             "model": self.model,
+            "last_real_model": self.last_real_model,
             "credited": self.credited,
             "credited_advisors": self.credited_advisors,
             "runtime": self.runtime,
@@ -550,6 +602,19 @@ impl MetricsAcc {
         if let Some(model) = state.get("model").and_then(|x| x.as_str()) {
             self.model = model.to_string();
         }
+        // A cursor parked before this key existed falls back to the restored model when it
+        // names a real one, so an old resume keeps attributing compactions sensibly.
+        self.last_real_model = state
+            .get("last_real_model")
+            .and_then(|x| x.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                if self.model.is_empty() || self.model == "<synthetic>" {
+                    String::new()
+                } else {
+                    self.model.clone()
+                }
+            });
         self.last_usage_model = state
             .get("last_usage_model")
             .and_then(|x| x.as_str())
@@ -1558,6 +1623,191 @@ mod tests {
         assert!(
             m.footer_segments().first().unwrap().0.contains("compacted"),
             "compactions shed first, so they sit ahead of `cached`"
+        );
+    }
+
+    /// A `compact_boundary`'s `compactUsage` is the summarization call's own usage: real
+    /// tokens and credits that never appear on a `/message/usage`, so before v105 the fold
+    /// omitted them from both the token and the money totals. On Qoder CLI >= 1.1.86
+    /// credits live only here. The line names no model, so the call lands on the session's
+    /// active model, and the dropped counter still reads the metadata untouched.
+    #[test]
+    fn compaction_usage_folds_its_tokens_and_credits() {
+        let jsonl = r#"
+{"type":"assistant","timestamp":"2026-11-20T03:30:00.000Z","message":{"id":"a1","model":"ultimate","usage":{"input_tokens":100,"output_tokens":10,"credits":1.0}}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":167713,"postTokens":5142},"compactUsage":{"input_tokens":168685,"output_tokens":9309,"cache_creation_input_tokens":0,"cache_read_input_tokens":167287,"credits":2.5,"billable":true}}
+"#;
+        let m = parse_reader(jsonl);
+        let t = m
+            .per_model
+            .get("ultimate")
+            .expect("compaction attributed to the active model");
+        assert_eq!(t.input, 100 + 168685);
+        assert_eq!(t.output, 10 + 9309);
+        assert_eq!(t.cache_read, 167287);
+        assert_eq!(m.per_model.len(), 1, "no phantom model bucket");
+        assert_eq!(m.credits(), Some(3.5), "1.0 conversation + 2.5 compaction");
+        assert_eq!(m.cost_usd, Some(3.5 * 0.01));
+        assert_eq!(m.compactions(), (1, 167713 - 5142));
+    }
+
+    /// A failed compaction deducts nothing (`billable:false`) but its tokens still count,
+    /// exactly as the conversation usage fold keeps them; a compaction whose tokens were
+    /// zeroed beside its credits contributes money but no false token count.
+    #[test]
+    fn compaction_usage_respects_billable_and_zeroed_tokens() {
+        let jsonl = r#"
+{"type":"assistant","timestamp":"2026-11-20T03:30:00.000Z","message":{"id":"a1","model":"ultimate","usage":{"input_tokens":100,"output_tokens":10,"credits":1.0}}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"credits":9.4,"billable":true}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T04:00:00.000Z","compactMetadata":{"trigger":"auto","preTokens":2000,"postTokens":200},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":7.0,"billable":false}}
+"#;
+        let m = parse_reader(jsonl);
+        let t = m.per_model.get("ultimate").unwrap();
+        assert_eq!(
+            t.input,
+            100 + 500,
+            "zeroed adds none; the failed call's tokens still count"
+        );
+        assert_eq!(t.output, 10 + 50);
+        assert_eq!(
+            m.credits(),
+            Some(10.4),
+            "1.0 + 9.4; the 7.0 failed call deducts nothing"
+        );
+        assert_eq!(m.compactions(), (2, (1000 - 100) + (2000 - 200)));
+    }
+
+    /// After an API error the client's own `<synthetic>` record becomes `self.model`. A
+    /// compaction that follows must still land on the last REAL model, never a
+    /// `<synthetic>` bucket.
+    #[test]
+    fn compaction_after_an_error_lands_on_the_last_real_model() {
+        let jsonl = r#"
+{"type":"assistant","timestamp":"2026-11-20T03:30:00.000Z","message":{"id":"a1","model":"ultimate","usage":{"input_tokens":100,"output_tokens":10,"credits":1.0}}}
+{"type":"assistant","timestamp":"2026-11-20T03:31:00.000Z","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error"}]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":2.0,"billable":true}}
+"#;
+        let m = parse_reader(jsonl);
+        assert_eq!(m.per_model.len(), 1, "no `<synthetic>` bucket");
+        let t = &m.per_model["ultimate"];
+        assert_eq!(t.input, 100 + 500);
+        assert_eq!(t.output, 10 + 50);
+        assert_eq!(m.credits(), Some(3.0));
+    }
+
+    /// A compaction before the first assistant line has no model seen yet; the head's pick
+    /// names the bucket. With no head either, the tokens stay uncounted rather than landing
+    /// in a phantom "" bucket — the credits still accrue.
+    #[test]
+    fn compaction_before_any_assistant_uses_the_head_pick_or_skips_tokens() {
+        let boundary = r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":2.0,"billable":true}}"#;
+        let m = parse_reader(&format!(
+            "{}\n{boundary}",
+            r#"{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","timestamp":1}"#
+        ));
+        assert_eq!(m.per_model.len(), 1);
+        let t = &m.per_model["qmodel_latest"];
+        assert_eq!(t.input, 500);
+        assert_eq!(t.output, 50);
+        assert_eq!(m.credits(), Some(2.0));
+
+        let m = parse_reader(boundary);
+        assert!(m.per_model.is_empty(), "no phantom empty-model bucket");
+        assert_eq!(m.credits(), Some(2.0), "the money still lands");
+        assert_eq!(m.compactions(), (1, 900));
+    }
+
+    /// The Qoder family's assistant lines name the router ("auto"); the head's pick renames
+    /// them. A compaction inherits the RENAMED model, so the session keeps one bucket.
+    #[test]
+    fn compaction_inherits_the_head_pick_rename_of_the_router() {
+        let jsonl = r#"
+{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","timestamp":1}
+{"type":"assistant","timestamp":"2026-11-20T03:30:00.000Z","message":{"id":"a1","model":"auto","usage":{"input_tokens":100,"output_tokens":10,"credits":1.0}}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":2.0,"billable":true}}
+"#;
+        let m = parse_reader(jsonl);
+        assert_eq!(m.per_model.len(), 1, "no `auto` bucket beside the pick");
+        let t = &m.per_model["qmodel_latest"];
+        assert_eq!(t.input, 100 + 500);
+        assert_eq!(t.output, 10 + 50);
+    }
+
+    /// The compaction's seam id is the record's uuid under a `compact:` namespace, so it can
+    /// never collide with a `message.id/requestId` and a fork carrying the same line merges
+    /// by id. Like every usage id it is transient — never parked in the cursor.
+    #[test]
+    fn compaction_usage_id_is_the_namespaced_record_uuid() {
+        let mut acc = MetricsAcc::default();
+        acc.push(&serde_json::json!({
+            "type": "system", "subtype": "compact_boundary", "uuid": "u-123",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"input_tokens": 500, "output_tokens": 50, "credits": 2.0}
+        }));
+        assert_eq!(acc.usage_id().as_deref(), Some("compact:u-123"));
+        assert!(
+            !acc.state().to_string().contains("compact:u-123"),
+            "the id is transient, never in the cursor"
+        );
+        acc.push(
+            &serde_json::json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+        );
+        assert_eq!(acc.usage_id(), None);
+    }
+
+    /// A resumed fold attributes the next compaction through the persisted `last_real_model`;
+    /// a cursor parked before the key existed falls back to the restored `model`.
+    #[test]
+    fn a_resumed_fold_attributes_the_next_compaction() {
+        let mut acc = MetricsAcc::default();
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "a1", "model": "ultimate",
+                        "usage": {"input_tokens": 100, "output_tokens": 10, "credits": 1.0}}
+        }));
+        let parked = acc.state();
+        let boundary = serde_json::json!({
+            "type": "system", "subtype": "compact_boundary", "uuid": "u-9",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"input_tokens": 500, "output_tokens": 50, "credits": 2.0}
+        });
+        let mut resumed = MetricsAcc::default();
+        resumed.restore(&parked);
+        resumed.push(&boundary);
+        let m = resumed.finish();
+        assert_eq!(m.per_model.len(), 1);
+        assert_eq!(m.per_model["ultimate"].input, 100 + 500);
+        assert_eq!(m.credits(), Some(3.0));
+
+        let mut old_cursor = parked.clone();
+        old_cursor
+            .as_object_mut()
+            .unwrap()
+            .remove("last_real_model");
+        let mut legacy = MetricsAcc::default();
+        legacy.restore(&old_cursor);
+        legacy.push(&boundary);
+        let m = legacy.finish();
+        assert_eq!(m.per_model.len(), 1, "old cursor falls back to `model`");
+        assert_eq!(m.per_model["ultimate"].input, 100 + 500);
+    }
+
+    /// A token-billed session (no credits anywhere) prices the compaction's tokens like any
+    /// call's: the estimate covers them, not just the conversation.
+    #[test]
+    fn compaction_tokens_price_a_token_billed_session() {
+        let jsonl = r#"
+{"type":"assistant","timestamp":"2026-11-20T03:30:00.000Z","message":{"id":"a1","model":"claude-opus-4-8","usage":{"input_tokens":10,"output_tokens":5}}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-20T03:36:18.828Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":1000,"output_tokens":200,"cache_creation_input_tokens":0,"cache_read_input_tokens":300}}
+"#;
+        let m = parse_reader(jsonl);
+        assert!(
+            !m.extra.contains_key("credits_micro"),
+            "no credits, no money bag"
+        );
+        assert_eq!(
+            m.cost_usd,
+            estimate_cost("claude-opus-4-8", 10 + 1000, 0, 300, 5 + 200)
         );
     }
 

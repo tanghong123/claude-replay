@@ -1,9 +1,9 @@
 # The session list as a component
 
-> **DRAFT 1** (#s430, 2026-11-10). Step 5 of `design/embedding.md` ("The order of the work"). Not
-> built. It starts once #s429's stage 7 is on main: stage 7 settles `state.js` (the view keeps its
-> own state; `indexState` and `persist` become the app's alone) and changes `app.js`, which this
-> step mostly moves.
+> **DRAFT 1** (#s430, 2026-11-10). Step 5 of `design/embedding.md` ("The order of the work").
+> **Built:** stages 1 and 2 shipped in v1.508.0, stage 3 in v1.511.0 and stage 4 in v1.512.0, after
+> #s429's stage 7 (v1.507.0) settled `state.js`. Its follow-ups were #s460, also done. Nothing here
+> is left.
 
 ## What it is for
 
