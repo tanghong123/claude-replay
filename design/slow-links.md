@@ -1,7 +1,11 @@
 # agent-monitor over a slow link (#s274)
 
-**Status: approved (Hong, 2026-10-27, #s275); stages 0, 1 and 2 built (#s274, #s276, #s277; stage 2
-as designed in §6, Hong's option 1 on #s279, with the changes in §6.11).** Hong's direction, from a phone over the
+**Status: approved (Hong, 2026-10-27, #s275); stages 0 to 3 built.** Stage 0, the head in ranges
+(#s274), shipped in v1.429.0; stage 1, the turn index (#s276), in v1.430.0; stage 2, records by turn
+(#s277, as designed in §6, Hong's option 1 on #s279, with the changes in §6.11), in v1.431.0 to
+v1.433.0; stage 3, search on the server (#s278, §7), in v1.434.0; and §6.6's 16 MB budget (#s285,
+Hong on #s290) in v1.438.0. Left: D3's second half, the desktop reading records by turn too
+(#s769). Hong's direction, from a phone over the
 tailnet: a server-side turn index, fetching only the records the view needs, and server-side search.
 
 ## 1. What it is for

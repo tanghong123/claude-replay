@@ -1,7 +1,11 @@
 # The outline column as drawers
 
-*Owner's model, 2026-09-06, for review and comment. Nothing is built yet — this document is the
-thing to correct before code. It follows `one-engine-two-pages.md` in the same series: state the
+**Status: built.** The drawers shipped in v1.219.0 (#139), the gesture as the input in v1.234.0
+and v1.236.0 (#157), and the amendments in v1.267.0 (#206), v1.269.0 (#214) and v1.286.0 (#260);
+each has its section below. Nothing is left.
+
+*Owner's model, 2026-09-06, written for review and comment as the thing to correct before code.
+It follows `one-engine-two-pages.md` in the same series: state the
 model, draw the arithmetic, name what it costs, ask the questions that change the build.*
 
 ---

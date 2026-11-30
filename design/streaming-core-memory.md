@@ -1,6 +1,15 @@
 # Design: streaming core memory — O(N) indices allowed, O(N) content is a consumer policy
 
-> **Status:** proposed (foundational). This is the memory model the codebase should converge on;
+> **Status:** built, by v1.0.0 (2026-07-29). Stage 1 landed as the `Session<BV>` seam
+> (`BlockStore`, `SessionAccumulator`) rather than a `Sink` on `SessionBuilder`; stage 2 as written
+> below; stage 3's
+> tier-b mechanism, its emit-and-drop (#30) and the live tier-b in the `SessionCache` (#31) landed
+> through Phase C, and stage 4 as Phase C's TUI windowing (#11). `design/phase-c-completion.md`
+> records that work and its measurements. The stage-3 notes below that call parts deferred are
+> older than it. The TUI keeps its blocks in memory by choice (the worked example). Nothing is
+> left.
+>
+> This is the memory model the codebase converges on;
 > it reframes task **#11** from "shave the footprint" into "make the core's *content* residency a
 > policy the consumer picks." Builds on `SessionBuilder` (#19), `LineReader` reset (#18), the
 > `Transcript` locator (#23/#27), and the `SessionCache` tiers (#21 / `session-cache.md`).

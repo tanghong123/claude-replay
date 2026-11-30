@@ -1,8 +1,15 @@
 # Search, filter, and the question of how many boxes
 
+**Status: superseded by two designs, both built.** The owner decided this recommendation through
+`design/in-session-search.md` (#137, v1.314.0 to v1.316.0): one definition of a match, tools in
+the query (as `o(…)` since #367, v1.342.0) and a filter that marks rather than hides. The classic
+page's tool filter stays a cut (its §6). The palette went to `design/global-search.md` (#138,
+v1.315.0), which made ⌘K a jump-to and put cross-session content search on hold (its §2). Nothing
+here is left to build.
+
 *Survey and recommendation, 2026-09-06, for review and comment. Follows `one-engine-two-pages.md`
 and `outline-drawers.md` in the same series: state what is there, draw the arithmetic, name what
-it costs, and ask the questions that change the build. Nothing is built yet.*
+it costs, and ask the questions that change the build.*
 
 *The classic tool filter and the rail's session finder below went with the monitor's classic
 view (#s98, v1.417.0); the classic page they describe is export.js, which stays.*

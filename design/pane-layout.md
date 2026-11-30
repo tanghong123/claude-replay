@@ -1,9 +1,10 @@
 # Each component lays itself out by its pane
 
 > **DRAFT 5** (#s431, 2026-11-13). Step 6 of `design/embedding.md` ("Layout decides itself", "The
-> order of the work"). Stage 1 shipped in 1.514.0, and stages 2 and 3 in 1.520.0; stage 4 is not
-> built (2026-11-14). The owner's ruling (#s459): start it now, and fix in it the
-> transcript column that the right pane squeezes to 126px just past 1180px. The owner ruled how a
+> order of the work"). **Built:** stage 1 shipped in 1.514.0, stages 2 and 3 in 1.520.0 (a host's
+> narrow list in 1.521.0), and stage 4, drawn inside the pane, in 1.523.0 (#s467). The owner's
+> ruling (#s459) started stage 4 and put in it the transcript column that the right pane squeezed
+> to 126px just past 1180px. Nothing here is left. The owner ruled how a
 > component counts its room (#s461): by its own width, height and touch, with nothing from the host;
 > and he set the order of what gives way (#s462, #s472 to #s476), its touch screen's rules (#s478,
 > #s480) and how a host hears the reader's outline choice (#s479). No question is open.

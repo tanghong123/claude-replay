@@ -1,11 +1,11 @@
 # In-session search: one query, one facet tree
 
-> **Status: DECIDED (owner, 2026-09-26); §1–7 BUILT (v1.314.0–v1.316.0); §8 DECIDED 2026-09-27, not
-> built.** Task #137. §2 is the owner's decisions; the
-> rest — the `tool:` token, the count wording, "a tool implies its class", the sort order — works
-> them out and is open to amendment until the implementation starts. The implementation is filed
-> as its own tasks (see §7). Related: `design/global-search.md` (#138), the ⌘K box that shares this
-> grammar.
+> **Status: DECIDED (owner, 2026-09-26); §1–7 BUILT (v1.314.0–v1.316.0); §8 DECIDED 2026-09-27 and
+> replaced by §9 before it was built; §9 BUILT (#367, v1.342.0).** Nothing is left. Task #137. §2 is
+> the owner's decisions; the rest — the `tool:` token, the count wording, "a tool implies its
+> class", the sort order — worked them out and was open to amendment until the implementation
+> started. The implementation was filed as its own tasks (see §7). Related: `design/global-search.md`
+> (#138), the ⌘K box, which shared this grammar until the owner decoupled it on 2026-09-28.
 
 ## 1. The problem
 
