@@ -18,7 +18,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, VirtualWindow } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -4031,12 +4031,70 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // item that far late.
   assert.match(src, /rangeForScroll\(this\.prefix, this\.count, this\.readTop\(\) - this\.contentTop\(\), this\.frame\.clientHeight\(\), this\.overscan\)/, "…and so is the range a scroll offset asks for (read at the latest write while an echo shows, #s568)");
   assert.match(src, /return itemTop \+ within - sat;\s*\n\s*\}\s*\n/, "the offset `P` names is derived from the anchor's own rect (offsetOf)…");
-  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,60}?      this\.frame\.scrollTo\(want\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
+  assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n    if \(!position\) return false;\n(?:    if \(this\.dragging\) this\.violation\("I14".*\n)?    const base = this\.offsetOf\(position\);\n(?:.*\n){0,80}?      this\.frame\.scrollTo\(to\);\n/, "…and the write-back is absolute — `scrollTo(where it goes)`, never `scrollBy(how far it drifted)`");
   assert.equal((src.match(/this\.frame\.scrollTo\(/g) || []).length, 2, "#196 (framework I2): the engine writes the offset in exactly ONE place, place() — its instant form and its smooth form (#196 stage 4)");
   assert.match(src, /if \(base == null\) \{ this\.trace\("place:unmounted", \{ anchor: position\.key \}\); return false; \}/, "…and an anchor the window has left behind stays put — the sums there are estimates");
   assert.match(src, /`null` for an anchor whose record is not\n\s*\*\s*mounted: nothing to hold it by\./, "…which offsetOf says in its own words");
   assert.doesNotMatch(src, /this\.frame\.scrollBy\(/, "…and nothing in the engine nudges the offset by an increment any more");
   console.log("#132 anchor-is-the-position cases passed");
+}
+
+// #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit
+// asks for a landing line below the end; iOS took the instant write past the end as a rubber band,
+// whose scroll events were read as the reader's and let go of the step's hold. A frame that records
+// each write, as asked, and keeps what a browser keeps.
+{
+  const writes = [];
+  let top = 1000, height = 2000, base = 2413;
+  const H = 400;
+  const frame = {
+    scrollTop: () => top, scrollHeight: () => height, clientHeight: () => H, viewportTop: () => 0,
+    scrollTo: (y, smooth) => { writes.push({ y, smooth: !!smooth }); top = Math.max(0, Math.min(y, height - H)); },
+  };
+  const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+    frame, recentWrites: [], wrote: null, lastWrite: null, padDebt: 0, offsetOf: () => base,
+  });
+  const hold = { source: "anchor", key: "b298", index: 595, top: 130, commanded: true };
+  assert.equal(vw.place(hold), true);
+  assert.deepEqual(writes, [{ y: 1600, smooth: false }], "a landing line past the end is written as the end, never past it (#s767)");
+  assert.ok(Math.abs(vw.lastWrite.got - vw.lastWrite.want) > 1, "…and the record says the page kept less than asked, so I7 does not read the held anchor as displaced");
+  for (let i = 0; i < 2; i++) assert.equal(vw.place(hold), true);
+  assert.equal(writes.length, 1, "a hold the end keeps short of its line writes nothing in the transactions after (#s767)");
+  vw.lastWrite = { want: 1600, got: 1600 };
+  vw.place(hold);
+  assert.equal(writes.length, 1);
+  assert.ok(Math.abs(vw.lastWrite.got - vw.lastWrite.want) > 1, "…and a place that writes nothing there still says so, over an earlier write that was kept whole");
+  // The page grows below: the hold reaches its line.
+  height = 3000;
+  vw.place(hold);
+  assert.deepEqual(writes.at(-1), { y: 2413, smooth: false }, "once the page holds the line, the hold is written to it");
+  assert.equal(vw.lastWrite.got, vw.lastWrite.want, "…a write kept whole, which I7 checks");
+  // Smooth: the same bound, and the range collapses there.
+  vw.wrote = null; base = 5000;
+  vw.place(hold, 0, true);
+  assert.deepEqual(writes.at(-1), { y: 2600, smooth: true }, "a smooth write goes only as far as the end too");
+  assert.equal(vw.wrote.to, 2600);
+  // And never above the top.
+  vw.wrote = null; base = -50; top = 300;
+  vw.place(hold);
+  assert.deepEqual(writes.at(-1), { y: 0, smooth: false }, "…nor above the top");
+  assert.ok(writes.every(w => w.y >= 0 && w.y <= Math.max(0, 3000 - H)), `no write past either end: ${JSON.stringify(writes)}`);
+  // The document scrolls by its layout viewport's height, which iOS makes taller than its client box
+  // when zoomed out below 1 (measured on iOS 27: 723px shown and scrolled, `clientHeight` 714); a
+  // zoom in, the keyboard and a desktop leave the box's own height to the pixel.
+  const savedDocument = globalThis.document, savedWindow = globalThis.window;
+  try {
+    const page = { clientHeight: 714, scrollHeight: 179024, scrollTop: 178301 };
+    globalThis.document = { scrollingElement: page, documentElement: page };
+    for (const [seen, want] of [[722.67, 723], [714, 714], [714.6, 714], [237, 714], [null, 714]]) {
+      globalThis.window = seen == null ? {} : { visualViewport: { height: seen } };
+      assert.equal(documentFrame().clientHeight(), want, `the document's height with a visual viewport of ${seen} (#s767)`);
+    }
+  } finally {
+    globalThis.document = savedDocument;
+    globalThis.window = savedWindow;
+  }
+  console.log("#s767 a write never goes past the end cases passed");
 }
 
 // #132 steps 3-4: the reader owns the position while they are moving it, and a width change
@@ -4337,7 +4395,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /trace\(event, fields\) \{\n    if \(!this\.tracing\) return;/, "off, trace() returns on one boolean before an entry is built");
   assert.match(src, /window\.__viewportTrace\.push\(entry\);\n      if \(window\.__viewportTrace\.length > 500\) window\.__viewportTrace\.shift\(\);/, "a ring of 500 entries on window, for `copy(window.__viewportTrace)`");
   assert.match(src, /console\.debug\("\[viewport\]", JSON\.stringify\(entry\)\)/, "…and one console line per entry under a fixed prefix, for a filter");
-  assert.match(src, /this\.trace\("place", \{ source: position\.source, anchor: position\.key \|\| null, index: [^}]*want: Math\.round\(want\), delta: Math\.round\(delta\), drift: Math\.round\(drift\), smooth \}\)/, "the one write reports the `P` it wrote from, the offset, the correction the reader's drift, and whether it was smooth (#196)");
+  assert.match(src, /this\.trace\("place", \{ source: position\.source, anchor: position\.key \|\| null, index: [^}]*want: Math\.round\(want\), to: Math\.round\(to\), delta: Math\.round\(delta\), drift: Math\.round\(drift\), smooth \}\)/, "the one write reports the `P` it wrote from, the offset asked and the one written (#s767: the end's bound), the correction the reader's drift, and whether it was smooth (#196)");
   for (const seam of ["reconciled", "place", "place:unmounted", "tail:deferred", "rest", "reshaped", "scroll", "scroll:own", "arrived", "measured", "estimates:pending", "estimates:applied"]) {
     assert.match(src, new RegExp("this\\.trace\\(\"" + seam.replace(/[:]/g, "\\$&") + "\""), "the `" + seam + "` decision is traced");
   }
@@ -4385,7 +4443,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /forgetWrites\(\) \{\n\s*this\.wrote = null;\n\s*this\.recentWrites = \[\];\n\s*\}/, "forgetting the write forgets the writes it could echo (#s568)");
   assert.doesNotMatch(engine.replace(/forgetWrites\(\) \{\n\s*this\.wrote = null;/, "").replace(/^\s*this\.wrote = null;\n\s*\/\/ The instant writes made within/m, ""), /this\.wrote = null;/, "every reset of the write goes through forgetWrites (#s568)");
   assert.match(engine, /if \(this\.echoOf\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo"/, "onScroll ignores an echo, stamped by the event's own time (#s568)");
-  for (const read of ["const startTop = this.readTop();", "this.position.at !== this.readTop() && !this.inFlight()", "held.at = this.inFlight() ? this.wrote.to : this.readTop();", "p.at !== this.readTop()) v(\"I1\"", "correction(this.inFlight() ? this.wrote.to : this.readTop(), want, PLACE_EPSILON)"])
+  for (const read of ["const startTop = this.readTop();", "this.position.at !== this.readTop() && !this.inFlight()", "held.at = this.inFlight() ? this.wrote.to : this.readTop();", "p.at !== this.readTop()) v(\"I1\"", "const current = this.inFlight() ? this.wrote.to : this.readTop();"])
     assert.ok(engine.includes(read), `"did the reader move" reads past an echo: ${read} (#s568)`);
   // …and what is read on screen during an echo describes the view at the latest write (the review of
   // #s568): a capture there named the echo's offset, which the next placement wrote for real, and

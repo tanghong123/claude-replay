@@ -696,7 +696,7 @@ class VirtualWindow {
     // The tail is the furthest the offset can go, not `scrollHeight`: written as `scrollHeight`
     // the browser clamps it and every placement reads as a full-viewport correction that was
     // never made (the trace showed twelve in a row at the bottom of a quiet page).
-    if (position.source === "tail") return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+    if (position.source === "tail") return this.furthestTop();
     if (position.source === "model") return this.documentTopOf(position.index) + position.offset;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) {
@@ -752,16 +752,18 @@ class VirtualWindow {
     // Against where the offset IS — or, while a smooth write travels, where it is GOING: mid-flight
     // every offset differs from the destination, and comparing against it re-issued the animation
     // on every observer notification of the records the jump had just mounted.
-    const delta = correction(this.inFlight() ? this.wrote.to : this.readTop(), want, PLACE_EPSILON);
-    if (!delta) return true;
+    const current = this.inFlight() ? this.wrote.to : this.readTop();
     // #372: during a TOUCH glide a write does not stick — iOS carries the glide on from its own
     // offset (#340), the next transaction reads that as the reader somewhere else (I11, I10) and
     // places again: the jitter. So a correction made then is absorbed instead: the top pad gives up
     // (or takes) exactly the shift, the reader's content stays where the screen shows it, and the
     // debt is settled with one write once the view is still. Only a correction — a command's
     // destination, a smooth write and the tail are written as ever — and only where the pad can
-    // hold it; the page decides what a glide is (`absorbCorrections`).
+    // hold it; the page decides what a glide is (`absorbCorrections`). The pad moves the content,
+    // not the offset, so the whole shift is absorbed, past the end or not.
     if (!smooth && !position.commanded && position.source !== "tail" && this.absorbCorrections()) {
+      const delta = correction(current, want, PLACE_EPSILON);
+      if (!delta) return true;
       const shift = -delta; // how far the content moved down under the reader
       const pad = (this.prefix[this.lo] || 0) - this.padDebt;
       if (shift <= pad) {
@@ -782,10 +784,22 @@ class VirtualWindow {
       this.trace("yield", { source: position.source, anchor: position.key || null, shift: Math.round(shift), pad: Math.round(pad) });
       return true;
     }
+    // The write goes only as far as the offset can go, in either form (#s767): a landing line below
+    // the session's end (a search step onto its last hit) asks for more than the page holds, and iOS
+    // took an instant write past the end as a rubber band, whose scroll events came inside the tap's
+    // input window, were read as the reader's and let go of the step's hold. Clamped before the
+    // comparison, a hold the end keeps short of its line writes nothing until the page grows; a
+    // smooth write's `to` is reachable, so its range always collapses (§4.10).
+    const to = Math.max(0, Math.min(want, this.furthestTop()));
+    const delta = correction(current, to, PLACE_EPSILON);
+    if (!delta) {
+      // Held short of `want` with nothing to write: I7 asks only of a write the browser kept, so
+      // the record says what was asked and where the page let the offset stay (§4.12).
+      if (Math.abs(to - want) > 1) this.lastWrite = { want, got: current };
+      return true;
+    }
     if (smooth) {
-      // Clamped so `to` is reachable and the range always collapses; the animation is the
-      // browser's, and `ownScroll` walks its events (§4.10).
-      const to = Math.max(0, Math.min(want, Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight())));
+      // The animation is the browser's, and `ownScroll` walks its events (§4.10).
       const from = this.frame.scrollTop();
       this.frame.scrollTo(to, true);
       this.wrote = { from, to, last: from };
@@ -793,7 +807,7 @@ class VirtualWindow {
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
     } else {
-      this.frame.scrollTo(want);
+      this.frame.scrollTo(to);
       this.wrote = this.frame.scrollTop();
       const now = performance.now();
       this.recentWrites = this.recentWrites.filter(write => now - write.at < ECHO_MS);
@@ -802,11 +816,11 @@ class VirtualWindow {
       // A write after the reader's input starts the writes `echoOf` knows again (#s524).
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
-      // The browser may keep less than asked at either end of the page; I7 is checked only when it
-      // kept the write (§4.12).
+      // What was asked, not the clamp: I7 is checked only when the write was all of it and the
+      // browser kept it (§4.12).
       this.lastWrite = { want, got: this.wrote };
     }
-    this.trace("place", { source: position.source, anchor: position.key || null, index: position.index == null ? null : position.index, want: Math.round(want), delta: Math.round(delta), drift: Math.round(drift), smooth });
+    this.trace("place", { source: position.source, anchor: position.key || null, index: position.index == null ? null : position.index, want: Math.round(want), to: Math.round(to), delta: Math.round(delta), drift: Math.round(drift), smooth });
     return true;
   }
 
@@ -2281,6 +2295,11 @@ class VirtualWindow {
     return this.frame.scrollHeight() - this.frame.clientHeight() - this.frame.scrollTop();
   }
 
+  /** The furthest the offset can go: the tail's place, and the bound of every write (#s767). */
+  furthestTop() {
+    return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+  }
+
   /** Measured on the EVENT'S clock, never on the handler's (#156). A scroll event carries the
    *  time it was CREATED, and the handler can run much later because a long task on the main
    *  thread holds the queue. Measured on the classic page, which had the same bug: a 908ms
@@ -2622,7 +2641,16 @@ function documentFrame() {
     // The frame's ONE write (framework I2, §4.10): an assignment, or the browser's own animation
     // toward the same offset when the engine asks for a smooth move.
     scrollTo: (y, smooth) => { if (smooth) window.scrollTo({ top: y, behavior: "smooth" }); else el().scrollTop = y; },
-    clientHeight: () => el().clientHeight,
+    // The height the document scrolls by, its layout viewport's, which can be taller than its own
+    // client box (#s767): iOS zoomed out below 1 (a page a few pixels wider than the phone, pinched
+    // back) shows and scrolls 723px where `clientHeight` said 714, so every placement at the end,
+    // the tail's included, went 9px past it and bounced. The visual viewport is that height there;
+    // anywhere else (a zoom in, the keyboard up, a desktop) it is the box's or less, and the box's
+    // own height is kept to the pixel.
+    clientHeight: () => {
+      const box = el().clientHeight, seen = window.visualViewport ? window.visualViewport.height : 0;
+      return seen > box + 1 ? Math.ceil(seen) : box;
+    },
     scrollHeight: () => el().scrollHeight,
     viewportTop: () => 0,
     // The document is always laid out.

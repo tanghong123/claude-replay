@@ -744,8 +744,13 @@ not leave drift suspended and re-reads off until the next input). While a range 
 transaction is suspended (`P` is the destination, and it is kept); a placement that runs then is
 issued smooth again toward the recomputed destination, so growth above a target mid-flight
 re-targets the animation rather than cancelling it with an instant write. `want` is clamped to
-`[0, scrollHeight − clientHeight]` before a smooth write so `to` is reachable and the range always
-collapses. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
+`[0, scrollHeight − clientHeight]` before every write, smooth or instant, so `to` is reachable and
+the range always collapses (#s767: iOS took an instant write past the end as a rubber band, and
+its scroll events, inside the tap's input window, let go of a search step's hold). The clamp comes
+before the comparison, so a hold the end keeps short of its line writes nothing until the page
+grows, and I7 still asks only of a write that was all of `want`. The document frame's
+`clientHeight` is its layout viewport's height, which iOS makes taller than the client box when
+the page is zoomed out below 1 (723px against 714, measured on iOS 27). `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
 or the assignment; the frames' `scrollBy` goes, so the frame has one write and the "one
 `frame.scrollTo(` site" pin means what it says. The inventory also covers the write forms a grep for
 `scrollTo`/`scrollBy`/`scrollTop =` misses: `.scroll(`, `location.hash =` (the browser scrolls the
