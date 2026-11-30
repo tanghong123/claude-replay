@@ -3506,9 +3506,11 @@ fn the_pane_hands_mdrev_held_code_and_keeps_its_own_view_of_the_rest() {
     let (_browser, tab) = chrome_tab();
     open_shell(&m, &tab);
     open_notes(&tab);
+    // The source itself, not any row: mdrev draws one row saying "loading…" before the text
+    // arrives, and a wait for a row ended on it twice on CI's Linux runner (#s786).
     until(
         &tab,
-        "document.querySelectorAll('#previewBody .mdrev-host .source-view .src-line').length > 0",
+        "(function(){ var v = document.querySelector('#previewBody .mdrev-host .source-view'); return !!v && v.innerText.indexOf('def add') >= 0; })()",
         "mdrev to show the held helper.py as source",
         Duration::from_secs(30),
         PANE,

@@ -411,10 +411,12 @@ impl TokenCounts {
 /// [`MetricsAccumulator::usage_kind`]: crate::adapter::MetricsAccumulator::usage_kind
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UsageKind {
-    /// One API call (Claude and the Qoder family: `message.id/requestId`). Its usage only GROWS
-    /// across the lines that carry it within one reading, and a copy keeps it verbatim, so the
-    /// merge is exact: within a reading sum each id's deltas; across readings place each call
-    /// once, taking its per-field maximum.
+    /// One API call (Claude and the Qoder family: `message.id/requestId`; a compaction's
+    /// summarization call, v105, names itself `compact:<record uuid>` — a namespace no
+    /// `message.id/requestId` can collide with). Its usage only GROWS across the lines that
+    /// carry it within one reading, and a copy keeps it verbatim, so the merge is exact:
+    /// within a reading sum each id's deltas; across readings place each call once, taking
+    /// its per-field maximum.
     Call,
     /// One reading of a running counter (Codex: the cumulative `total_token_usage`). Its DELTA is
     /// the difference from the reading before it IN THAT FILE, so a rewrite that drops readings
