@@ -7,8 +7,9 @@
 > through Phase C, and stage 4's TUI half as Phase C's TUI windowing (#11), with the TUI loading
 > sub-agents lazily (#36). `design/phase-c-completion.md` records that work and its measurements.
 > The stage-3 notes below that call parts deferred are older than it. The TUI keeps its blocks in
-> memory by choice (the worked example). Left: stage 4's other half, `--dump*` and the served pages
-> streaming each sub-agent as it is emitted rather than enriching the whole tree first (#s782).
+> memory by choice (the worked example). Stage 4's other half is settled without building it
+> (#s782): the pages and every dump but the text `--dump` never load the sub-agent tree, and the
+> text dump keeps loading it, for the reasons and the measurements in stage 4's note below.
 >
 > This is the memory model the codebase converges on;
 > it reframes task **#11** from "shave the footprint" into "make the core's *content* residency a
@@ -190,8 +191,8 @@ scroll). Search may build its own O(N) content index (allowed) or scan content f
 
 | Use case | Random access? | Optimal resident | vs today |
 |---|---|---|---|
-| `--dump` / `--dump-html` (pipe/file) | no | **O(turn) content** (emit→render→write→drop); index optional | O(N) → sublinear |
-| `--dump-all-html` (tree) | no | **O(largest node's turn)** + lazy child streaming | O(Σ tree) → sublinear |
+| `--dump` / `--dump-html` (pipe/file) | no | **O(turn) content** (emit→render→write→drop); index optional | O(N) → sublinear (not built; stage 4's note) |
+| `--dump-all-html` (tree) | no | **O(largest node's turn)** + lazy child streaming | O(Σ tree) → O(largest node) (built: each node from its own source) |
 | `parse_session` as a value | consumer's call | **O(N) index** + {O(N) content in-mem \| paged on-disk} | forced O(N) content → choice |
 | **TUI viewer** (scroll/fold/search) | yes | **O(N) index + O(window) content + O(window) render** | O(N) blocks + 2–3× render → windowed |
 | **HTML live serve** | no (server) | **O(turn) content** server-side (emit→render→append→drop); browser holds the presentation | server holds full Session → O(turn) |
@@ -298,6 +299,43 @@ children are locators / on-disk. Never O(whole tree).
 4. **Windowed presentation + lazy enrichment.** TUI holds a block/line window paged from tier-b;
    `--dump*`/serve stop eager-enriching the whole sub-agent tree (stream each child as its subtree
    is emitted). Drop the render-model 2–3× duplication (`raw`/`wrapped`/`body_cache`).
+
+   **Status of the dump half (#s782, 2026-11-30): kept as it is, by decision.** Most of it was
+   already true. `--dump-html`, `--dump - --json`, `--html` and the monitor parse a session flat:
+   a spawn carries its own facts and its id, and the child is a session of its own.
+   `--dump-all-html` folds each node from its own transcript, one at a time. Only the text
+   `--dump` (`.txt`/`.ansi`, or `-`) loads the whole tree first, through
+   `parse_session_enriched_as`. It reads one thing from that tree: the direct child's tool count
+   in each spawn's chip ("12 tools · launched"). It never needs a grandchild for that.
+
+   Measured with v1.589.0 on three real sessions, one run each, as peak memory footprint and wall
+   time:
+
+   | Session | text `--dump` as built | the same, main transcript alone | `--dump-html` |
+   |---|---|---|---|
+   | 203 sub-agents (303 MB) beside a 119 MB main | 224 MB, 3.6 s | 128 MB, 1.0 s | 217 MB, 1.8 s |
+   | 501 sub-agents (777 MB) beside a 498 MB main | 548 MB, 9.7 s | 313 MB, 4.0 s | 498 MB, 7.2 s |
+   | 1,202 sub-agents (2.5 GB) beside a 1.4 GB main | 1,413 MB, 32 s | 688 MB, 12 s | 1,072 MB, 18 s |
+
+   Loading the tree raises the text dump's peak by three quarters to double it, and makes the
+   dump 2.4 to 3.6 times as slow. Part of the time is a second parse of each child, for
+   `subtree_cost`, which the dump never draws.
+
+   Why it is kept:
+   - Streaming the children would remove at most that doubling. It would still read every
+     child, and it needs the count held somewhere other than the child's blocks: a field on
+     `SubAgent`, which touches serde, tier-b and `FOLD_VERSION`, or a side map threaded into the
+     view.
+   - The dump's floor is the main transcript, not the tree. The dump renders every block and line
+     through the `View` before it writes (688 MB for the 1.4 GB main with nothing loaded), so the
+     O(turn) row in the table below needs a windowed dump, not lazy children.
+   - No one has hit the dump's memory.
+
+   One finding is left open, as #s795: the viewer opens a session through the cache, which never
+   loads the tree, so that session's spawn chips show no tool count while the text dump's do. A
+   sub-agent the reader descends into is parsed with its own tree, so its chips do show one.
+   Making the dump parse flat, as #s795 recommends, would give it the "main transcript alone"
+   column above.
 
 Footprint wins land at 2/3/4; step 1 is a pure seam. The **byte-identical pivot** to prove once is:
 *the emit-stream replayed into the in-memory sink reproduces today's `Vec<Block>` exactly* — i.e.
