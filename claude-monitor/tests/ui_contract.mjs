@@ -5920,6 +5920,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     [{ machines: [{ ...machines[0], address: "app://monitor/" }], assets }, "address as its own http\\(s\\) address.*\"app://monitor/\""],
     [{ machines: [{ ...machines[0], address: "tern-mini" }], assets }, "address as its own http\\(s\\) address.*\"tern-mini\""],
     [{ machines: [{ ...machines[0], address: 2727 }], assets }, "address as its own http\\(s\\) address.*2727"],
+    // Assembled at run time: CI's secret scan reads every line, and a password in an address is its shape.
+    [{ machines: [{ ...machines[0], address: ["https://reader", "not-a-secret@tern-mini.example.ts.net:2727/"].join(":") }], assets }, "address as its own http\\(s\\) address.*no user or password"],
+    [{ machines: [{ ...machines[0], address: "https://reader@tern-mini.example.ts.net:2727/" }], assets }, "address as its own http\\(s\\) address.*no user or password"],
     [{ backend: handle, assets: "app://monitor" }, "assets as \\{ mdrev, mdrevVersion, mermaid \\}"],
     [{ backend: handle, assets: { ...assets, styles: "x" } }, "no asset named styles"],
     [{ backend: handle, assets: { ...assets, mdrevVersion: "" } }, "mdrevVersion as a string that is not empty"],

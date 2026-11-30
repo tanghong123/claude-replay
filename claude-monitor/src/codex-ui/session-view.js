@@ -144,7 +144,7 @@ export const MOUNT_OPTIONS = Object.freeze([
  *    the view copies the page's own address with the record's id as its hash, the record's link on
  *    the monitor's page; on a page that is not http(s) (the native app's own scheme) that is no link,
  *    so there, without it, no record offers Copy link. An answer that is no http(s) address, or a
- *    throw, copies nothing and says so.
+ *    throw, copies nothing and says so; a throw is also reported (`reportError`).
  *  - `assets`: the native app's, which the kit's guide does not list (#s595, design/app-mount.md,
  *    "Kept for the native app"): where mdrev's bundle and the Mermaid runtime load from when the
  *    host carries them itself, rather than from the server: `{ mdrev, mdrevVersion, mermaid }`,
@@ -698,7 +698,7 @@ bindComponentEvents(transcript, recordState, {
     // else the page's address with the record's id as its hash.
     let chosen;
     if (options.linkFor) {
-      try { chosen = options.linkFor({ session: recordState.session || "", record: String(id) }) ?? null; } catch (_) { chosen = null; }
+      try { chosen = options.linkFor({ session: recordState.session || "", record: String(id) }) ?? null; } catch (error) { (globalThis.reportError || console.error)(error); chosen = null; }
     }
     const link = recordLink(location.href, id, chosen);
     if (!link) { toast("This record has no link to copy here"); return; }

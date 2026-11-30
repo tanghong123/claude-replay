@@ -66,8 +66,10 @@ let appMounted = false;
  *    and the list hold `<machine>/<id>`, the view the machine's own); write mode follows the open
  *    session's machine (off, with no session open); ⌘K's rows name their machine. It takes `assets`.
  *    An entry may also give the machine's own `address` (#s772, design/app-mount.md, "Copy link"), an
- *    http(s) address such as the one the app paired with: a record's Copy link then copies that
- *    machine's page for the session (`?session=<its own id>#<record>`), which opens outside the app.
+ *    http(s) address with no user or password in it: the monitor's page there, its root (such as
+ *    `https://<name>.ts.net:2727/`, never the `/pair` page the app paired at). A record's Copy link then
+ *    copies that page for the session (`<address>?session=<its own id>#<record>`, the address's own
+ *    path kept, its query and hash not), which opens outside the app.
  *    A machine with none offers no Copy link on a page that is not http(s), the native app's scheme,
  *    whose own address is useless outside it.
  *  - `assets`: where mdrev's bundle and the Mermaid runtime load from when the app carries them
@@ -105,7 +107,8 @@ for (const entry of options.machines || []) {
   if (entry?.address == null) continue;
   let url = null;
   try { url = new URL(String(entry.address)); } catch (_) { /* refused below */ }
-  if (typeof entry.address !== "string" || !url || (url.protocol !== "http:" && url.protocol !== "https:")) throw new Error(`mountApp takes a machine's address as its own http(s) address, the page a copied link opens, not ${said(entry.address)}`);
+  // A user or password in it would be copied into every link the reader shares.
+  if (typeof entry.address !== "string" || !url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) throw new Error(`mountApp takes a machine's address as its own http(s) address, the page a copied link opens, with no user or password in it, not ${said(entry.address)}`);
 }
 if (options.machines != null && options.assets == null) throw new Error("mountApp takes its machines with its assets: where mdrev's bundle and the Mermaid runtime load from, which no one machine may serve for every machine");
 checkAssets(options.assets ?? undefined, "mountApp");

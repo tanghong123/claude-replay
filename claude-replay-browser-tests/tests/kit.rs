@@ -3177,7 +3177,8 @@ fn drawer_head_facts(tab: &headless_chrome::Tab) -> serde_json::Value {
 /// record's Copy link on that machine copies that machine's page for the session, by the machine's
 /// own id, which opens outside the app; the link names nothing of the app's page. A machine with no
 /// address, on a page that is http(s) as this one is, copies the page's own address with the
-/// record's hash, as the monitor's page does. (A page on the native app's scheme with no address
+/// record's hash, as the monitor's page does, also once the reader has gone to it from a machine
+/// with an address in the same page. (A page on the native app's scheme with no address
 /// draws no Copy link; the contract holds that, since no case here serves a page on that scheme.)
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
@@ -3247,16 +3248,14 @@ fn the_web_app_over_two_machines_copies_each_machines_own_link() {
             id.replace('/', "%2F")
         )
     };
-    let now = "JSON.stringify({ host: window.__host, transcript: (document.querySelector('#sessionView .transcript') || {}).innerText, links: document.querySelectorAll('#sessionView .virtual-window [data-spot-link]').length, copied: window.__copied, address: location.href })";
-    // Opens the session at `id`, waits for `text` in its transcript, then presses the first record's
-    // Copy link and answers what it copied and the record it named.
-    let copy_on = |id: &str, text: &str| -> (String, String, String) {
-        tab.navigate_to(&address(id)).unwrap();
-        tab.wait_until_navigated().unwrap();
+    let now = "JSON.stringify({ host: window.__host, transcript: (document.querySelector('#sessionView .transcript') || {}).innerText, links: document.querySelectorAll('#sessionView .virtual-window [data-spot-link]').length, copied: window.__copied, address: location.href, samePage: window.__s772 || null })";
+    // Waits for `text` in the open session's transcript, then presses its first record's Copy link
+    // and answers what it copied, the record it named and the page's address without its hash.
+    let copy_here = |text: &str| -> (String, String, String) {
         until(
             &tab,
             &format!("!!(window.__host && window.__host.mounted) && ((document.querySelector('#sessionView .transcript') || {{}}).innerText || '').includes({text:?}) && !!document.querySelector('#sessionView .virtual-window [data-spot-link]')"),
-            &format!("{id} open, with a record's Copy link"),
+            &format!("the session saying {text:?} open, with a record's Copy link"),
             Duration::from_secs(30),
             now,
         );
@@ -3278,21 +3277,43 @@ fn the_web_app_over_two_machines_copies_each_machines_own_link() {
             .to_string();
         (harness::copied_text(&tab), record, page)
     };
-    let (copied, record, _) = copy_on(&format!("b/{SID_BOTH}"), "forty-one, by the cairn");
+    tab.navigate_to(&address(&format!("b/{SID_BOTH}"))).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let (copied, record, _) = copy_here("forty-one, by the cairn");
     assert!(!record.is_empty(), "a record of machine b offers Copy link");
     assert_eq!(
         copied,
         format!("{own}?session={SID_BOTH}#{record}"),
         "machine b's own page for the session, by its own id, with the record's hash"
     );
-    let (copied, record, page) = copy_on(&format!("a/{SID_A_TOO}"), "thirty, by the last count");
+    // From b to a in the same page: the view mounts again on a, which gave no address, so a link
+    // built for b must not carry over.
+    eval(&tab, "window.__s772 = 'same page'; 'ok'");
+    let row_a = format!("#sessionList .tree-row.session[data-session=\"a/{SID_A_TOO}\"]");
+    until(
+        &tab,
+        &format!("!!document.querySelector({row_a:?})"),
+        "machine a's row in the list",
+        Duration::from_secs(20),
+        now,
+    );
+    eval(
+        &tab,
+        &format!("document.querySelector({row_a:?}).click(); 'ok'"),
+    );
+    let (copied, record, page) = copy_here("thirty, by the last count");
+    assert_eq!(
+        eval(&tab, "window.__s772 || ''").as_str().unwrap_or(""),
+        "same page",
+        "a was opened from the list, in the page b was read in"
+    );
     assert!(
-        page.contains(&format!("session=a%2F{SID_A_TOO}")),
+        page.contains(SID_A_TOO),
         "the page's address names the open session: {page}"
     );
     assert_eq!(
         copied,
         format!("{page}#{record}"),
-        "machine a gave no address: the page's own address with the record's hash"
+        "machine a gave no address: the page's own address with the record's hash, nothing of b's"
     );
 }

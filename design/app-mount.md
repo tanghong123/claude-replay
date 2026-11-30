@@ -323,11 +323,13 @@ signal to free agent pages, `paneLayout` and the keyboard mode):
   the measurement settles whether the app's memory stays.
 - **Copy link.** The view's Copy link copies the page's address, which in the app is an `app://`
   address, useless outside it. Settled by #s772 (under #s551's native integration): an entry of
-  `machines` may give the machine's own `address`, the http(s) address the app paired with, and a
+  `machines` may give the machine's own `address`, the monitor's page there (its root, the base the
+  app keeps for the machine, never the `/pair` page; http(s), with no user or password in it), and a
   record's Copy link on that machine then copies its page for the session,
   `<address>?session=<the machine's own id>#<record>`, which opens outside the app wherever that
-  machine is paired. A machine with no address offers no Copy link, since a page that is not http(s)
-  has no link of its own. The view takes the link from a withheld option, `linkFor`; whether any
+  machine is paired. In the app, a machine with no address offers no Copy link, since a page that is
+  not http(s) has no link of its own; on an http(s) page it copies the page's own address with the
+  record's hash, as before. The view takes the link from a withheld option, `linkFor`; whether any
   other host is offered it is the owner's (#s788).
 - **Storage keys.** The mount keeps the web app's keys. On the app's scheme they are the app's
   alone. The list's keys that hold a session id hold the merged id; the view's hold the machine's own.
