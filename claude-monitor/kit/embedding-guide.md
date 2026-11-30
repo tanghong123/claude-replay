@@ -164,12 +164,12 @@ The options, each in `index.d.ts`:
 - **What the view tells you**, each optional, each with plain data: `onTitle`, `onTurn`,
   `onInfo`, `onFile`, `onLinkCopied`, `onToast`, `onOutline`. A handler that throws is reported
   and the view goes on.
-- **A record's link** (its `#`, "Copy a link to here") copies your page's own address with the
-  record's id as its hash, in place of any hash the address had, and `onLinkCopied` hears it. That
-  link reopens the record only if your page, opened at that address, opens the same session: the
-  view then lands on the hash. A page not served over http or https draws no `#`. The kit offers no
-  way to supply another link yet; ask for one if your page's address does not name the session, or
-  routes by its hash.
+- **A record's link** (its `#`, "Copy a link to here", or "Copy a link to this call" on a tool
+  call) copies your page's own address with the record's id as its hash, in place of any hash the
+  address had, and `onLinkCopied` hears it. That link reopens the record only if your page, opened
+  at that address, opens the same session: the view then lands on the hash. A page not served over
+  http or https draws no `#`. The kit offers no way to supply another link yet; ask for one if your
+  page's address does not name the session, or routes by its hash.
 - **`room()`**: how many more pixels you could give the view by narrowing what you lay beside
   it; the view opens its outline only where it fits, then tells you with `onOutline`.
 

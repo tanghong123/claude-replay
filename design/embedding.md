@@ -1,19 +1,19 @@
 # agent-monitor as an embeddable module and an app
 
 > **DRAFT 2** (#s406, 2026-11-07). The owner's direction (#s408) replaced the first draft's
-> options. **The nine steps of "The order of the work" have shipped:** the request layer (#s416) in v1.491.0, the contract (#s421) in v1.493.0, the
-> backend a host mounts (#s426) in v1.494.0 to v1.496.0, the session view (#s429) in v1.496.0 to
-> v1.507.0, the session list (#s430) in v1.508.0 to v1.512.0, layout by pane (#s431) in v1.514.0
-> to v1.523.0, the kit (#s432) in v1.524.0, and detached views (#s433) and the web app as one
-> mount (#s551) in v1.535.0. The session list over several machines came in v1.533.0 (#s541,
-> #s561), the mount over them in v1.539.0 (#s595), and the native app's options in v1.541.0
-> (#s596). The mount takes each machine's own page, for Copy link in the native app (#s772; the
-> app passes it in its own queue's #s123); a link a host supplies waits until a host asks (the
-> owner, #s788). The app's phone bar drawing the view's
-> title, turn and Info from its events, which step 6 was to bring, is dropped: the view keeps its
-> own top bar in the app, on a phone too (#s781; "The standalone app becomes a host" says why). Its
-> companion is `design/monitor-hub.md` (#s407, the native app over many monitors), which is one
-> more host of the same components.
+> options. **The nine steps of "The order of the work" have shipped:** the request layer (#s416)
+> in v1.491.0, the contract (#s421) in v1.493.0, the backend a host mounts (#s426) in v1.494.0 to
+> v1.496.0, the session view (#s429) in v1.496.0 to v1.507.0, the session list (#s430) in
+> v1.508.0 to v1.512.0, layout by pane (#s431) in v1.514.0 to v1.523.0, the kit (#s432) in
+> v1.524.0, and detached views (#s433) and the web app as one mount (#s551) in v1.535.0. The
+> session list over several machines came in v1.533.0 (#s541, #s561), the mount over them in
+> v1.539.0 (#s595), and the native app's options in v1.541.0 (#s596). The mount takes each
+> machine's own page, for Copy link in the native app (#s772; the app passes it in its own queue's
+> #s123); a link a host supplies waits until a host asks (the owner, #s788). The app's phone bar
+> drawing the view's title, turn and Info from its events, which step 6 was to bring, is dropped:
+> the view keeps its own top bar in the app, on a phone too (#s781; "The standalone app becomes a
+> host" says why). Its companion is `design/monitor-hub.md` (#s407, the native app over many
+> monitors), which is one more host of the same components.
 
 ## What it is for
 
