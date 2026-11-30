@@ -107,8 +107,11 @@ for (const entry of options.machines || []) {
   if (entry?.address == null) continue;
   let url = null;
   try { url = new URL(String(entry.address)); } catch (_) { /* refused below */ }
-  // A user or password in it would be copied into every link the reader shares.
-  if (typeof entry.address !== "string" || !url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) throw new Error(`mountApp takes a machine's address as its own http(s) address, the page a copied link opens, with no user or password in it, not ${said(entry.address)}`);
+  // A user or password in it would be copied into every link the reader shares; the refusal names the
+  // address without them, since a host may log what a mount says.
+  const credentials = !!url && !!(url.username || url.password);
+  const shown = credentials ? said(`${url.protocol}//…@${url.host}${url.pathname}`) : said(entry.address);
+  if (typeof entry.address !== "string" || !url || (url.protocol !== "http:" && url.protocol !== "https:") || credentials) throw new Error(`mountApp takes a machine's address as its own http(s) address, the page a copied link opens, with no user or password in it, not ${shown}`);
 }
 if (options.machines != null && options.assets == null) throw new Error("mountApp takes its machines with its assets: where mdrev's bundle and the Mermaid runtime load from, which no one machine may serve for every machine");
 checkAssets(options.assets ?? undefined, "mountApp");

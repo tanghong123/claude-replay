@@ -5939,6 +5939,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     [{ backend: handle, reviewSheet: "yes" }, "review sheet at every width or not by true or false, not \"yes\""],
     [{ backend: handle, frame: "app-frame://x" }, "frame as a function"],
   ]) assert.match(String(mount(options)), new RegExp(`^refused: .*${why}`), `refused: ${why}`);
+  // #s772: the refusal names the address without its user and password, which a host may log.
+  const withCredentials = String(mount({ machines: [{ ...machines[0], address: ["https://reader", "not-a-secret@tern-mini.example.ts.net:2727/x"].join(":") }], assets }));
+  assert.match(withCredentials, /not "https:\/\/…@tern-mini\.example\.ts\.net:2727\/x"$/, "the address is named with its credentials left out");
+  assert.doesNotMatch(withCredentials, /reader|not-a-secret/, "neither the user nor the password is in the refusal");
   for (const [options, why] of [[null, "as an object, not null"], ["/m", "as an object, not \"/m\""], [[handle], "as an object"]]) {
     assert.match(String(mount(options)), new RegExp(`^refused: .*${why}`), `options that are no object are refused: ${why}`);
   }
