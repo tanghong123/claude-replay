@@ -791,14 +791,17 @@ class VirtualWindow {
     // comparison, a hold the end keeps short of its line writes nothing until the page grows; a
     // smooth write's `to` is reachable, so its range always collapses (§4.10).
     const to = Math.max(0, Math.min(want, this.furthestTop()));
-    // At an end the write was clamped to, a pixel either way is the browser's own rounding of where
-    // that end is (iOS kept 178288 of a write of 178289 and fired it as an event, #s767): written
-    // again at every transaction while a hold stands, it is only settled back.
-    const delta = to !== want && Math.abs(current - to) <= 1 ? 0 : correction(current, to, PLACE_EPSILON);
+    // At the bottom end the write was clamped to, a pixel either way is the browser's own rounding
+    // of where that end is (iOS kept 178288 of a write of 178289 and fired it as an event, #s767):
+    // written again at every transaction while a hold stands, it is only settled back. The top, 0,
+    // is exact.
+    const delta = to < want && Math.abs(current - to) <= 1 ? 0 : correction(current, to, PLACE_EPSILON);
     if (!delta) {
       // Held short of `want` with nothing to write: I7 asks only of a write the browser kept, so
-      // the record says what was asked and where the page let the offset stay (§4.12).
-      if (Math.abs(to - want) > 1) this.lastWrite = { want, got: current };
+      // the record says what was asked and where the page let the offset stay (§4.12), however
+      // little short, or an earlier record kept whole would be measured against an offset the
+      // browser has since settled.
+      if (to !== want) this.lastWrite = { want, got: current };
       return true;
     }
     if (smooth) {

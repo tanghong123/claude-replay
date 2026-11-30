@@ -4098,6 +4098,17 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     at = 1201;
     settles.place(hold);
     assert.deepEqual(asked, [1600, 1200, 1200], "…to the pixel");
+    // The top, 0, is exact: a hold above it is written there from a pixel down.
+    settles.offsetOf = () => -50; at = 1;
+    settles.place(hold);
+    assert.deepEqual(asked, [1600, 1200, 1200, 0], "…and so is the top end, which no browser rounds");
+    // Held a fraction past the end, a record kept whole before the browser settled is replaced, or
+    // I7 would measure the anchor against an offset the browser no longer holds.
+    settles.offsetOf = () => 1600.6; at = 1599; settles.wrote = 1599; settles.recentWrites = [];
+    settles.lastWrite = { want: 1600.6, got: 1600 };
+    settles.place(hold);
+    assert.equal(asked.length, 4, "a fraction past the end settled a pixel short writes nothing");
+    assert.deepEqual(settles.lastWrite, { want: 1600.6, got: 1599 }, "…and says where the browser let the offset stay");
   }
   // A hold outlives an offset the reader did not move (#s767): measured on iOS 27, the step's write at
   // the end came back a pixel up in an event the engine took as its own, and the next transaction
