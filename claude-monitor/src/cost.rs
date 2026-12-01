@@ -493,7 +493,7 @@ mod tests {
         let mut ledger = CostLedger::new(&d.join("cache"));
         let mut budget = COST_BUDGET_BYTES;
         let (c1, partial) = priced(ledger.cost(Agent::CODEX, &t, &mut budget));
-        assert!((c1 - 4.0).abs() < 1e-9, "1M input on gpt-5.6: {c1}");
+        assert!((c1 - 5.0).abs() < 1e-9, "1M input on gpt-5.6: {c1}");
         assert!(!partial);
         assert!(budget < COST_BUDGET_BYTES, "fresh bytes were charged");
 
@@ -524,7 +524,10 @@ mod tests {
         let mut restarted = CostLedger::new(&d.join("cache"));
         let mut b3 = COST_BUDGET_BYTES;
         let (c2, _) = priced(restarted.cost(Agent::CODEX, &t, &mut b3));
-        assert!((c2 - 8.0).abs() < 1e-9, "2M cumulative gpt-5.6 input: {c2}");
+        assert!(
+            (c2 - 10.0).abs() < 1e-9,
+            "2M cumulative gpt-5.6 input: {c2}"
+        );
         // The resumed fold read only the appended line, not the whole file.
         let spent = COST_BUDGET_BYTES - b3;
         assert!(
@@ -650,7 +653,7 @@ mod tests {
         assert_eq!(
             ledger.cost(Agent::CODEX, &t, &mut none2),
             CostUpdate::Replace(Some(CostSummary {
-                known_usd: Some(4.0),
+                known_usd: Some(5.0),
                 partial: true,
             })),
             "deferred fold serves the cached subtotal as a lower bound"
@@ -720,7 +723,7 @@ mod tests {
             "another catalog: a real re-fold"
         );
         assert!(
-            (cost - 4.0).abs() < 1e-9 && !partial,
+            (cost - 5.0).abs() < 1e-9 && !partial,
             "re-priced exactly: {cost} {partial}"
         );
         let _ = std::fs::remove_dir_all(&d);
@@ -778,7 +781,7 @@ mod tests {
         let mut full = COST_BUDGET_BYTES;
         let (whole, _) =
             priced(CostLedger::new(&d.join("cache-plain")).cost(Agent::CODEX, &t, &mut full));
-        assert!((whole - 8.0).abs() < 1e-9, "2M input on gpt-5.6: {whole}");
+        assert!((whole - 10.0).abs() < 1e-9, "2M input on gpt-5.6: {whole}");
 
         let z = claude_replay_core::source::compress_in_place_for_tests(&t).unwrap();
         let compressed = std::fs::metadata(&z).unwrap().len();
@@ -835,7 +838,7 @@ mod tests {
 
         let mut full = COST_BUDGET_BYTES;
         let (cost, partial) = priced(ledger.cost(Agent::CODEX, &t, &mut full));
-        assert!((cost - 4.0).abs() < 1e-9);
+        assert!((cost - 5.0).abs() < 1e-9);
         assert!(!partial);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -863,7 +866,7 @@ mod tests {
         let provisional =
             summary(ledger.cost(Agent::CODEX, &priced_then_unknown, &mut prefix_budget))
                 .expect("priced prefix lower bound");
-        assert_eq!(provisional.known_usd, Some(4.0));
+        assert_eq!(provisional.known_usd, Some(5.0));
         assert!(
             provisional.partial,
             "unread suffix makes the prefix partial"
@@ -881,7 +884,7 @@ mod tests {
         let mut full = COST_BUDGET_BYTES;
         let final_mixed = summary(ledger.cost(Agent::CODEX, &priced_then_unknown, &mut full))
             .expect("mixed final state");
-        assert_eq!(final_mixed.known_usd, Some(4.0));
+        assert_eq!(final_mixed.known_usd, Some(5.0));
         assert!(final_mixed.partial);
 
         let unknown_prefix = format!("{unknown}{first}");
@@ -911,7 +914,7 @@ mod tests {
         let mut full = COST_BUDGET_BYTES;
         let final_mixed = summary(ledger.cost(Agent::CODEX, &unknown_then_priced, &mut full))
             .expect("mixed final state");
-        assert_eq!(final_mixed.known_usd, Some(4.0));
+        assert_eq!(final_mixed.known_usd, Some(5.0));
         assert!(final_mixed.partial);
 
         let _ = std::fs::remove_dir_all(&d);
@@ -1110,7 +1113,7 @@ mod tests {
         let mut full = COST_BUDGET_BYTES;
         let mixed = summary(restarted_after_partial.cost(Agent::CODEX, &t, &mut full))
             .expect("the appended priced usage produces a mixed total");
-        assert_eq!(mixed.known_usd, Some(4.0));
+        assert_eq!(mixed.known_usd, Some(5.0));
         assert!(mixed.partial);
 
         let empty = d.join("rollout-2026-08-12T01-00-00-no-usage.jsonl");
@@ -1166,7 +1169,7 @@ mod tests {
         let mut budget = COST_BUDGET_BYTES;
         let (c, _) = priced(ledger.cost(Agent::CODEX, &t, &mut budget));
         assert!(
-            (c - 4.0).abs() < 1e-9,
+            (c - 5.0).abs() < 1e-9,
             "the stale entry was discarded and the file re-folded: {c}"
         );
         assert!(budget < COST_BUDGET_BYTES, "a real re-fold spent bytes");

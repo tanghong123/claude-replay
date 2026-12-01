@@ -1156,9 +1156,9 @@ mod tests {
         assert_eq!(metrics.output_tokens, 80);
         assert_eq!(metrics.model, "gpt-5.6");
         assert_eq!(metrics.duration_secs, 60);
-        // OpenAI documents gpt-5.6 as the gpt-5.6-sol alias: $4 input, $0.40 cached, $20 output.
+        // OpenAI documents gpt-5.6 as the gpt-5.6-sol alias: $5 input, $0.50 cached, $30 output.
         let cost = metrics.cost_usd.expect("gpt-5.6 should be priced");
-        let expected = (100.0 * 4.0 + 200.0 * 0.4 + 80.0 * 20.0) / 1e6;
+        let expected = (100.0 * 5.0 + 200.0 * 0.5 + 80.0 * 30.0) / 1e6;
         assert!((cost - expected).abs() < 1e-9, "cost: {cost}");
         let footer = metrics.footer();
         assert!(footer.contains("gpt-5.6"), "footer: {footer}");

@@ -462,7 +462,7 @@ mod tests {
             .iter()
             .any(|block| matches!(block, Block::UserText(text) if text == "child body")));
         assert!(
-            (agent.subtree_cost.expect("child cost") - 0.002).abs() < 1e-12,
+            (agent.subtree_cost.expect("child cost") - 0.0029).abs() < 1e-12,
             "{:?}",
             agent.subtree_cost
         );

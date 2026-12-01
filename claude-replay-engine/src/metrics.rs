@@ -2104,9 +2104,10 @@ mod price_tests {
             ("gpt-6.2-astra", p("8", "10", "0.4", "40")),
             ("gpt-6-2-sol", p("2", "2.5", "0.1", "10")),
             ("gpt-6-luna", p("0.1", "0.125", "0.01", "0.5")),
-            ("gpt-5.6-sol", p("4", "5", "0.4", "20")),
-            ("gpt-5.6", p("4", "5", "0.4", "20")),
-            ("gpt-daybreak-blue-latest", p("4", "5", "0.4", "20")),
+            // The promotion ended 2026-11-30 (#s721, the pages read 2026-12-01).
+            ("gpt-5.6-sol", p("5", "6.25", "0.5", "30")),
+            ("gpt-5.6", p("5", "6.25", "0.5", "30")),
+            ("gpt-daybreak-blue-latest", p("5", "6.25", "0.5", "30")),
             ("gpt-5-6-terra", p("2", "2.5", "0.2", "12")),
             ("gpt-5.6-luna", p("0.2", "0.25", "0.02", "1.2")),
             // Priced before first use (#s379): the Cyber table's 30m write is the write rate.
@@ -2141,7 +2142,7 @@ mod price_tests {
     fn lookup_is_normalized_but_exact() {
         assert_eq!(
             resolve(&PriceTable::new(), "GPT-5.6-SOL"),
-            Some(p("4", "5", "0.4", "20"))
+            Some(p("5", "6.25", "0.5", "30"))
         );
         for model in [
             "some-unknown-model",
@@ -2617,9 +2618,9 @@ mod request_pricing_tests {
             ("gpt-6.1-sol", 24.2),
             ("gpt-6.1-terra", 12.1),
             ("gpt-6-luna", 1.22),
-            ("gpt-5.6-sol", 48.8),
-            ("gpt-5.6", 48.8),
-            ("gpt-daybreak-blue-latest", 48.8),
+            ("gpt-5.6-sol", 68.5),
+            ("gpt-5.6", 68.5),
+            ("gpt-daybreak-blue-latest", 68.5),
             ("gpt-5.6-terra", 27.4),
             ("gpt-5.6-luna", 2.74),
             ("gpt-5.5", 66.0),
@@ -3003,7 +3004,7 @@ mod request_pricing_tests {
             // Not on the Ultrafast tab (read raw 2026-10-27): Standard, as an estimate.
             ("gpt-6.1-terra", false, 1.0, true),
             ("gpt-6-sol", false, 2.0, true),
-            ("gpt-5.6-sol", true, 8.0, true),
+            ("gpt-5.6-sol", true, 10.0, true),
         ] {
             let context = RequestPricing {
                 tier: ServiceTier::from_recorded("ultrafast"),

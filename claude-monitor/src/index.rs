@@ -5941,7 +5941,7 @@ mod tests {
         let unpriced_id = "99999999-0000-0000-0000-000000000009";
         let sub_only_root_id = "77777777-0000-0000-0000-000000000007";
         let sub_only_child_id = "77777777-1111-0000-0000-000000000007";
-        // Main: usage FIRST, model named after — $4 only if the blank bucket is attributed,
+        // Main: usage FIRST, model named after — $5 only if the blank bucket is attributed,
         // $0 under the old per-model re-derivation.
         std::fs::write(
             dated.join(format!("rollout-2026-08-12T01-00-00-{main_id}.jsonl")),
@@ -5959,7 +5959,7 @@ mod tests {
         )
         .unwrap();
         // A wholly unpriced child contributes no invented dollars but makes the root and group
-        // lower bounds. Dropping this flag would make the known $12 look complete.
+        // lower bounds. Dropping this flag would make the known $15 look complete.
         std::fs::write(
             archive.join(format!("rollout-2026-08-12T01-00-30-{sub3}.jsonl")),
             format!("{}{unpriced}{usage_1m}", meta_sub(sub3, main_id)),
@@ -6008,15 +6008,15 @@ mod tests {
         let main = row(main_id);
         assert_eq!(main["visited"], false, "never visited, yet priced: {main}");
         assert!(
-            (main["cost"].as_f64().unwrap() - 12.0).abs() < 1e-9,
-            "own $4 (blank bucket attributed) + two sub-agents chased to the root: {main}"
+            (main["cost"].as_f64().unwrap() - 15.0).abs() < 1e-9,
+            "own $5 (blank bucket attributed) + two sub-agents chased to the root: {main}"
         );
         assert!(
-            (main["costOwn"].as_f64().unwrap() - 4.0).abs() < 1e-9,
+            (main["costOwn"].as_f64().unwrap() - 5.0).abs() < 1e-9,
             "the priced root share is an explicit fact: {main}"
         );
         assert!(
-            (main["costSubs"].as_f64().unwrap() - 8.0).abs() < 1e-9,
+            (main["costSubs"].as_f64().unwrap() - 10.0).abs() < 1e-9,
             "the known sub-agent share is named: {main}"
         );
         assert_eq!(
@@ -6029,11 +6029,11 @@ mod tests {
         );
         let sub_only_root = row(sub_only_root_id);
         assert!(
-            (sub_only_root["cost"].as_f64().unwrap() - 4.0).abs() < 1e-9,
+            (sub_only_root["cost"].as_f64().unwrap() - 5.0).abs() < 1e-9,
             "the priced child still rolls up to its root: {sub_only_root}"
         );
         assert!(
-            (sub_only_root["costSubs"].as_f64().unwrap() - 4.0).abs() < 1e-9,
+            (sub_only_root["costSubs"].as_f64().unwrap() - 5.0).abs() < 1e-9,
             "the total is entirely the child subtotal: {sub_only_root}"
         );
         assert!(
@@ -6042,7 +6042,7 @@ mod tests {
         );
         let archived = row(arch_id);
         assert!(
-            (archived["cost"].as_f64().unwrap() - 4.0).abs() < 1e-9,
+            (archived["cost"].as_f64().unwrap() - 5.0).abs() < 1e-9,
             "an archived session is a row, and priced: {archived}"
         );
         let wholly_unpriced = row(unpriced_id);
@@ -6061,7 +6061,7 @@ mod tests {
             .find(|g| g["label"] == "codex-repo")
             .expect("codex group");
         assert_eq!(
-            codex_group["metaLine"], "≥$20.00 · 3",
+            codex_group["metaLine"], "≥$25.00 · 3",
             "the group keeps every known subtotal and marks the unpriced child"
         );
         assert_eq!(codex_group["costPartial"], true);
