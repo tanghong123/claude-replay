@@ -1208,16 +1208,15 @@ fn one_list_over_two_machines_labels_routes_and_greys_each_machine() {
         row("b", SID_THERE),
         row("b", SID_THERE_HIDDEN)
     );
-    harness::until(
-        &tab,
-        &both,
-        "both machines' sessions in the one list",
-        Duration::from_secs(30),
-        "JSON.stringify({ host: window.__host, list: (document.getElementById('sessionList') || {}).innerText })",
-    );
-    let listed = harness::probe(
+    // Read from a poll in which both machines answered in time (#s793).
+    let listed = until_reading(
         &tab,
         "(function () { var heads = Array.from(document.querySelectorAll('#sessionList .tree-row.project')); return { titles: heads.map(function (h) { return h.querySelector('.tree-title').textContent; }), headTags: heads.map(function (h) { var t = h.querySelector('.tree-machine'); return t ? t.textContent : null; }), headTitle: heads.length ? heads[0].title : null, tags: Array.from(document.querySelectorAll('#sessionList .tree-row.session')).map(function (r) { var t = r.querySelector('.tree-machine'); return r.dataset.session.split('/')[0] + ':' + (t ? t.textContent : ''); }).sort(), machines: window.__merged.machines().map(function (m) { return m.machine + ':' + m.state; }), banner: !!document.querySelector('#sessionList .tree-machines'), stale: document.querySelectorAll('#sessionList .machine-stale').length, errors: window.__host.errors }; })()",
+        &format!(
+            "({both}) && l.machines.join() === 'a:live,b:live' && !l.banner && l.stale === 0"
+        ),
+        "both machines' sessions in the one list, both machines answering in time",
+        Duration::from_secs(60),
     );
     let titles = listed["titles"].as_array().cloned().unwrap_or_default();
     assert_eq!(
@@ -1335,20 +1334,19 @@ fn one_list_over_two_machines_labels_routes_and_greys_each_machine() {
 
     // The other machine stops answering: its last rows stay, greyed, under a head saying since when.
     drop(there);
-    harness::until(
-        &tab,
-        "!!document.querySelector('#sessionList .tree-machines .tree-machine-head.tree-machine-head-stale[data-machine=\"b\"]')",
-        "a head saying the other machine has stopped answering",
-        Duration::from_secs(30),
-        "JSON.stringify({ machines: window.__merged.machines(), list: (document.getElementById('sessionList') || {}).innerText })",
-    );
-    let stale = harness::probe(
+    // Read once the page's own machine answers in time in the poll that shows the head: answering
+    // late there, it would have a head and greyed rows of its own until it answered in time again
+    // (#s793).
+    let stale = until_reading(
         &tab,
         &format!(
-            "(function () {{ var there = document.querySelector('{}'), here = document.querySelector('{}'); return {{ head: document.querySelector('#sessionList .tree-machine-head[data-machine=\"b\"]').textContent, heads: document.querySelectorAll('#sessionList .tree-machine-head').length, thereListed: !!there, thereGreyed: !!there && there.classList.contains('machine-stale'), thereFaded: !!there && getComputedStyle(there).opacity, hereGreyed: !!here && here.classList.contains('machine-stale'), staleTags: Array.from(document.querySelectorAll('#sessionList .tree-machine.tree-machine-stale')).map(function (t) {{ return t.textContent; }}), machines: window.__merged.machines().map(function (m) {{ return m.machine + ':' + m.state; }}), session: window.__view.session(), errors: window.__host.errors }}; }})()",
+            "(function () {{ var there = document.querySelector('{}'), here = document.querySelector('{}'), head = document.querySelector('#sessionList .tree-machine-head[data-machine=\"b\"]'); return {{ head: head ? head.textContent : null, headStale: !!document.querySelector('#sessionList .tree-machines .tree-machine-head.tree-machine-head-stale[data-machine=\"b\"]'), heads: document.querySelectorAll('#sessionList .tree-machine-head').length, thereListed: !!there, thereGreyed: !!there && there.classList.contains('machine-stale'), thereFaded: !!there && getComputedStyle(there).opacity, hereGreyed: !!here && here.classList.contains('machine-stale'), staleTags: Array.from(document.querySelectorAll('#sessionList .tree-machine.tree-machine-stale')).map(function (t) {{ return t.textContent; }}), machines: window.__merged.machines().map(function (m) {{ return m.machine + ':' + m.state; }}), session: window.__view.session(), errors: window.__host.errors }}; }})()",
             row("b", SID_THERE),
             row("a", SID_HERE)
         ),
+        "l.headStale && l.machines.join() === 'a:live,b:stale' && l.heads === 1 && !l.hereGreyed",
+        "a head saying the other machine has stopped answering, the page's own answering in time",
+        Duration::from_secs(60),
     );
     // The page's own machine still updates: a session it starts now is listed, not greyed.
     stores.claude_session(
@@ -1366,9 +1364,12 @@ fn one_list_over_two_machines_labels_routes_and_greys_each_machine() {
         Duration::from_secs(30),
         "JSON.stringify({ machines: window.__merged.machines(), list: (document.getElementById('sessionList') || {}).innerText })",
     );
-    let fresh = harness::probe(
+    let fresh = until_reading(
         &tab,
         &format!("(function () {{ var r = document.querySelector('{later}'); return {{ greyed: r.classList.contains('machine-stale'), stillStale: !!document.querySelector('{}.machine-stale') }}; }})()", row("b", SID_THERE)),
+        "!l.greyed",
+        "the page's own machine answering in time, its new session not greyed",
+        Duration::from_secs(60),
     );
     drop(monitor);
     assert_eq!(
@@ -1652,6 +1653,34 @@ fn sessions_of(monitor: &Monitor, wanted: &str) -> String {
     panic!("the list's server never listed {wanted}");
 }
 
+/// Waits until `cond`, a JS expression over the reading `read` (as `l`), holds, and returns the
+/// reading it held in, taken in the same evaluation, so no poll the page draws comes between the wait
+/// and what the case asserts. Panics with the reading once `limit` has passed.
+///
+/// A merged list draws a machine whose answer came after its host's wait (the cases' host waits
+/// 1.5 s) as not answering, until that machine answers in time again (merged-source.js, R6), and the
+/// list polls every 5 s. A loaded box leaves an answer that late now and then (#s793: denali, 3 runs
+/// of 8 with the box at load 35 to 46), so a read that assumes both machines answered in time waits
+/// for a poll in which they did, rather than taking the first that drew their rows.
+fn until_reading(
+    tab: &headless_chrome::Tab,
+    read: &str,
+    cond: &str,
+    what: &str,
+    limit: Duration,
+) -> serde_json::Value {
+    harness::until(
+        tab,
+        &format!(
+            "(function (l) {{ var ok = !!({cond}); if (ok) window.__reading = l; return ok; }})({read})"
+        ),
+        what,
+        limit,
+        &format!("JSON.stringify({read})"),
+    );
+    harness::probe(tab, "window.__reading")
+}
+
 const SID_A: &str = "cccccccc-0000-4000-8000-000000005611";
 const SID_B: &str = "cccccccc-0000-4000-8000-000000005612";
 
@@ -1762,7 +1791,7 @@ fn groups_by_machine_from_the_filter(phone: bool, here_port: u16, there_port: u1
     // The tree's children in order: a machine's head (its key and the name it shows), an agent's
     // head, a project's head and a session row, each under a machine's head checked to be that
     // machine's; the machine labels drawn; and the box's state.
-    let layout = "(function () { var tree = document.getElementById('tree'), machine = null, seq = [], wrong = []; Array.from(tree.children).forEach(function (el) { var c = el.classList; if (c.contains('tree-machine-group')) { machine = el.dataset.machine; seq.push('M:' + machine + ':' + el.querySelector('.tree-machine-name').textContent); } else if (c.contains('agent-label')) { seq.push('A'); if (machine && el.dataset.toggle.indexOf('a:' + machine + '/') !== 0) wrong.push(el.dataset.toggle); } else if (c.contains('project')) { seq.push('P'); if (machine && el.dataset.toggle.indexOf('p:' + machine + '/') !== 0) wrong.push(el.dataset.toggle); } else if (c.contains('session')) { seq.push('S'); if (machine && el.dataset.session.indexOf(machine + '/') !== 0) wrong.push(el.dataset.session); } else if (c.contains('tree-machine-empty')) seq.push('E'); else if (!c.contains('tree-machines')) seq.push('?' + el.className); }); var box = document.querySelector('#sessionFilter [data-by-machine]'); var stale = tree.querySelector('.tree-machine-group.tree-machine-group-stale'); return { seq: seq, wrong: wrong, staleHead: stale ? stale.dataset.machine + ':' + ((stale.querySelector('.tree-machine-note') || {}).textContent || '') : null, tags: Array.from(tree.querySelectorAll('.tree-machine')).map(function (t) { return t.textContent; }).sort(), banner: !!tree.querySelector('.tree-machines'), box: box ? box.getAttribute('aria-checked') : null, errors: window.__host.errors }; })()";
+    let layout = "(function () { var tree = document.getElementById('tree'), machine = null, seq = [], wrong = []; Array.from(tree.children).forEach(function (el) { var c = el.classList; if (c.contains('tree-machine-group')) { machine = el.dataset.machine; seq.push('M:' + machine + ':' + el.querySelector('.tree-machine-name').textContent); } else if (c.contains('agent-label')) { seq.push('A'); if (machine && el.dataset.toggle.indexOf('a:' + machine + '/') !== 0) wrong.push(el.dataset.toggle); } else if (c.contains('project')) { seq.push('P'); if (machine && el.dataset.toggle.indexOf('p:' + machine + '/') !== 0) wrong.push(el.dataset.toggle); } else if (c.contains('session')) { seq.push('S'); if (machine && el.dataset.session.indexOf(machine + '/') !== 0) wrong.push(el.dataset.session); } else if (c.contains('tree-machine-empty')) seq.push('E'); else if (!c.contains('tree-machines')) seq.push('?' + el.className); }); var box = document.querySelector('#sessionFilter [data-by-machine]'); var stale = tree.querySelector('.tree-machine-group.tree-machine-group-stale'); return { seq: seq, wrong: wrong, stale: Array.from(tree.querySelectorAll('.tree-machine-group.tree-machine-group-stale')).map(function (g) { return g.dataset.machine; }), staleHead: stale ? stale.dataset.machine + ':' + ((stale.querySelector('.tree-machine-note') || {}).textContent || '') : null, tags: Array.from(tree.querySelectorAll('.tree-machine')).map(function (t) { return t.textContent; }).sort(), banner: !!tree.querySelector('.tree-machines'), box: box ? box.getAttribute('aria-checked') : null, errors: window.__host.errors }; })()";
     let click = |selector: &str| {
         harness::probe(
             &tab,
@@ -1770,21 +1799,27 @@ fn groups_by_machine_from_the_filter(phone: bool, here_port: u16, there_port: u1
         );
     };
     let until_seq = |seq: serde_json::Value, what: &str| {
-        harness::until(
+        until_reading(
             &tab,
-            &format!("JSON.stringify(({layout}).seq) === {:?}", seq.to_string()),
+            layout,
+            &format!("JSON.stringify(l.seq) === {:?}", seq.to_string()),
             what,
             Duration::from_secs(20),
-            &format!("JSON.stringify({layout})"),
-        );
-        harness::probe(&tab, layout)
+        )
     };
 
     // The box off: the arrangement of #s541, one head for the folder both machines hold (#s738),
-    // each row under it naming its machine by the first label of its host name.
-    let off = until_seq(
-        serde_json::json!(["A", "P", "S", "S"]),
-        "the list by agent and project",
+    // each row under it naming its machine by the first label of its host name. Read from a poll in
+    // which both machines answered in time, which draws no heads over the list (#s793).
+    let off = until_reading(
+        &tab,
+        layout,
+        &format!(
+            "JSON.stringify(l.seq) === {:?} && !l.banner",
+            serde_json::json!(["A", "P", "S", "S"]).to_string()
+        ),
+        "the list by agent and project, both machines answering in time",
+        Duration::from_secs(60),
     );
     assert_eq!(
         (&off["tags"], &off["banner"], &off["box"], &off["errors"]),
@@ -1935,14 +1970,15 @@ fn groups_by_machine_from_the_filter(phone: bool, here_port: u16, there_port: u1
     // The other machine stops answering: its own head says so, over its last rows, and the heads
     // over the list give way to it.
     drop(there);
-    harness::until(
+    // Its head alone: the page's own machine answering late in that poll would mark its head too,
+    // until it answers in time again (#s793).
+    let stopped = until_reading(
         &tab,
-        "!!document.querySelector('#tree .tree-machine-group.tree-machine-group-stale[data-machine=\"b\"]')",
-        "the other machine's head to say it has stopped answering",
-        Duration::from_secs(30),
-        &format!("JSON.stringify({layout})"),
+        layout,
+        "JSON.stringify(l.stale) === '[\"b\"]'",
+        "the other machine's head, and no other, to say it has stopped answering",
+        Duration::from_secs(60),
     );
-    let stopped = harness::probe(&tab, layout);
     assert_eq!(
         (&stopped["seq"], &stopped["banner"], &stopped["tags"]),
         (
