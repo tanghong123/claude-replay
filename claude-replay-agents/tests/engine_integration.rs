@@ -732,6 +732,69 @@ fn a_standalone_command_stdout_attaches_to_the_command_it_follows() {
     let _ = std::fs::remove_file(&live);
 }
 
+/// #s798: a failed slash command answers with a `<local-command-stderr>` element, which Claude
+/// Code 2.1.333 writes on a `system/local_command` record (beside `commandRun` and
+/// `commandOutcome: {kind: "failed"}`) and older clients wrote on one too; a `user` record
+/// carrying it reads the same. Its error is the command's output, the way a standalone stdout's
+/// text is, cold and followed one line at a time: one command block, no prompt, one turn.
+#[test]
+fn a_failed_command_s_stderr_attaches_to_the_command_it_follows() {
+    let command = r#"{"type":"user","cwd":"/r","message":{"role":"user","content":"<command-message>compact</command-message>\n<command-name>/compact</command-name>\n<command-args></command-args>"},"timestamp":"2026-12-01T10:00:00Z"}"#;
+    let on_system = r#"{"type":"system","subtype":"local_command","isMeta":false,"level":"info","content":"<local-command-stderr>Error: Error during compaction: Login expired</local-command-stderr>","commandRun":{"command":"compact","args":""},"commandOutcome":{"kind":"failed"},"timestamp":"2026-12-01T10:00:01Z"}"#;
+    let on_user = r#"{"type":"user","cwd":"/r","message":{"role":"user","content":"<local-command-stderr>Error: Error during compaction: Login expired</local-command-stderr>"},"timestamp":"2026-12-01T10:00:01Z"}"#;
+
+    for (shape, stderr) in [("system", on_system), ("user", on_user)] {
+        let check = |blocks: &[Block]| {
+            let commands: Vec<_> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::Command { name, output, .. } => Some((name.clone(), output.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                commands,
+                vec![(
+                    "/compact".to_string(),
+                    vec!["Error: Error during compaction: Login expired".to_string()]
+                )],
+                "one command block carrying the error ({shape} record): {blocks:?}"
+            );
+            assert!(
+                !blocks.iter().any(|b| matches!(b, Block::UserText(_))),
+                "the error is never the person's prompt ({shape} record): {blocks:?}"
+            );
+        };
+
+        let path = tmp1(&format!("{command}\n{stderr}\n"));
+        let cold = parse_session(&path).unwrap();
+        let cold_blocks = cold.blocks();
+        check(&cold_blocks);
+        assert_eq!(
+            claude_replay_engine::SessionMeta::build(&cold_blocks).turns,
+            1,
+            "the command and its error are ONE turn ({shape} record)"
+        );
+        let _ = std::fs::remove_file(&path);
+
+        // The error arrives after the command was folded and handed off.
+        let live = tmp1(&format!("{command}\n"));
+        let mut fp = FollowParser::open(&ClaudeAdapter, &live);
+        fp.advance_stream().unwrap();
+        std::fs::write(&live, format!("{command}\n{stderr}\n")).unwrap();
+        fp.advance_stream().unwrap();
+        let read = fp.stream_read(0);
+        let mut blocks = read.committed_delta.clone();
+        blocks.extend(read.provisional.clone());
+        check(&blocks);
+        assert_eq!(
+            read.meta.turns, 1,
+            "…and still one turn when it streams in ({shape} record)"
+        );
+        let _ = std::fs::remove_file(&live);
+    }
+}
+
 /// Terminal styling never reaches a block (#130). An agent records what a command printed to a
 /// TERMINAL — Claude Code writes `<local-command-stdout>` with the dim pair around it, a build
 /// tool that forces colour writes SGR codes into a tool result — and nothing downstream renders

@@ -5322,6 +5322,93 @@ fn app_shell_shows_a_command_turn() {
     scenario_command_turn_is_a_turn(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a failed command's error is on its card, never a prompt (#s798) ──
+
+/// A `/compact` that failed: Claude Code answers with a `<local-command-stderr>` element on a
+/// `system/local_command` record (2.1.333, beside `commandRun` and `commandOutcome`). Its error
+/// is the command's output, on the command's card; no bubble of the person's says it, and the
+/// turns pane counts the command once.
+fn scenario_a_failed_command_shows_its_error_on_its_card(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (rows, open, error_on_card, error_in_a_prompt) = match surface {
+        Surface::Classic => (
+            "document.querySelectorAll('#turnlist .side-item').length",
+            "(function(){ var c = [...document.querySelectorAll('#stream .uturn[data-kind=\"command\"]')].pop(); var h = c && c.querySelector('.fold-h'); if (!h) return 'none'; if (c.dataset.open !== '1') h.click(); return 'opened'; })()",
+            "(function(){ var c = [...document.querySelectorAll('#stream .uturn[data-kind=\"command\"]')].pop(); return !!c && [...c.querySelectorAll('pre')].some(function (p) { return p.textContent.includes('Error during compaction: Login expired') && p.getBoundingClientRect().height > 0; }); })()",
+            "[...document.querySelectorAll('#stream .uturn')].filter(function (u) { return u.dataset.kind !== 'command'; }).some(function (u) { return /Login expired|local-command-stderr/.test(u.textContent); })",
+        ),
+        Surface::AppShell => (
+            "document.querySelectorAll('#navigatorTurns .outline-turn-row').length",
+            "(function(){ var c = [...document.querySelectorAll('.turn.user.command')].pop(); var h = c && c.querySelector('.command-head'); if (!h) return 'none'; h.click(); return 'opened'; })()",
+            "(function(){ var c = [...document.querySelectorAll('.turn.user.command')].pop(); return !!c && [...c.querySelectorAll('pre')].some(function (p) { return p.textContent.includes('Error during compaction: Login expired') && p.getBoundingClientRect().height > 0; }); })()",
+            "[...document.querySelectorAll('.turn.user')].filter(function (u) { return !u.classList.contains('command'); }).some(function (u) { return /Login expired|local-command-stderr/.test(u.textContent); })",
+        ),
+    };
+    assert_eq!(
+        eval(tab, rows),
+        13,
+        "the turns pane counts the command as the 13th turn, and its error as none"
+    );
+    assert_eq!(
+        eval(tab, error_in_a_prompt),
+        false,
+        "no bubble of the person's carries the error"
+    );
+    assert_eq!(
+        eval(tab, open),
+        "opened",
+        "the command's card opens from its head"
+    );
+    settle();
+    assert_eq!(
+        eval(tab, error_on_card),
+        true,
+        "…and shows the error as the command's output"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_shows_a_failed_command_s_error_on_its_card() {
+    let _serial = serial();
+    let fx = failed_command_fixture("scenario-command-stderr-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_failed_command_shows_its_error_on_its_card(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_shows_a_failed_command_s_error_on_its_card() {
+    let _serial = serial();
+    let fx = failed_command_fixture("scenario-command-stderr-app");
+    let page = open(Surface::AppShell, &fx, 3303);
+    scenario_a_failed_command_shows_its_error_on_its_card(&page.tab, Surface::AppShell, &fx);
+}
+
+/// Twelve turns, then a `/compact` whose error comes back on a `system/local_command` record.
+fn failed_command_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &command_at("compact", "", "", &now_minus(40));
+    transcript += &format!(
+        "{{\"type\":\"system\",\"subtype\":\"local_command\",\"isMeta\":false,\"level\":\"info\",\"content\":\"<local-command-stderr>Error: Error during compaction: Login expired</local-command-stderr>\",\"commandRun\":{{\"command\":\"compact\",\"args\":\"\"}},\"commandOutcome\":{{\"kind\":\"failed\"}},\"timestamp\":\"{}\"}}\n",
+        now_minus(39)
+    );
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
 /// Twelve turns, then `/compact focus on the plan` with its stdout, and an answer.
 fn command_fixture(name: &str) -> Fixture {
     let base = base(name);

@@ -491,7 +491,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v105: !111 — a `compact_boundary`'s `compactUsage` (the summarization call's real tokens and
 /// credits) folds into the session's per-model tokens and `credits_micro`, where a v104 stream
 /// omitted every compaction from both the token and the money totals.
-pub const FOLD_VERSION: u16 = 105;
+///
+/// v106: #s798 — a failed slash command's `<local-command-stderr>` is the command's output, on
+/// the `Command` block it follows (else a command-less one), where a v105 stream holds it as the
+/// person's `UserText`, opening a turn, with the turns after it counted one further on.
+pub const FOLD_VERSION: u16 = 106;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
