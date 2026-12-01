@@ -2083,8 +2083,9 @@ mod price_tests {
             ("gemini-4-neon-high", p("3", "3", "0.15", "15")),
             ("gemini-4-neon-xhigh", p("3", "3", "0.15", "15")),
             ("gemini-4-hydrogen-low", p("1.5", "1.5", "0.075", "7.5")),
-            ("gemini-4-carbon-medium", p("2", "2", "0.1", "10")),
-            ("gemini-4-argon-high", p("2", "2", "0.1", "10")),
+            // #s729: Carbon and Argon at the rate the page prints from 2026-12-01.
+            ("gemini-4-carbon-medium", p("4", "4", "0.2", "20")),
+            ("gemini-4-argon-high", p("4", "4", "0.2", "20")),
             // #s739: Gemini 3.6 Flash at 3.8 Flash's 2026 rate; Gemini 3.1 Pro (High) by name at
             // the preview's rate under 200,000 prompt tokens (`long_prompt_over`, below).
             ("gemini-3.6-flash", p("0.75", "0.75", "0.075", "3.75")),
