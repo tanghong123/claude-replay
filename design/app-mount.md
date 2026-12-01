@@ -334,9 +334,14 @@ signal to free agent pages, `paneLayout` and the keyboard mode):
 - **Storage keys.** The mount keeps the web app's keys. On the app's scheme they are the app's
   alone. The list's keys that hold a session id hold the merged id; the view's hold the machine's own.
 - **Read marks as the sheet closes.** mdrev sends `review/read` with `{now: true}` and `keepalive`
-  as a page leaves. Whether the app's scheme handler receives a keepalive request at all, at a
-  reload or as the app goes to the background, is measured in stage 4; if not, the marks wait for
-  the next `review/fetch`, which sends what is due.
+  as its review sheet closes, on `pagehide` and as the page goes hidden. The app's scheme handler
+  receives it each way, measured by #s773 on the iOS 27.0 Simulator against agent-monitor 1.592.0
+  (the app's `AM_PROBES=keepalive` probe and walk step, on a branch of its own): the same request,
+  sent while the page stays, from `pagehide` as the app reloads its page, and from
+  `visibilitychange` as the app goes to the background, each reached the machine, the last 3.8 s
+  after another app was opened over it, while it was still in the background. So the marks are
+  written as the reader leaves; a request lost anyway waits for the next `review/fetch`, which
+  sends what is due.
 - **Renaming.** `app-mount.js` joins `ui::asset`, and the class checks in
   `scripts/session-view-css.mjs` read it as they read `app.js` today.
 
