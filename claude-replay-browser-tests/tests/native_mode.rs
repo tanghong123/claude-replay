@@ -961,7 +961,11 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32) {
         false,
         "Claude stays ordinary even while native is enabled"
     );
-    assert!(
+    // Turning native mode on again reconnects the gateway, whose bootstrap sends `initialize` on
+    // its own thread, and the page's flags can flip before it does. So wait for the second
+    // `initialize` as the case waits on the page (#s797: on a loaded machine the count was read
+    // while the reconnect was still out; a 3 s delay before every gateway connect fails it).
+    let initializes = || {
         native
             .calls
             .lock()
@@ -969,7 +973,15 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32) {
             .iter()
             .filter(|method| *method == "initialize")
             .count()
-            >= 2
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while initializes() < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        initializes() >= 2,
+        "turning native mode on again reconnects the gateway: {} initialize",
+        initializes()
     );
     shutdown_confirmation(&tab, &root);
     if !mobile && !unix {
