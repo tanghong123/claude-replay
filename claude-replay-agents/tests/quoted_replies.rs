@@ -587,6 +587,29 @@ fn ordinary_quote_first_pastes_and_command_stdout_keep_native_normalization() {
     );
 }
 
+/// #s798: a failed command's error is as literal as its output. A reply marker and a quoted line
+/// inside a `<local-command-stderr>` element leave it the command's output, never a quoted reply
+/// of the person's.
+#[test]
+fn a_reply_marker_inside_a_command_s_error_stays_its_output() {
+    let mut acc = SessionAccumulator::new(&ClaudeAdapter);
+    let command = line("claude", "<command-name>/compact</command-name>", false);
+    acc.advance_at(0, &command);
+    acc.advance_at(
+        command.len() as u64 + 1,
+        &line(
+            "claude",
+            "<local-command-stderr>Error: <!-- reply 1 -->\n> quoted error line\n</local-command-stderr>",
+            false,
+        ),
+    );
+    let out = acc.fold().0;
+    assert!(
+        matches!(&out[..], [Block::Command { output, .. }] if output.iter().any(|line| line.contains("> quoted error line"))),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn native_envelopes_keep_commands_notes_and_skill_bodies_with_literal_reply_examples() {
     let args = "Explain <!-- reply 1 --> as literal text.";

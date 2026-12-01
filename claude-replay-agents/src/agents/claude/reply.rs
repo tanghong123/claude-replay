@@ -58,6 +58,8 @@ fn opaque_span(source: &str) -> Option<(usize, usize)> {
     });
     let wrappers = [
         ("<local-command-stdout>", "</local-command-stdout>"),
+        // #s798: a failed command's error is its output, as literal as stdout.
+        ("<local-command-stderr>", "</local-command-stderr>"),
         ("<local-command-caveat>", "</local-command-caveat>"),
         ("<command-message>", "</command-message>"),
         ("<command-name>", "</command-name>"),
