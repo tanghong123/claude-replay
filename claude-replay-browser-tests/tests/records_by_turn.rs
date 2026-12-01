@@ -18,7 +18,8 @@
 //! 2769 and 2697 for the transcript held under a finger, and 2765 for a pane render the index asks
 //! for under one (#s758); 2698 for a fill held under a mouse's wheel and thumb, and 2694 for the
 //! pieces that waited going in in one pass (#s769); 2693 for a background read taking small turns
-//! together (#s785), and 2692 for a head read by turn that ends (#s789).
+//! together (#s785), and 2692 for a head read by turn that ends (#s789); 2708 for a still phone
+//! reader on placeholders as they fill (#s794).
 
 mod harness;
 
@@ -1006,6 +1007,188 @@ fn the_fills_around_a_scrolled_reader_leave_what_they_see_where_it_is() {
     assert!(
         worst <= 0.5,
         "the fills leave {key} where the reader saw it: {top} → {tops:?}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// A session whose turns differ in length, prompt and answer alike, so each fill teaches the
+/// estimator something new and moves the heights the placeholders still waiting are drawn at.
+fn varied_session(turns: u32) -> String {
+    let mut out = String::new();
+    for i in 0..turns {
+        let h = |k: u32| {
+            (i.wrapping_mul(2654435761)
+                .wrapping_add(k.wrapping_mul(40503)))
+                % 1000
+        };
+        out += &harness::user(
+            &format!(
+                "question {i}: {}",
+                harness::history::prose(30 + h(1) as usize / 2, i as u64)
+            ),
+            i,
+        );
+        if i % 4 == 0 {
+            out += &harness::thinking(
+                &format!(
+                    "deliberation {i}: {}",
+                    harness::history::prose(60 + h(2) as usize, i as u64 + 7)
+                ),
+                i,
+            );
+        }
+        if i % 3 == 0 {
+            out += &harness::tool_open(&format!("t{i}"), i);
+            out += &harness::tool_result(&format!("t{i}"), i);
+        }
+        out += &harness::assistant(
+            &format!(
+                "answer {i}: {}",
+                harness::history::prose(80 + h(3) as usize * 2, i as u64 + 13)
+            ),
+            i,
+        );
+    }
+    out
+}
+
+/// #s794: a reader at rest on turns still on their way, nothing but placeholders in view, keeps
+/// what they see where it is while those turns fill, a phone's view held as #s291 holds a desktop's.
+/// The iPhone walk for #s783 (check A) read a move here: the placeholder cut by the top edge filled
+/// and its top went from -16 to -73px. That top is out of sight. The engine anchors on the first
+/// unit whose top the reader sees (a placeholder straddling the top is no anchor), so the filled
+/// content grows upward past the edge and what is on screen stays. This case builds that picture:
+/// the straddling placeholder fills (its top moves from -17 to -74px here), and the unit below it
+/// holds within 2px. With the #s291 rule switched off, the straddler is held instead and the unit
+/// the reader sees drops 57px, which fails it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_still_reader_on_placeholders_keeps_their_place_as_they_fill() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = open(
+        2708,
+        "by-turn-still-placeholders",
+        &varied_session(160),
+        true,
+        false,
+        "&trace=viewport",
+    );
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    // Up into the head, far enough that every unit in view is a placeholder, then still.
+    for _ in 0..8 {
+        harness::scroll_by(&tab, Surface::AppShell, -1200);
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    let in_view = "(function(){ var s = document.querySelector('.transcript').getBoundingClientRect(); var els = [].slice.call(document.querySelectorAll('.virtual-window > [data-unit-key]')).filter(function (e) { var r = e.getBoundingClientRect(); return r.bottom > s.top && r.top < s.bottom; }); return JSON.stringify({ units: els.length, placeholders: els.filter(function (e) { return e.classList.contains('unit-placeholder'); }).length }); })()";
+    let seen: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, in_view).as_str().unwrap()).unwrap();
+    assert!(
+        seen["units"].as_i64().unwrap() > 0 && seen["units"] == seen["placeholders"],
+        "the reader rests on placeholders only: {seen} {}",
+        harness::eval(&tab, STATE)
+    );
+    // The walk's picture: a placeholder cut by the top edge, the reader seeing only its foot, and
+    // the first unit whose top they see below it. Nudged a few pixels at a time until one is.
+    let straddler = "(function(){ var s = document.querySelector('.transcript').getBoundingClientRect(); var e = [].slice.call(document.querySelectorAll('.virtual-window > [data-unit-key]')).filter(function (e) { var r = e.getBoundingClientRect(); return r.top < s.top - 4 && r.bottom > s.top + 4; })[0]; return e && e.classList.contains('unit-placeholder') ? JSON.stringify({ key: e.dataset.unitKey, top: e.getBoundingClientRect().top - s.top, height: e.getBoundingClientRect().height }) : null; })()";
+    let mut cut = harness::eval(&tab, straddler);
+    for _ in 0..12 {
+        if cut.is_string() {
+            break;
+        }
+        harness::scroll_by(&tab, Surface::AppShell, -17);
+        std::thread::sleep(Duration::from_millis(400));
+        cut = harness::eval(&tab, straddler);
+    }
+    let cut: serde_json::Value =
+        serde_json::from_str(cut.as_str().expect("a placeholder cut by the top edge")).unwrap();
+    let cut_key = cut["key"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(600));
+    // Read again once still: the engine may have settled the view during the wait.
+    let cut: serde_json::Value = serde_json::from_str(
+        harness::eval(&tab, straddler)
+            .as_str()
+            .expect("still a placeholder cut by the top edge after the wait"),
+    )
+    .unwrap();
+    assert_eq!(
+        cut["key"].as_str(),
+        Some(cut_key.as_str()),
+        "the same placeholder cut by the top after the wait"
+    );
+    let cut_top = cut["top"].as_f64().unwrap();
+    let cut_height = cut["height"].as_f64().unwrap();
+    let seen: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, in_view).as_str().unwrap()).unwrap();
+    assert!(
+        seen["units"] == seen["placeholders"],
+        "still on placeholders only once nudged: {seen}"
+    );
+    let (key, top) = anchor(&tab);
+    let mut tops = vec![top];
+    let mut cut_tops = vec![cut_top];
+    let mut lost = 0;
+    let started = std::time::Instant::now();
+    for _ in 0..40 {
+        if harness::eval(&tab, WHOLE).as_bool() == Some(true) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "40 releases within a minute: {}",
+            harness::eval(&tab, STATE)
+        );
+        harness::eval(&tab, "window.__release(1)");
+        std::thread::sleep(Duration::from_millis(300));
+        match top_of(&tab, &key) {
+            Some(now) => tops.push(now),
+            None => lost += 1,
+        }
+        if let Some(now) = top_of(&tab, &cut_key) {
+            cut_tops.push(now);
+        }
+    }
+    // Once more after the last fill has settled: a correction that comes late moves it too.
+    std::thread::sleep(Duration::from_millis(500));
+    match top_of(&tab, &key) {
+        Some(now) => tops.push(now),
+        None => lost += 1,
+    }
+    let filled = harness::eval(
+        &tab,
+        &format!("(function(){{ var e = document.querySelector('.virtual-window > [data-unit-key=\"{cut_key}\"]'); return e && !e.classList.contains('unit-placeholder') ? e.getBoundingClientRect().height : null; }})()"),
+    );
+    let worst = tops.iter().map(|t| (t - top).abs()).fold(0.0, f64::max);
+    eprintln!("cut by the top: {cut_key} {cut_tops:?}");
+    eprintln!("first top in view: {key} {tops:?}");
+    if worst > 2.0 || lost > 0 {
+        let states = harness::eval(&tab, "JSON.stringify(window.__viewportHistory.states.slice(-30).map(function (s) { return [s.t, s.cause, s.anchor, s.position, s.top, s.lo, s.hi, s.pads, s.fresh, s.turn]; }))");
+        eprintln!("states: {states}");
+    }
+    let filled_height = filled.as_f64().unwrap_or_else(|| {
+        panic!("the placeholder cut by the top filled while the reader rested: {cut_key}")
+    });
+    eprintln!("its height: {cut_height} as a placeholder, {filled_height} filled");
+    // The case holds something only where the fill changed the straddler's OWN height: one that came
+    // out at its estimate would leave the unit below it in place with the s291 rule or without it.
+    assert!(
+        (filled_height - cut_height).abs() > 10.0,
+        "the fill changed the height of {cut_key}, cut by the top, or the case holds nothing: {cut_height} → {filled_height}"
+    );
+    assert_eq!(lost, 0, "{key} stays mounted through the fills: {tops:?}");
+    assert!(
+        worst <= 2.0,
+        "the fills leave {key}, the first unit whose top the reader sees, where it was: {top} → {tops:?}"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),
