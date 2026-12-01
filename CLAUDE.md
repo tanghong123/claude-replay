@@ -392,7 +392,10 @@ finger at the row's end and hid the session; a hidden row's restore action stays
 last, a glyph button takes its tint from `aria-expanded` rather than hover, and every control a phone
 keeps on screen after a tap whose resting background is clear (the search box's steps, clear and chip
 ✕, the funnel, fold heads and toggles, Aa's steps, the preview's tabs, outline and sidebar rows, the
-session title) has its hover tint cleared on a touch screen (the owner saw ↓ keep a grey shade). Chrome's touch emulation
+session title) has its hover tint cleared on a touch screen (the owner saw ↓ keep a grey shade); a
+record's # (a turn's and a call's, drawn at rest on an iPad) keeps its resting look under that hover,
+the copied mark and a keyboard's focus ring keeping theirs (#s791,
+`a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look`). Chrome's touch emulation
 models neither, so these are walked on the iOS Simulator. Choosing a session shuts the drawer at once and a veil (`sessionLoading`, every
 width) dims the session area with how much of the records has arrived. The rules are `production.css`
 under `#313`; the cases are `a_phone*` in `browser_follow.rs` and the preview pinch in `files.rs`,

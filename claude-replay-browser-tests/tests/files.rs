@@ -2398,13 +2398,7 @@ fn a_touch_screen_beside_the_list_reveals_nothing_on_a_hover_inside_a_record() {
     // Chrome (macOS read both false, Linux `hover` only). The hover a tap gives is forced below, not
     // made with the mouse: under touch emulation the mouse hovered on Linux's Chrome and on neither of
     // this Mac's (157), where the instrument's own check then saw nothing.
-    tab.call_method(
-        headless_chrome::protocol::cdp::Emulation::SetTouchEmulationEnabled {
-            enabled: true,
-            max_touch_points: Some(5),
-        },
-    )
-    .unwrap();
+    touch_screen(&tab, true);
     m.pair(&tab);
     m.open(&tab, &format!("?ui=app&session={ALONE}"));
     until(
@@ -2545,15 +2539,17 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
         );
         for target in [turn, call] {
             eval(&tab, &format!("document.querySelector({target:?}).scrollIntoView({{ block: 'center' }}); 'ok'"));
+            std::thread::sleep(Duration::from_millis(400));
             let rest = look(target);
             // A tap: the click copies, and iOS leaves the hover on the # and its chain. The chain is
             // read before the click and the hover forced once the mark shows: the mark lasts 1.4 s,
-            // and forcing the chain's hover can take about that long.
+            // and forcing the chain's hover can take about that long. The # is marked, so the
+            // reading after can tell it is the same element, the one the hover was forced on.
             let ids = hover_chain(&tab, target);
             eval(
                 &tab,
                 &format!(
-                    "window.__copied = null; document.querySelector({target:?}).click(); 'ok'"
+                    "window.__copied = null; var e = document.querySelector({target:?}); e.__s791 = '{theme}'; e.click(); 'ok'"
                 ),
             );
             // The link it copied, rather than its 1.4 s mark, which a slow first reading can miss.
@@ -2573,6 +2569,12 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
                 "document.querySelector('.spot-link.copied') ? 'still copied' : 'gone'",
             );
             let after = look(target);
+            // The instrument: the reading was of the # the hover was forced on, and the hover held
+            // (an equality alone reads a lost hover as a fix).
+            let held = eval(
+                &tab,
+                &format!("(function(){{ var e = document.querySelector({target:?}); return e.__s791 === '{theme}' && e.matches(':hover'); }})()"),
+            );
             // The copied mark keeps its own colour under that hover, put on by hand so the reading
             // does not race its 1.4 s. (Its text colour: a call's # takes its background from
             // `.renderer>.renderer-spot`, a later rule, so its mark has never changed that.)
@@ -2582,6 +2584,11 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
             );
             force_hover(&tab, &ids, false);
             eval(&tab, "document.querySelectorAll('[data-hk-hover]').forEach(function (e) { e.removeAttribute('data-hk-hover'); }); 1");
+            assert_eq!(
+                held,
+                serde_json::Value::Bool(true),
+                "{theme}: {target} is the element its tap's hover was forced on, and matches :hover"
+            );
             assert_eq!(
                 after, rest,
                 "{theme}: under the hover a tap leaves, {target} is back at its resting look"
@@ -2601,15 +2608,29 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
         Duration::from_secs(5),
         "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches })",
     );
+    std::thread::sleep(Duration::from_millis(400));
     for target in [turn, call] {
+        eval(
+            &tab,
+            &format!(
+                "document.querySelector({target:?}).scrollIntoView({{ block: 'center' }}); 'ok'"
+            ),
+        );
+        std::thread::sleep(Duration::from_millis(400));
         let rest = look(target);
         let ids = hover_chain(&tab, target);
         force_hover(&tab, &ids, true);
         let hovered = look(target);
         force_hover(&tab, &ids, false);
-        // Its colour and lift: a call's # keeps its border and background (the same later rule).
+        // Its colour and lift, and a turn's # its border and background too (a call's # keeps
+        // those: the same later rule).
+        let tinted = hovered["color"] != rest["color"]
+            && hovered["transform"] != rest["transform"]
+            && (target == call
+                || (hovered["border"] != rest["border"]
+                    && hovered["background"] != rest["background"]));
         assert!(
-            hovered["color"] != rest["color"] && hovered["transform"] != rest["transform"],
+            tinted,
             "a mouse over {target} tints and lifts it: {hovered} at rest {rest}"
         );
     }
