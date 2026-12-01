@@ -2278,6 +2278,87 @@ fn consecutive_images_are_one_block_and_open_in_the_pane_one_by_one_or_all() {
 /// content-change observer counts as hidden).
 const VIEW_ELEMENTS: &str = "JSON.stringify((function(){ var all = document.querySelectorAll('#sessionView *'); window.__hk = window.__hk || 0; var out = {}; for (var i = 0; i < all.length; i++) { var e = all[i]; if (e.__hk == null) e.__hk = ++window.__hk; var s = getComputedStyle(e); out[e.__hk] = [(e.id ? '#' + e.id : '') + '.' + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className).trim().split(/\\s+/).join('.'), s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0']; } return out; })())";
 
+/// CSS.forcePseudoState needs the CSS agent, which needs the DOM agent first (Linux's Chrome refuses
+/// CSS.enable without it; the Mac's took it).
+fn enable_css_agent(tab: &headless_chrome::Tab) {
+    tab.call_method(headless_chrome::protocol::cdp::DOM::Enable {
+        include_whitespace: None,
+    })
+    .expect("the DOM agent is enabled");
+    tab.call_method(headless_chrome::protocol::cdp::CSS::Enable(None))
+        .expect("the CSS agent is enabled");
+}
+
+/// The node ids of the element `target` names and of every element above it, the chain WebKit gives
+/// a tap's `:hover` to, read in ONE document request: headless_chrome's `find_element` asks for the
+/// document each time, which renumbers the DOM agent's nodes and drops the state forced on the ones
+/// before (only `<html>`, forced last, kept its hover). A target the page does not draw fails the
+/// case rather than forcing nothing and passing. Marks the chain `data-hk-hover`, clearing any
+/// earlier mark first.
+fn hover_chain(
+    tab: &headless_chrome::Tab,
+    target: &str,
+) -> Vec<headless_chrome::protocol::cdp::DOM::NodeId> {
+    use headless_chrome::protocol::cdp::DOM;
+    let n = eval(tab, &format!("(function(){{ document.querySelectorAll('[data-hk-hover]').forEach(function (e) {{ e.removeAttribute('data-hk-hover'); }}); var e = document.querySelector({target:?}); if (!e) return null; var n = 0; for (; e; e = e.parentElement) {{ e.setAttribute('data-hk-hover', ''); n++; }} return n; }})()"))
+        .as_i64()
+        .filter(|n| *n >= 2)
+        .unwrap_or_else(|| panic!("{target} is drawn, to give a tap's hover"));
+    let root = tab
+        .call_method(DOM::GetDocument {
+            depth: Some(0),
+            pierce: Some(false),
+        })
+        .expect("the document")
+        .root
+        .node_id;
+    let ids = tab
+        .call_method(DOM::QuerySelectorAll {
+            node_id: root,
+            selector: "[data-hk-hover]".to_string(),
+        })
+        .expect("the tapped element and its ancestors")
+        .node_ids;
+    assert_eq!(
+        ids.len() as i64,
+        n,
+        "{target} and every element above it are found"
+    );
+    ids
+}
+
+/// Force `:hover` on every node of a `hover_chain`, or take it off.
+fn force_hover(
+    tab: &headless_chrome::Tab,
+    ids: &[headless_chrome::protocol::cdp::DOM::NodeId],
+    on: bool,
+) {
+    for &node in ids {
+        tab.call_method(headless_chrome::protocol::cdp::CSS::ForcePseudoState {
+            node_id: node,
+            forced_pseudo_classes: if on {
+                vec!["hover".to_string()]
+            } else {
+                vec![]
+            },
+        })
+        .expect(":hover is forced on the tapped chain's node");
+    }
+}
+
+/// A touch screen in the desktop layout, as an iPad held sideways reports itself: Chrome's touch
+/// emulation alone, at the window's own size (no phone viewport), so the page reads `pointer: coarse`
+/// and `hover: none` (see the #s573 case for why not the two media features).
+fn touch_screen(tab: &headless_chrome::Tab, on: bool) {
+    tab.call_method(
+        headless_chrome::protocol::cdp::Emulation::SetTouchEmulationEnabled {
+            enabled: on,
+            max_touch_points: if on { Some(5) } else { None },
+        },
+    )
+    .unwrap();
+}
+
 /// #s573: on a touch screen hover reveals nothing (#s41), in the desktop layout too. A sideways iPad
 /// is that layout on a touch screen (`hover: none`, `pointer: coarse`, 1210px), and there a tap on a
 /// lone image's thumbnail opened it in the pane only on a second tap: WebKit spends a tap that shows
@@ -2355,69 +2436,17 @@ fn a_touch_screen_beside_the_list_reveals_nothing_on_a_hover_inside_a_record() {
     let away = centre("#sessionList");
     tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point { x: away.x, y: 8.0 })
         .unwrap();
-    // CSS.forcePseudoState needs the CSS agent, which needs the DOM agent first (Linux's Chrome
-    // refuses CSS.enable without it; the Mac's took it).
-    tab.call_method(headless_chrome::protocol::cdp::DOM::Enable {
-        include_whitespace: None,
-    })
-    .expect("the DOM agent is enabled");
-    tab.call_method(headless_chrome::protocol::cdp::CSS::Enable(None))
-        .expect("the CSS agent is enabled");
-    // The chain's node ids, read in ONE document request: headless_chrome's `find_element` asks
-    // for the document each time, which renumbers the DOM agent's nodes and drops the state forced
-    // on the ones before (only `<html>`, forced last, kept its hover). A target the page does not
-    // draw fails the case rather than forcing nothing and passing.
-    let chain = |target: &str| -> Vec<headless_chrome::protocol::cdp::DOM::NodeId> {
-        use headless_chrome::protocol::cdp::DOM;
-        let n = eval(&tab, &format!("(function(){{ document.querySelectorAll('[data-hk-hover]').forEach(function (e) {{ e.removeAttribute('data-hk-hover'); }}); var e = document.querySelector({target:?}); if (!e) return null; var n = 0; for (; e; e = e.parentElement) {{ e.setAttribute('data-hk-hover', ''); n++; }} return n; }})()"))
-            .as_i64()
-            .filter(|n| *n >= 2)
-            .unwrap_or_else(|| panic!("{target} is drawn, to give a tap's hover"));
-        let root = tab
-            .call_method(DOM::GetDocument {
-                depth: Some(0),
-                pierce: Some(false),
-            })
-            .expect("the document")
-            .root
-            .node_id;
-        let ids = tab
-            .call_method(DOM::QuerySelectorAll {
-                node_id: root,
-                selector: "[data-hk-hover]".to_string(),
-            })
-            .expect("the tapped element and its ancestors")
-            .node_ids;
-        assert_eq!(
-            ids.len() as i64,
-            n,
-            "{target} and every element above it are found"
-        );
-        ids
-    };
-    let force = |ids: &[headless_chrome::protocol::cdp::DOM::NodeId], on: bool| {
-        for &node in ids {
-            tab.call_method(headless_chrome::protocol::cdp::CSS::ForcePseudoState {
-                node_id: node,
-                forced_pseudo_classes: if on {
-                    vec!["hover".to_string()]
-                } else {
-                    vec![]
-                },
-            })
-            .expect(":hover is forced on the tapped chain's node");
-        }
-    };
+    enable_css_agent(&tab);
     let revealed = |target: &str| -> Vec<String> {
         std::thread::sleep(Duration::from_millis(400));
         let before: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(eval(&tab, VIEW_ELEMENTS).as_str().unwrap_or("{}")).unwrap();
-        let ids = chain(target);
-        force(&ids, true);
+        let ids = hover_chain(&tab, target);
+        force_hover(&tab, &ids, true);
         std::thread::sleep(Duration::from_millis(400));
         let after: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(eval(&tab, VIEW_ELEMENTS).as_str().unwrap_or("{}")).unwrap();
-        force(&ids, false);
+        force_hover(&tab, &ids, false);
         eval(&tab, "document.querySelectorAll('[data-hk-hover]').forEach(function (e) { e.removeAttribute('data-hk-hover'); }); 1");
         // Hidden before and still there, shown now: an element the page drew or dropped meanwhile
         // is not a hover's reveal.
@@ -2444,6 +2473,146 @@ fn a_touch_screen_beside_the_list_reveals_nothing_on_a_hover_inside_a_record() {
         shown.iter().any(|c| c.contains("renderer-spot")),
         "with the # hidden at rest again, the hover over the thumbnail shows it: {shown:?}"
     );
+}
+
+/// #s791: on a touch screen a record's # (a turn's and a call's), tapped and its copied mark gone, is
+/// back at its resting look, in light and dark. iOS leaves `:hover` on what was tapped last, and the
+/// # kept the pointer's tint and its 1px lift (seen on an iPad held sideways in the iOS Simulator).
+/// Chrome leaves no hover after a tap, so the case forces it on the # and every element above it, as
+/// the #s573 case does; with the touch emulation off, the same hover still gives a mouse its tint.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
+    const SESSION: &str = "5e5510a1-0000-4000-8000-0000000000s791";
+    let _serial = serial();
+    let base = base("files-touch-spot");
+    let stores = Stores::new(&base);
+    let mut jsonl = user_at("check the build log", &at("00:01"));
+    jsonl += &harness::assistant_at(
+        "reading it now, and saying so at some length so the turn has a body to point at",
+        &at("00:02"),
+    );
+    jsonl += &read_tool_at("r1", "/tmp/build.log", &at("00:03"));
+    jsonl += &tool_result_at("r1", &at("00:04"));
+    jsonl += &harness::assistant_at("all done", &at("00:05"));
+    stores.claude_session(SESSION, &jsonl);
+
+    let m = Monitor::spawn(Kind::V1, 3791, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    harness::resize(&tab, 1210.0, 834.0);
+    touch_screen(&tab, true);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SESSION}"));
+    let turn = "#sessionView .turn>.spot-link[data-spot-link]";
+    let call = "#sessionView .renderer>.renderer-spot[data-spot-link]";
+    until(
+        &tab,
+        &format!("!!document.querySelector({turn:?}) && !!document.querySelector({call:?})"),
+        "a turn's # and a call's #",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    let layout = eval(&tab, "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches, coarse: matchMedia('(pointer:coarse)').matches, phone: document.getElementById('sessionView').classList.contains('pl-phone'), width: innerWidth })");
+    let layout: serde_json::Value = serde_json::from_str(layout.as_str().unwrap_or("{}")).unwrap();
+    assert!(
+        layout["hoverNone"] == true && layout["coarse"] == true && layout["phone"] == false,
+        "the page reads a touch screen in the desktop layout, where the # is drawn: {layout}"
+    );
+    // The mouse rests over nothing in the view (the list's head), so it hovers nothing on any Chrome;
+    // and no transition, so a reading never waits on the animation clock of a busy renderer.
+    tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point { x: 40.0, y: 8.0 })
+        .unwrap();
+    eval(&tab, "(function(){ var s = document.createElement('style'); s.textContent = '#sessionView .spot-link{transition:none!important}'; document.head.appendChild(s); return 'ok'; })()");
+    harness::stub_clipboard(&tab);
+    enable_css_agent(&tab);
+    let look = |target: &str| -> serde_json::Value {
+        let v = eval(&tab, &format!("(function(){{ var e = document.querySelector({target:?}); if (!e) return null; var s = getComputedStyle(e); return JSON.stringify({{ border: s.borderTopColor, background: s.backgroundColor, color: s.color, transform: s.transform, copied: e.classList.contains('copied') }}); }})()"));
+        serde_json::from_str(v.as_str().unwrap_or("null")).unwrap()
+    };
+    for theme in ["light", "dark"] {
+        eval(
+            &tab,
+            &format!(
+                "(() => {{ const r = document.documentElement; if ('{theme}' === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; return 'ok'; }})()"
+            ),
+        );
+        until(
+            &tab,
+            &format!("document.getElementById('sessionView').dataset.theme === '{theme}'"),
+            &format!("the view in the {theme} theme"),
+            Duration::from_secs(5),
+            "document.getElementById('sessionView').dataset.theme",
+        );
+        for target in [turn, call] {
+            eval(&tab, &format!("document.querySelector({target:?}).scrollIntoView({{ block: 'center' }}); 'ok'"));
+            let rest = look(target);
+            // A tap: the click copies, and iOS leaves the hover on the # and its chain. The chain is
+            // read before the click and the hover forced once the mark shows: the mark lasts 1.4 s,
+            // and forcing the chain's hover can take about that long.
+            let ids = hover_chain(&tab, target);
+            eval(
+                &tab,
+                &format!(
+                    "window.__copied = null; document.querySelector({target:?}).click(); 'ok'"
+                ),
+            );
+            // The link it copied, rather than its 1.4 s mark, which a slow first reading can miss.
+            until(
+                &tab,
+                &format!("String(window.__copied).endsWith('#' + document.querySelector({target:?}).dataset.spotLink)"),
+                &format!("{theme}: the {target} copies its record's link"),
+                Duration::from_secs(5),
+                "String(window.__copied)",
+            );
+            force_hover(&tab, &ids, true);
+            until(
+                &tab,
+                &format!("!document.querySelector({target:?}).classList.contains('copied')"),
+                &format!("{theme}: the copied mark on {target} to go"),
+                Duration::from_secs(5),
+                "document.querySelector('.spot-link.copied') ? 'still copied' : 'gone'",
+            );
+            let after = look(target);
+            // The copied mark keeps its own colour under that hover, put on by hand so the reading
+            // does not race its 1.4 s. (Its text colour: a call's # takes its background from
+            // `.renderer>.renderer-spot`, a later rule, so its mark has never changed that.)
+            let copied = eval(
+                &tab,
+                &format!("(function(){{ var e = document.querySelector({target:?}); e.classList.add('copied'); var v = getComputedStyle(e).color; e.classList.remove('copied'); return v; }})()"),
+            );
+            force_hover(&tab, &ids, false);
+            eval(&tab, "document.querySelectorAll('[data-hk-hover]').forEach(function (e) { e.removeAttribute('data-hk-hover'); }); 1");
+            assert_eq!(
+                after, rest,
+                "{theme}: under the hover a tap leaves, {target} is back at its resting look"
+            );
+            assert_ne!(
+                copied, rest["color"],
+                "{theme}: under that hover, the copied mark on {target} keeps its own colour"
+            );
+        }
+    }
+    // A mouse on a desktop still gets the tint and the lift.
+    touch_screen(&tab, false);
+    until(
+        &tab,
+        "!matchMedia('(hover:none)').matches",
+        "the page to read a pointer that hovers",
+        Duration::from_secs(5),
+        "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches })",
+    );
+    for target in [turn, call] {
+        let rest = look(target);
+        let ids = hover_chain(&tab, target);
+        force_hover(&tab, &ids, true);
+        let hovered = look(target);
+        force_hover(&tab, &ids, false);
+        // Its colour and lift: a call's # keeps its border and background (the same later rule).
+        assert!(
+            hovered["color"] != rest["color"] && hovered["transform"] != rest["transform"],
+            "a mouse over {target} tints and lifts it: {hovered} at rest {rest}"
+        );
+    }
 }
 
 /// #s639: the preview's Download, a primary button, reads at 4.5:1 at least on its fill, in either

@@ -2381,6 +2381,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // specificity, so the later one wins): before it, a sideways iPad spent a tap revealing it.
   const spotHidden = navCss.indexOf(".renderer>.renderer-spot{position:absolute;"), spotTouch = navCss.indexOf("@media(hover:none){.renderer>.renderer-spot{opacity:1}}");
   assert.ok(spotHidden >= 0 && spotTouch > spotHidden, "a record's # is drawn at rest on a touch screen, its override after the rule that hides it");
+  // #s791: iOS leaves `:hover` on what was tapped last, so there a tapped # goes back to its resting
+  // look once its copied mark goes (the browser case forces the hover a tap leaves, in both themes).
+  assert.match(navCss, /@media\(hover:none\)\{\.spot-link:hover:not\(:focus-visible\)\{transform:none\}\.spot-link:hover:not\(:focus-visible\):not\(\.copied\):not\(\.on\)\{border-color:var\(--line\);background:var\(--bg\);color:var\(--faint\)\}\}/, "…and on a touch screen a hover leaves a # at its resting look");
   assert.doesNotMatch(shellSource, /uiState\.navigatorHidden/, "#148: no hidden flag is read anywhere");
   // The two affordances that remain have to BE there, since nothing else can reach the states.
   assert.match(viewSource, /byId\("navigatorClose"\)\.onclick = \(\) => toggleNavigator\(false\)/, "the caption collapses to the rail");
