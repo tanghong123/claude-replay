@@ -8,8 +8,8 @@
 > sub-agents lazily (#36). `design/phase-c-completion.md` records that work and its measurements.
 > The stage-3 notes below that call parts deferred are older than it. The TUI keeps its blocks in
 > memory by choice (the worked example). Stage 4's other half is settled without building it
-> (#s782): the pages and every dump but the text `--dump` never load the sub-agent tree, and the
-> text dump keeps loading it, for the reasons and the measurements in stage 4's note below.
+> (#s782, #s795): no page and no dump loads the sub-agent tree, the text `--dump` included since
+> #s795, for the reasons and the measurements in stage 4's note below.
 >
 > This is the memory model the codebase converges on;
 > it reframes task **#11** from "shave the footprint" into "make the core's *content* residency a
@@ -300,42 +300,45 @@ children are locators / on-disk. Never O(whole tree).
    `--dump*`/serve stop eager-enriching the whole sub-agent tree (stream each child as its subtree
    is emitted). Drop the render-model 2–3× duplication (`raw`/`wrapped`/`body_cache`).
 
-   **Status of the dump half (#s782, 2026-11-30): kept as it is, by decision.** Most of it was
-   already true. `--dump-html`, `--dump - --json`, `--html` and the monitor parse a session flat:
-   a spawn carries its own facts and its id, and the child is a session of its own.
-   `--dump-all-html` folds each node from its own transcript, one at a time. Only the text
-   `--dump` (`.txt`/`.ansi`, or `-`) loads the whole tree first, through
-   `parse_session_enriched_as`. It reads one thing from that tree: the direct child's tool count
-   in each spawn's chip ("12 tools · launched"). It never needs a grandchild for that.
+   **Status of the dump half (#s782, 2026-11-30; #s795, 2026-12-01): settled without streaming.**
+   `--dump-html`, `--dump - --json`, `--html` and the monitor parse a session flat: a spawn
+   carries its own facts and its id, and the child is a session of its own. `--dump-all-html`
+   folds each node from its own transcript, one at a time. Until #s795 the text `--dump`
+   (`.txt`/`.ansi`, or `-`) loaded the whole tree first, through `parse_session_enriched_as`, and
+   read one thing from it: the direct child's tool count in each spawn's chip ("12 tools ·
+   launched"). Since #s795 it parses flat too, as the viewer opens a session, so its chips read as
+   the viewer draws them ("launched") and it costs the main transcript alone.
 
-   Measured with v1.589.0 on three real sessions, one run each, as peak memory footprint and wall
-   time:
+   Measured by #s782 with v1.589.0 on three real sessions, one run each, as peak memory footprint
+   and wall time:
 
-   | Session | text `--dump` as built | the same, main transcript alone | `--dump-html` |
+   | Session | text `--dump` before #s795 (the tree) | the same, main transcript alone (the dump since #s795) | `--dump-html` |
    |---|---|---|---|
    | 203 sub-agents (303 MB) beside a 119 MB main | 224 MB, 3.6 s | 128 MB, 1.0 s | 217 MB, 1.8 s |
    | 501 sub-agents (777 MB) beside a 498 MB main | 548 MB, 9.7 s | 313 MB, 4.0 s | 498 MB, 7.2 s |
    | 1,202 sub-agents (2.5 GB) beside a 1.4 GB main | 1,413 MB, 32 s | 688 MB, 12 s | 1,072 MB, 18 s |
 
-   Loading the tree raises the text dump's peak by three quarters to double it, and makes the
-   dump 2.4 to 3.6 times as slow. Part of the time is a second parse of each child, for
+   Loading the tree raised the text dump's peak by three quarters to double it, and made the
+   dump 2.4 to 3.6 times as slow. Part of the time was a second parse of each child, for
    `subtree_cost`, which the dump never draws.
 
-   Why it is kept:
-   - Streaming the children would remove at most that doubling. It would still read every
-     child, and it needs the count held somewhere other than the child's blocks: a field on
-     `SubAgent`, which touches serde, tier-b and `FOLD_VERSION`, or a side map threaded into the
-     view.
+   Why the children are not streamed instead, as this stage planned:
+   - Streaming would still read every child, and it needs the count held somewhere other than the
+     child's blocks: a field on `SubAgent`, which touches serde, tier-b and `FOLD_VERSION`, or a
+     side map threaded into the view. The flat parse reads no child at all.
    - The dump's floor is the main transcript, not the tree. The dump renders every block and line
      through the `View` before it writes (688 MB for the 1.4 GB main with nothing loaded), so the
      O(turn) row in the table below needs a windowed dump, not lazy children.
    - No one has hit the dump's memory.
 
-   One finding is left open, as #s795: the viewer opens a session through the cache, which never
-   loads the tree, so that session's spawn chips show no tool count while the text dump's do. A
-   sub-agent the reader descends into is parsed with its own tree, so its chips do show one.
-   Making the dump parse flat, as #s795 recommends, would give it the "main transcript alone"
-   column above.
+   #s782 also took the viewer to show counts inside a sub-agent the reader descends into, since
+   `build_child_frame` parses it with its own tree. #s795's review checked it: below a Claude
+   sub-agent that parse finds nothing (a session's sub-agents share its one `subagents/` folder,
+   and none has a folder of its own). Below a Codex sub-agent it can find children, so their
+   spawns may show counts in the viewer: on a first descend until the child's follower first
+   polls and draws it again flat, and on a descend that resumes the child's cache entry for as
+   long as the view is open, since that poll draws only what is new. So the viewer and the text
+   dump draw a spawn the same way, except inside a Codex sub-agent the viewer descends into.
 
 Footprint wins land at 2/3/4; step 1 is a pure seam. The **byte-identical pivot** to prove once is:
 *the emit-stream replayed into the in-memory sink reproduces today's `Vec<Block>` exactly* — i.e.

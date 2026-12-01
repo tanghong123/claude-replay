@@ -1232,9 +1232,18 @@ fn dump_width(args: &Args) -> usize {
 /// carries SGR colour). With no `<stem>`, the stem is deduced from the session.
 pub fn dump(args: &Args, path: &Path) -> Result<()> {
     let agent = discover::detect_agent(path);
-    // Dogfood the library entry point: one `parse_session_enriched_as` yields the full block
-    // tree (incl. sub-agents). `--dump` only needs the blocks here.
-    let blocks = crate::parse_session_enriched_as(agent, path)?.blocks();
+    // Parsed flat, as the viewer opens a session through its cache (#s795): each spawn carries
+    // its own facts and its id, and no sub-agent transcript is loaded, so a spawn's chip reads
+    // as the viewer draws it ("done", not "2 tools · done") and the dump holds the main transcript
+    // alone (#s782 measured the tree at up to double the peak and 3.6 times the time). A sub-agent
+    // the viewer descends into is parsed with its own tree (`build_child_frame`). Below a Claude
+    // sub-agent that finds nothing (a session's sub-agents share its one `subagents/` folder, and
+    // none has a folder of its own), so the two agree. Below a Codex sub-agent it can find
+    // children, so the spawns inside one may show their counts in the viewer where a dump of its
+    // rollout shows none: on a first descend until the child's follower first polls and draws it
+    // again flat, and on a descend that resumes the child's cache entry for as long as the view is
+    // open, since that poll draws only what is new.
+    let blocks = crate::parse_session_as(agent, path)?.blocks();
     let width = dump_width(args);
     // Render through the same pipeline as the live TUI (wrap + per-row background
     // fill + diff inset) so the dump matches the on-screen render byte-for-byte.
