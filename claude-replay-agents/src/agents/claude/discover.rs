@@ -1005,7 +1005,7 @@ mod tests {
                 })
                 .collect()
         };
-        let shapes: [(&str, usize, Vec<(bool, &str)>); 4] = [
+        let shapes = [
             (
                 "bbbbbbbb-0000-4000-8000-000000000800",
                 7,
