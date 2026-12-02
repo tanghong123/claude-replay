@@ -22620,6 +22620,148 @@ fn app_shell_shows_a_message_sent_on_its_card() {
     scenario_a_message_sent_shows_on_its_card(&page.tab, Surface::AppShell, &fx);
 }
 
+/// #s805 (Hong's choice on #s804): a message to another session that did not go is a failed call,
+/// marked as a failed Bash is, though its result is not marked `is_error`: it says `success: false`
+/// beside the receipt. Written once, run on both pages: the send the client could not confirm
+/// (2.1.333's `delivery: "unconfirmed"`, #s803) carries the failure mark on its head, the classic
+/// page's `failed` chip and the app shell's failed state, and keeps its receipt sentence; the
+/// delivered send beside it carries neither.
+fn scenario_a_failed_send_is_marked_failed(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    if surface == Surface::AppShell {
+        eval(
+            tab,
+            "document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(b => b.click())",
+        );
+        settle();
+    }
+    let heads = probe(
+        tab,
+        match surface {
+            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && c.textContent === 'failed') }; }).filter(h => /PROBE-S805/.test(h.head))",
+            Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ head: (r.querySelector('.renderer-head') || {}).textContent || '', failed: r.dataset.state === 'failed' })).filter(h => /PROBE-S805/.test(h.head))",
+        },
+    );
+    let heads = heads.as_array().cloned().unwrap_or_default();
+    let find = |needle: &str| {
+        heads
+            .iter()
+            .find(|h| h["head"].as_str().is_some_and(|t| t.contains(needle)))
+            .cloned()
+            .unwrap_or_else(|| panic!("{surface:?}: no {needle} head among {heads:?}"))
+    };
+    let sent = find("PROBE-S805-SENT");
+    let unconfirmed = find("PROBE-S805-UNCONFIRMED");
+    assert_eq!(
+        unconfirmed["failed"], true,
+        "{surface:?}: a send that did not go carries the failure mark: {heads:?}"
+    );
+    assert_eq!(
+        sent["failed"], false,
+        "{surface:?}: a delivered send carries none: {heads:?}"
+    );
+    // Its receipt sentence is kept: the app shell's renderer draws it, the classic page once the
+    // fold is opened.
+    let card = |click: bool| {
+        let open = if click {
+            "if (f.dataset.open !== '1') f.querySelector('.fold-h').click(); "
+        } else {
+            ""
+        };
+        format!(
+            "(function(){{ var f = [...document.querySelectorAll('#stream .fold')].find(f => /PROBE-S805-UNCONFIRMED/.test((f.querySelector('.fold-h') || {{}}).textContent || '')); if (!f) return null; {open}return f.textContent; }})()"
+        )
+    };
+    let body = match surface {
+        Surface::Classic => {
+            eval(tab, &card(true));
+            settle();
+            probe(tab, &card(false))
+        }
+        Surface::AppShell => probe(
+            tab,
+            "(function(){ var r = [...document.querySelectorAll('.renderer[data-renderer-kind]')].find(r => /PROBE-S805-UNCONFIRMED/.test((r.querySelector('.renderer-head') || {}).textContent || '')); return r ? r.textContent : null; })()",
+        ),
+    };
+    assert!(
+        body.as_str()
+            .unwrap_or("")
+            .contains("Message delivery was not confirmed"),
+        "{surface:?}: the receipt's sentence is kept: {body:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_marks_a_failed_send_failed() {
+    let _serial = serial();
+    let fx = failed_send_fixture("scenario-failed-send-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_failed_send_is_marked_failed(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_marks_a_failed_send_failed() {
+    let _serial = serial();
+    let fx = failed_send_fixture("scenario-failed-send-app");
+    let page = open(Surface::AppShell, &fx, 3304);
+    scenario_a_failed_send_is_marked_failed(&page.tab, Surface::AppShell, &fx);
+}
+
+/// Twelve turns, then a prompt whose answer sends two messages: one delivered, one the client
+/// could not confirm, as Claude Code 2.1.333 writes them (the receipt in the result's text and in
+/// `toolUseResult`, no `is_error`), built by hand.
+fn failed_send_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let line = |v: serde_json::Value| format!("{v}\n");
+    transcript += &user_at("tell both sessions the release is out", &now_minus(60));
+    let mut at = 58;
+    for (id, summary, receipt) in [
+        (
+            "sm805a",
+            "PROBE-S805-SENT release out",
+            serde_json::json!({"success": true, "message": "Message sent."}),
+        ),
+        (
+            "sm805b",
+            "PROBE-S805-UNCONFIRMED release out",
+            serde_json::json!({"success": false,
+                "message": "Message delivery was not confirmed; it may still have arrived.",
+                "delivery": "unconfirmed"}),
+        ),
+    ] {
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": now_minus(at), "version": "2.1.333",
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "SendMessage",
+                "input": {"to": "uds:/tmp/cc-socks/1.sock", "summary": summary,
+                          "message": "The release is out.", "type": "message"}}]}
+        }));
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": now_minus(at - 1), "version": "2.1.333",
+            "toolUseResult": receipt,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+                "content": [{"type": "text", "text": receipt.to_string()}]}]}
+        }));
+        transcript += &assistant_at("sent", &now_minus(at - 2));
+        at -= 5;
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
 /// #s84: the app shell clips a PATH target at its start (the file name is the part a reader looks
 /// for) and every other target at its END (a summary's or a command's start says what it is). It
 /// clipped them all at the start, so a SendMessage summary read "…skua-HD: release out" on a phone.

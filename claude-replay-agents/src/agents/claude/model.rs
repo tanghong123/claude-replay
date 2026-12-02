@@ -4420,6 +4420,26 @@ fn subtree_cost(
 
 /// Fill a `tool_use` block's result fields (output / diff line numbers / read
 /// count) from its matching `tool_result`'s `toolUseResult` metadata + text.
+/// #s805: whether a `SendMessage` result says the message did not go: the record's
+/// `toolUseResult.success` is `false`, or, on a record without one, the result text is the
+/// receipt's JSON saying so. The client writes the same receipt in both places (`{"success":
+/// false, "message": …}`, with `delivery: "unconfirmed"` since 2.1.333, #s803). Only a text that is
+/// the receipt alone is read: one with more after the receipt's line (a resumed sub-agent's report,
+/// #s456, one record measured) is left to its `toolUseResult`, which that record carried.
+fn send_failed(txt: &str, tur: &Value) -> bool {
+    let said = |v: &Value| v.get("success").and_then(Value::as_bool);
+    match said(tur) {
+        Some(ok) => !ok,
+        None => {
+            serde_json::from_str::<Value>(txt.trim())
+                .ok()
+                .as_ref()
+                .and_then(said)
+                == Some(false)
+        }
+    }
+}
+
 fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool>) {
     match block {
         Block::ToolUse {
@@ -4503,6 +4523,24 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     } else {
                         *output = Some(tool_error_text(txt, tur));
                     }
+                }
+            }
+            // #s805 (Hong's choice on #s804): a message to another session that did not go is a
+            // failed call, as a failed Bash is. Its result says so only in itself — `success:
+            // false` beside the receipt's `message` — never in `is_error` (measured 2026-12-01 on
+            // one session: 939 SendMessage calls, 18 saying false, none marked `is_error`), so the
+            // status is read here. The receipt sentence the card draws is unchanged; for a send the
+            // client could not confirm (`delivery: "unconfirmed"`, #s803) it already says the
+            // message may have arrived.
+            if name == "SendMessage" && send_failed(txt, tur) {
+                let e = execution.get_or_insert(ToolExecution {
+                    status: None,
+                    exit_code: None,
+                    duration: None,
+                    outside_sandbox: false,
+                });
+                if e.status.is_none() {
+                    e.status = Some(ToolStatus::Failed);
                 }
             }
             // #s17 (Qwenwork 1.1.32): its Bash result records the command's exit code, so the head
@@ -8540,6 +8578,99 @@ mod tests {
             }),
             "the recorded failure is a structural fact"
         );
+    }
+
+    /// #s805 (Hong's choice on #s804): a SendMessage whose result says `success: false` is a
+    /// failed call, though its tool_result is not marked `is_error`: from the record's
+    /// `toolUseResult`, or from the receipt JSON its text is when there is none, the 2.1.333
+    /// unconfirmed send included. Its receipt is kept as it was. A delivered send, and another
+    /// tool whose result says `success: false`, are drawn as before. Held on the streaming path
+    /// and on the frozen reference alike.
+    #[test]
+    fn a_send_message_whose_result_says_success_false_is_a_failed_call() {
+        let call = |id: &str, name: &str| {
+            serde_json::json!({"type": "assistant", "version": "2.1.333",
+                "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id,
+                "name": name, "input": {"to": "uds:/tmp/cc-socks/101.sock",
+                "summary": "where the notes are", "message": "In the notes repo.",
+                "type": "message"}}]}})
+            .to_string()
+        };
+        let result = |id: &str, receipt: &Value, recorded: bool| {
+            let mut r = serde_json::json!({"type": "user", "version": "2.1.333",
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+                "content": [{"type": "text", "text": receipt.to_string()}]}]}});
+            if recorded {
+                r["toolUseResult"] = receipt.clone();
+            }
+            r.to_string()
+        };
+        let sent = serde_json::json!({"success": true, "message": "Message sent."});
+        let refused = serde_json::json!({"success": false,
+            "message": "No session is listening at that address."});
+        let unconfirmed = serde_json::json!({"success": false,
+            "message": "Message delivery was not confirmed; it may still have arrived.",
+            "delivery": "unconfirmed"});
+        let failed = Some(ToolExecution {
+            status: Some(ToolStatus::Failed),
+            exit_code: None,
+            duration: None,
+            outside_sandbox: false,
+        });
+        let cases = [
+            ("SendMessage", &sent, true, None, "a delivered send"),
+            ("SendMessage", &refused, true, failed, "a refused send"),
+            (
+                "SendMessage",
+                &unconfirmed,
+                true,
+                failed,
+                "an unconfirmed send (2.1.333)",
+            ),
+            (
+                "SendMessage",
+                &refused,
+                false,
+                failed,
+                "a refused send, its text alone",
+            ),
+            (
+                "SendMessage",
+                &sent,
+                false,
+                None,
+                "a delivered send, its text alone",
+            ),
+            (
+                "SendFile",
+                &refused,
+                true,
+                None,
+                "another tool saying false",
+            ),
+        ];
+        for (name, receipt, recorded, want, what) in cases {
+            let jsonl = [call("m1", name), result("m1", receipt, recorded)].join("\n");
+            let mut times = Vec::new();
+            for blocks in [parse(&jsonl), parse_main(jsonl.lines(), &mut times)] {
+                let got: Vec<_> = blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Block::ToolUse {
+                            execution, output, ..
+                        } => Some((*execution, output.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(got.len(), 1, "{what}: one call: {blocks:?}");
+                assert_eq!(got[0].0, want, "{what}: {blocks:?}");
+                let message = receipt["message"].as_str().unwrap();
+                assert!(
+                    got[0].1.as_deref().is_some_and(|o| o.contains(message)),
+                    "{what}: the receipt is kept: {blocks:?}"
+                );
+            }
+        }
     }
 
     /// #23/#26: the decoder carries the content item's `is_error`. For CLAUDE it is never

@@ -495,7 +495,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v106: #s798 — a failed slash command's `<local-command-stderr>` is the command's output, on
 /// the `Command` block it follows (else a command-less one), where a v105 stream holds it as the
 /// person's `UserText`, opening a turn, with the turns after it counted one further on.
-pub const FOLD_VERSION: u16 = 106;
+///
+/// v107: #s805 — a `SendMessage` whose result says `success: false` (its `toolUseResult`, else
+/// the receipt JSON its text is) carries `ToolExecution { status: Failed }`, where a v106 stream
+/// holds no execution for it, and `--json` gives its block `status: failed` where it gave null.
+pub const FOLD_VERSION: u16 = 107;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
