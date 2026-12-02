@@ -630,9 +630,9 @@ fn the_web_app_over_two_machines_reads_each_session_from_its_own_machine() {
             .is_some_and(|h| !h.starts_with("Monitor is paired") && h.contains("pair")),
         "a click on the unpaired machine's switch opens its help: {unpaired_help}"
     );
-    // The second machine's handle says it is local, as the Mac app's says of This Mac, and over
-    // several machines the page never pairs (#s816): the help gives the terminal's command, with no
-    // Pair this browser.
+    // The second machine is local (its handle says so, as the Mac app's will say of This Mac; here
+    // the page's loopback origin would say it anyway), and over several machines the page never
+    // pairs (#s816): the help gives the terminal's command, with no Pair this browser.
     let pairing = harness::probe(
         &tab,
         "(function () { var h = document.getElementById('writeHelp'); return { buttons: [...h.querySelectorAll('button')].map(function (b) { return b.textContent; }), terminal: /in a terminal on the monitor's machine/.test(h.textContent) }; })()",
@@ -2450,14 +2450,14 @@ fn a_host_serves_a_tab_of_its_own_from_the_kit() {
 /// A tab of the native app's kind (#s817): `mountDetached` with the `assets` the app carries (under
 /// `/app-vendor`, relayed to the monitor, so a load from there is told apart from a load from the
 /// server) and its `frame`, which records what it was handed and answers the app's own address. The
-/// server says it pins an mdrev release that does not exist, so a bundle read from it would fail.
+/// server says it pins an mdrev release that does not exist, so a bundle read from it would fail, and
+/// the page's head names no Mermaid runtime, as the app's own page names none.
 const NATIVE_TAB: &str = r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>A native tab</title>
-<meta name="mermaid-runtime" content="{{MERMAID}}">
 <link rel="stylesheet" href="/kit/bundle/session-view.css">
 <link rel="stylesheet" href="/kit/bundle/detached.css">
 <style>#detachedView { position: fixed; inset: 0; }</style>
@@ -2662,7 +2662,18 @@ fn a_native_tab_reads_with_the_apps_assets_and_frames_through_the_app() {
         &tab,
         "(function(){ var f = document.querySelector('#previewBody iframe.artifact-html-frame'); return { handed: window.__tab.handed, sandbox: f.getAttribute('sandbox'), srcdoc: f.hasAttribute('srcdoc'), errors: window.__tab.errors }; })()",
     );
+    // The head's runtime is the tab's while it is mounted, and goes with it.
+    let meta = "[...document.querySelectorAll('meta[name=mermaid-runtime]')].map(function (m) { return m.content; })";
+    let named = harness::probe(
+        &tab,
+        &format!("(function(){{ var mounted = {meta}; window.__detached.unmount(); return {{ mounted: mounted, after: {meta} }}; }})()"),
+    );
     drop(monitor);
+    assert_eq!(
+        named,
+        serde_json::json!({ "mounted": [format!("/app-vendor{runtime}")], "after": [] }),
+        "a head naming no runtime is given the app's while the tab is mounted"
+    );
     let mdrev = claude_monitor::kit::MDREV;
     let from_app = format!("/app-vendor/mdrev/{mdrev}/");
     let bundle: Vec<String> = serde_json::from_value(document["bundle"].clone()).unwrap();

@@ -508,7 +508,8 @@ monitor takes effect on the request that opens the page with it (#s604's restart
 `--pair-code` prints a code for an unpaired monitor too. A request already admitted before the
 switch, a stream included, runs on. Write mode's help offers "Pair this browser" (a button to
 `/pair`) to a reader at the monitor's own machine (`handle.local`), on a monitor not yet paired and
-for a browser without the token alike. The cases are `an_unpaired_monitor_*` in `serve.rs` and in
+for a browser without the token alike, and never over several machines (the native app, which
+holds each machine's pairing itself, #s816). The cases are `an_unpaired_monitor_*` in `serve.rs` and in
 `claude-monitor/tests/startup_output.rs` (the real binary, both ways in), and
 `pairings_at_once_end_with_one_token`.
 **The page saves to a Home Screen as itself** (#320): the tab icon's green mark, square and opaque

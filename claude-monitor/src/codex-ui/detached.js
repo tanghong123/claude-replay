@@ -17,6 +17,7 @@ import { mountSessionView } from "./session-view.js";
 import { mountStandalone, Unavailable } from "./mdrev-pane.js";
 import { createImageView } from "./shared/image-view.js";
 import { bindKeymap } from "./shared/keymap.js";
+import { page } from "./view-root.js";
 
 /** Every option `mountDetached` takes; any other name is refused. `assets` and `frame` are the native
  *  app's, withheld from hosts (`DETACHED_WITHHELD` in kit.rs, #s817). */
@@ -68,7 +69,9 @@ export function detachedKind(address) {
  *    view takes them: #s595, #s436, design/app-mount.md, "Kept for the native app"). `assets`, `{
  *    mdrev, mdrevVersion, mermaid }`, is where mdrev's bundle and the Mermaid runtime load from when
  *    the host carries them itself: the document reads with that release and the transcript draws its
- *    diagrams with that runtime, while every route still goes through `backend`. `frame(html)` is the
+ *    diagrams with that runtime (a head naming no runtime is given a `mermaid-runtime` meta naming it
+ *    while the tab is mounted, as `mountApp` gives one), while every route still goes through
+ *    `backend`. `frame(html)` is the
  *    transcript's: its pane hands an agent's HTML page to it and frames the address it answers.
  *
  *  The transcript's tab is a reader: it draws the session view with no list (its index read every
@@ -89,6 +92,14 @@ export function mountDetached(element, options = {}) {
   // What the host carries, as the page's one component: the document reads it as it loads mdrev, and
   // the transcript's view is handed it again (it says what it loads from as it mounts).
   useAssets(options.assets);
+  // The view's diagrams load the runtime the page's head names (`loadMermaid` refuses a page naming
+  // none); the app carries its own, and its window's page need not name one, as its main page need
+  // not (#s595, `mountApp`): the head is given one while the tab is mounted.
+  let runtimeMeta = null;
+  if (options.assets && !page.$('meta[name="mermaid-runtime"]')) {
+    runtimeMeta = Object.assign(document.createElement("meta"), { name: "mermaid-runtime", content: options.assets.mermaid });
+    page.$("head").append(runtimeMeta);
+  }
   const hadId = !!element.id;
   element.id = "detachedView";
 
@@ -301,6 +312,7 @@ export function mountDetached(element, options = {}) {
       delete element.dataset.theme;
       delete element.dataset.kind;
       if (!hadId) element.removeAttribute("id");
+      runtimeMeta?.remove();
     },
   };
 }
