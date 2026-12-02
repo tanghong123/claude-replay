@@ -972,6 +972,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #s800, the shapes measured 2026-12-01: a fork inherits its parent's derivation list, so
+    /// its first `derived-from` (line 8 or 9) may name the parent via `resume` and `compact`
+    /// before `fork`, via `compact` before `fork`, or via `fork` alone; and after its own
+    /// compaction a later record lists `fork` first. The parent is found wherever the fork entry
+    /// stands, and none of these is a launch.
+    #[test]
+    fn a_fork_with_inherited_entries_still_names_its_parent() {
+        let dir = std::env::temp_dir().join(format!("cr-derived-s800-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = "aaaaaaaa-0000-4000-8000-000000000800";
+        let entry = |id: &str, via: &str| {
+            format!(r#"{{"type":"claude_code_session","id":"{id}","via":"{via}"}}"#)
+        };
+        let derived = |sid: &str, entries: &[String]| {
+            format!(
+                r#"{{"type":"derived-from","v":1,"sessionId":"{sid}","sessions":[{}]}}"#,
+                entries.join(",")
+            )
+        };
+        // Seven lines of bookkeeping ahead of it, as measured (the record on line 8).
+        let head = |sid: &str| -> Vec<String> {
+            (0..7)
+                .map(|i| {
+                    format!(r#"{{"type":"mode","mode":"normal","n":{i},"sessionId":"{sid}"}}"#)
+                })
+                .collect()
+        };
+        let shapes: [(&str, Vec<&str>); 3] = [
+            (
+                "bbbbbbbb-0000-4000-8000-000000000800",
+                vec!["resume", "compact", "fork"],
+            ),
+            (
+                "cccccccc-0000-4000-8000-000000000800",
+                vec!["compact", "fork"],
+            ),
+            ("dddddddd-0000-4000-8000-000000000800", vec!["fork"]),
+        ];
+        for (sid, vias) in shapes {
+            let mut lines = head(sid);
+            let first: Vec<String> = vias.iter().map(|v| entry(p, v)).collect();
+            lines.push(derived(sid, &first));
+            lines.push(format!(
+                r#"{{"type":"user","timestamp":"2026-12-01T03:00:00.000Z","sessionId":"{sid}","message":{{"role":"user","content":"hi"}}}}"#
+            ));
+            // After its own compaction: fork first, then compact of itself.
+            lines.push(derived(sid, &[entry(p, "fork"), entry(sid, "compact")]));
+            let path = dir.join(format!("{sid}.jsonl"));
+            std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+            assert_eq!(fork_origin(&path).as_deref(), Some(p), "{vias:?}");
+            assert_eq!(launched_by(&path), None, "{vias:?}: a fork is not a launch");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #s294: a transcript that ENDS by moving its conversation to another session names it and
     /// when; bookkeeping after the move does not change that; a conversation record after it
     /// means the old session was taken up again; and a record with no id or time names nothing.
