@@ -163,8 +163,12 @@ Content leaves the machine only if you choose to:
   masked.
 - **mdrev's shared review.** Used from the detached Markdown tab or the phone's Review sheet,
   it reaches the project's review store and any notification destinations you configured.
+  With mdrev's viewer key, opening a Markdown file in that tab or on a phone reads the
+  project's review state first. That read stays on this machine, unless the store has moved
+  since this machine paired with it: then `mdrev-cli` contacts its new address to follow it.
 - **An mdrev service.** On a machine joined to one, opening a Markdown file from a registered
-  repository syncs your personal notes there.
+  repository syncs your personal notes there; reading a project's review state, as above, also
+  asks the service for your registered repositories.
 
 Images write mode sends to a herdr pane are saved in the local cache, readable by you alone,
 and are not deleted automatically, because the session's transcript names that file as the
