@@ -527,6 +527,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -572,6 +573,7 @@ mod tests {
             sent: Some("both are done".into()),
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -602,9 +604,17 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: Some("/w/tool-results/b1.txt".into()),
+            background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
-        assert_eq!(Value::Object(o)["saved_output"], "/w/tool-results/b1.txt");
+        let o = Value::Object(o);
+        assert_eq!(o["saved_output"], "/w/tool-results/b1.txt");
+        // #s808: a background command's output file is the pages' alone, offered as a link; the
+        // `--json` stream is unchanged (its `output` still holds the client's sentence naming it).
+        assert!(
+            o.get("background_output").is_none(),
+            "--json carries no background_output: {o}"
+        );
     }
 }

@@ -323,6 +323,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }
     }
 

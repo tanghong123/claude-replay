@@ -525,6 +525,12 @@ pub enum Block {
         /// this is the path a page offers as a file. `None` for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_output: Option<String>,
+        /// The file a Bash command run in the background writes its output into (#s808: Claude
+        /// Code's `backgroundOutputPath`, 2.1.334), as recorded: absolute, inside the session's
+        /// scratch. `output` is the client's sentence naming it; this is the path a page offers
+        /// as a file. `None` for a command run in the foreground and for every other call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background_output: Option<String>,
     },
     /// A tool result with no matching tool_use (rare).
     ToolResult(String),
@@ -1268,6 +1274,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let think = |text: &str, secs: Option<u64>| Block::Thinking {
             text: text.into(),
@@ -1359,6 +1366,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let blocks = vec![
             Block::Thinking {
@@ -1403,6 +1411,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let hunk = Hunk {
             old_start: 1081,
@@ -1481,6 +1490,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let hunk = Hunk {
             old_start: 1,
@@ -1525,6 +1535,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let img = || {
             Block::Attachment(Attachment {
@@ -1637,6 +1648,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         assert_eq!(fold_key(&mk("Read")), "read");
         assert_eq!(fold_key(&mk("Grep")), "read");
@@ -1720,6 +1732,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let bare = Block::Thinking {
             text: "x".into(),

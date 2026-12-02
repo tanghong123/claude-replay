@@ -158,7 +158,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // as an `md` part under the receipt's first sentence.
     // v31: #s620 — a folded run's head summary counts a call stopped before it ran apart ("1 call
     // blocked", "1 call declined") instead of as a call that ran.
-    const RECORD_SCHEMA: u16 = 31;
+    // v32: #s808 — a Bash command run in the background opens its body with a note offering the
+    // file its output is written into (`file: {path, sig, fsig?, name}`).
+    const RECORD_SCHEMA: u16 = 32;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -9738,6 +9740,70 @@ mod tests {
             "403 Forbidden"
         );
         assert_eq!(Unservable::NotOffered.response().code, "404 Not Found");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #s808: a session explains a folder reached through a symlink as it explains the folder
+    /// itself. On macOS `/tmp` is a link to `/private/tmp`: the scratch a session explains is
+    /// named `/tmp/claude-<uid>/<project slug>` (#283) while Claude Code records a background
+    /// command's output file under `/private/tmp/…`, and the reverse is as likely. Containment
+    /// canonicalizes both sides, so each is served; a sibling of the linked folder is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_reached_through_a_symlink_explains_the_same_files() {
+        let dir = std::env::temp_dir().join(format!("cr-file-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("private-tmp");
+        let tasks = real.join("claude-502").join("-w").join("s1").join("tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        std::fs::write(tasks.join("b1.output"), "building\n").unwrap();
+        let link = dir.join("tmp");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("b2.output"), "not explained\n").unwrap();
+        let session = |name: &str, cwd: &std::path::Path| {
+            let store = dir.join(name);
+            std::fs::create_dir_all(&store).unwrap();
+            let sess = store.join("s.jsonl");
+            std::fs::write(
+                &sess,
+                format!(
+                    "{{\"type\":\"user\",\"cwd\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"hi\"}}]}},\"timestamp\":\"2026-12-02T10:00:00Z\"}}\n",
+                    cwd.display()
+                ),
+            )
+            .unwrap();
+            let live = SessionService::new(ServiceConfig {
+                cache_root: None,
+                presentation: Presentation::Html,
+                fold: FoldPolicy::default(),
+                scratch: dir.join(format!("scratch-{name}")),
+                root_lock: RootLock::PerSession,
+            })
+            .unwrap();
+            live.register_root(&sess);
+            live
+        };
+        let real_file = tasks.join("b1.output");
+        let linked_file = link
+            .join("claude-502")
+            .join("-w")
+            .join("s1")
+            .join("tasks")
+            .join("b1.output");
+        // Explained through the link, recorded through the real folder: the case measured.
+        let by_link = session("by-link", &link.join("claude-502").join("-w"));
+        assert!(by_link.contained(&real_file).is_some(), "the real path");
+        assert!(by_link.contained(&linked_file).is_some(), "the linked path");
+        assert!(
+            by_link.contained(&other.join("b2.output")).is_none(),
+            "a folder beside the link is not explained"
+        );
+        // And the reverse.
+        let by_real = session("by-real", &real.join("claude-502").join("-w"));
+        assert!(by_real.contained(&linked_file).is_some(), "the linked path");
+        assert!(by_real.contained(&real_file).is_some(), "the real path");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

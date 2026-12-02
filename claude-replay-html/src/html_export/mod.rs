@@ -1776,6 +1776,7 @@ impl Emitter<'_> {
                 sent,
                 sent_to,
                 saved_output,
+                background_output,
                 ..
             } => {
                 o.insert("id".into(), json!(self.block_id()));
@@ -2137,6 +2138,21 @@ impl Emitter<'_> {
                                 body.push(json!({
                                     "p": "note",
                                     "x": format!("{name} — the whole output"),
+                                    "file": Value::Object(offer),
+                                }));
+                            }
+                            // #s808: a command run in the background offers the file its output
+                            // is written into, the same way: the output here is the client's
+                            // sentence naming it, and nothing else on the page reaches it. A
+                            // command still running is read as far as it has written.
+                            if let Some(path) = background_output.as_deref().filter(|_| self.reveal)
+                            {
+                                let name = path.rsplit('/').next().unwrap_or(path);
+                                let mut offer = offered_path(path, false);
+                                offer.insert("name".into(), json!(name));
+                                body.push(json!({
+                                    "p": "note",
+                                    "x": format!("{name} — the command's output"),
                                     "file": Value::Object(offer),
                                 }));
                             }
@@ -3968,6 +3984,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             },
             Block::UserText("second question".into()),
             Block::AssistantText("done".into()),
@@ -4081,6 +4098,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let blocks = vec![
             Block::UserText("first".into()),
@@ -4187,6 +4205,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }
     }
 
@@ -4882,6 +4901,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }
     }
 
@@ -4978,6 +4998,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }
     }
 
@@ -5007,6 +5028,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(
             &[
@@ -5059,6 +5081,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(
             &[edit(Some(2)), edit(Some(1))],
@@ -5802,6 +5825,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let prose = format!(
             "The user answered: \"Exit code?\"=\"exit 2\" notes: check the installer, \
@@ -5900,6 +5924,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["interaction"].clone()
         };
@@ -6002,6 +6027,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         assert_eq!(out[0]["head"]["interaction"]["kind"], "request_user_input");
@@ -6037,6 +6063,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream_from(std::slice::from_ref(&bash), &FoldPolicy::none(), None);
         let note = out[0]["body"]
@@ -6102,6 +6129,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: saved.map(String::from),
+            background_output: None,
         };
         let out = stream_from(
             &[bash(Some("/w/tool-results/b1.txt")), bash(None)],
@@ -6151,6 +6179,75 @@ mod tests {
         );
     }
 
+    /// #s808: on a served page a Bash command run in the background opens with a note offering the
+    /// file its output is written into — its path, its reveal stamp and its name, which leads the
+    /// note as the link — above the client's sentence, which still names the path; a portable
+    /// export offers nothing, and a command run in the foreground has no note.
+    #[test]
+    fn a_background_commands_output_file_is_offered_above_its_sentence() {
+        let path = "/private/tmp/claude-502/-w/s1/tasks/b1.output";
+        let bash = |background: Option<&str>| Block::ToolUse {
+            name: "Bash".into(),
+            target: "cargo test".into(),
+            diffs: vec![],
+            output: Some(format!(
+                "Command running in background with ID: b1. Output is being written to: {path}"
+            )),
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: background.map(String::from),
+        };
+        let out = stream_from(&[bash(Some(path)), bash(None)], &FoldPolicy::none(), None);
+        let body = out[0]["body"].as_array().unwrap();
+        assert_eq!(body[0]["p"], json!("note"), "the note leads: {body:?}");
+        assert_eq!(body[0]["x"], json!("b1.output — the command's output"));
+        assert_eq!(body[0]["file"]["path"], json!(path));
+        assert_eq!(body[0]["file"]["name"], json!("b1.output"));
+        assert!(
+            body[0]["file"]["sig"].is_string(),
+            "the reveal stamp: {body:?}"
+        );
+        assert_eq!(body[1]["p"], json!("pre"));
+        assert!(
+            out[1]["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["p"] != "note"),
+            "a command run in the foreground has no note: {}",
+            out[1]
+        );
+        let (jsonl, _) = build_jsonl(
+            &[bash(Some(path))],
+            &[],
+            &[],
+            &[],
+            &FoldPolicy::none(),
+            "/w",
+            false,
+            false,
+            None,
+            json!({ "t": "meta" }),
+        );
+        let rec: Value = serde_json::from_str(jsonl.lines().nth(1).unwrap()).unwrap();
+        assert!(
+            rec["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["p"] != "note"),
+            "a portable export offers no path: {rec}"
+        );
+    }
+
     /// #s23: on the pages a run carries what it changed — `+N` and `−N`, green and red, both
     /// counts — and the edits inside it start closed (the pages' default folds edits; the TUI's
     /// does not). A fresh-file Write says its size as `+N`.
@@ -6171,6 +6268,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let run = Block::Thinking {
             text: String::new(),
@@ -6251,6 +6349,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             },
             _ => unreachable!(),
         };
@@ -6350,6 +6449,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let diff = out[0]["body"]
@@ -6571,6 +6671,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let num = out[0]["body"]
@@ -6634,6 +6735,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["chips"].clone()
         };
@@ -6768,6 +6870,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             },
             bash("ls -la", "out"),
         ];
@@ -6893,6 +6996,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }];
         let out = stream(&blocks, &FoldPolicy::none());
         assert_eq!(
@@ -6922,6 +7026,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         }];
         assert_eq!(
             stream(&odd, &FoldPolicy::none())[0]["head"]["path"],
@@ -6949,6 +7054,7 @@ mod tests {
             sent: Some("In the notes repo.".into()),
             sent_to: Some(to.into()),
             saved_output: None,
+            background_output: None,
         };
         let out = stream(
             &[
@@ -6989,6 +7095,7 @@ mod tests {
             sent: Some("skua-HD: both are done.\n\n- `s244` closed\n- the review is posted".into()),
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(
             &[msg(
@@ -7047,6 +7154,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(
             &[send(&[
@@ -7108,6 +7216,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let stamps = |b: Block| -> Vec<(String, String)> {
             let out = stream(&[b], &FoldPolicy::none());
@@ -7160,6 +7269,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         let out = stream(&[read], &FoldPolicy::none());
         let fsig = out[0]["head"]["fsig"].as_str().unwrap_or("");
@@ -7189,6 +7299,7 @@ mod tests {
                 sent: None,
                 sent_to: None,
                 saved_output: None,
+                background_output: None,
             },
             bash("ls -la", "out"),
         ];
@@ -7222,6 +7333,7 @@ mod tests {
             sent: None,
             sent_to: None,
             saved_output: None,
+            background_output: None,
         };
         // reveal = false (the `--dump-html` shape): the header still names the file
         // but carries no absolute `path` for the browser to link/reveal.

@@ -499,7 +499,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v107: #s805 — a `SendMessage` whose result says `success: false` (its `toolUseResult`, else
 /// the receipt JSON its text is) carries `ToolExecution { status: Failed }`, where a v106 stream
 /// holds no execution for it, and `--json` gives its block `status: failed` where it gave null.
-pub const FOLD_VERSION: u16 = 107;
+///
+/// v108: #s808 — a Bash command run in the background names the file its output is written into
+/// (`ToolUse::background_output`, Claude Code's `backgroundOutputPath`), which a page offers. A
+/// v107 stream holds the client's sentence alone, with no path to offer.
+pub const FOLD_VERSION: u16 = 108;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

@@ -536,6 +536,7 @@ fn tool_use(
         sent: None,
         sent_to: None,
         saved_output: None,
+        background_output: None,
     }
 }
 

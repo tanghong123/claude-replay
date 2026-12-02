@@ -2525,6 +2525,11 @@ const TOOL_RESULT_READ: &[&str] = &[
     "agentId",
     "annotations",
     "answers",
+    // #s808 (client 2.1.334; 696 Bash results in 122 transcripts on hong-devserver, measured
+    // 2026-12-02): a Bash command run in the background, from its start or moved there, names the
+    // file the client writes its output into, `<scratch>/<session id>/tasks/<task id>.output`. Read
+    // onto the call (`ToolUse::background_output`), which a page offers as a file.
+    "backgroundOutputPath",
     "bashEditDiff",
     // #s17: a Qwenwork Bash result's exit code, shown on the tool head as Codex's is.
     "exitCode",
@@ -4513,6 +4518,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             published,
             asked,
             saved_output,
+            background_output,
             ..
         } => {
             // #280: the reader's answers, from the result's structured half — and #281, why
@@ -4539,6 +4545,14 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             // #s28 notes offer a file a command changed. Its notice is already in `output`.
             if name == "Bash" {
                 *saved_output = persisted_cut(tur).map(|(path, _, _)| path.to_string());
+                // #s808: the file a command run in the background writes its output into, which
+                // a page offers as it offers the saved whole. `output` is the client's sentence
+                // naming it (a command that printed before it moved keeps what it printed).
+                *background_output = tur
+                    .get("backgroundOutputPath")
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.trim().is_empty())
+                    .map(String::from);
             }
             // An Edit's own patch first; a Bash command that edited files carries its diff
             // under a different key and never has a `structuredPatch` (#263).
@@ -5765,6 +5779,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             sent: sent_from_input(name, input),
             sent_to: sent_to_from_input(name, input),
             saved_output: None,
+            background_output: None,
         }
     }
 }
@@ -6637,6 +6652,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 sent: None,
                                 sent_to: None,
                                 saved_output: None,
+                                background_output: None,
                             });
                         }
                         Some("advisor_tool_result") => {
@@ -6731,6 +6747,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     sent: None,
                                     sent_to: None,
                                     saved_output: None,
+                                    background_output: None,
                                 });
                             }
                             let idx = out.len() - 1;
@@ -14862,6 +14879,141 @@ mod tests {
         assert!(
             seen.is_empty(),
             "both clients' persisted keys are known: {seen:?}"
+        );
+    }
+
+    /// #s808: a Bash command run in the background (Claude Code 2.1.334) names the file its output
+    /// is written into, `backgroundOutputPath`, which the block carries for a page to offer. The
+    /// shapes are the key sets measured on hong-devserver (696 results): started in the background
+    /// (its `stdout` empty, so the card's output is the client's sentence naming the file), with a
+    /// `backgroundCwdHint`, moved there after a time limit having printed something (`stdout`
+    /// kept), and moved there to deliver a message. A command run in the foreground carries none.
+    #[test]
+    fn a_bash_command_run_in_the_background_names_its_output_file() {
+        let call = |id: &str| {
+            serde_json::json!({"type": "assistant", "version": "2.1.334", "sessionId": "s-s808",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                "input": {"command": "cargo test", "run_in_background": true}}]}})
+            .to_string()
+        };
+        let result = |id: &str, text: &str, tur: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.334", "sessionId": "s-s808",
+                "toolUseResult": tur, "message": {"content": [{"type": "tool_result",
+                "tool_use_id": id, "content": text}]}})
+            .to_string()
+        };
+        let path = |id: &str| format!("/private/tmp/claude-502/-w/s-s808/tasks/{id}.output");
+        let started = |id: &str| {
+            format!(
+                "Command running in background with ID: {id}. Output is being written to: {}",
+                path(id)
+            )
+        };
+        let base = |stdout: &str| {
+            serde_json::json!({"stdout": stdout, "stderr": "", "interrupted": false,
+                "isImage": false, "noOutputExpected": false})
+        };
+        let with = |mut v: Value, extra: Value| {
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let jsonl = [
+            call("b1"),
+            result(
+                "b1",
+                &started("b1"),
+                with(
+                    base(""),
+                    serde_json::json!({"backgroundTaskId": "b1", "backgroundOutputPath": path("b1")}),
+                ),
+            ),
+            call("b2"),
+            result(
+                "b2",
+                &started("b2"),
+                with(
+                    base(""),
+                    serde_json::json!({"backgroundTaskId": "b2", "backgroundOutputPath": path("b2"),
+                        "backgroundCwdHint": "the command ran in /w"}),
+                ),
+            ),
+            call("b3"),
+            result(
+                "b3",
+                "Command was moved to the background with ID: b3.",
+                with(
+                    base("building\n"),
+                    serde_json::json!({"backgroundTaskId": "b3", "backgroundOutputPath": path("b3"),
+                        "timedOutAfterMs": 120_000}),
+                ),
+            ),
+            call("b4"),
+            result(
+                "b4",
+                &started("b4"),
+                with(
+                    base(""),
+                    serde_json::json!({"backgroundTaskId": "b4", "backgroundOutputPath": path("b4"),
+                        "backgroundedToDeliverMessage": true}),
+                ),
+            ),
+            call("f1"),
+            result("f1", "ok", base("ok\n")),
+        ]
+        .join("\n");
+        let calls: Vec<(Option<String>, Option<String>)> = parse(&jsonl)
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::ToolUse {
+                    output,
+                    background_output,
+                    ..
+                } => vec![(output, background_output)],
+                Block::Thinking { tools, .. } => tools
+                    .into_iter()
+                    .filter_map(|t| match t {
+                        Block::ToolUse {
+                            output,
+                            background_output,
+                            ..
+                        } => Some((output, background_output)),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(
+            calls.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+            [
+                Some(path("b1")),
+                Some(path("b2")),
+                Some(path("b3")),
+                Some(path("b4")),
+                None,
+            ]
+        );
+        // The card's output is still the client's sentence (or what the command printed first):
+        // the note a page draws is the only new thing, and the text keeps naming the path.
+        assert_eq!(
+            calls.into_iter().map(|(o, _)| o).collect::<Vec<_>>(),
+            [
+                Some(started("b1")),
+                Some(started("b2")),
+                Some("building\n".to_string()),
+                Some(started("b4")),
+                Some("ok\n".to_string()),
+            ]
+        );
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s808"))
+            .collect();
+        assert!(
+            seen.is_empty(),
+            "every key of a backgrounded Bash result is known: {seen:?}"
         );
     }
 

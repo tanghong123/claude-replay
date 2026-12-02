@@ -9,7 +9,8 @@
 //! and answered, never sent — `open -R` must not run on the machine the suite runs on.
 //!
 //! Ports 2811–2814, 2933 for #374's handed-over files on a phone, 3091–3093 for #s115's saved
-//! output of a cut Bash command, 2937 for #s7's mentioned files
+//! output of a cut Bash command, 3808–3809 for #s808's output file of a background command (its
+//! classic leg serves in-process, on no fixed port), 2937 for #s7's mentioned files
 //! under the allowlist ceiling, 2970 for #s11's images in a tab of their own, 3203 for #s221's image
 //! groups and 3204 for #s573's touch screen in the desktop layout. The classic page
 //! (export.js) draws no preview pane and reads no file from disk: a path it offers is revealed or
@@ -1578,6 +1579,203 @@ fn a_cut_bash_output_opens_its_saved_whole_from_its_note() {
         Duration::from_secs(30),
         PANE,
     );
+}
+
+/// #s808: a Bash command run in the background (Claude Code 2.1.334 records `backgroundOutputPath`)
+/// opens with a note offering the file its output is written into — its name the link, above the
+/// client's sentence naming it — which opens in the preview pane: on the desktop under the default
+/// policy, where the session's scratch explains it (#283), and on a remote phone under an allowlist
+/// naming that scratch. The classic page (`agent-replay --html`) draws the same note with the
+/// file as its stamped path link.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_background_commands_output_opens_from_its_note() {
+    const SID808: &str = "5e5510a1-0000-4000-8000-000000000808";
+    let _serial = serial();
+    let base = base("files-background-output");
+    let stores = Stores::new(&base);
+    let tasks = stores
+        .root
+        .join("claude-scratch")
+        .join("-r")
+        .join(SID808)
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    let output_file = tasks.join("b808.output");
+    std::fs::write(
+        &output_file,
+        "compiling\nrunning 12 tests\nPROBE_S808_OUTPUT\n",
+    )
+    .unwrap();
+    let path = output_file.display().to_string();
+    let sentence =
+        format!("Command running in background with ID: b808. Output is being written to: {path}");
+    let call = serde_json::json!({"type": "assistant", "version": "2.1.334", "timestamp": at("00:03"),
+        "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "b808", "name": "Bash",
+        "input": {"command": "cargo test --all", "run_in_background": true}}]}});
+    let result = serde_json::json!({"type": "user", "version": "2.1.334", "timestamp": at("00:04"),
+        "toolUseResult": {"stdout": "", "stderr": "", "interrupted": false, "isImage": false,
+        "noOutputExpected": false, "backgroundTaskId": "b808", "backgroundOutputPath": path},
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b808",
+            "content": sentence}]}});
+    let mut jsonl = user_at("run the whole suite in the background", &at("00:01"));
+    jsonl += &harness::assistant_at("Starting it.", &at("00:02"));
+    jsonl += &format!("{call}\n{result}\n");
+    jsonl += &harness::assistant_at("It is running.", &at("00:05"));
+    let transcript = stores.claude_session(SID808, &jsonl);
+    let note =
+        format!("document.querySelector('.renderer-note-file[data-reference-path={path:?}]')");
+    let open_runs = "(function(){ var r = document.querySelector('.renderer.closed'); if (r) r.querySelector(':scope > .renderer-head').click(); return 'ok'; })()";
+    let shown = "(function(){ var b = document.querySelector('#previewBody'); return !!b && b.innerText.indexOf('PROBE_S808_OUTPUT') >= 0; })()";
+
+    // The app shell on the desktop, under the default policy: the note leads with the file as a
+    // link, above the client's sentence, and opens the output in the pane.
+    let m = Monitor::spawn(Kind::V1, 3808, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID808}"));
+    until(
+        &tab,
+        "!!document.querySelector('.renderer[data-renderer-kind=\"activity\"]')",
+        "the run holding the command",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    for _ in 0..3 {
+        eval(&tab, open_runs);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    until(
+        &tab,
+        &format!("!!{note}"),
+        "the output file as a link on its note",
+        Duration::from_secs(20),
+        PANE,
+    );
+    let link = eval(&tab, &format!("(function(){{ var l = {note}; var n = [...document.querySelectorAll('.transcript pre, .transcript code')].find(function (e) {{ return e.textContent.indexOf('Command running in background with ID: b808.') === 0; }}); return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, fsig: !!l.dataset.referenceFsig, above: !!n && l.getBoundingClientRect().bottom <= n.getBoundingClientRect().top + 1 }}); }})()"));
+    let link: serde_json::Value =
+        serde_json::from_str(link.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert_eq!(link["text"], "b808.output", "the name is the link: {link}");
+    assert_eq!(link["rest"], "b808.output — the command's output", "{link}");
+    assert_eq!(
+        link["fsig"], true,
+        "offered for reading: the session's scratch explains it: {link}"
+    );
+    assert_eq!(
+        link["above"], true,
+        "above the client's sentence naming the file: {link}"
+    );
+    eval(
+        &tab,
+        &format!("(function(){{ {note}.click(); return 'ok'; }})()"),
+    );
+    until(
+        &tab,
+        shown,
+        "the command's output in the preview pane",
+        Duration::from_secs(30),
+        PANE,
+    );
+
+    // A remote phone, under an allowlist naming Claude Code's scratch (the owner's lists
+    // /private/tmp/claude-502).
+    let state = base.join("state-3809");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("render-policy.json"),
+        format!(
+            "{{\"mode\":\"allowlist\",\"dirs\":[{:?}]}}",
+            stores.root.join("claude-scratch").display().to_string()
+        ),
+    )
+    .unwrap();
+    let phone_monitor = Monitor::spawn_remote(Kind::V1, 3809, &base, Some(&stores));
+    let (_phone_browser, phone) = harness::remote_phone(390, 844);
+    phone_monitor.open_remote(&phone, &format!("?ui=app&session={SID808}"));
+    until(
+        &phone,
+        "!!document.querySelector('.renderer[data-renderer-kind=\"activity\"]')",
+        "the run, on the phone",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    for _ in 0..3 {
+        eval(&phone, open_runs);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    until(
+        &phone,
+        &format!("!!{note} && !!{note}.dataset.referenceFsig"),
+        "the output file offered for reading on the phone",
+        Duration::from_secs(20),
+        PANE,
+    );
+    eval(
+        &phone,
+        &format!("(function(){{ {note}.click(); return 'ok'; }})()"),
+    );
+    until(
+        &phone,
+        shown,
+        "the command's output on the phone",
+        Duration::from_secs(30),
+        PANE,
+    );
+
+    // The classic page, from this process's own server (as `unsigned.rs` serves it): the note's
+    // name is the stamped path link. Every variable set for it is put back, a panic included,
+    // since a later case's monitor or in-process server inherits this process's environment.
+    struct EnvBack(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for EnvBack {
+        fn drop(&mut self) {
+            for (k, v) in self.0.drain(..) {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+    let mut set: Vec<(&'static str, PathBuf)> = vec![("CLAUDE_REPLAY_CACHE", base.clone())];
+    set.extend(stores.envs());
+    let back = EnvBack(set.iter().map(|(k, _)| (*k, std::env::var_os(k))).collect());
+    for (k, v) in &set {
+        std::env::set_var(k, v);
+    }
+    let classic = {
+        let args = claude_replay_present::Args {
+            no_cache: true,
+            ..Default::default()
+        };
+        let server = claude_replay_html::start_server(&args, std::slice::from_ref(&transcript))
+            .expect("server");
+        let (_classic_browser, page) = chrome_tab();
+        page.navigate_to(&server.url_for_root(0).expect("hosted"))
+            .unwrap();
+        page.wait_until_navigated().unwrap();
+        let link = format!(".note .tool-path[data-path={path:?}]");
+        let found = format!("(function(){{ var l = document.querySelector({link:?}); if (l) return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, sig: l.hasAttribute('data-sig') }}); var b = document.getElementById('btn-exp'); if (b) b.click(); return ''; }})()");
+        let mut seen = String::new();
+        for _ in 0..40 {
+            seen = eval(&page, &found).as_str().unwrap_or("").to_string();
+            if !seen.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        seen
+    };
+    drop(back);
+    let classic: serde_json::Value = serde_json::from_str(&classic).unwrap_or_default();
+    assert_eq!(
+        classic["text"], "b808.output",
+        "the classic page draws the name as the link: {classic}"
+    );
+    assert_eq!(
+        classic["rest"], "b808.output — the command's output",
+        "{classic}"
+    );
+    assert_eq!(classic["sig"], true, "with its stamp: {classic}");
 }
 
 /// What offers the file manager, visibly, anywhere on either page right now: the controls that
