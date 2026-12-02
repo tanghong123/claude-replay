@@ -1151,10 +1151,11 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // (`derived_from_unknown`: another version, no list, a resume or compaction of another session,
     // a `started` naming another, an `unknown` entry with an id). A fork's resume and compaction
     // entries naming its parent, which it inherits from the parent's own list (#s800, measured
-    // 2026-12-01 in 3 forks on two Macs), are known when the record names that same session via
-    // `fork`; one naming another session with no such fork entry still reports (a resume that
-    // loaded another session's messages, or an entry inherited from further up), and whether the
-    // monitor should tie those sessions is the owner's RENDER question. REVISIT when one does: the
+    // 2026-12-01 in 4 forks on two Macs, 3 of them with inherited entries), are known when the
+    // record's last `fork` entry names that same session; one naming another session still
+    // reports (a resume that loaded another session's messages, or an entry inherited from
+    // further up), and whether the monitor should tie those sessions is the owner's RENDER
+    // question. REVISIT when one does: the
     // client's code (read, not measured) also names `branch`, `teleport`, `cloud` and `launch`; a
     // `branch` naming another session may belong in `fork_origin`. Also REVISIT a first
     // `derived-from` past the head's 64 KB, which the adapter would not read.
@@ -1210,8 +1211,9 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
 ];
 
 /// The `via` values a `derived-from` entry of type `claude_code_session` has been measured with
-/// (#s653; see `RECORD_TYPES_KNOWN`): `resume` and `compact` name the session itself, `fork` a
-/// fork's parent and `subprocess` the session whose tools started this one. Any other entry is
+/// (#s653; see `RECORD_TYPES_KNOWN`): `resume` and `compact` name the session itself (or, in a
+/// fork, its parent, inherited: #s800), `fork` a fork's parent and `subprocess` the session whose
+/// tools started this one. Any other entry is
 /// reported by the `derived-from` arm, but for the one entry of type `unknown` that
 /// `derived_from_unknown` knows (#s718: via `subprocess`, no id).
 const DERIVED_FROM_VIA_KNOWN: &[&str] = &["compact", "fork", "resume", "subprocess"];
@@ -1219,8 +1221,9 @@ const DERIVED_FROM_VIA_KNOWN: &[&str] = &["compact", "fork", "resume", "subproce
 /// What a `derived-from` record holds outside what was measured (#s653), one sweep name each: a
 /// version other than 1, no `sessionId` (its entries are then not judged: nothing says whose they
 /// are), no `sessions` list, an entry that is not a `claude_code_session` reached by a known via,
-/// a `resume` or `compact` of ANOTHER session (measured, every one names the session itself), or a
-/// `started` naming another session than the record's own.
+/// a `resume` or `compact` of ANOTHER session (measured, every one names the session itself, but
+/// for a fork's inherited entries, below), or a `started` naming another session than the record's
+/// own.
 ///
 /// One entry that is no `claude_code_session` is known too (#s718): `{type: "unknown", id: null,
 /// via: "subprocess", started: <the record's own session>}`, met 2026-11-25 on hong-devserver in
@@ -1235,21 +1238,23 @@ const DERIVED_FROM_VIA_KNOWN: &[&str] = &["compact", "fork", "resume", "subproce
 /// other than `subprocess`, or a `started` naming another session.
 ///
 /// A fork's inherited entries are known too (#s800): a `resume` or `compact` entry naming another
-/// session, when the same record has a `claude_code_session` entry via `fork` naming that same
-/// session. Measured 2026-12-01: on one Mac 2 records, one in each of two forks (line 8 or 9),
+/// session, when the record's LAST `claude_code_session` entry via `fork` names that same session,
+/// the fork's parent. Measured 2026-12-01: on one Mac 2 records, one in each of two forks (line 8 or 9),
 /// each `resume` then `compact` then `fork`, all three naming the fork's parent, whose own 14
 /// records each list exactly (resume, itself) and (compact, itself); on another 1 record, `compact`
 /// then `fork` naming the parent (never resumed: its 12 records each list only (compact, itself)),
 /// and a second fork whose parent had no list, `fork` alone and, after its own compaction,
 /// `fork(parent)` then `compact(itself)`. As read in the 2.1.333 client's code: a fork records its
-/// parent's derivation list, then the fork entry, so the entries it inherits name the parent. So
-/// the inherited entries may be none, `compact` alone, or `resume` and `compact`, and the fork
-/// entry may stand anywhere in the list. REVISIT (1) a `resume` or `compact` naming another session
-/// with no fork entry for it in the record (the client also writes `resume` for any other session
-/// whose messages a resume loaded): whether the monitor should tie the two sessions, as it ties a
-/// fork family, is a RENDER question for the owner, never decided here, and it keeps reporting;
-/// (2) inherited entries naming a session other than the fork's parent (a fork of a fork, or of a
-/// resumed fork), which keep reporting too.
+/// parent's derivation list, then its own fork entry, so the entries it inherits name the parent,
+/// and its own fork entry is the list's last via `fork`, though not always its last entry. So the
+/// inherited entries may be none, `compact` alone, or `resume` and `compact`. REVISIT (1) a
+/// `resume` or `compact` naming another session that the last fork entry does not name (the
+/// client also writes `resume` for any other session whose messages a resume loaded): whether the
+/// monitor should tie the two sessions, as it ties a fork family, is a RENDER question for the
+/// owner, never decided here, and it keeps reporting; (2) a fork of a fork, predicted from the
+/// client's code and not measured: its parent P's list comes first, so `[resume G, compact G,
+/// fork G, fork P]`, whose entries naming the grandparent G via `resume` and `compact` keep
+/// reporting (an inherited `fork G` is not reported, as no fork entry ever was).
 fn derived_from_unknown(v: &Value) -> Vec<String> {
     let mut out = Vec::new();
     // The version as a number only, never the value as the record spells it.
@@ -1268,16 +1273,17 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
         out.push("derived-from (no sessions)".to_string());
         return out;
     };
-    // #s800: the sessions this record names as a fork's parent, whose own resume and compaction
-    // entries a fork inherits.
-    let fork_parents: Vec<&str> = entries
+    // #s800: the fork's parent, named by the record's LAST entry via `fork`. A fork writes its
+    // parent's list and then its own fork entry, so an earlier fork entry is inherited too and
+    // names a session further up, whose resume and compaction entries keep reporting.
+    let fork_parent = entries
         .iter()
-        .filter(|e| {
+        .rev()
+        .find(|e| {
             e.get("type").and_then(Value::as_str) == Some("claude_code_session")
                 && e.get("via").and_then(Value::as_str) == Some("fork")
         })
-        .filter_map(|e| e.get("id").and_then(Value::as_str))
-        .collect();
+        .and_then(|e| e.get("id").and_then(Value::as_str));
     for e in entries {
         let kind = e.get("type").and_then(Value::as_str).unwrap_or("(absent)");
         let via = e.get("via").and_then(Value::as_str).unwrap_or("(absent)");
@@ -1292,7 +1298,7 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
             out.push(format!("derived-from {kind} via {via}"));
         } else if matches!(via, "resume" | "compact")
             && id != own
-            && !id.is_some_and(|i| fork_parents.contains(&i))
+            && !id.is_some_and(|i| fork_parent == Some(i))
         {
             out.push(format!("derived-from via {via} of another session"));
         }
@@ -12456,8 +12462,8 @@ mod tests {
     /// #s800: a fork inherits its parent's derivation list, so its record may name the parent via
     /// `resume` and `compact` before the `fork` entry (the three shapes measured 2026-12-01: resume,
     /// compact and fork; compact and fork; fork, then compact of itself). Those are known; a resume
-    /// or compaction of another session with no fork entry for it, or of a session other than the
-    /// fork's parent, is still reported.
+    /// or compaction of a session the record's last fork entry does not name (no fork entry, or a
+    /// fork of a fork's grandparent) is still reported.
     #[test]
     fn a_forks_inherited_resume_and_compact_naming_its_parent_are_known() {
         // Judged one record at a time: the sweep keeps one example per row, so a row another test
@@ -12471,14 +12477,20 @@ mod tests {
             r#"{"type":"derived-from","v":1,"sessionId":"s-s800","sessions":[{"type":"claude_code_session","id":"p-s800","via":"resume"},{"type":"claude_code_session","id":"p-s800","via":"compact"},{"type":"claude_code_session","id":"p-s800","via":"fork"}]}"#,
             r#"{"type":"derived-from","v":1,"sessionId":"s-s800","sessions":[{"type":"claude_code_session","id":"p-s800","via":"compact"},{"type":"claude_code_session","id":"p-s800","via":"fork"}]}"#,
             r#"{"type":"derived-from","v":1,"sessionId":"s-s800","sessions":[{"type":"claude_code_session","id":"p-s800","via":"fork"},{"type":"claude_code_session","id":"s-s800","via":"compact"}]}"#,
-            r#"{"type":"derived-from","v":1,"sessionId":"s-s800","sessions":[{"type":"claude_code_session","id":"p-s800","via":"fork"},{"type":"claude_code_session","id":"p-s800","via":"compact"}]}"#,
         ];
         for line in measured {
             assert!(
                 judge(line).is_empty(),
-                "a fork's entries naming its parent are known, wherever the fork entry stands: {line}"
+                "a fork's entries naming its parent are known: {line}"
             );
         }
+        // Not measured: an entry naming the parent AFTER the fork entry is known by the same rule.
+        assert!(
+            judge(
+                r#"{"type":"derived-from","v":1,"sessionId":"s-s800","sessions":[{"type":"claude_code_session","id":"p-s800","via":"fork"},{"type":"claude_code_session","id":"p-s800","via":"compact"}]}"#
+            )
+            .is_empty()
+        );
         // A resume that loaded another session's messages names it with no fork entry.
         assert_eq!(
             judge(
@@ -12486,16 +12498,25 @@ mod tests {
             ),
             vec!["derived-from via resume of another session".to_string()]
         );
-        // A fork of a fork: inherited entries naming the grandparent, not the fork's parent.
+        // A fork of a fork, as the client's code predicts it (not measured): the parent's list,
+        // naming the grandparent and the parent's own fork entry, then this fork's entry. Only the
+        // last fork entry names this fork's parent, so the grandparent's entries report.
         assert_eq!(
             judge(
-                r#"{"type":"derived-from","v":1,"sessionId":"s-s800c","sessions":[{"type":"claude_code_session","id":"g-s800","via":"resume"},{"type":"claude_code_session","id":"g-s800","via":"compact"},{"type":"claude_code_session","id":"p-s800","via":"fork"}]}"#
+                r#"{"type":"derived-from","v":1,"sessionId":"s-s800c","sessions":[{"type":"claude_code_session","id":"g-s800","via":"resume"},{"type":"claude_code_session","id":"g-s800","via":"compact"},{"type":"claude_code_session","id":"g-s800","via":"fork"},{"type":"claude_code_session","id":"p-s800","via":"fork"}]}"#
             ),
             vec![
                 "derived-from via compact of another session".to_string(),
                 "derived-from via resume of another session".to_string()
             ],
-            "only entries naming the fork's own parent are known"
+            "only entries naming the session the last fork entry names are known"
+        );
+        // An entry naming a session no fork entry names reports, wherever the fork entry stands.
+        assert_eq!(
+            judge(
+                r#"{"type":"derived-from","v":1,"sessionId":"s-s800e","sessions":[{"type":"claude_code_session","id":"p-s800","via":"fork"},{"type":"claude_code_session","id":"g-s800","via":"compact"}]}"#
+            ),
+            vec!["derived-from via compact of another session".to_string()]
         );
         // A fork entry with no id vouches for nothing, and an entry with no id is still reported.
         assert_eq!(

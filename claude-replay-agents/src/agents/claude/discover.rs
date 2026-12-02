@@ -376,8 +376,12 @@ const DERIVED_FROM_HEAD: u64 = 64 * 1024;
 /// The other session a Claude session derives from by `via` (#s653): the first entry of the
 /// head's first `derived-from` record, `{type, v, sessionId, sessions: [{type, id, via}]}`, that
 /// is a `claude_code_session` reached `via` and names a session other than this one (the
-/// record's own `sessionId` and the transcript's stem). Every entry a resume or a compaction
-/// writes names the session itself, so a session that was only resumed answers `None`.
+/// record's own `sessionId` and the transcript's stem). A resume or a compaction writes an entry
+/// naming the session itself, so a session that was only resumed answers `None`; a fork also
+/// inherits its parent's `resume` and `compact` entries (#s800), which name the parent but are
+/// not read here, since only the `via` asked for is. REVISIT a fork of a fork, predicted from the
+/// client's code and not measured: its parent's own fork entry comes first in the list (`[...,
+/// fork G, fork P]`), so this, taking the first, would answer the grandparent G, not P.
 ///
 /// Measured 2026-11-22 in a throwaway Claude home with client 2.1.330: a fork
 /// (`--resume A --fork-session`) writes `{id: A, via: "fork"}`; a one-shot started with A's id in
@@ -974,9 +978,10 @@ mod tests {
 
     /// #s800, the shapes measured 2026-12-01: a fork inherits its parent's derivation list, so
     /// its first `derived-from` (line 8 or 9) may name the parent via `resume` and `compact`
-    /// before `fork`, via `compact` before `fork`, or via `fork` alone; and after its own
-    /// compaction a later record lists `fork` first. The parent is found wherever the fork entry
-    /// stands, and none of these is a launch.
+    /// before `fork`, via `compact` before `fork`, or via `fork` alone. The parent is found
+    /// wherever the fork entry stands (also first, before a compaction of the fork itself, as a
+    /// later record of a measured fork lists it), and none of these is a launch. A later record
+    /// is not read: only the head's first.
     #[test]
     fn a_fork_with_inherited_entries_still_names_its_parent() {
         let dir = std::env::temp_dir().join(format!("cr-derived-s800-{}", std::process::id()));
@@ -992,34 +997,47 @@ mod tests {
                 entries.join(",")
             )
         };
-        // Seven lines of bookkeeping ahead of it, as measured (the record on line 8).
-        let head = |sid: &str| -> Vec<String> {
-            (0..7)
+        // Lines of bookkeeping ahead of it, as measured (the record on line 8 or 9).
+        let head = |sid: &str, n: usize| -> Vec<String> {
+            (0..n)
                 .map(|i| {
                     format!(r#"{{"type":"mode","mode":"normal","n":{i},"sessionId":"{sid}"}}"#)
                 })
                 .collect()
         };
-        let shapes: [(&str, Vec<&str>); 3] = [
+        let shapes: [(&str, usize, Vec<(bool, &str)>); 4] = [
             (
                 "bbbbbbbb-0000-4000-8000-000000000800",
-                vec!["resume", "compact", "fork"],
+                7,
+                vec![(true, "resume"), (true, "compact"), (true, "fork")],
             ),
             (
                 "cccccccc-0000-4000-8000-000000000800",
-                vec!["compact", "fork"],
+                8,
+                vec![(true, "compact"), (true, "fork")],
             ),
-            ("dddddddd-0000-4000-8000-000000000800", vec!["fork"]),
+            (
+                "dddddddd-0000-4000-8000-000000000800",
+                7,
+                vec![(true, "fork")],
+            ),
+            // The fork entry first, then a compaction of the fork itself (`false`: its own id).
+            (
+                "eeeeeeee-0000-4000-8000-000000000800",
+                8,
+                vec![(true, "fork"), (false, "compact")],
+            ),
         ];
-        for (sid, vias) in shapes {
-            let mut lines = head(sid);
-            let first: Vec<String> = vias.iter().map(|v| entry(p, v)).collect();
+        for (sid, n, vias) in shapes {
+            let mut lines = head(sid, n);
+            let first: Vec<String> = vias
+                .iter()
+                .map(|&(parent, v)| entry(if parent { p } else { sid }, v))
+                .collect();
             lines.push(derived(sid, &first));
             lines.push(format!(
                 r#"{{"type":"user","timestamp":"2026-12-01T03:00:00.000Z","sessionId":"{sid}","message":{{"role":"user","content":"hi"}}}}"#
             ));
-            // After its own compaction: fork first, then compact of itself.
-            lines.push(derived(sid, &[entry(p, "fork"), entry(sid, "compact")]));
             let path = dir.join(format!("{sid}.jsonl"));
             std::fs::write(&path, lines.join("\n") + "\n").unwrap();
             assert_eq!(fork_origin(&path).as_deref(), Some(p), "{vias:?}");
