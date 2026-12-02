@@ -1180,6 +1180,7 @@ fn codex_build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block
         sent_to: None,
         saved_output: None,
         background_output: None,
+        saved_copy: None,
     }
 }
 
@@ -2050,6 +2051,7 @@ fn parse_lines<S: AsRef<str>>(
                             sent_to: None,
                             saved_output: None,
                             background_output: None,
+                            saved_copy: None,
                         });
                         let index = out.len() - 1;
                         if !call_id.is_empty() {
@@ -2539,6 +2541,7 @@ fn apply_output(block: &mut Block, output: String) {
                     sent_to: None,
                     saved_output: None,
                     background_output: None,
+                    saved_copy: None,
                 };
             }
         }

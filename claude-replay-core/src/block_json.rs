@@ -528,6 +528,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -574,6 +575,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -605,6 +607,7 @@ mod tests {
             sent_to: None,
             saved_output: Some("/w/tool-results/b1.txt".into()),
             background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
+            saved_copy: Some("/private/tmp/claude-502/-w/s1/scratchpad/c1/page.html".into()),
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -612,9 +615,10 @@ mod tests {
         assert_eq!(o["saved_output"], "/w/tool-results/b1.txt");
         // #s808: a background command's output file is the pages' alone, offered as a link; the
         // `--json` stream is unchanged (its `output` still holds the client's sentence naming it).
+        // #s814: so is an Artifact read's saved copy, which its text names.
         assert!(
-            o.get("background_output").is_none(),
-            "--json carries no background_output: {o}"
+            o.get("background_output").is_none() && o.get("saved_copy").is_none(),
+            "--json carries no background_output and no saved_copy: {o}"
         );
     }
 }

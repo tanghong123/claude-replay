@@ -160,7 +160,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // blocked", "1 call declined") instead of as a call that ran.
     // v32: #s808 — a Bash command run in the background opens its body with a note offering the
     // file its output is written into (`file: {path, sig, fsig?, name}`).
-    const RECORD_SCHEMA: u16 = 32;
+    // v33: #s814 — an Artifact read of one file opens its body with a note offering the copy the
+    // client saved of it, the same way.
+    const RECORD_SCHEMA: u16 = 33;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
