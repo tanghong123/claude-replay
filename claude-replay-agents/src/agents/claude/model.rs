@@ -3271,14 +3271,15 @@ const QWENWORK_FILE_EDIT_SHAPE: &[&str] = &[
 const SKILL_SHAPE: &[&str] = &["allowedTools", "commandName", "status", "success"];
 
 /// Every key a CronCreate result was met with (#277; `nextFireAt` since client 2.1.300, #s166;
-/// `maxAgeMs` since client 2.1.330, #s654). CronDelete returns `{id}` alone, which the shape holds
-/// too.
+/// `maxAgeMs` since client 2.1.330, #s654; `otherOneShots` since client 2.1.334, #s809). CronDelete
+/// returns `{id}` alone, which the shape holds too.
 const CRON_CREATE_SHAPE: &[&str] = &[
     "durable",
     "humanSchedule",
     "id",
     "maxAgeMs",
     "nextFireAt",
+    "otherOneShots",
     "recurring",
 ];
 
@@ -3311,6 +3312,21 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // or a value other than 30 days: the number is then the only trace of when a job ends, a
     // RENDER question for the owner, not decided here.
     ("maxAgeMs", CRON_CREATE_SHAPE),
+    // #s809 (client 2.1.334): a one-shot CronCreate result adds `otherOneShots`, written last: the
+    // other session-only one-shot jobs still waiting to fire, each `{id, humanSchedule, prompt}`,
+    // `prompt` a prefix of about 200 characters of that job's prompt. Measured 2026-12-02 on
+    // hong-devserver, over every transcript: 4 results in 3 sessions, one entry each, all one-shot
+    // (no `maxAgeMs`; a recurring result keeps `maxAgeMs` and carries none), and over 100 one-shot
+    // results on 2.1.333 and 2.1.334 without it: the client writes it only while others wait.
+    // The result text lists the same jobs, each with its id, schedule and that prompt prefix, then
+    // tells the model to cancel any a newer instruction made out of date, so the card already
+    // shows them. Unread; known in this shape only (a generic name), and without it the result
+    // left the shape and `id` and `nextFireAt` came back beside it. REVISIT: a result whose text
+    // stops listing the other jobs, where the list would be their only trace; an entry with a key
+    // other than `id`, `humanSchedule` and `prompt`; the key on a recurring result or on another
+    // tool. Whether the CronCreate card should list the waiting jobs itself is a RENDER question
+    // for the owner, not decided here.
+    ("otherOneShots", CRON_CREATE_SHAPE),
     // #s375 (client 2.1.296, one result in a sub-agent transcript, measured 2026-11-06 on
     // aries-black): Artifact's listing of an artifact's files. Its whole result is `{file_list:
     // {url, ver, type: {title, url}, files: [{path, content_type, size_bytes, sha256}], stored:
@@ -12750,6 +12766,9 @@ mod tests {
             // #s654: CronCreate as client 2.1.330 writes it, `maxAgeMs` last and `nextFireAt` with a
             // fractional part, as most values in the store have it.
             serde_json::json!({"id": "12b4386c", "humanSchedule": "Every hour at :17", "recurring": true, "durable": false, "nextFireAt": 1764000000000.25_f64, "maxAgeMs": 2592000000_u64}),
+            // #s809: a one-shot CronCreate as client 2.1.334 writes it while another one-shot
+            // waits: no `maxAgeMs`, an integer `nextFireAt`, and `otherOneShots` last.
+            serde_json::json!({"id": "5d1e9a07", "humanSchedule": "Once at 14:30", "recurring": false, "durable": false, "nextFireAt": 1764685800000_u64, "otherOneShots": [{"id": "0c4f7b21", "humanSchedule": "Once at 16:00", "prompt": "Check whether the tern build finished and say what failed"}]}),
             serde_json::json!({"id": "12b4386c"}),
             serde_json::json!({"type": "file_unchanged", "file": {"filePath": "/w/CLAUDE.md"}, "source": "seeded"}),
             serde_json::json!({"success": true, "message": "sent", "display": "sent", "msg_id": "6a90484e"}),
@@ -12783,6 +12802,23 @@ mod tests {
             unknown(&serde_json::json!({"maxAgeMs": 2592000000_u64, "aKeyFromTheFuture": 1})),
             vec!["aKeyFromTheFuture".to_string(), "maxAgeMs".to_string()],
             "…and `maxAgeMs` outside CronCreate's own shape (#s654)"
+        );
+        assert_eq!(
+            unknown(&serde_json::json!({"otherOneShots": [], "stdout": "ok"})),
+            vec!["otherOneShots".to_string()],
+            "…and `otherOneShots` outside CronCreate's own shape (#s809)"
+        );
+        assert_eq!(
+            unknown(
+                &serde_json::json!({"id": "5d1e9a07", "humanSchedule": "Once at 14:30", "recurring": false, "durable": false, "nextFireAt": 1764685800000_u64, "otherOneShots": [{"id": "0c4f7b21", "humanSchedule": "Once at 16:00", "prompt": "Check whether the tern build finished"}], "aKeyFromTheFuture": 1})
+            ),
+            vec![
+                "aKeyFromTheFuture".to_string(),
+                "id".to_string(),
+                "nextFireAt".to_string(),
+                "otherOneShots".to_string()
+            ],
+            "a 2.1.334 one-shot result with a key nobody has met brings its in-shape keys back (#s809)"
         );
         assert_eq!(
             unknown(&serde_json::json!({"success": false, "message": "m", "delivery": "unconfirmed", "files": []})),
