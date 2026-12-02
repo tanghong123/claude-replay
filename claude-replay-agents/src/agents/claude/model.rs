@@ -3176,6 +3176,11 @@ const CRON_CREATE_SHAPE: &[&str] = &[
     "recurring",
 ];
 
+/// Every key a SendMessage result that failed but may still have arrived was met with (#s803,
+/// client 2.1.333, 1 result measured 2026-12-01): `{success: false, message, delivery:
+/// "unconfirmed"}`, in that order, on a tool_result not marked `is_error`.
+const SEND_UNCONFIRMED_SHAPE: &[&str] = &["delivery", "message", "success"];
+
 const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // CronCreate returns `{id, humanSchedule, recurring, durable}` and CronDelete `{id}` alone; the
     // result text already states the job id, its schedule in words, whether it recurs and whether
@@ -3342,6 +3347,26 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // something else on a future tool. Revisit, as a RENDER question for the owner, if a skill
     // that grants a mutating tool (Bash, Write, Edit) turns up: a quiet "allows: …" on the card.
     ("allowedTools", SKILL_SHAPE),
+    // #s803 (client 2.1.333): a SendMessage that failed in a way that may still have delivered it,
+    // `delivery: "unconfirmed"` beside the flat-known `success` (false) and `message`. Measured
+    // 2026-12-01: the one result carrying the key in a whole store of transcripts, and in its
+    // session one of 18 SendMessage results with `success` false (against 902 true when read; the
+    // session was live). Its tool_result is not marked `is_error`, and its text is the receipt's
+    // JSON, whose `message` the card draws (`send_receipt`): that sentence already says the send
+    // was not confirmed, that the message may have arrived, and not to send it again unless it is
+    // known not to have. From the client's code (read, not measured): it writes the key on a
+    // failed send that may still have arrived (a timeout, an aborted or closed connection, an HTTP
+    // 408, a reply it could not read), on a send to a peer session over the bridge, to a local
+    // session, to a Claude Desktop session and to a sub-agent that could not be resumed, each
+    // `{success: false, message, delivery}`; its other delivery values (transient, failed, queued,
+    // fresh) reach no tool result. Unread: it restates the sentence the card draws. A generic word,
+    // so known in this shape only, never in TOOL_RESULT_KNOWN_IGNORED. Whether a card should mark a
+    // failed or unconfirmed send at all is a RENDER question for the owner (#s804). REVISIT: (1) a
+    // value other than "unconfirmed", or the key on a result with `success` true; (2) the key on a
+    // SendFile result (a separate tool, which sends files to another Claude Code session) beside
+    // `files`, which the client also writes: no transcript here has called SendFile, so that
+    // result reports both keys, to be judged when met, together with the SendFile card itself.
+    ("delivery", SEND_UNCONFIRMED_SHAPE),
     // #s17: a Qwenwork Bash result's `kind` ("completed" in every one met) and `signal` (null in
     // every one met; a string is read as a kill, above) are generic words, so each is known only in
     // that result's shape. Revisit when a kind other than "completed" or a non-null signal is met.
@@ -12376,6 +12401,8 @@ mod tests {
             serde_json::json!({"success": true, "message": "sent", "display": "sent", "msg_id": "6a90484e"}),
             // #s181: a SendMessage that resumed an agent, as client 2.1.303 writes it.
             serde_json::json!({"success": true, "message": "Resuming agent", "resumedAgentId": "a1b2c3", "revivedAgentId": "a1b2c3", "pin": {"id": "p", "name": "n", "ref": "r"}}),
+            // #s803: a SendMessage that failed but may have arrived, as client 2.1.333 writes it.
+            serde_json::json!({"success": false, "message": "Message delivery was not confirmed", "delivery": "unconfirmed"}),
         ] {
             assert_eq!(
                 unknown(&known),
@@ -12402,6 +12429,11 @@ mod tests {
             unknown(&serde_json::json!({"maxAgeMs": 2592000000_u64, "aKeyFromTheFuture": 1})),
             vec!["aKeyFromTheFuture".to_string(), "maxAgeMs".to_string()],
             "…and `maxAgeMs` outside CronCreate's own shape (#s654)"
+        );
+        assert_eq!(
+            unknown(&serde_json::json!({"success": false, "message": "m", "delivery": "unconfirmed", "files": []})),
+            vec!["delivery".to_string(), "files".to_string()],
+            "…and `delivery` beside a key outside its SendMessage shape, as a SendFile result would carry it (#s803)"
         );
         // #285, #315, #349: Grep, in each shape it was met in — content mode, limited and not and
         // paged by an offset (client 2.1.285), count mode, and files_with_matches (client 2.1.283).
