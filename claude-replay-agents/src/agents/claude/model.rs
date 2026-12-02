@@ -1699,6 +1699,20 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // for the owner, never decided here), and the key on a record that is not a scheduled
             // firing, or on another record type.
             "wakeupSource",
+            // #s811 (client 2.1.334): a string on a scheduled firing (`isMeta`, `promptSource:
+            // "system"`, `turnOrigin: "scheduled"`, `wakeupSource: "schedule_wakeup"`), written
+            // right after `scheduledTaskId` and `scheduledFireId`. Measured 2026-12-02: 22 records
+            // in 4 sessions on hong-devserver and 10 on denali, `"as_scheduled"` on every one: the
+            // record's text is the prompt as it was scheduled, which the page already draws. As
+            // read in the 2.1.334 client's code (not measured), it writes `"for_model"` instead
+            // when the scheduled prompt was a `/loop` sentinel the client expanded into
+            // instructions for the model, and labels such a firing `/loop` or `/loop (loop.md)`.
+            // Unread, like `wakeupSource`. REVISIT: the first `"for_model"`, whose text is then the
+            // client's instructions to the model, not what was scheduled: whether such a firing
+            // should draw as `/loop` is a RENDER question for the owner, queued with counts and
+            // client version, never decided here. `--unknown` reports keys, not values, so a
+            // `"for_model"` is found by a look like this one, not by the sweep.
+            "wakeupText",
             "turnPosition",
             "isVisibleInTranscriptOnly",
             "isCompactSummary",
@@ -1746,6 +1760,21 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // counts and client version, never decided here. `--unknown` reports keys, not values,
             // so a new kind is found by a look like this one, not by the sweep.
             "toolResultRemedy",
+            // #s811 (client 2.1.334): an object `{reason, …}` on a user record carrying an
+            // `is_error` result of a file call the client refused, its `toolUseResult` a string
+            // opening "Error:". Measured 2026-12-02: 2 records on hong-devserver, both in
+            // sub-agents of one session (`{reason: "no_change"}` on an Edit whose old and new
+            // strings were the same, `{reason: "text_repeated", matches: 2}` on an Edit whose old
+            // string occurred twice without `replace_all`), and 7 on denali (4 `text_not_found`, 2
+            // `text_repeated` with `matches: 2`, and 1 `{reason: "too_large", bytes: <integer>}`
+            // on a READ whose text opens "Error: File content (<size>) exceeds"). Each result's
+            // text, which the card draws as the failed output, states the same refusal (the size
+            // too). The client's code also names `not_read` and `changed_since_read`; none met.
+            // Unread. REVISIT: (1) a reason outside those six, or a key other than `reason`,
+            // `matches` and `bytes`; (2) the key on a result not marked `is_error`, on a tool
+            // other than Edit and Read, or on another record type; (3) a refusal whose text does
+            // not state it.
+            "toolResultFileRefusal",
             "interruptedMessageId",
             "sourceToolUseID",
             "classifierBoundary",
@@ -15717,6 +15746,33 @@ mod tests {
         assert_eq!(
             unknown_record_keys(&assistant, "assistant", &[]),
             Vec::<&str>::new()
+        );
+    }
+
+    /// #s811: client 2.1.334's `wakeupText` on a scheduled firing and `toolResultFileRefusal` on a
+    /// refused file call (an Edit's, and a Read's `too_large`) are known (nothing reads them), while
+    /// a key beside them that nobody has met is still reported.
+    #[test]
+    fn client_2_1_334_wakeup_text_and_file_refusal_are_known() {
+        for line in [
+            r#"{"type":"user","version":"2.1.334","sessionId":"s-s811","uuid":"u1","isMeta":true,"promptSource":"system","turnOrigin":"scheduled","wakeupSource":"schedule_wakeup","scheduledTaskId":"cron-skua-1","scheduledFireId":"f1","wakeupText":"as_scheduled","message":{"content":"count the skua nests"}}"#,
+            r#"{"type":"user","version":"2.1.334","sessionId":"s-s811","uuid":"u2","toolUseResult":"Error: Found 2 matches of the string to replace, but replace_all is false.","toolResultFileRefusal":{"reason":"text_repeated","matches":2},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Found 2 matches of the string to replace"}]}}"#,
+            r#"{"type":"user","version":"2.1.334","sessionId":"s-s811","uuid":"u3","toolUseResult":"Error: File content (412KB) exceeds maximum allowed size (256KB).","toolResultFileRefusal":{"reason":"too_large","bytes":421888},"message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"File content (412KB) exceeds maximum allowed size (256KB)."}]}}"#,
+        ] {
+            let user: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(
+                unknown_record_keys(&user, "user", &[]),
+                Vec::<&str>::new(),
+                "{line}"
+            );
+        }
+        let beside: Value = serde_json::from_str(
+            r#"{"type":"user","wakeupText":"for_model","toolResultFileRefusal":{"reason":"not_read"},"aKeyFromTheFuture":1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown_record_keys(&beside, "user", &[]),
+            vec!["aKeyFromTheFuture"]
         );
     }
 
