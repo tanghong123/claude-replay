@@ -619,6 +619,38 @@ mod tests {
         assert!(named > 40, "the modules name {named} relative paths");
     }
 
+    /// The handle's options the kit does not offer a host. `local` is the native app's (#s816, Hong
+    /// on #s815: "Keep it for the native app only"): the Mac app says This Mac's handle is local
+    /// (design/monitor-hub.md D8), where its own scheme's base reads as not local; a host's page
+    /// reads its locality from its own address.
+    const HANDLE_WITHHELD: [&str; 1] = ["local"];
+
+    /// Each withheld handle option is one `backendHandle` takes, and neither the declarations nor
+    /// the guide offers it.
+    #[test]
+    fn the_handles_withheld_options_are_taken_and_never_offered() {
+        let backend = include_str!("codex-ui/backend.js");
+        let start = backend.find("export function backendHandle({").unwrap();
+        let params = &backend[start..];
+        let params = &params[params.find('{').unwrap() + 1..params.find('}').unwrap()];
+        let taken: BTreeSet<&str> = params
+            .split(',')
+            .map(|param| param.split('=').next().unwrap().trim())
+            .collect();
+        let declared = members(TYPES, "BackendHandleOptions");
+        for name in HANDLE_WITHHELD {
+            assert!(taken.contains(name), "backendHandle takes {name}");
+            assert!(
+                !declared.iter().any(|(n, _)| n == name),
+                "BackendHandleOptions declares no withheld option: {name}"
+            );
+            assert!(
+                !GUIDE.contains(&format!("`{name}`")),
+                "the guide offers no withheld handle option: {name}"
+            );
+        }
+    }
+
     /// The backend handle's declared options are options `backendHandle` takes, by name.
     #[test]
     fn the_handles_declared_options_are_its_own() {

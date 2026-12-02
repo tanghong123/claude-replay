@@ -215,8 +215,12 @@ So each of the app's four reaches past the guide goes:
 - `frame` stays what it is, a withheld option, now the mount's.
 - `paneLayout` is no longer needed: the mount lays out its parts itself, as `app.js` does.
 - The wrapped `url` and `mdrevUrl` members give way to `assets`. `local` is not needed on iOS: an
-  `app://monitor/…` base already reads as not local (`backend.js`); only This Mac, in phase 4, needs
-  a local handle, and is settled then.
+  `app://monitor/…` base already reads as not local (`backend.js`). Only This Mac needs a local
+  handle (phase 4, D8). Hong chose to keep the handle's `local` option for the native app only
+  (#s815: "Keep it for the native app only"; #s816): withheld from hosts as `frame` is, held by
+  `HANDLE_WITHHELD` in `kit.rs`, and the Mac app passes it on This Mac's handle alone. Over several
+  machines the mount offers no page pairing ("Pair this browser"), since the app holds each
+  machine's pairing and its relay refuses `/pair`.
 - Of the two CSS rules, the back control's room goes with the app's own layout, and Review hidden
   goes too: Hong chose shared review in the app (#s554), so the app hides nothing of the web app.
 

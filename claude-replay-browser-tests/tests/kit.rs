@@ -425,7 +425,7 @@ try {
   native.mountApp(document.getElementById("appRoot"), {
     machines: [
       { machine: "a", label: "tern-mini.tail5e1f.ts.net", handle: backendHandle({ paired: true, mdrevVersion: "0.0.1-not-a-release" }) },
-      { machine: "b", label: "skua-book.tail5e1f.ts.net", handle: backendHandle({ base: "/machine-b", paired: false, mdrevVersion: "0.0.2-not-a-release" }) },
+      { machine: "b", label: "skua-book.tail5e1f.ts.net", handle: backendHandle({ base: "/machine-b", paired: false, local: true, mdrevVersion: "0.0.2-not-a-release" }) },
     ],
     assets: { mdrev: "/app-vendor/", mdrevVersion: "{{MDREV}}", mermaid: "/app-vendor{{MERMAID}}" },
     version: "9.9.9-kit",
@@ -629,6 +629,18 @@ fn the_web_app_over_two_machines_reads_each_session_from_its_own_machine() {
             .as_str()
             .is_some_and(|h| !h.starts_with("Monitor is paired") && h.contains("pair")),
         "a click on the unpaired machine's switch opens its help: {unpaired_help}"
+    );
+    // The second machine's handle says it is local, as the Mac app's says of This Mac, and over
+    // several machines the page never pairs (#s816): the help gives the terminal's command, with no
+    // Pair this browser.
+    let pairing = harness::probe(
+        &tab,
+        "(function () { var h = document.getElementById('writeHelp'); return { buttons: [...h.querySelectorAll('button')].map(function (b) { return b.textContent; }), terminal: /in a terminal on the monitor's machine/.test(h.textContent) }; })()",
+    );
+    assert_eq!(
+        pairing,
+        serde_json::json!({ "buttons": [], "terminal": true }),
+        "over several machines a local machine's help offers no pairing from the page"
     );
 
     // The document the second machine's session carries, in mdrev with the app's bundle.

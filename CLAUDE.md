@@ -1158,8 +1158,9 @@ with the mount's own `MOUNT_OPTIONS`), with `app-shell.css` beside the two compo
 control goes in `kit/index.d.ts` too (`the_declarations_follow_each_components_options` refuses one
 missing), and the guide (`kit/embedding-guide.md`) says it for a host. The kit offers only what the
 owner ruled a host may change and what mounting needs: an option it withholds (`VIEW_WITHHELD`,
-`LIST_WITHHELD` in `kit.rs`: the frame, the app's own chrome, `keyboard`'s `"page"` mode) is offered
-only once the owner rules on it.
+`LIST_WITHHELD` and `HANDLE_WITHHELD` in `kit.rs`: the frame, the app's own chrome, `keyboard`'s
+`"page"` mode, the handle's `local`, the native app's since #s816) is offered only once the owner
+rules on it.
 
 `claude-monitor/tests/ui_contract.mjs` holds the frontend contract that only JS can answer.
 It runs from `cargo test` (via `tests/ui_contract.rs`, which SKIPS when node is missing) and as

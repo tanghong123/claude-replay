@@ -960,8 +960,10 @@ writeTip.setAttribute("role", "tooltip");
 page.byId("writeBtn").append(writeTip);
 const writeReasonText = need => { const el = document.createElement("div"); el.innerHTML = need.line; return el.textContent; };
 /** Whether the help for `need` is the one for a reader at the monitor's machine, who pairs from the
- *  page (`here`); the open session's machine's over several. */
-const pairsHere = need => !!need?.here && !!handleOf(viewMachine)?.local;
+ *  page (`here`). Never over several machines (#s816, Hong on #s815): that is the native app, which
+ *  holds each machine's pairing itself and whose relay refuses `/pair`, so a machine it says is
+ *  local (This Mac) gets the terminal's words, with no Pair this browser. */
+const pairsHere = need => !merged && !!need?.here && !!handleOf(viewMachine)?.local;
 /** The hover advice for `need`: what to do first and how. */
 const writeTipText = need => (pairsHere(need) ? need.tipHere : need.tip) || writeReasonText(need);
 /** The rail ✎'s advice for `need`: the same, offering no click. */

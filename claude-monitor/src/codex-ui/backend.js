@@ -30,7 +30,10 @@ function loopbackBase(base) {
  *  - `credentials`: how a fetch carries credentials ("same-origin", the default, sends the ambient
  *    cookie to the page's own origin only; a host that hands a token over another way says so).
  *  - `local`: whether the reader is at the server's machine. By default: for the page's own origin,
- *    `revealHere()`; for an absolute base, whether it is a loopback host; otherwise not.
+ *    `revealHere()`; for an absolute base, whether it is a loopback host; otherwise not. Kept for
+ *    the native app, not offered to hosts (`HANDLE_WITHHELD` in kit.rs; Hong on #s815, #s816): the
+ *    Mac app says This Mac's handle is local, so its files reveal in Finder and its long sessions
+ *    read whole, where its own scheme's base would read as not local.
  *  - `mdrev`: the base that serves this server's pinned mdrev (`/mdrev/<version>/…`, `/markdown`,
  *    `/api/mdrev…`); the handle's own base unless a host serves mdrev elsewhere.
  *  - `mdrevVersion`: the mdrev release that server pins ("" for one that carries none), or a
