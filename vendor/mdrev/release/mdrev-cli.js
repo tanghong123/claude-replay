@@ -1904,6 +1904,8 @@ import { join as join2 } from "node:path";
 var NOTES_REF = "refs/notes/mdrev-review";
 var STAND_IN_REF = "refs/heads/mdrev-review";
 var SWITCH_REFS = [NOTES_REF, STAND_IN_REF];
+var SWITCH_SINCE = "1.1.86";
+var SWITCH_FORMAT = 1;
 function parseSwitch(text9, ref) {
   let doc;
   try {
@@ -1932,7 +1934,7 @@ function parseSwitch(text9, ref) {
     return { ok: false, why: `the switch in ${ref} says it is in ${branch}: a switch copied from one ref to another is not read \u2014 mdrev --review-pointer writes it again where it belongs` };
   if (r.state !== "on" && r.state !== "off")
     return { ok: false, why: `the switch in ${ref}: "state" is "on" or "off", not ${JSON.stringify(r.state)}` };
-  return { ok: true, read: { state: r.state, branch, ...d.notify !== void 0 ? { notify: d.notify } : {}, text: text9 } };
+  return { ok: true, read: { state: r.state, branch, ...d.notify !== void 0 ? { notify: d.notify } : {}, v: typeof d.v === "number" ? d.v : 1, text: text9 } };
 }
 function switchShaped(review) {
   return Boolean(review && typeof review === "object" && !Array.isArray(review) && "state" in review && !("remote" in review));
@@ -2071,6 +2073,12 @@ function copyRemote(dir) {
 // packages/core/dist/notify.js
 import { delimiter, dirname, isAbsolute, join as join4 } from "node:path";
 var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+function usableLink(link3, o = {}) {
+  if (UNSAFE_TEXT.test(link3))
+    return false;
+  return /^https:\/\/[^\s]+$/.test(link3) || o.loopback === true && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/][^\s]+$/.test(link3);
+}
 function readNotify(root5) {
   let doc;
   const raw2 = readProjectFile(root5, ".mdrev.json");
@@ -2088,6 +2096,8 @@ function readNotify(root5) {
     const c = copySwitch(root5);
     if (c && "read" in c && c.read.notify !== void 0)
       return { ...notifyFrom(c.read.notify, "the switch's notify"), bySwitch: true };
+    if (c && "read" in c)
+      return { channels: [], refused: [], switchNamesNone: true };
   }
   if (!named && !isCopy(root5)) {
     const sw = rememberedSwitch(root5);
@@ -2096,6 +2106,7 @@ function readNotify(root5) {
         const n = JSON.parse(sw.text).notify;
         if (n !== void 0)
           return { ...notifyFrom(n, "the switch's notify"), bySwitch: true };
+        return { channels: [], refused: [], switchNamesNone: true };
       } catch {
       }
     }
@@ -2120,10 +2131,10 @@ function notifyFrom(n, what = "notify") {
   }
   let link3;
   if (typeof o.link === "string") {
-    if (/^https:\/\/[^\s]+$/.test(o.link))
+    if (usableLink(o.link))
       link3 = o.link;
     else
-      refused.push("link: an https pattern, with {commit} and {path}");
+      refused.push("link: a link mdrev refuses (it must be an https pattern, with {commit} and {path}, and no white space, control or bidirectional character)");
   }
   return { channels, ...link3 ? { link: link3 } : {}, refused, ...said ? { named: true } : {} };
 }
@@ -2213,8 +2224,8 @@ function hostNotify(file = process.env.MDREV_NOTIFY_FILE) {
     host.env = d.env;
   }
   if (d.link !== void 0) {
-    if (typeof d.link !== "string" || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/])[^\s]+$/.test(d.link))
-      return { host: null, error: "the host's notification settings name a link that is not an https pattern (MDREV_NOTIFY_FILE)" };
+    if (typeof d.link !== "string" || !usableLink(d.link, { loopback: true }))
+      return { host: null, error: "the host's notification settings name a link mdrev refuses (MDREV_NOTIFY_FILE): it must be an https pattern, or plain http on this machine, with no white space, control or bidirectional character" };
     host.link = d.link;
   }
   if (Array.isArray(d.quiet))
@@ -2288,7 +2299,8 @@ function linkFor(remote) {
   if (!host || !repo || !host.includes("."))
     return null;
   const blob = host.toLowerCase() === "gitlab.com" ? "-/blob" : "blob";
-  return `https://${host.toLowerCase()}/${repo}/${blob}/{commit}/{path}`;
+  const link3 = `https://${host.toLowerCase()}/${repo}/${blob}/{commit}/{path}`;
+  return usableLink(link3) ? link3 : null;
 }
 function runTool(tool, input, timeoutMs) {
   return new Promise((done) => {
@@ -2307,20 +2319,25 @@ function runTool(tool, input, timeoutMs) {
     const out = [];
     const err = [];
     let timedOut = false;
+    let ended = false;
+    const end = (r) => {
+      if (ended)
+        return;
+      ended = true;
+      clearTimeout(timer);
+      done(r);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
+      for (const s2 of [child.stdin, child.stdout, child.stderr])
+        s2?.destroy();
+      end({ code: null, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8"), timedOut });
     }, Math.max(1e3, timeoutMs));
     child.stdout.on("data", (b) => out.push(b));
     child.stderr.on("data", (b) => err.push(b));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      done({ code: null, out: "", err: e.message, timedOut });
-    });
-    child.on("close", (code4) => {
-      clearTimeout(timer);
-      done({ code: code4, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8"), timedOut });
-    });
+    child.on("error", (e) => end({ code: null, out: "", err: e.message, timedOut }));
+    child.on("close", (code4) => end({ code: code4, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8"), timedOut }));
     child.stdin.on("error", () => void 0);
     child.stdin.end(JSON.stringify(input));
   });
@@ -34246,7 +34263,7 @@ function makeHandlers(opts, policy2, cleaned) {
     } : policy2 === "escape" ? {
       html(state2, node2, parent) {
         const value2 = String(node2.value);
-        if (/^\s*(?:<!--[\s\S]*?-->\s*)+$/.test(value2))
+        if (/^\s*(?:<!--(?!-?>)(?:(?!--!?>)[\s\S])*--!?>\s*)+$/.test(value2))
           return void 0;
         const block2 = !parent || parent.type === "root" || parent.type === "blockquote" || parent.type === "listItem";
         const code4 = {
@@ -34376,7 +34393,7 @@ function diagramCanvas(views, opts = {}) {
   const markId = opts.mark?.id ? ` data-mdv-change="${escapeAttr(opts.mark.id)}"` : opts.marks ? ` data-mdv-change="${escapeAttr(opts.marks)}"` : "";
   const meta = opts.changed !== void 0 ? ` data-mdv-changed="${opts.changed}" data-mdv-nodes="${escapeAttr((opts.nodes ?? []).join(","))}"` : "";
   const initial = views[0][0];
-  const pick3 = views.length > 1 ? `<div class="mdv-canvas-views" role="group" aria-label="which revision of this diagram to show">${views.map(([name]) => `<button type="button" data-mdv-view="${name}" data-label="${VIEW_LABEL[name] ?? name}" aria-label="${VIEW_TITLE[name] ?? name}"${name === initial ? ' class="on"' : ""}></button>`).join("")}</div>` : "";
+  const pick3 = views.length > 1 ? `<div class="mdv-canvas-views" role="group" aria-label="which revision of this diagram to show">${views.map(([name]) => `<button type="button" data-mdv-view="${name}" data-label="${VIEW_LABEL[name] ?? name}" aria-label="${VIEW_TITLE[name] ?? name}"${name === initial ? ' class="on"' : ""}>${HIT}</button>`).join("")}</div>` : "";
   return `<figure class="mdv-canvas${markCls}"${markId}${opts.src ?? ""} data-mdv-view="${initial}"${data}${meta}>` + canvasChrome(pick3, '<div class="mdv-canvas-stage"></div>') + "</figure>";
 }
 function canvasChrome(pick3, stage) {
@@ -34394,7 +34411,7 @@ function canvasBar(pick3) {
   );
 }
 function pickBar() {
-  return '<div class="mdv-canvas-pick"><button type="button" data-mdv-pick="whole" data-label="select" aria-label="select this whole picture, to copy or annotate it"></button></div>';
+  return `<div class="mdv-canvas-pick"><button type="button" data-mdv-pick="whole" data-label="select" aria-label="select this whole picture, to copy or annotate it">${HIT}</button></div>`;
 }
 function canvasPanel() {
   return (
@@ -34421,8 +34438,9 @@ function imageCanvas(img) {
     { type: "raw", value: canvasPanel() }
   ];
 }
+var HIT = '<span class="mdv-canvas-hit"><span><span><span></span></span></span></span>';
 function sizeBar(where) {
-  const b = (key2, label4, title) => `<button type="button" data-mdv-zoom="${key2}" data-label="${label4}" aria-label="${title}"></button>`;
+  const b = (key2, label4, title) => `<button type="button" data-mdv-zoom="${key2}" data-label="${label4}" aria-label="${title}">${HIT}</button>`;
   const full = where === "full" ? b("close", "\u2715", "close this diagram") : b("open", "enlarge", "open this diagram in a larger panel");
   return (
     /*
@@ -36254,6 +36272,131 @@ var TIP = "refs/store/tip";
 var SAFE_ID = /^shr-[A-Za-z0-9_-]{1,80}$/;
 var isQuiet = (r) => typeof r === "object" && r !== null && !("unreadable" in r) && QUIET_KINDS.has(String(r.kind));
 var readable = (r) => !("unreadable" in r);
+function switchNotify(n) {
+  if (!n || typeof n !== "object" || Array.isArray(n))
+    return null;
+  const d = n;
+  return { channels: Array.isArray(d.channels) ? d.channels.map(String) : null, ...typeof d.link === "string" ? { link: d.link } : {} };
+}
+var notifyKey = (n) => JSON.stringify([n?.channels ?? null, n?.link ?? null]);
+var namesChannels = (n) => !!n?.channels?.some((c) => CHANNEL_NAME.test(c));
+var SWITCH_HISTORY_WINDOW = 5e3;
+var OUTSIDE = /* @__PURE__ */ Symbol("outside the window");
+function priorsIn(h2, kept, c) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const next2 = [...h2.commits.get(c)?.parents ?? []];
+  for (let p2 = next2.shift(); p2 !== void 0; p2 = next2.shift()) {
+    if (seen.has(p2))
+      continue;
+    seen.add(p2);
+    const at = h2.commits.get(p2);
+    if (!at)
+      out.push(OUTSIDE);
+    else if (kept.has(p2))
+      out.push(p2);
+    else
+      next2.push(...at.parents);
+  }
+  return out;
+}
+function firstPriorIn(h2, kept, c) {
+  for (let p2 = h2.commits.get(c)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
+    if (!h2.commits.has(p2))
+      return OUTSIDE;
+    if (kept.has(p2))
+      return p2;
+  }
+  return null;
+}
+function lastChangeIn(h2, kept, same2) {
+  let at = h2.order.find((c) => kept.has(c));
+  if (at === void 0)
+    return null;
+  for (; ; ) {
+    const here = at;
+    const priors = priorsIn(h2, kept, here);
+    const kin = priors.find((p2) => p2 !== OUTSIDE && same2(kept.get(here), kept.get(p2)));
+    if (kin !== void 0) {
+      at = kin;
+      continue;
+    }
+    if (priors.includes(OUTSIDE))
+      return OUTSIDE;
+    const before = firstPriorIn(h2, kept, here);
+    return { commit: here, before: before === OUTSIDE ? null : before };
+  }
+}
+function catFileBatch(gitDir, specs) {
+  const env2 = { ...process.env };
+  for (const k of SCRUB)
+    delete env2[k];
+  Object.assign(env2, { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
+  return new Promise((done) => {
+    let child;
+    try {
+      child = spawn5("git", [`--git-dir=${gitDir}`, "cat-file", "--batch"], { env: env2, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    } catch {
+      done(void 0);
+      return;
+    }
+    const pid = child.pid;
+    if (pid)
+      runningGit.add(pid);
+    const chunks = [];
+    child.stdout.on("data", (b) => chunks.push(b));
+    child.stderr.on("data", () => void 0);
+    child.on("error", () => {
+      if (pid)
+        runningGit.delete(pid);
+      done(void 0);
+    });
+    child.on("close", (code4) => {
+      if (pid)
+        runningGit.delete(pid);
+      if (code4 !== 0)
+        return done(void 0);
+      const buf = Buffer.concat(chunks);
+      const out = [];
+      let at = 0;
+      for (let i = 0; i < specs.length; i++) {
+        const nl = buf.indexOf(10, at);
+        if (nl < 0)
+          return done(void 0);
+        const head2 = / (\S+) (\d+)$/.exec(buf.subarray(at, nl).toString("utf8"));
+        at = nl + 1;
+        if (!head2) {
+          out.push(null);
+          continue;
+        }
+        const size = Number(head2[2]);
+        out.push(head2[1] === "blob" ? buf.subarray(at, at + size).toString("utf8") : null);
+        at += size + 1;
+      }
+      done(out);
+    });
+    child.stdin.on("error", () => void 0);
+    child.stdin.end(specs.map((s2) => `${s2}
+`).join(""));
+  });
+}
+function describeMove(m) {
+  const ch = (n) => n?.channels ? [...new Set(n.channels.map(shownChannel))].join(", ") || "none" : "none named";
+  const said = [];
+  if (JSON.stringify(m.from?.channels ?? null) !== JSON.stringify(m.to?.channels ?? null))
+    said.push(`channels ${ch(m.from)} \u2192 ${ch(m.to)}`);
+  if ((m.from?.link ?? null) !== (m.to?.link ?? null))
+    said.push(`link ${m.from?.link !== void 0 ? shownLink(m.from.link) : "none"} \u2192 ${m.to?.link !== void 0 ? shownLink(m.to.link) : "none"}`);
+  return said.join("; ");
+}
+var shownChannel = (c) => CHANNEL_NAME.test(c) ? c : "a name mdrev refuses";
+var shownLink = (l) => usableLink(l) ? l : "a link mdrev refuses";
+function shownAuthor(by) {
+  const name = by.replace(/\s*<[^>]*>$/, "").trim();
+  return name && name.length <= 100 && !UNSAFE_TEXT.test(name) && !/:\/\//.test(name) ? name : REFUSED_AUTHOR;
+}
+var REFUSED_AUTHOR = "someone whose name mdrev refuses";
+var shownDay = (at) => at && /^\d{4}-\d{2}-\d{2}/.test(at) ? at.slice(0, 10) : void 0;
 var StoreError = class extends GitError {
   kind;
   constructor(message, kind) {
@@ -36354,6 +36497,17 @@ function sameRepository(remote) {
   const [host, path2] = url ? [url[1], url[2]] : scp && !/^[a-z]:\\/i.test(r) ? [scp[1], scp[2]] : ["", r];
   const tidy = path2.replace(/\.git\/?$/, "").replace(/\/+$/, "");
   return host ? `${host}/${tidy}`.toLowerCase() : tidy;
+}
+function serverMove(said, remote) {
+  const lines = said.split("\n").map((l) => l.replace(/^remote:\s?/, "").trim());
+  const text9 = lines.join("\n");
+  const redirect = /^warning: redirecting to (\S+)$/m.exec(text9)?.[1];
+  const gitlab = /Project '[^'\n]+' was moved to '[^'\n]+'/.test(text9) ? /git remote set-url origin (\S+)/.exec(text9)?.[1] : void 0;
+  const github = /This repository moved\. Please use the new location:\s*\n?\s*((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/|[^\s@/:]+@[^\s/:]+:)\S+)/.exec(text9)?.[1];
+  const to = (redirect ?? gitlab ?? github)?.replace(/\/info\/refs(\?.*)?$/, "").replace(/\/+$/, "");
+  if (!to || !/^[\x21-\x7e]+$/.test(to) || storeAddressRefused(to, DEFAULT_BRANCH))
+    return null;
+  return sameRepository(to) === sameRepository(remote) ? null : to;
 }
 function storeKey(p2) {
   const same2 = sameRepository(p2.remote);
@@ -36503,6 +36657,7 @@ function whyRejected(r) {
   const reason2 = /\[remote rejected\][^(\n]*\(([^)\n]*)\)/.exec(r.err)?.[1];
   return [first, reason2].filter(Boolean).join(" | ") || gitSaid(r);
 }
+var PUSH_NOWHERE = "/nonexistent/mdrev-read-job-pushes-nothing/";
 function classify(r, what, url) {
   const said = gitSaid(r);
   const remote = serverSaid(r);
@@ -36518,6 +36673,10 @@ function classify(r, what, url) {
   }
   if (/repository rule violations/i.test(r.err)) {
     return new StoreError(`${what} ${url}: the repository's rules on the server refused it${remote ? `, saying: ${remote}` : ""} \u2014 keep the review on a branch those rules let you push to (commit .mdrev.json with another "branch" for "review"), or ask whoever looks after the store to exempt it (git: ${said})`, "denied");
+  }
+  if (r.err.includes(PUSH_NOWHERE)) {
+    const where = r.err.split("\n").find((l) => l.includes(PUSH_NOWHERE))?.trim();
+    return new StoreError(`${what} ${url}: this run may only read, so its push goes to a path that is not there and nothing was sent to the server \u2014 the records wait here for a run that may push (${where || said})`, "denied");
   }
   if (/repository .*not found|does not appear to be a git repository|not found|no such repository/i.test(r.err) && !/couldn't find remote ref/i.test(r.err)) {
     return new StoreError(`${what} ${url}: no such store, or you cannot see it \u2014 check "review" in .mdrev.json (git: ${said})`, "missing");
@@ -36926,6 +37085,19 @@ var SharedStore = class {
       return false;
     }
   }
+  /** The channel move this machine has told people of (#s1566, guard 1(b)): its commit, told once, by the first push that tells anyone. */
+  moveTold(commit) {
+    try {
+      return readFileSync6(join9(this.dir, "move-told"), "utf8").trim() === commit;
+    } catch {
+      return false;
+    }
+  }
+  markMoveTold(commit) {
+    mkdirSync5(this.dir, { recursive: true, mode: 448 });
+    writeFileSync4(join9(this.dir, "move-told"), `${commit}
+`, { mode: 384 });
+  }
   markNotified(id) {
     if (SAFE_ID.test(id)) {
       mkdirSync5(this.notifiedDir, { recursive: true, mode: 448 });
@@ -37184,7 +37356,7 @@ var SharedStore = class {
   }
   async fetchLocked(deadline, repaired = false) {
     const b = this.pointer.branch;
-    const r = await git(["fetch", "--no-tags", "--quiet", "origin", `+${refOf(b)}:${TIP}`], {
+    const r = await git(["fetch", "--no-tags", "origin", `+${refOf(b)}:${TIP}`], {
       gitDir: this.gitDir,
       timeoutMs: Math.max(1e3, Math.min(3e4, deadline - Date.now()))
     });
@@ -37203,15 +37375,26 @@ var SharedStore = class {
     } else {
       const e = classify(r, "fetch from", this.pointer.remote);
       logEvent("review.fetch-failed", { store: this.pointer.remote, failure: e.kind, message: e.message });
+      const went2 = serverMove(r.err, this.pointer.remote);
+      if (went2) {
+        if (before.moved?.to !== went2)
+          logEvent("review.store-moved", { store: this.pointer.remote, to: went2 });
+        writeAtomic(this.cacheFile, JSON.stringify({ ...before, moved: { to: went2, at: before.moved?.to === went2 ? before.moved.at : (/* @__PURE__ */ new Date()).toISOString() } }, null, 2));
+        throw new StoreError(`${e.message} \u2014 the server says ${this.pointer.source === "switch" ? "this" : "the review store's"} repository moved to ${went2}`, e.kind);
+      }
       throw e;
     }
+    const went = serverMove(r.err, this.pointer.remote);
+    if (went && before.moved?.to !== went)
+      logEvent("review.store-moved", { store: this.pointer.remote, to: went });
+    const moved = went ? { moved: { to: went, at: before.moved?.to === went ? before.moved.at : (/* @__PURE__ */ new Date()).toISOString() } } : {};
     const root5 = tip ? before.tip === tip && before.root || await rootOf(this.gitDir, TIP) || void 0 : void 0;
     if (root5)
       this.rememberRoot(root5);
     const sw = tip ? await this.switchAt(tip, before) : {};
     if (tip === before.tip && before.fetchedAt) {
-      const { switch: _s, switchChanged: _c, ...rest } = before;
-      const same2 = { ...rest, ...root5 ? { root: root5 } : {}, ...sw, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      const { switch: _s, switchChanged: _c, moved: _m, ...rest } = before;
+      const same2 = { ...rest, ...root5 ? { root: root5 } : {}, ...sw, ...moved, fetchedAt: (/* @__PURE__ */ new Date()).toISOString() };
       writeAtomic(this.cacheFile, JSON.stringify(same2, null, 2));
       return same2;
     }
@@ -37236,7 +37419,8 @@ var SharedStore = class {
       ...rewritten ? { rewritten } : {},
       ...read.changed.length ? { changed: read.changed } : {},
       ...read.removed.length ? { removed: read.removed } : {},
-      ...sw
+      ...sw,
+      ...moved
     };
     writeAtomic(this.cacheFile, JSON.stringify(cache, null, 2));
     if (records.length !== fresh)
@@ -37267,7 +37451,8 @@ var SharedStore = class {
       const text9 = (await git(["cat-file", "blob", blob], { gitDir: this.gitDir })).out;
       const last = (await git(["log", "-1", "--format=%H%x00%an <%ae>%x00%aI", tip, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim().split("\0");
       const now = { blob, text: text9, ...last[0] ? { commit: last[0], by: last[1], at: last[2] } : {} };
-      const changed = was && was.blob !== blob ? { from: was.text, to: text9, by: now.by, at: now.at, commit: now.commit, seen: (/* @__PURE__ */ new Date()).toISOString() } : before.switchChanged;
+      const who = was && was.blob !== blob ? saysSame(was.text, text9) ? now : await this.switchChangeAt(tip) : void 0;
+      const changed = was && was.blob !== blob ? { from: was.text, to: text9, ...who?.commit ? { by: who.by, at: who.at, commit: who.commit } : {}, seen: (/* @__PURE__ */ new Date()).toISOString() } : before.switchChanged;
       if (was && was.blob !== blob)
         logEvent("review.switch-changed", { store: this.pointer.remote, ref: refOf(this.pointer.branch), commit: now.commit ?? "", by: now.by ?? "" });
       out = { switch: now, ...changed ? { switchChanged: changed } : {} };
@@ -37280,7 +37465,146 @@ var SharedStore = class {
     } else
       out = before.switchChanged ? { switchChanged: before.switchChanged } : {};
     this.tellCheckouts(tip, out.switch);
-    return out;
+    const history = blob ? await this.notifyHistoryAt(tip, before) : before.notifyHistory;
+    return { ...out, ...history ? { notifyHistory: history } : {} };
+  }
+  /**
+   * The history of the switch's channels and link at a tip, as the cache keeps it: read again only when the last
+   * commit to write the switch is another — a change and a change back leave the same blob, and a different last
+   * move (#s2945 B4). When this machine first saw the move is kept while it is the same move: the week its old
+   * channels hear of it runs from then (#s2945, the author's call). On a machine's first read of the history — it
+   * paired, or its mdrev is new — a move it had not seen is new to it: one where the switch it last fetched said
+   * other channels or another link than the move's. One it had seen already, or a machine that never fetched the
+   * switch, takes it as seen when it was made, never later: a machine that joins long after a move does not tell
+   * its old channels of it again.
+   */
+  async notifyHistoryAt(tip, before) {
+    const known = before.notifyHistory?.commit ? before.notifyHistory : void 0;
+    if (known && before.tip === tip)
+      return known;
+    const commit = (await git(["log", "-1", "--format=%H", tip, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim();
+    if (!commit)
+      return known;
+    if (known?.commit === commit)
+      return known;
+    const { last, was } = await this.lastNotifyMove(tip);
+    let seen;
+    if (last) {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const fetched = before.switch && !before.switch.dropped ? parseSwitch(before.switch.text, refOf(this.pointer.branch)) : void 0;
+      const sawOther = fetched?.ok === true && notifyKey(switchNotify(fetched.read.notify)) !== notifyKey(last.to);
+      if (known?.last?.commit === last.commit && known.seen)
+        seen = known.seen;
+      else if (known || sawOther)
+        seen = now;
+      else
+        seen = last.at && Date.parse(last.at) < Date.now() ? new Date(Date.parse(last.at)).toISOString() : now;
+    }
+    return { commit, last, ...was ? { was } : {}, ...seen ? { seen } : {} };
+  }
+  /**
+   * THE LAST CHANGE OF THE CHANNELS OR THE LINK (#s1566, guard 1(c)): the
+   * newest commit of the ref's history whose switch tells people otherwise
+   * than the switch before it, with its author and date. Every commit that
+   * wrote `.mdrev.json` is read, newest first, so a raw-git one counts as
+   * mdrev's does; a commit that dropped the switch is passed over, so one put
+   * back unchanged (R4) is no change; a change of state alone is none. The
+   * first switch to name channels is a change from nothing; one that names
+   * channels after a switch that named none, where an earlier one named some,
+   * moves those people's (`was`, #s2945 B2). Each switch is compared with the
+   * one at its parent, never the one before it by date: across a merge that is
+   * often the other side's (#s3064). The last SWITCH_HISTORY_WINDOW such
+   * commits are read: where the history goes on past them and they hold no
+   * change, there is none known — the oldest has a switch before it this read
+   * cannot see, and is never taken for a first naming by whoever wrote it
+   * (#s2945 B3).
+   */
+  async lastNotifyMove(tip) {
+    const h2 = await this.switchHistory(tip);
+    if (!h2)
+      return { last: null };
+    const ref = refOf(this.pointer.branch);
+    const says = /* @__PURE__ */ new Map();
+    for (const [commit, c] of h2.commits) {
+      const p2 = c.text === null ? void 0 : parseSwitch(c.text, ref);
+      if (p2?.ok)
+        says.set(commit, switchNotify(p2.read.notify));
+    }
+    const change = lastChangeIn(h2, says, (a, b) => notifyKey(a) === notifyKey(b));
+    if (change === null || change === OUTSIDE)
+      return { last: null };
+    const v = h2.commits.get(change.commit);
+    const to = says.get(change.commit) ?? null;
+    const from = change.before === null ? null : says.get(change.before) ?? null;
+    if (notifyKey(to) === notifyKey(from))
+      return { last: null };
+    const last = { from, to, by: v.by, at: v.at, commit: change.commit };
+    if (namesChannels(from))
+      return { last };
+    const between = [];
+    let earlier;
+    for (let x = change.before; typeof x === "string"; x = firstPriorIn(h2, says, x)) {
+      if (namesChannels(says.get(x))) {
+        earlier = x;
+        break;
+      }
+      between.push(x);
+    }
+    const linkOnly = JSON.stringify(from?.channels ?? null) === JSON.stringify(to?.channels ?? null);
+    if (linkOnly && earlier && between.some((x) => this.moveTold(x)))
+      return { last };
+    const was = earlier === void 0 ? null : says.get(earlier) ?? null;
+    return { last, ...was ? { was } : {} };
+  }
+  /** The switch's history at the tip last asked for, read once for both of its readers (#s3064). */
+  historyRead;
+  /**
+   * THE SWITCH'S HISTORY AT A TIP (#s3064): one `git log` of the commits that wrote `.mdrev.json` — children before
+   * their parents, with the parents git rewrites for that path — and one batched `git cat-file` for what each wrote.
+   * It used to be a git per commit, up to 200 each time the switch changed. undefined where git could not say.
+   */
+  switchHistory(tip) {
+    if (this.historyRead?.tip !== tip)
+      this.historyRead = { tip, read: this.readSwitchHistory(tip) };
+    return this.historyRead.read;
+  }
+  async readSwitchHistory(tip) {
+    const log = await git(["log", "--topo-order", "--parents", "-n", String(SWITCH_HISTORY_WINDOW), "--format=%H%x00%P%x00%an <%ae>%x00%aI", tip, "--", ".mdrev.json"], { gitDir: this.gitDir });
+    if (log.code !== 0)
+      return void 0;
+    const rows = log.out.split("\n").filter(Boolean).map((line) => {
+      const [commit = "", parents = "", by = "", at = ""] = line.split("\0");
+      return { commit, parents: parents.split(" ").filter(Boolean), by, at };
+    }).filter((r) => r.commit);
+    const texts = rows.length ? await catFileBatch(this.gitDir, rows.map((r) => `${r.commit}:.mdrev.json`)) : [];
+    if (!texts)
+      return void 0;
+    const commits = /* @__PURE__ */ new Map();
+    rows.forEach((r, i) => commits.set(r.commit, { parents: r.parents, by: r.by, at: r.at, text: texts[i] ?? null }));
+    return { order: rows.map((r) => r.commit), commits };
+  }
+  /**
+   * WHO CHANGED THE SWITCH (#s3113): the commit of the ref's history whose switch says otherwise than the one at its
+   * parent — of its state, channels or link, as switchDifference compares them — with its author and date, found as
+   * lastNotifyMove finds a move: from the tip, back along parents that say the same, a commit that dropped the switch
+   * passed over, within the last SWITCH_HISTORY_WINDOW commits that wrote it (#s3064). Where the history goes on past
+   * them and none says otherwise, the change is older than the window and who made it is not known: none is named,
+   * never a commit that only rewrote the switch saying the same (#s2945 B3's filler). Where the history is shorter,
+   * its oldest switch was the first.
+   */
+  async switchChangeAt(tip) {
+    const h2 = await this.switchHistory(tip);
+    if (!h2)
+      return void 0;
+    const texts = /* @__PURE__ */ new Map();
+    for (const [commit, c] of h2.commits)
+      if (c.text !== null)
+        texts.set(commit, c.text);
+    const change = lastChangeIn(h2, texts, saysSame);
+    if (change === null || change === OUTSIDE)
+      return void 0;
+    const v = h2.commits.get(change.commit);
+    return { commit: change.commit, by: v.by, at: v.at };
   }
   /** Every checkout here whose switch is this store's learns what the fetch read (#s1560): a paired machine needs no other ask. */
   tellCheckouts(tip, sw) {
@@ -37580,7 +37904,8 @@ var SharedStore = class {
           const sha = (await gitOk(["hash-object", "-w", "--stdin"], { gitDir: this.gitDir, input: text9 })).trim();
           await gitOk(["update-index", "--add", "--cacheinfo", `100644,${sha},.mdrev.json`], { gitDir: this.gitDir, env: env2 });
           const tree = (await gitOk(["write-tree"], { gitDir: this.gitDir, env: env2 })).trim();
-          const body3 = [message, "", `Machine: ${machineId()}`, `Pushed-as: ${pushedAs ?? `${this.pairing()?.server?.user ?? "unknown"} (${this.pairing()?.server?.check ?? "unconfirmed"})`}`].join("\n");
+          const said = typeof message === "string" ? message : message(now, text9);
+          const body3 = [said, "", `Machine: ${machineId()}`, `Pushed-as: ${pushedAs ?? `${this.pairing()?.server?.user ?? "unknown"} (${this.pairing()?.server?.check ?? "unconfirmed"})`}`].join("\n");
           const who = { GIT_AUTHOR_NAME: ident.name || ident.email, GIT_AUTHOR_EMAIL: ident.email, GIT_COMMITTER_NAME: ident.name || ident.email, GIT_COMMITTER_EMAIL: ident.email };
           commit = (await gitOk(["commit-tree", tree, ...base3 ? ["-p", base3] : [], "-m", body3], { gitDir: this.gitDir, env: who })).trim();
         } finally {
@@ -37774,7 +38099,7 @@ async function suggestedPointer(root5) {
     return { remote: origin, branch, source, remoteName: "origin" };
   return null;
 }
-async function writePointer(root5, storeUrl, change, who) {
+async function writePointer(root5, storeUrl, change, who, confirm) {
   if (isCopy(root5))
     throw new StoreError("a bare copy has no working tree to commit .mdrev.json in: name the store from a checkout of the project, and push it", "other");
   const file = join9(root5, ".mdrev.json");
@@ -37800,15 +38125,21 @@ async function writePointer(root5, storeUrl, change, who) {
     doc.review = { remote: p2.remote, branch: p2.branch };
   const reviewChanged = JSON.stringify(doc.review) !== JSON.stringify(JSON.parse(was).review);
   const result = { file, remote: p2.remote, branch: p2.branch, ..."skipped" in p2 && p2.skipped ? { skipped: p2.skipped } : {} };
+  const before = readNotify(root5);
   if (change)
     Object.assign(result, await notifyFor(root5, doc, p2.remote, change));
   if (JSON.stringify(doc) === was)
     return { ...result, commit: null, already: true };
+  const changes = change && result.notify !== void 0 ? notifyChangeLines(before, result.notify) : [];
+  if (confirm && changes.length && !await confirm(changes))
+    return { ...result, commit: null, already: false, declined: true };
   writeFileSync4(file, `${JSON.stringify(doc, null, 2)}
 `, "utf8");
   await gitOk(["add", "--", ".mdrev.json"], { cwd: root5 });
   const told = result.notify === void 0 ? "" : result.notify ? `tell people through ${spoken(result.notify.channels)}` : "turn review notifications off";
-  const message = `mdrev: ${[reviewChanged ? "name the review store in .mdrev.json" : "", told].filter(Boolean).join(", and ")}`;
+  const message = `mdrev: ${[reviewChanged ? "name the review store in .mdrev.json" : "", told].filter(Boolean).join(", and ")}${changes.length ? `
+
+Changed: ${changes.join("; ")}` : ""}`;
   const c = await git(["commit", "--quiet", "-m", message, "--", ".mdrev.json"], { cwd: root5 });
   const commit = c.code === 0 ? (await gitOk(["rev-parse", "--short", "HEAD"], { cwd: root5 })).trim() : null;
   logEvent("review.pointer-written", { store: p2.remote, branch: p2.branch, committed: commit ?? "no", ...change ? { channels: result.notify?.channels.join(",") ?? "none" } : {} });
@@ -38020,6 +38351,16 @@ function formatSwitchMoved(m) {
   const send = m.to ? ` If the project moved there, send its store from a checkout that has it \u2014 git fetch ${m.from} +${m.ref}:${m.ref} && git push ${m.to} ${m.ref}.` : "";
   return `shared review here was on by the switch in ${m.from}'s ${m.ref}, but ${now}. Nothing was sent to either, and the records wait here.${send} To keep using the old repository, point the remote back at it (git remote set-url). ${m.found === "unknown" ? "Or try again once it answers." : m.found === "unasked" ? "Or try again in a moment." : `To turn shared review on in ${m.to || "the new repository"} instead, mdrev --review-pointer.`}`;
 }
+function notifyChangeLines(from, to) {
+  const before = from.named || from.bySwitch ? from.channels.join(", ") || "none" : "none named";
+  const after = to ? to.channels.join(", ") || "none" : "none";
+  const lines = [];
+  if ((from.named || from.bySwitch ? from.channels.join(",") : null) !== (to ? to.channels.join(",") : ""))
+    lines.push(`channels: ${before} \u2192 ${after}`);
+  if ((from.link ?? null) !== (to?.link ?? null))
+    lines.push(`link: ${from.link ?? "none"} \u2192 ${to?.link ?? "none"}`);
+  return lines;
+}
 async function writeSwitch(root5, o, who) {
   if (isCopy(root5))
     return writeSwitchInCopy(root5, o, who);
@@ -38044,13 +38385,21 @@ async function writeSwitch(root5, o, who) {
   const known = rememberedSwitch(root5);
   const onStandIn = known?.repo === sameRepository(own12.remote) && known.ref === STAND_IN_REF;
   const doc = {};
+  const before = readNotify(root5);
   const told = o.change ? await notifyFor(root5, doc, own12.remote, o.change) : {};
+  const changes = o.change && told.notify !== void 0 ? notifyChangeLines(before, told.notify) : [];
+  if (o.confirm && changes.length && !await o.confirm(changes)) {
+    return { remote: own12.remote, ref: known?.repo === sameRepository(own12.remote) && known.ref ? known.ref : NOTES_REF, state: state2, commit: null, already: false, declined: true, ...told };
+  }
   const refs = onStandIn ? [STAND_IN_REF] : [NOTES_REF, STAND_IN_REF];
   let standIn;
   for (const ref of refs) {
     const store = new SharedStore({ remote: own12.remote, branch: ref, source: "switch" });
     let notifyNow;
-    const message = `mdrev: shared review ${state2}${state2 === "on" && told.notify ? `, telling people through ${spoken(told.notify.channels)}` : state2 === "on" && told.notify === null ? ", telling nobody" : ""}`;
+    const subject = `mdrev: shared review ${state2}${state2 === "on" && told.notify ? `, telling people through ${spoken(told.notify.channels)}` : state2 === "on" && told.notify === null ? ", telling nobody" : ""}`;
+    const message = (now, text10) => `${subject}
+
+Changed: ${switchDifference(now, text10)}`;
     const w = await store.putSwitch((now) => {
       const p2 = now ? parseSwitch(now, ref) : null;
       notifyNow = o.change ? doc.notify : p2?.ok ? p2.read.notify : void 0;
@@ -38071,7 +38420,7 @@ async function writeSwitch(root5, o, who) {
     remember(root5, { remote: own12.remote, repo: sameRepository(own12.remote), ref, state: state2, text: text9, ...w.commit ? { tip: w.commit, commit: w.commit, by: `${ident.name} <${ident.email}>`, when: at } : known?.ref === ref ? { tip: known.tip, by: known.by, when: known.when, commit: known.commit } : {}, at, asked: at });
     if (!w.already)
       logEvent("review.switch-written", { store: own12.remote, ref, state: state2, commit: w.commit ?? "", entry: who.via, ...o.change ? { channels: told.notify?.channels.join(",") ?? "none" } : {} });
-    return { remote: own12.remote, ref, state: state2, commit: w.commit, already: w.already, ...standIn ? { standIn } : {}, ...told };
+    return { remote: own12.remote, ref, state: state2, commit: w.commit, already: w.already, ...standIn ? { standIn } : {}, ...told, ...state2 === "on" ? { needs: SWITCH_SINCE } : {} };
   }
   throw new StoreError(`${own12.remote} refused the switch on refs/notes/mdrev-review and on its stand-in branch: ${standIn ?? ""}`, "denied");
 }
@@ -38103,7 +38452,10 @@ async function writeSwitchInCopy(root5, o, who) {
   const shown = copySwitch(root5);
   const kept = shown && "read" in shown ? shown.read.notify : void 0;
   let notifyNow;
-  const message = `mdrev: shared review ${state2}${state2 === "on" && told.notify ? `, telling people through ${spoken(told.notify.channels)}` : state2 === "on" && told.notify === null ? ", telling nobody" : ""}`;
+  const subject = `mdrev: shared review ${state2}${state2 === "on" && told.notify ? `, telling people through ${spoken(told.notify.channels)}` : state2 === "on" && told.notify === null ? ", telling nobody" : ""}`;
+  const message = (now, text9) => `${subject}
+
+Changed: ${switchDifference(now, text9)}`;
   const w = await store.putSwitch((now) => {
     const p2 = now ? parseSwitch(now, NOTES_REF) : null;
     if (!o.change && p2?.ok && p2.read.state === state2)
@@ -38117,7 +38469,7 @@ async function writeSwitchInCopy(root5, o, who) {
     throw classify(w.refused, "push to", own12.remote);
   if (!w.already)
     logEvent("review.switch-written", { store: own12.remote, ref: NOTES_REF, state: state2, commit: w.commit ?? "", entry: who.via, ...o.change ? { channels: told.notify?.channels.join(",") ?? "none" } : {} });
-  return { remote: own12.remote, ref: NOTES_REF, state: state2, commit: w.commit, already: w.already, ...told };
+  return { remote: own12.remote, ref: NOTES_REF, state: state2, commit: w.commit, already: w.already, ...told, ...state2 === "on" ? { needs: SWITCH_SINCE } : {} };
 }
 function formatSwitchWritten(w, root5) {
   const where = `${w.remote}'s ${w.ref}`;
@@ -38128,6 +38480,8 @@ function formatSwitchWritten(w, root5) {
     lines.push(`shared review ${w.already ? "is already off" : "off"}: the switch in ${where} says off \u2014 unpushed records wait on each machine, and pushes are refused until it is on again (mdrev --review-pointer)`);
   if (w.standIn)
     lines.push(`  (the server refused refs/notes/mdrev-review, so the switch is on the branch mdrev-review, which stands in for it: ${w.standIn})`);
+  if (w.needs)
+    lines.push(`  teammates need mdrev ${w.needs} or later to see it: an older one sees no shared review here, and keeps their notes on their own machine`);
   lines.push(...notifyLines(w, root5, "the switch"));
   if (!w.already && w.commit)
     lines.push(`pushed as ${w.commit.slice(0, 8)}, by your git identity \u2014 nothing was committed on your code branch${w.state === "on" ? "; it is on for everyone now (mdrev --review-pointer --in-file names the store in .mdrev.json instead, for a project that wants that reviewed)" : ""}`);
@@ -38166,8 +38520,15 @@ function formatNotified(n) {
   if (!n)
     return [];
   const lines = [];
-  if (n.sent.length)
-    lines.push(`told ${[...new Set(n.sent.map((s2) => s2.to))].join(", ")}`);
+  const noteTo = new Set(n.sent.filter((x) => !x.moveOnly).map((x) => x.to));
+  const noteNames = [...new Set(n.sent.filter((x) => !x.moveOnly).map((x) => x.to))];
+  const moveNames = [...new Set(n.sent.filter((x) => x.moveOnly && !noteTo.has(x.to)).map((x) => x.to))];
+  if (noteNames.length)
+    lines.push(`told ${noteNames.join(", ")}`);
+  if (moveNames.length)
+    lines.push(`told ${moveNames.join(", ")} of the move`);
+  if (n.moved)
+    lines.push(`where notifications go changed${shownDay(n.moved.at) ? ` on ${shownDay(n.moved.at)}` : ""}${n.moved.by ? `, by ${shownAuthor(n.moved.by)}` : ""} (${n.moved.what}): each message said so${n.moved.through.length ? `, and went through ${spoken(n.moved.through)} too, this once` : ""}`);
   if (n.none)
     lines.push(`nobody was told: ${n.none}`);
   for (const f of n.failed)
@@ -38217,8 +38578,8 @@ async function notifyFor(root5, doc, store, change) {
       throw new StoreError(`channel ${JSON.stringify(c)}: a channel's name is lower-case letters, digits and dashes \u2014 the end of its tool's name, mdrev-notify-<name>`, "other");
   }
   const unique = [...new Set(channels)];
-  if (change.link !== void 0 && !/^https:\/\/[^\s]+$/.test(change.link))
-    throw new StoreError("--link: an https pattern, with {commit} and {path} \u2014 such as https://<host>/<group>/<repo>/blob/{commit}/{path}", "other");
+  if (change.link !== void 0 && !usableLink(change.link))
+    throw new StoreError("--link: an https pattern, with {commit} and {path}, and no white space, control or bidirectional character \u2014 such as https://<host>/<group>/<repo>/blob/{commit}/{path}", "other");
   let link3 = change.link ?? now.link;
   let linkDerived = false;
   let noLink;
@@ -38357,8 +38718,8 @@ async function projectPairings(root5, except) {
   }
   return out.sort((a, b) => b.pairing.at.localeCompare(a.pairing.at));
 }
-async function checkoutRemotes(root5) {
-  const r = await git(["config", "--get-regexp", "^remote\\..*\\.(push)?url$"], { cwd: root5 });
+async function checkoutRemotes(root5, fetchOnly = false) {
+  const r = await git(["config", "--get-regexp", fetchOnly ? "^remote\\..*\\.url$" : "^remote\\..*\\.(push)?url$"], { cwd: root5 });
   const out = /* @__PURE__ */ new Map();
   if (r.code !== 0)
     return out;
@@ -39460,37 +39821,39 @@ async function takeBackSharedReply(source, threadId, at, who = { via: "cli" }) {
   return (await takeBackShared(source, entry.id, who)).thread;
 }
 var WEEK = 7 * 24 * 36e5;
+function switchSays(t) {
+  try {
+    const d = JSON.parse(t);
+    return { state: typeof d.review?.state === "string" ? d.review.state : void 0, channels: Array.isArray(d.notify?.channels) ? d.notify.channels.map(String) : [], link: typeof d.notify?.link === "string" ? d.notify.link : void 0 };
+  } catch {
+    return { channels: [] };
+  }
+}
+var saysSame = (a, b) => JSON.stringify(switchSays(a)) === JSON.stringify(switchSays(b));
 function switchDifference(from, to) {
-  const read = (t) => {
-    if (t === null)
-      return null;
-    try {
-      const d = JSON.parse(t);
-      return { state: typeof d.review?.state === "string" ? d.review.state : void 0, channels: Array.isArray(d.notify?.channels) ? d.notify.channels.map(String) : [], link: typeof d.notify?.link === "string" ? d.notify.link : void 0 };
-    } catch {
-      return { channels: [] };
-    }
-  };
-  const a = read(from);
-  const b = read(to);
-  if (!a)
+  if (from === null)
     return "the switch was written";
-  if (!b)
+  if (to === null)
     return "the switch was removed";
+  const a = switchSays(from);
+  const b = switchSays(to);
+  const state2 = (x) => x === void 0 ? "?" : x === "on" || x === "off" ? x : "a state mdrev refuses";
+  const ch = (cs) => [...new Set(cs.map(shownChannel))].join(", ") || "none";
   const said = [];
   if (a.state !== b.state)
-    said.push(`state ${a.state ?? "?"} \u2192 ${b.state ?? "?"}`);
+    said.push(`state ${state2(a.state)} \u2192 ${state2(b.state)}`);
   if (a.channels.join(",") !== b.channels.join(","))
-    said.push(`channels ${a.channels.join(", ") || "none"} \u2192 ${b.channels.join(", ") || "none"}`);
+    said.push(`channels ${ch(a.channels)} \u2192 ${ch(b.channels)}`);
   if (a.link !== b.link)
-    said.push(`link ${a.link ?? "none"} \u2192 ${b.link ?? "none"}`);
+    said.push(`link ${a.link !== void 0 ? shownLink(a.link) : "none"} \u2192 ${b.link !== void 0 ? shownLink(b.link) : "none"}`);
   return said.join("; ") || "rewritten, saying the same";
 }
+var switchAuthor = (by) => !UNSAFE_TEXT.test(by) && shownAuthor(by) !== REFUSED_AUTHOR ? by : shownAuthor(by);
 function switchStatus(root5, store) {
   if (isCopy(root5))
     return void 0;
   const e = rememberedSwitch(root5);
-  const recent = (c) => c && Date.now() - Date.parse(c.seen) < WEEK ? { what: switchDifference(c.from, c.to), ...c.by ? { by: c.by } : {}, ...c.at ? { at: c.at } : {}, ...c.commit ? { commit: c.commit } : {} } : void 0;
+  const recent = (c) => c && Date.now() - Date.parse(c.seen) < WEEK ? { what: switchDifference(c.from, c.to), ...c.by ? { by: switchAuthor(c.by) } : {}, ...c.at ? { at: c.at } : {}, ...c.commit ? { commit: c.commit } : {} } : void 0;
   if (store && store.pointer.source !== "switch") {
     const ref = refOf(store.pointer.branch);
     const out = { where: "file", ref, state: "on" };
@@ -39513,6 +39876,7 @@ function switchStatus(root5, store) {
     const cached = store.cache();
     const sw = cached.switch;
     const changed = recent(cached.switchChanged);
+    const read = sw && !sw.dropped ? parseSwitch(sw.text, refOf(store.pointer.branch)) : e?.text && e.ref ? parseSwitch(e.text, e.ref) : null;
     return {
       where: "ref",
       ref: refOf(store.pointer.branch),
@@ -39522,7 +39886,10 @@ function switchStatus(root5, store) {
       ...e?.other ? { other: e.other } : {},
       ...e?.gone ? { gone: true } : {},
       ...sw?.dropped || e?.dropped ? { dropped: true } : {},
-      ...e?.refused ? { refused: e.refused } : {}
+      ...e?.refused ? { refused: e.refused } : {},
+      needs: SWITCH_SINCE,
+      ...read?.ok && read.read.v > SWITCH_FORMAT ? { newer: read.read.v } : {},
+      ...cached.notifyHistory?.last ? { notifyChanged: { ...cached.notifyHistory.last, what: describeMove(cached.notifyHistory.last) } } : {}
     };
   }
   if (e?.state === "off" && e.ref) {
@@ -39573,6 +39940,7 @@ async function reviewStatus(source, opts = {}) {
   const hidden = hiddenByWriter(store.records());
   const mineInStore = new Map(cache.records.filter(readable).filter((r) => pairing && r.author.email.toLowerCase() === pairing.email).map((r) => [r.id, r]));
   const arrived = [...new Set(store.takenBack())].filter((id) => mineInStore.has(id) && !hidden.has(id));
+  const storeMoved = cache.moved ? await storeMovedFor(source.repoRoot, store.pointer, cache.moved) : void 0;
   return {
     configured: true,
     remote: store.pointer.remote,
@@ -39586,6 +39954,7 @@ async function reviewStatus(source, opts = {}) {
     ...cache.fetchedAt ? { fetchedAt: cache.fetchedAt } : {},
     ...fetchError ? { fetchError } : {},
     ...cache.rewritten ? { rewritten: cache.rewritten } : {},
+    ...storeMoved ? { storeMoved } : {},
     pending: store.outbox().map((e) => ({
       id: e.record.id,
       kind: e.record.kind,
@@ -40056,8 +40425,9 @@ async function machineLink(root5) {
   const own12 = await suggestedPointer(root5);
   return own12 && linkFor(own12.remote) || void 0;
 }
+var notifyBudgetMs = 3e4;
 async function notifyPush(source, store, me, landed) {
-  const deadline = Date.now() + 3e4;
+  const deadline = Date.now() + notifyBudgetMs;
   const records = store.cache().records.filter(readable);
   const byId = new Map(records.map((r) => [r.id, r]));
   const fresh = landed.map((id) => byId.get(id)).filter((r) => r !== void 0 && (r.kind === "note" || r.kind === "reply") && !store.wasNotified(r.id));
@@ -40071,7 +40441,15 @@ async function notifyPush(source, store, me, landed) {
     for (const r of fresh)
       store.markNotified(r.id);
   };
-  if (notify.channels.length === 0) {
+  const history = (notify.bySwitch || notify.switchNamesNone) && !notify.byHost ? store.cache().notifyHistory : void 0;
+  const recent = history?.last;
+  const left = namesChannels(recent?.from) ? recent?.from : history?.was;
+  const linkAlone = !!recent?.from?.link && (recent.from.channels ?? null) === null && (recent.to?.channels ?? null) === null;
+  const told = recent && (left ? { from: left, to: recent.to } : linkAlone ? { from: recent.from, to: recent.to } : void 0);
+  const move = recent && told && describeMove(told) && history?.seen && Date.now() - Date.parse(history.seen) < WEEK && !store.moveTold(recent.commit) ? { ...recent, ...told } : void 0;
+  const oldOnly = move ? [...new Set((move.from?.channels ?? []).filter((c) => CHANNEL_NAME.test(c) && !notify.channels.includes(c)))] : [];
+  const channels = [...notify.channels, ...oldOnly];
+  if (channels.length === 0) {
     stamp2();
     if (notify.named)
       return { sent: [], failed: notify.refused.map((error) => ({ error })), none: notify.refused.length ? "the project's .mdrev.json names no channel mdrev can use" : "the project's .mdrev.json names an empty list of channels", noneBecause: "project" };
@@ -40147,48 +40525,101 @@ async function notifyPush(source, store, me, landed) {
       `  ${d.commit ? `at ${d.commit.slice(0, 8)} \xB7 ` : ""}open it: mdrev ${path2}${linkOf(d) ? ` \xB7 ${linkOf(d)}` : ""}`
     ];
   });
-  const messages2 = [...people.entries()].map(([to, p2]) => {
+  const result = { sent: [], failed: notify.refused.map((error) => ({ error })) };
+  const vouch = async (channel, timeoutMs) => {
+    const tool = toolFor(channel);
+    if (!tool) {
+      result.failed.push({ channel, error: `no tool for ${channel} on this machine \u2014 install your organisation's plugin` });
+      return void 0;
+    }
+    const vouched2 = await lookupWith(channel, tool, [...people.keys()], Math.max(1e3, timeoutMs));
+    if (vouched2.error) {
+      result.failed.push({ channel, error: vouched2.error });
+      return void 0;
+    }
+    for (const to of vouched2.unknown)
+      result.failed.push({ to, channel, error: `${channel} does not know ${to}` });
+    return { tool, people: new Set(vouched2.people.keys()) };
+  };
+  const reach = /* @__PURE__ */ new Map();
+  await Promise.all(oldOnly.map(async (channel) => {
+    const r = await vouch(channel, (deadline - Date.now()) / 2);
+    if (r)
+      reach.set(channel, r);
+  }));
+  const day = shownDay(move?.at);
+  const movedSaid = move ? `Where this project's review notifications go changed${day ? ` on ${day}` : ""}${move.by ? `, by ${shownAuthor(move.by)}` : ""}: ${describeMove(move)}.` : "";
+  const tookIt = (to) => oldOnly.filter((c) => result.sent.some((x) => x.channel === c && x.to === to));
+  const moveOnly = move !== void 0 && !move.to?.channels?.length;
+  const quietNow = notify.channels.length === 0;
+  const onlyMoved = (channel) => [...people.entries()].map(([to, p2]) => ({ to, why: p2.why, subject: "Where this project's review notifications go changed", text: `${movedSaid} This message goes through ${channel}, this once; ${move?.to?.channels ? "this project tells nobody of its notes now" : "this project's switch no longer names a channel to tell you of its notes"}.` }));
+  if (moveOnly && quietNow) {
+    await sendThrough(() => [], onlyMoved);
+    return finish();
+  }
+  const movedLine = (through) => move ? `${movedSaid}${!moveOnly && through.length ? ` This message also goes through ${spoken(through)}, this once.` : ""}
+
+` : "";
+  const messages2 = (through) => [...people.entries()].map(([to, p2]) => {
     const paths = [...p2.docs];
     const first = paths[0] ?? "";
     const d = docs.get(first);
     const link3 = p2.why === "mentioned" ? linkOf(d, p2.thread, p2.ref) : linkOf(d);
     if (p2.why === "mentioned") {
       const head2 = `${from.name} mentioned you on ${p2.on ?? first}: ${p2.snippet ?? ""}${p2.agent ? " (agent-assisted)" : ""}`;
-      return { to, why: "mentioned", subject: `${from.name} mentioned you on ${p2.on ?? first}`, text: [head2, "", ...docLines(paths)].join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
+      return { to, why: "mentioned", subject: `${from.name} mentioned you on ${p2.on ?? first}`, text: movedLine(through(to)) + [head2, "", ...docLines(paths)].join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
     }
     const total = paths.reduce((n, path2) => n + (docs.get(path2)?.notes ?? 0) + (docs.get(path2)?.replies ?? 0), 0);
     const subject = paths.length === 1 ? `${total} new note${total === 1 ? "" : "s"} on ${first} from ${from.name}` : `${total} new notes on ${paths.length} documents from ${from.name}`;
-    return { to, why: "subscribed", subject, text: docLines(paths).join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
+    return { to, why: "subscribed", subject, text: movedLine(through(to)) + docLines(paths).join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
   });
-  const result = { sent: [], failed: notify.refused.map((error) => ({ error })) };
-  await Promise.all(notify.channels.map(async (channel) => {
-    const tool = toolFor(channel);
-    if (!tool) {
-      result.failed.push({ channel, error: `no tool for ${channel} on this machine \u2014 install your organisation's plugin` });
-      return;
+  await sendThrough(() => messages2(tookIt), moveOnly ? onlyMoved : (channel) => messages2(() => [channel]));
+  return finish();
+  async function sendThrough(all4, old) {
+    const send = async (channel, { tool, people: known }, these, timeoutMs, moveOnlySend) => {
+      const go = these.filter((m) => known.has(m.to));
+      const failed = await sendWith(channel, tool, from, go, Math.max(1e3, timeoutMs));
+      const bad = new Set(failed.map((f) => f.to));
+      for (const f of failed)
+        result.failed.push({ to: f.to, channel, error: f.error });
+      for (const m of go)
+        if (!bad.has(m.to))
+          result.sent.push({ to: m.to, channel, why: m.why, ...moveOnlySend ? { moveOnly: true } : {} });
+    };
+    const oldFirst = !moveOnly && reach.size > 0;
+    const asked = notify.channels.map(async (channel) => ({ channel, r: await vouch(channel, deadline - Date.now()) }));
+    const oldSent = Promise.all([...reach.entries()].map(([channel, r]) => send(channel, r, old(channel), oldFirst ? (deadline - Date.now()) / 2 : deadline - Date.now(), moveOnly)));
+    if (oldFirst)
+      await oldSent;
+    await Promise.all([
+      ...asked.map(async (a) => {
+        const { channel, r } = await a;
+        if (r)
+          await send(channel, r, all4(), deadline - Date.now(), false);
+      }),
+      oldSent
+    ]);
+  }
+  function finish() {
+    stamp2();
+    const delivered = (cs) => cs.filter((c) => result.sent.some((x) => x.channel === c));
+    const wentBy = !move ? [] : namesChannels(move.from) ? (move.from?.channels ?? []).filter((c) => CHANNEL_NAME.test(c)) : notify.channels;
+    const old = oldOnly.length ? oldOnly : wentBy;
+    const through = !move ? [] : delivered(old);
+    if (move && through.length) {
+      store.markMoveTold(move.commit);
+      result.moved = { what: describeMove(move), ...move.by ? { by: move.by } : {}, ...move.at ? { at: move.at } : {}, commit: move.commit, through };
+      logEvent("review.notify-moved", { store: store.pointer.remote, commit: move.commit, through: through.join(",") });
+    } else if (move && result.sent.length && !old.some((c) => toolFor(c))) {
+      store.markMoveTold(move.commit);
+      logEvent("review.notify-moved", { store: store.pointer.remote, commit: move.commit, through: "" });
     }
-    const vouched2 = await lookupWith(channel, tool, messages2.map((m) => m.to), Math.max(1e3, deadline - Date.now()));
-    if (vouched2.error) {
-      result.failed.push({ channel, error: vouched2.error });
-      return;
-    }
-    for (const to of vouched2.unknown)
-      result.failed.push({ to, channel, error: `${channel} does not know ${to}` });
-    const go = messages2.filter((m) => vouched2.people.has(m.to));
-    const failed = await sendWith(channel, tool, from, go, Math.max(1e3, deadline - Date.now()));
-    const bad = new Set(failed.map((f) => f.to));
-    for (const f of failed)
-      result.failed.push({ to: f.to, channel, error: f.error });
-    for (const m of go)
-      if (!bad.has(m.to))
-        result.sent.push({ to: m.to, channel, why: m.why });
-  }));
-  stamp2();
-  for (const s2 of result.sent)
-    logEvent("review.notify", { store: store.pointer.remote, channel: s2.channel, to: s2.to, why: s2.why });
-  for (const f of result.failed)
-    logEvent("review.notify-failed", { store: store.pointer.remote, channel: f.channel ?? "", to: f.to ?? "", message: f.error });
-  return result;
+    for (const s2 of result.sent)
+      logEvent("review.notify", { store: store.pointer.remote, channel: s2.channel, to: s2.to, why: s2.why });
+    for (const f of result.failed)
+      logEvent("review.notify-failed", { store: store.pointer.remote, channel: f.channel ?? "", to: f.to ?? "", message: f.error });
+    return result;
+  }
 }
 function draft8Status(root5, store, me) {
   const mine = me.email.toLowerCase();
@@ -40233,6 +40664,27 @@ async function markRead(source, ids, who, opts = {}) {
 }
 function shellWord(s2) {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s2) ? s2 : `'${s2.replace(/'/g, `'\\''`)}'`;
+}
+async function storeMovedFor(root5, pointer, moved) {
+  const to = sameRepository(moved.to);
+  if (sameRepository(pointer.remote) === to)
+    return void 0;
+  if (pointer.source !== "switch") {
+    return { ...moved, where: "file", ...pointer.branch === DEFAULT_BRANCH ? { command: `mdrev --review-pointer --store ${shellWord(moved.to)}` } : {} };
+  }
+  const remotes = await checkoutRemotes(root5, true);
+  const name = remotes.get(sameRepository(pointer.remote));
+  if (!name && remotes.has(to))
+    return void 0;
+  return { ...moved, where: "ref", ...name ? { command: `git remote set-url ${shellWord(name)} ${shellWord(moved.to)}` } : {} };
+}
+function movedAdvice(m, branch) {
+  if (m.where === "ref") {
+    const follow2 = m.command ? `${m.command} follows it` : "point this checkout's remote for it there (git remote set-url <remote> <address>)";
+    return `the server says this repository moved to ${m.to}: ${follow2}, and the switch, which names no repository, moves with it`;
+  }
+  const named = m.command ? `${m.command} names it there in .mdrev.json` : `name it there in .mdrev.json: change "remote" to that address and keep "branch" as it is, ${branch} (mdrev --review-pointer --store would name the default ref instead)`;
+  return `the server says the review store's repository moved to ${m.to}: ${named} \u2014 commit that and push it with your code, so every clone follows`;
 }
 function formatStatus(s2) {
   if (!s2.configured) {
@@ -40294,6 +40746,8 @@ function formatStatus(s2) {
     lines.push(`WARNING: ${s2.storeEdited.removed.length} record${s2.storeEdited.removed.length === 1 ? " was" : "s were"} removed from the store after ${s2.storeEdited.removed.length === 1 ? "it" : "they"} arrived, by a git commit, not by mdrev: ${s2.storeEdited.removed.join(" ")} \u2014 the store's history still has ${s2.storeEdited.removed.length === 1 ? "it" : "them"}`);
   for (const id of s2.arrivedAfterTakeBack ?? [])
     lines.push(`WARNING: you took back ${id}, but an earlier push had already delivered it \u2014 the reviewers have it; hide it in the viewer`);
+  if (s2.storeMoved)
+    lines.push(`WARNING: ${movedAdvice(s2.storeMoved, s2.branch ?? DEFAULT_BRANCH)}`);
   if (s2.rewritten)
     lines.push(`WARNING: the store's history was rewritten (${s2.rewritten.from.slice(0, 8)} \u2192 ${s2.rewritten.to?.slice(0, 8) ?? "nothing"}); what was known before is in ${s2.rewritten.aside} \u2014 delete that file once dealt with`);
   if (s2.paired) {
@@ -40322,12 +40776,14 @@ function formatStatus(s2) {
   return lines.join("\n");
 }
 function switchWho(sw) {
-  return sw.by ? `, written by ${sw.by.replace(/\s*<[^>]*>$/, "")}${sw.at ? ` on ${sw.at.slice(0, 10)}` : ""}${sw.commit ? ` (${sw.commit.slice(0, 7)})` : ""}` : "";
+  return sw.by ? `, written by ${shownAuthor(sw.by)}${shownDay(sw.at) ? ` on ${shownDay(sw.at)}` : ""}${sw.commit ? ` (${sw.commit.slice(0, 7)})` : ""}` : "";
 }
 function switchLines(sw) {
   const lines = [];
   if (sw.changed)
-    lines.push(`  the switch changed: ${sw.changed.what}${sw.changed.by ? `, by ${sw.changed.by.replace(/\s*<[^>]*>$/, "")}` : ""}${sw.changed.at ? ` on ${sw.changed.at.slice(0, 10)}` : ""}${sw.changed.commit ? ` (${sw.changed.commit.slice(0, 7)})` : ""}`);
+    lines.push(`  the switch changed: ${sw.changed.what}${sw.changed.by ? `, by ${shownAuthor(sw.changed.by)}` : ""}${shownDay(sw.changed.at) ? ` on ${shownDay(sw.changed.at)}` : ""}${sw.changed.commit ? ` (${sw.changed.commit.slice(0, 7)})` : ""}`);
+  if (sw.notifyChanged)
+    lines.push(`  notifications last changed: ${sw.notifyChanged.what}${sw.notifyChanged.by ? `, by ${shownAuthor(sw.notifyChanged.by)}` : ""}${shownDay(sw.notifyChanged.at) ? ` on ${shownDay(sw.notifyChanged.at)}` : ""} (${sw.notifyChanged.commit.slice(0, 7)})`);
   if (sw.other)
     lines.push(`WARNING: a second switch is in ${sw.other.ref} (it says ${sw.other.state}): the one in ${sw.ref} is used. Two switches that disagree are for a person to settle \u2014 remove the one not meant (git push <remote> :${sw.other.ref} removes that whole ref, records and all, so look first)`);
   if (sw.overrides) {
@@ -40339,6 +40795,10 @@ function switchLines(sw) {
     lines.push(`WARNING: the switch has gone from the store's tip (a push without mdrev dropped it): this machine keeps the last one it read, and its next push puts it back, unchanged`);
   if (sw.refused)
     lines.push(`WARNING: ${sw.refused}`);
+  if (sw.newer)
+    lines.push(`WARNING: the switch is written in format ${sw.newer}, later than this mdrev reads in full (${SWITCH_FORMAT}): it is obeyed \u2014 update mdrev to read all of it`);
+  if (sw.needs && sw.state === "on")
+    lines.push(`  teammates need mdrev ${sw.needs} or later to see shared review turned on by the switch: an older one sees none here, and keeps their notes on their own machine`);
   return lines;
 }
 function formatPending(pending) {
@@ -42403,6 +42863,17 @@ async function readStdin() {
     chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
+async function askAtTerminal(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await new Promise((done) => {
+      rl.once("close", () => done(""));
+      rl.question(question).then(done, () => done(""));
+    });
+  } finally {
+    rl.close();
+  }
+}
 async function openSource(o) {
   const notes = o.notesDir ? resolvePath2(o.notesDir) : void 0;
   if (o.copy || o.ref) {
@@ -43096,13 +43567,23 @@ ${hint ? `${formatMachineHint(hint, "agent")}
         case "pointer": {
           const root5 = source.repoRoot;
           const change = notifyChange(o.notify, o.link);
+          const confirm = change && personal.via === "person" ? async (changes) => {
+            const yes = (await (as.ask ?? askAtTerminal)(`this changes how a push tells people:
+${changes.map((c) => `  ${c}`).join("\n")}
+Write this? [y/N] `)).trim().toLowerCase();
+            return yes === "y" || yes === "yes";
+          } : void 0;
           const own12 = await suggestedPointer(root5);
           const elsewhere2 = Boolean(o.store?.trim() && (!own12 || sameRepository(o.store.trim()) !== sameRepository(own12.remote)));
           const hasFile = existsSync3(join13(root5, ".mdrev.json"));
           if (o.inFile || hasFile || elsewhere2) {
             if (o.off)
               throw new UsageError(hasFile ? `this project names its store in .mdrev.json: --off turns off the switch in the store's ref, which is not read here \u2014 remove "review" from .mdrev.json and commit that to stop naming the store` : "--off turns off the switch in the store's ref of the project's own repository: it takes no --in-file and no --store naming another");
-            const w2 = await writePointer(root5, o.store, change, personal);
+            const w2 = await writePointer(root5, o.store, change, personal, confirm);
+            if (w2.declined) {
+              err("nothing written\n");
+              return 1;
+            }
             if (o.text)
               out(formatPointerWritten(w2, root5));
             else
@@ -43110,7 +43591,11 @@ ${hint ? `${formatMachineHint(hint, "agent")}
             return 0;
           }
           await discoverSwitch(root5).catch(() => null);
-          const w = await writeSwitch(root5, { off: o.off, change }, personal);
+          const w = await writeSwitch(root5, { off: o.off, change, confirm }, personal);
+          if (w.declined) {
+            err("nothing written\n");
+            return 1;
+          }
           if (o.text)
             out(formatSwitchWritten(w, root5));
           else

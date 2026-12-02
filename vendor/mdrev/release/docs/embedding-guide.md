@@ -9,7 +9,7 @@ You will serve some static files, add one script to a page, implement six small 
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.92/
+mdrev-embed-1.1.94/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -180,14 +180,14 @@ $(brew --prefix mdrev)/bin/mdrev-v2
 
 `brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.92`, with two tarballs: `mdrev-1.1.92-macos.tar.gz`, the application with the kit inside it, and `mdrev-embed-1.1.92.tar.gz`, the kit alone — the tree above, exactly as unpacked. The name of the first notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle are pure JavaScript and run wherever node ≥ 20 and git are; only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.94`, with two tarballs: `mdrev-1.1.94-macos.tar.gz`, the application with the kit inside it, and `mdrev-embed-1.1.94.tar.gz`, the kit alone — the tree above, exactly as unpacked. The name of the first notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle are pure JavaScript and run wherever node ≥ 20 and git are; only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.92/mdrev-embed-1.1.92.tar.gz
-tar xzf mdrev-embed-1.1.92.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.92
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.94/mdrev-embed-1.1.94.tar.gz
+tar xzf mdrev-embed-1.1.94.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.94
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.92/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.94/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -196,8 +196,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.92/mdrev-cli` — 
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.92.tar.gz
-cd mdrev-embed-1.1.92
+tar xzf mdrev-embed-1.1.94.tar.gz
+cd mdrev-embed-1.1.94
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…
@@ -341,7 +341,7 @@ The options, all of them:
 | `controls` | which of a plain reader's controls are on the toolbar: `{outline, display, wrap, column, print, fullscreen, source}`, each `true`/`false`, absent meaning on. A hidden control is gone, not greyed. `source` brings its neighbour along: the Copy original button, which copies the whole Markdown at the version on screen, shows and hides with it. Same rule as `toolbar`: a plain reader only | all on |
 | `theme` | `'light'`, `'dark'` or `'system'`: the host owns the theme, and the viewer drops its own control rather than offer a second switch that can disagree with yours. Left out, the viewer keeps the control and remembers the reader's choice | the viewer's |
 | `locale` | the viewer's own words, in the reader's language: `'en'` or `'zh-Hans'`. Not the document's script — that is `lang` — and a Chinese document does not imply a Chinese reader. When your application has a language setting it has already asked, so say it here: it outranks the reader's own choice and the browser's preference, and the viewer shows no language control, as with `theme`. A host fact, unchanged by a move between folders. Left out, the reader chooses in the display menu, or `navigator.languages` decides | the reader's |
-| `reloadToken` | bump it to re-read the document. For a shell where the file changes under the reader's own hand — an editor — because refetching keeps their scroll, their open notes and their range where remounting would lose all three | — |
+| `reloadToken` | bump it to re-read the document. For a shell where the file changes under the reader's own hand — an editor — because refetching keeps their scroll, their open notes and their range where remounting would lose all three. It is also how to have a change read at once: pressing clean or redline on a code file, and `open()` with the range already on screen, re-read nothing — the viewer draws the text it holds, which your `/events` stream or its poll of `/text` keeps current | — |
 | `client` | answer the contract in-process instead of over HTTP, for a shell that already HAS the documents: an editor plugin, a desktop application, anything embedding the core. It replaces every fetch; `contract` is then unused | fetches |
 | `scrollParent` | the element that scrolls, when the viewer is one section of a page you scroll: an element, or `'page'` for the document itself. Left out, the viewer fills its element and scrolls inside it | own pane |
 | `phone` | the phone's layout (below, **On a phone**): `'auto'` gives it to a finger on a phone-sized screen, `'always'` whatever the device, `'never'` keeps the desktop layout | `'auto'` |
@@ -419,6 +419,20 @@ and `0px` where it does not. Two mistakes are silent. Write `0px`, not `0`,
 inside `max()` and `calc()`: a bare `0` makes the value invalid, and the viewer
 reads that edge as 0. And drop your own padding on the edges you hand over, or
 the viewer steps in twice. On paper the edges are 0.
+
+**The note bar on a touch screen.** With a mouse, the bar that offers a note
+on selected words (✎ # ⧉) stands beside them. On a touch screen — a tablet's
+as well as a phone's, wherever `(pointer: coarse)` holds — the system opens
+its own menu there (Copy, Look Up, Translate) and takes the tap, so while words
+are selected the bar stands at one spot in the lower right instead: on the row
+of the viewer's conversation button, just left of it, and it stays there while
+the reader scrolls. Like the arrows, it is fixed to the mount's bottom right,
+or, where you scroll the page yourself (`scrollParent`), to the screen's. It
+keeps as far in from the right and bottom edges you give (**Edges**) as the
+viewer's other controls at the foot do. So if your page floats buttons of its
+own over the foot of the mount, count the band they take in
+`--mdrev-edge-bottom`, and the bar, like those controls, stands above it.
+There is nothing else to set.
 
 **Printing.** The toolbar has a print control, and `mounted.print()` is the same
 action for your own menu or shortcut. It borrows the document's name for the
