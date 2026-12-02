@@ -2599,14 +2599,32 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
             );
         }
     }
-    // A mouse on a desktop still gets the tint and the lift.
+    // A mouse on a desktop still gets the tint and the lift. Headless Chrome on a Linux runner
+    // reports no hovering pointer even with touch off, so the mouse's media is emulated too.
     touch_screen(&tab, false);
+    {
+        use headless_chrome::protocol::cdp::Emulation::{MediaFeature, SetEmulatedMedia};
+        tab.call_method(SetEmulatedMedia {
+            media: None,
+            features: Some(vec![
+                MediaFeature {
+                    name: "hover".into(),
+                    value: "hover".into(),
+                },
+                MediaFeature {
+                    name: "pointer".into(),
+                    value: "fine".into(),
+                },
+            ]),
+        })
+        .unwrap();
+    }
     until(
         &tab,
-        "!matchMedia('(hover:none)').matches",
+        "matchMedia('(hover:hover)').matches && !matchMedia('(hover:none)').matches",
         "the page to read a pointer that hovers",
         Duration::from_secs(5),
-        "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches })",
+        "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches, hover: matchMedia('(hover:hover)').matches })",
     );
     std::thread::sleep(Duration::from_millis(400));
     for target in [turn, call] {
