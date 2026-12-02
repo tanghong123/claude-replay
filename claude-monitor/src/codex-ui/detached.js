@@ -12,14 +12,15 @@
 //    (`mountStandalone`, mdrev-pane.js);
 //  - `path=&sig=`, `held=`, `name=`: an image, from the file it names or the copy the tab that
 //    opened this one left in sessionStorage (`window.open` copies it; never `noopener`).
-import { backend, useBackend } from "./backend.js";
+import { backend, checkAssets, useAssets, useBackend } from "./backend.js";
 import { mountSessionView } from "./session-view.js";
 import { mountStandalone, Unavailable } from "./mdrev-pane.js";
 import { createImageView } from "./shared/image-view.js";
 import { bindKeymap } from "./shared/keymap.js";
 
-/** Every option `mountDetached` takes; any other name is refused. */
-export const DETACHED_OPTIONS = Object.freeze(["backend", "theme", "address"]);
+/** Every option `mountDetached` takes; any other name is refused. `assets` and `frame` are the native
+ *  app's, withheld from hosts (`DETACHED_WITHHELD` in kit.rs, #s817). */
+export const DETACHED_OPTIONS = Object.freeze(["backend", "theme", "address", "assets", "frame"]);
 const THEMES = Object.freeze(["light", "dark"]);
 /** How often the transcript's tab reads the session index, as the app's list does. */
 const INDEX_POLL_MS = 5000;
@@ -63,6 +64,12 @@ export function detachedKind(address) {
  *    session they go to from this one, which Back returns from; another range or document): on the
  *    page's own path, so a host's route keeps its tab, and so a reload or a copied link lands where
  *    they were. Either way the tab keeps the page's title.
+ *  - `assets` and `frame`: the native app's, which the kit's guide does not list (#s817, as the
+ *    view takes them: #s595, #s436, design/app-mount.md, "Kept for the native app"). `assets`, `{
+ *    mdrev, mdrevVersion, mermaid }`, is where mdrev's bundle and the Mermaid runtime load from when
+ *    the host carries them itself: the document reads with that release and the transcript draws its
+ *    diagrams with that runtime, while every route still goes through `backend`. `frame(html)` is the
+ *    transcript's: its pane hands an agent's HTML page to it and frames the address it answers.
  *
  *  The transcript's tab is a reader: it draws the session view with no list (its index read every
  *  5 s, as the app's list reads it), offers no writes and no ↗ of its own, and binds the view's keys
@@ -76,7 +83,12 @@ export function mountDetached(element, options = {}) {
   for (const name of Object.keys(options)) if (!DETACHED_OPTIONS.includes(name)) throw new Error(`mountDetached takes no option named ${name}; its options are ${DETACHED_OPTIONS.join(", ")}`);
   if (options.theme !== undefined && !THEMES.includes(options.theme)) throw new Error(`mountDetached takes its theme as ${THEMES.join(" or ")}`);
   if (options.address !== undefined && typeof options.address !== "string") throw new Error("mountDetached takes its address as a query string");
+  checkAssets(options.assets, "mountDetached");
+  if (options.frame !== undefined && typeof options.frame !== "function") throw new Error("mountDetached takes its frame as a function from a page's HTML to the address its frame loads");
   if (options.backend) useBackend(options.backend);
+  // What the host carries, as the page's one component: the document reads it as it loads mdrev, and
+  // the transcript's view is handed it again (it says what it loads from as it mounts).
+  useAssets(options.assets);
   const hadId = !!element.id;
   element.id = "detachedView";
 
@@ -180,6 +192,8 @@ export function mountDetached(element, options = {}) {
       grid: element,
       keyboard: "page",
       show: { detach: false },
+      ...(options.assets ? { assets: options.assets } : {}),
+      ...(options.frame ? { frame: options.frame } : {}),
       selectedId: () => selected,
       sessionRow: id => rows.get(id) || null,
       sessionWorkers: id => [...rows.values()].filter(row => row.startedBy === id).sort((a, b) => (a.startTs || 0) - (b.startTs || 0) || String(a.id).localeCompare(String(b.id))),

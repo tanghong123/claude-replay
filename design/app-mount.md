@@ -210,6 +210,11 @@ kit's files under `/kit/` today.
   page's own path does not reach those rules.
 - **`show`**: passed on to the view's and the list's optional controls as each declares them. The
   app passes `detach: false` until detached windows come (phase 4).
+- **A tab of its own** (#s817, for the Mac app's windows, agent-monitor-app #s119): the app's page
+  for a window mounts `mountDetached`, which takes `assets` and `frame` too, withheld from hosts as
+  the view's are (`DETACHED_WITHHELD` in `kit.rs`). The document reads with the mdrev the app
+  carries, the transcript draws its diagrams with the app's Mermaid runtime, and an agent's page in
+  the transcript's pane goes to the app's frame, as on the app's main page.
 
 So each of the app's four reaches past the guide goes:
 - `frame` stays what it is, a withheld option, now the mount's.

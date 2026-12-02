@@ -567,17 +567,29 @@ mod tests {
                 .all(|(_, required)| !required),
             "every option of the list is optional"
         );
-        // A detached tab (#s433) withholds nothing, and every option is optional.
+        // A detached tab (#s433) withholds the native app's two (#s817), and every option is
+        // optional.
         let detached = include_str!("codex-ui/detached.js");
         let declared = members(TYPES, "DetachedOptions");
         assert!(declared.iter().all(|(_, required)| !required));
         let declared: BTreeSet<String> = declared.into_iter().map(|(n, _)| n).collect();
-        let taken: BTreeSet<String> = frozen_list(detached, "DETACHED_OPTIONS")
+        let all: BTreeSet<String> = frozen_list(detached, "DETACHED_OPTIONS")
             .into_iter()
+            .collect();
+        for name in DETACHED_WITHHELD {
+            assert!(all.contains(name), "{name} is an option the tab takes");
+            assert!(
+                !GUIDE.contains(&format!("`{name}`")),
+                "the guide offers no withheld option: {name}"
+            );
+        }
+        let taken: BTreeSet<String> = all
+            .into_iter()
+            .filter(|name| !DETACHED_WITHHELD.contains(&name.as_str()))
             .collect();
         assert_eq!(
             declared, taken,
-            "DetachedOptions declares the tab's options"
+            "DetachedOptions declares the tab's options, less the withheld ones"
         );
     }
 
@@ -618,6 +630,13 @@ mod tests {
         }
         assert!(named > 40, "the modules name {named} relative paths");
     }
+
+    /// What a tab of its own takes that the kit does not offer a host: the native app's `assets` and
+    /// `frame` (#s817), as the view takes them (#s595, #s436), so a tab the Mac app opens in a window
+    /// of its own reads its documents and diagrams with what the app carries and frames an agent's
+    /// page on the app's own scheme, as its main page does (agent-monitor-app #s119, under Hong's #s9
+    /// and the native integration design/app-mount.md keeps for the app).
+    const DETACHED_WITHHELD: [&str; 2] = ["assets", "frame"];
 
     /// The handle's options the kit does not offer a host. `local` is the native app's (#s816, Hong
     /// on #s815: "Keep it for the native app only"): the Mac app says This Mac's handle is local

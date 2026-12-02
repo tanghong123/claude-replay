@@ -1779,10 +1779,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(detachedKind("?name=a.png&held=am-image%3Ak"), "image", "an embedded image's copy");
   assert.equal(detachedKind("?root=&path=shot.png"), "markdown", "an empty root is still a document's address, whose tab says it names none");
   assert.equal(detachedKind(""), "none", "an address that names nothing");
-  assert.deepEqual([...DETACHED_OPTIONS], ["backend", "theme", "address"]);
+  assert.deepEqual([...DETACHED_OPTIONS], ["backend", "theme", "address", "assets", "frame"]);
   {
     const element = { nodeType: 1, id: "", childNodes: [], dataset: {} };
     assert.throws(() => mountDetached(element, { detachTo: "/x" }), /takes no option named detachTo/, "an option it does not take is refused");
+    // #s817: the native app's two, refused unless they are what the view takes.
+    assert.throws(() => mountDetached(element, { assets: { mdrev: "/app" } }), /mountDetached takes its assets/, "assets that are not the three members are refused");
+    assert.throws(() => mountDetached(element, { frame: "/frame" }), /mountDetached takes its frame as a function/, "a frame that is not a function is refused");
     assert.throws(() => mountDetached({ ...element, id: "pane" }, {}), /no id or the id detachedView/, "an element with another id is refused");
     assert.throws(() => mountDetached(element, { theme: "blue" }), /theme/, "a theme it does not know is refused");
   }

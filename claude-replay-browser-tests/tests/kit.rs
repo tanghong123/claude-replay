@@ -2447,6 +2447,255 @@ fn a_host_serves_a_tab_of_its_own_from_the_kit() {
     );
 }
 
+/// A tab of the native app's kind (#s817): `mountDetached` with the `assets` the app carries (under
+/// `/app-vendor`, relayed to the monitor, so a load from there is told apart from a load from the
+/// server) and its `frame`, which records what it was handed and answers the app's own address. The
+/// server says it pins an mdrev release that does not exist, so a bundle read from it would fail.
+const NATIVE_TAB: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A native tab</title>
+<meta name="mermaid-runtime" content="{{MERMAID}}">
+<link rel="stylesheet" href="/kit/bundle/session-view.css">
+<link rel="stylesheet" href="/kit/bundle/detached.css">
+<style>#detachedView { position: fixed; inset: 0; }</style>
+</head>
+<body>
+<div id="detachedView"></div>
+<script type="module">
+const tab = window.__tab = { mounted: false, error: null, errors: [], loops: [], handed: [] };
+// A ResizeObserver loop notice is the browser putting a size report off to the next frame, not a throw: it is kept apart, with the step the case names, fails nothing, and the harness reports it as the case ends (#s596, #s624).
+addEventListener("error", event => !event.error && /^ResizeObserver loop/.test(String(event.message)) ? tab.loops.push({ step: window.__step || null, t: Math.round(performance.now()) }) : tab.errors.push(String(event.message)));
+addEventListener("unhandledrejection", event => tab.errors.push(String(event.reason && event.reason.message || event.reason)));
+try {
+  const { backendHandle, mountDetached } = await import("/kit/bundle/index.js");
+  const shown = window.__detached = mountDetached(document.getElementById("detachedView"), {
+    backend: backendHandle({ paired: true, mdrevVersion: "0.0.1-not-a-release" }),
+    assets: { mdrev: "/app-vendor/", mdrevVersion: "{{MDREV}}", mermaid: "/app-vendor{{MERMAID}}" },
+    frame: html => { tab.handed.push(html.includes("A tern count")); return "/host-frame"; },
+  });
+  tab.kind = shown.kind;
+  tab.mounted = true;
+} catch (error) {
+  tab.error = String(error && error.stack || error);
+}
+</script>
+</body>
+</html>
+"#;
+
+/// #s817 (agent-monitor-app #s119): a tab the native app opens in a window of its own reads with
+/// what the app carries, as its main page does. A host page's ↗s (its `detachTo` the native tab's
+/// page) give the transcript's and a document's addresses; loaded in the same tab, as `window.open`
+/// would copy its sessionStorage, the native tab draws the document in mdrev with the app's bundle
+/// and none of it from the server, and the transcript draws its diagram with the app's runtime and
+/// hands the agent's HTML page to the app's `frame`, framing the address it answered.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_native_tab_reads_with_the_apps_assets_and_frames_through_the_app() {
+    let _serial = serial();
+    let base = base("kit-native-tab");
+    let stores = Stores::new(&base);
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let notes_path = repo.join("NOTES.md").display().to_string();
+    let notes = "# Field notes\n\nThe terns came back on Tuesday.\n";
+    let page = repo.join("count.html");
+    std::fs::write(&page, "<h1>A tern count</h1><p>forty-one</p>").unwrap();
+    let page_path = page.display().to_string();
+    let attachment = format!(
+        "{{\"type\":\"attachment\",\"timestamp\":\"{ts}\",\"attachment\":{{\"type\":\"file\",\"filename\":\"{notes_path}\",\"displayPath\":\"NOTES.md\",\"content\":{{\"type\":\"text\",\"file\":{{\"filePath\":\"{notes_path}\",\"content\":\"{text}\",\"numLines\":3,\"startLine\":1,\"totalLines\":3}}}}}}}}\n",
+        ts = harness::at("00:05"),
+        text = notes.replace('\n', "\\n"),
+    );
+    // The diagram's text JSON-escaped, as a record carries it (a raw newline would split the line).
+    let diagram = serde_json::to_string(
+        "forty-one, by the cairn\n\n```mermaid\ngraph TD\n  Ridge --> Cairn\n```",
+    )
+    .unwrap();
+    let jsonl = [
+        harness::user_at("how many terns at the cairn?", &harness::at("00:01")),
+        harness::assistant_at(&diagram[1..diagram.len() - 1], &harness::at("00:02")),
+        harness::read_tool_at("t0", &page_path, &harness::at("00:03")),
+        harness::tool_result_at("t0", &harness::at("00:03")),
+        harness::assistant_at("the count is in the page", &harness::at("00:04")),
+        attachment,
+    ]
+    .concat()
+    .replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
+    stores.claude_session(SID, &jsonl);
+    let monitor = Monitor::spawn(Kind::V1, 3317, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let runtime = claude_replay_html::mermaid_runtime_path();
+    let mut answers = kit_answers(r#"detachTo: "/native-tab","#);
+    answers.push(Answer {
+        pattern: "*/native-tab*".into(),
+        path: "/native-tab".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: NATIVE_TAB
+            .replace("{{MERMAID}}", runtime)
+            .replace("{{MDREV}}", claude_monitor::kit::MDREV),
+    });
+    answers.push(Answer {
+        pattern: "*/host-frame*".into(),
+        path: "/host-frame".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: "<!doctype html><p>framed by the app</p>".into(),
+    });
+    harness::answer_and_relay_in_browser(
+        &tab,
+        answers,
+        vec![harness::Relay {
+            prefix: "/app-vendor".into(),
+            port: monitor.port,
+            token: monitor.token(),
+        }],
+    );
+    tab.navigate_to(&monitor.url("kit-host")).unwrap();
+    tab.wait_until_navigated().unwrap();
+    until(
+        &tab,
+        "!!(window.__host && (window.__host.mounted || window.__host.error))",
+        "the kit host to mount both parts",
+        Duration::from_secs(20),
+        "JSON.stringify(window.__host || null)",
+    );
+    let row = format!("#sessionList .tree-row.session[data-session=\"{SID}\"]");
+    until(
+        &tab,
+        &format!("!!document.querySelector('{}')", row.replace('\'', "\\'")),
+        "the session listed in the kit's list",
+        Duration::from_secs(30),
+        "JSON.stringify({ host: window.__host, list: (document.getElementById('sessionList') || {}).innerText })",
+    );
+    tab.find_element(&row).unwrap().click().unwrap();
+    until(
+        &tab,
+        "(document.getElementById('transcript') || {}).innerText.includes('the count is in the page')",
+        "the kit's view to read the session",
+        Duration::from_secs(30),
+        "JSON.stringify({ host: window.__host, transcript: (document.getElementById('transcript') || {}).innerText.slice(0, 300) })",
+    );
+    until(
+        &tab,
+        "(function(){ var b = document.getElementById('sessionNewTab'); return !!b && !b.hidden && b.offsetWidth > 0; })()",
+        "the transcript's ↗ in the view's top bar",
+        Duration::from_secs(10),
+        "JSON.stringify({ button: !!document.getElementById('sessionNewTab') })",
+    );
+    harness::click_when_settled(
+        &tab,
+        "#sessionNewTab",
+        "the transcript's ↗ to hold still where a reader can press it",
+    );
+    eval(
+        &tab,
+        "document.querySelector('[data-attachment-action=\"preview\"]').click(); 'ok'",
+    );
+    until(
+        &tab,
+        "!!document.querySelector('#previewBody .mdrev-host h1') && !!document.querySelector('#previewHead .preview-newtab:not([hidden])')",
+        "the notes in mdrev's viewer in the pane, with the pane's ↗",
+        Duration::from_secs(30),
+        "(document.getElementById('previewBody') || {}).innerText",
+    );
+    harness::click_when_settled(
+        &tab,
+        "#previewHead .preview-newtab",
+        "the pane's ↗ to hold still where a reader can press it",
+    );
+    let tabs: Vec<String> =
+        serde_json::from_value(harness::probe(&tab, "window.__host.tabs")).unwrap();
+    assert_eq!(tabs.len(), 2, "two ↗s, two tabs: {tabs:?}");
+
+    let load = |address: &str| {
+        tab.navigate_to(&monitor.url(address.trim_start_matches('/')))
+            .unwrap();
+        tab.wait_until_navigated().unwrap();
+        until(
+            &tab,
+            "!!(window.__tab && (window.__tab.mounted || window.__tab.error))",
+            "the native tab to mount",
+            Duration::from_secs(20),
+            TAB_NOW,
+        );
+    };
+    let loaded = "(function () { var names = performance.getEntriesByType('resource').map(function (e) { return new URL(e.name).pathname; }); return { kind: window.__tab.kind, error: window.__tab.error, errors: window.__tab.errors, bundle: names.filter(function (p) { return p.indexOf('/mdrev/') >= 0 && p.indexOf('/api/') < 0; }), runtime: names.filter(function (p) { return /\\.js$/.test(p) && p.indexOf('mermaid') >= 0 && p !== '/kit/bundle/shared/mermaid.js'; }) }; })()";
+
+    // The document: mdrev's bundle from the app's copy, none of it from the server.
+    load(&tabs[1]);
+    until(
+        &tab,
+        "!!document.querySelector('#detachedView > .detached-doc.mdrev-host h1')",
+        "the notes in mdrev's viewer in the native tab",
+        Duration::from_secs(30),
+        TAB_NOW,
+    );
+    let document = harness::probe(&tab, loaded);
+
+    // The transcript: its diagram with the app's runtime, and the agent's page through the app's frame.
+    load(&tabs[0]);
+    until(
+        &tab,
+        "document.querySelectorAll('#detachedView [data-mermaid-state=ready] svg').length === 1",
+        "the diagram drawn in the native tab's transcript",
+        Duration::from_secs(30),
+        "JSON.stringify({ tab: window.__tab || null, cards: [...document.querySelectorAll('[data-mermaid]')].map(e => e.dataset.mermaidState) })",
+    );
+    let transcript = harness::probe(&tab, loaded);
+    let selector = format!("[data-reference-path={page_path:?}]");
+    eval(
+        &tab,
+        &format!("document.querySelector({selector:?}).click(); 'ok'"),
+    );
+    until(
+        &tab,
+        "(function(){ var f = document.querySelector('#previewBody iframe.artifact-html-frame'); return !!f && f.getAttribute('src') === '/host-frame'; })()",
+        "the agent's page framed at the address the app's frame answered",
+        Duration::from_secs(20),
+        "JSON.stringify({ handed: window.__tab.handed, body: (document.getElementById('previewBody') || {}).innerHTML.slice(0, 400) })",
+    );
+    let framed = harness::probe(
+        &tab,
+        "(function(){ var f = document.querySelector('#previewBody iframe.artifact-html-frame'); return { handed: window.__tab.handed, sandbox: f.getAttribute('sandbox'), srcdoc: f.hasAttribute('srcdoc'), errors: window.__tab.errors }; })()",
+    );
+    drop(monitor);
+    let mdrev = claude_monitor::kit::MDREV;
+    let from_app = format!("/app-vendor/mdrev/{mdrev}/");
+    let bundle: Vec<String> = serde_json::from_value(document["bundle"].clone()).unwrap();
+    assert!(
+        document["kind"] == "markdown"
+            && document["error"].is_null()
+            && document["errors"] == serde_json::json!([])
+            && bundle.iter().all(|p| p.starts_with(&from_app))
+            && bundle.contains(&format!("{from_app}mdrev.js")),
+        "the document reads with the app's mdrev, and nothing of its bundle from the server: {document}"
+    );
+    assert_eq!(
+        (
+            transcript["kind"].clone(),
+            transcript["error"].clone(),
+            transcript["errors"].clone(),
+            transcript["runtime"].clone()
+        ),
+        (
+            serde_json::json!("session"),
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            serde_json::json!([format!("/app-vendor{runtime}")])
+        ),
+        "the transcript draws its diagram with the runtime the app carries, none from the server: {transcript}"
+    );
+    assert_eq!(
+        framed,
+        serde_json::json!({ "handed": [true], "sandbox": "allow-scripts", "srcdoc": false, "errors": [] }),
+        "the agent's page goes to the app's frame, and the pane frames the address it answered"
+    );
+}
+
 /// #s433: the monitor is a host of the same tab. Its view names `/detached` for the transcript, so
 /// the top bar carries a ↗ that opens the session's transcript alone in a tab of its own (no list,
 /// no ↗ of its own), and that tab follows the app's theme when the reader changes it in another tab.
