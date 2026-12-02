@@ -2630,6 +2630,18 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // backgrounded Bash card should ever wear a marker of its own (a RENDER question that covers
     // `backgroundedByUser` too, since neither is read).
     "backgroundedToDeliverMessage",
+    // #s810, Bash (client 2.1.333): the boolean `true` beside `backgroundedToDeliverMessage` on
+    // the same move, saying why it happened: the 2.1.334 client's schema marks it internal and sets
+    // it when the message was a sub-agent's message or report and the command had run for a
+    // minute, or was a person's and the command waited by sleeping. Measured 2026-12-02 on
+    // hong-devserver: 7 Bash results in 2 main sessions, `true` on every one, always beside
+    // `backgroundedToDeliverMessage: true` and `backgroundTaskId`, with an empty
+    // `stdout`/`stderr` (`backgroundCwdHint` on 6). The text of all 7 states the move, that the
+    // command was not interrupted and where its output goes, the same either way, and the card
+    // shows it. Unread. REVISIT if it arrives false, without `backgroundedToDeliverMessage` or on
+    // a result other than Bash, or with a text that does not say the command was moved; a marker
+    // of its own on a backgrounded Bash card stays #s188's RENDER question, which covers it too.
+    "backgroundedForAgentReport",
     // #s374, Bash in a sub-agent (clients 2.1.312 to 2.1.318): the boolean `true` on a result whose
     // command the client moved to the background under its cap on a sub-agent's foreground
     // commands, the call itself never asking for it. Measured 2026-11-05 on hong-devserver: 237
@@ -11950,6 +11962,14 @@ mod tests {
             unknown_tool_result_keys(&moved),
             Vec::<&str>::new(),
             "{moved}"
+        );
+        // #s810 (client 2.1.333): the same move saying why, beside the output file's hint, as
+        // measured.
+        let moved_for_report = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false, "backgroundTaskId": "bq7x2k", "backgroundedToDeliverMessage": true, "backgroundedForAgentReport": true, "backgroundCwdHint": "/w/petrel"});
+        assert_eq!(
+            unknown_tool_result_keys(&moved_for_report),
+            Vec::<&str>::new(),
+            "{moved_for_report}"
         );
         // #s62: an Artifact list result's `pins_enabled` is known in the list's shape, and only there.
         let list = serde_json::json!({"artifacts": [], "scope": "all", "pins_enabled": true});
