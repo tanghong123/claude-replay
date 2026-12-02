@@ -1687,9 +1687,24 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // its siblings in the same 2.1.328 writer, in no transcript yet and left out of this
             // list so each reports as its own row: `toolDenialAfterRun`, `toolDenialFromHost`,
             // `toolDenialEndsTurn`, `toolDenialMonitorBlocked`, `toolDenialUnanswered`,
-            // `toolResultRemedy`, `toolResultTypedCommand`, `hostClassifierContext`,
-            // `connectorFileLines`, `interruptedByShutdown`.
+            // `toolResultTypedCommand`, `hostClassifierContext`, `connectorFileLines`,
+            // `interruptedByShutdown`. A tenth, `toolResultRemedy`, was met on 2.1.333 and is
+            // listed below (#s799).
             "toolDenialBeforeRun",
+            // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
+            // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
+            // records on 2026-12-01 (2 in one session and one of its sub-agents, 11 in sub-agents
+            // of one other session) and 15 over the two days to 2026-12-02, every one `{kind:
+            // "advice_to_claude"}`, each on an `is_error` result the client wrote when it blocked a
+            // call before it ran, whose text (which the card already draws as the failed output)
+            // tells the model what to do instead. The 2.1.333 client's code also writes
+            // `auth_expired` `{provider}`, `outside_reads_blocked` `{path, managed}`,
+            // `memory_paused` and `mcp_disabled` `{servers}`, fixes a person could make; none met.
+            // Unread. REVISIT: the first kind other than "advice_to_claude": whether the tool card
+            // should say what the person can do is a RENDER question for the owner, queued with
+            // counts and client version, never decided here. `--unknown` reports keys, not values,
+            // so a new kind is found by a look like this one, not by the sweep.
+            "toolResultRemedy",
             "interruptedMessageId",
             "sourceToolUseID",
             "classifierBoundary",
@@ -1745,6 +1760,20 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             "sentAtMs",
             "queueTranscriptOnly",
             "usageLimitNote",
+            // #s799 (client 2.1.333): a boolean on every user record that carries a tool result
+            // (`toolUseResult`), written just before `permissionDecision`. As read in the 2.1.333
+            // client's code (not measured): true when the result went through a plugin hook on the
+            // session's append of tool results before it was written (its telemetry calls it
+            // `screened_by_plugin`). Measured on hong-devserver: 18,656 records on 2026-12-01,
+            // `false` on all 616 in one session; 27,675 over the two days to 2026-12-02, every one
+            // `false`. Unread: it says how a result reached the transcript, not what the tool
+            // returned, which the card draws. Its sibling `toolResultRewritten`
+            // (`rewritten_by_plugin`), written only when a plugin changed the result, is in no
+            // transcript yet and is left out of this census, so it reports as its own row.
+            // REVISIT: (1) the first `true`; (2) `toolResultRewritten`: a result a plugin rewrote
+            // shows the reader something other than what the tool returned, a RENDER question for
+            // the owner, queued with counts and client version, never decided here.
+            "toolResultScreened",
             // #s61 (client 2.1.295): `{decision, source, reasonType?}` on a user record carrying
             // a tool_result — how that call was permitted or refused. Met on 79 records in two
             // sessions on this machine, 2026-10-09, every one `source: "config"`: accept by `mode`
@@ -2015,6 +2044,17 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // (`thinking_not_returned`), keyed on the block rather than on this key, so older
             // clients' empty blocks are drawn too. The key itself stays unread.
             "thinkingDisplay",
+            // #s799 (client 2.1.333): a boolean `true` on an assistant record, written between
+            // `thinkingDisplay` and `apiBlockIndex`. Measured on hong-devserver: 291 records on
+            // 2026-12-01, 30 of 30 in one session on records holding a signed thinking block with
+            // `thinkingDisplay` "summarized"; 610 over the two days to 2026-12-02, every one `true`,
+            // each on a record holding a thinking block and no text or `tool_use`. As read in the
+            // client's code: set behind a feature flag on a thinking block whose signature is of
+            // one class, and read back so that when a reply is cut off (no `stop_reason`) its
+            // whole-thinking records stay in the context the model is sent. Context bookkeeping;
+            // the thinking block draws as before. Unread. REVISIT: the key on a record holding
+            // text or a `tool_use`, or a value other than `true`.
+            "staysIfReplyIsCut",
             // #s134 (client 2.1.300): a string on every assistant record, the `id` of the
             // `api-request` that produced it (the records one answer is split into share it). Met
             // on 115 records 2026-10-16, only in sessions that write the request log beside it
@@ -15150,6 +15190,29 @@ mod tests {
                 "{ty}: its census keys are all known"
             );
         }
+    }
+
+    /// #s799: client 2.1.333's `toolResultScreened`, `toolResultRemedy` and `staysIfReplyIsCut`
+    /// are known (nothing reads them), while `toolResultRewritten`, the sibling no transcript
+    /// holds yet, still reports as its own row.
+    #[test]
+    fn client_2_1_333_bookkeeping_is_known_and_a_plugin_rewrite_still_reports() {
+        let user: Value = serde_json::from_str(
+            r#"{"type":"user","toolUseResult":{},"toolResultScreened":true,"toolResultRemedy":{"kind":"advice_to_claude"},"toolResultRewritten":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown_record_keys(&user, "user", &[]),
+            vec!["toolResultRewritten"]
+        );
+        let assistant: Value = serde_json::from_str(
+            r#"{"type":"assistant","thinkingDisplay":"summarized","staysIfReplyIsCut":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown_record_keys(&assistant, "assistant", &[]),
+            Vec::<&str>::new()
+        );
     }
 
     /// #s571: client 2.1.327's stop hook summary carries `failedHookErrorIndexes`, which is known
