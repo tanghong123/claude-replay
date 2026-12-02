@@ -2473,7 +2473,8 @@ fn a_touch_screen_beside_the_list_reveals_nothing_on_a_hover_inside_a_record() {
 /// back at its resting look, in light and dark. iOS leaves `:hover` on what was tapped last, and the
 /// # kept the pointer's tint and its 1px lift (seen on an iPad held sideways in the iOS Simulator).
 /// Chrome leaves no hover after a tap, so the case forces it on the # and every element above it, as
-/// the #s573 case does; with the touch emulation off, the same hover still gives a mouse its tint.
+/// the #s573 case does; with the touch emulation off, the same hover still gives a mouse its tint
+/// (on macOS: Linux's headless Chrome has no pointer that hovers).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
@@ -2599,26 +2600,15 @@ fn a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look() {
             );
         }
     }
-    // A mouse on a desktop still gets the tint and the lift. Headless Chrome on a Linux runner
-    // reports no hovering pointer even with touch off, so the mouse's media is emulated too.
-    touch_screen(&tab, false);
-    {
-        use headless_chrome::protocol::cdp::Emulation::{MediaFeature, SetEmulatedMedia};
-        tab.call_method(SetEmulatedMedia {
-            media: None,
-            features: Some(vec![
-                MediaFeature {
-                    name: "hover".into(),
-                    value: "hover".into(),
-                },
-                MediaFeature {
-                    name: "pointer".into(),
-                    value: "fine".into(),
-                },
-            ]),
-        })
-        .unwrap();
+    // A mouse on a desktop still gets the tint and the lift. Headless Chrome on a Linux runner has
+    // no pointer that hovers, with touch emulation off too, and emulating the `hover` media feature
+    // does not give it one (the page still read `hover: none`, CI on 73f6a7ec; the #s573 case found
+    // the same of both features), so this half is measured where Chrome has one: macOS.
+    if cfg!(target_os = "linux") {
+        eprintln!("#s791: Linux's headless Chrome has no pointer that hovers; the mouse's half runs on macOS");
+        return;
     }
+    touch_screen(&tab, false);
     until(
         &tab,
         "matchMedia('(hover:hover)').matches && !matchMedia('(hover:none)').matches",
