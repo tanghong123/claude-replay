@@ -2742,6 +2742,22 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // receipt in the same client still carries both, equal; so no rename yet.
     "revivedAgentId",
     "runId",
+    // #s801 (client 2.1.333; 3 Agent results on hong-devserver over 2026-12-01 and -02, each a
+    // `web-fetch` sub-agent's, completed, `harnessNoteCount` 0 and `harnessTailCount` 1): the note
+    // the client writes for the model when a web-fetch run saved no file, a string opening
+    // "[Harness note, not part of the agent's report:" that says WebFetch saved none and names the
+    // folder it saves into. In all 3 it equals the result's last `content` block, the counted
+    // tail, and the model's text holds it too; the client's schema calls it the note that ends
+    // such a result and says a client may leave out a last block equal to it. So it is a copy of a
+    // tail the card already keeps after the report behind a rule (#s456, `with_extras`). Unread.
+    // REVISIT: (1) the first result whose `content` does not end with a block equal to it: then
+    // check, with a test, that `handback_from_content` still splits the report and its tails when
+    // `harnessTailCount` counts a block `content` lacks, and read this key to put the tail back if
+    // it does not; (2) whether the card should leave this tail out (it tells the model where files
+    // were saved, and a reader nothing when none were) would change #s456's rule that every tail
+    // is kept: a RENDER question for the owner, queued with counts and the client version, never
+    // decided here.
+    "savedFilesNote",
     "scheduledFor",
     "scope",
     "scriptPath",
@@ -11133,6 +11149,35 @@ mod tests {
         );
         let note_only = s456_agent_session(&[S456_TOOLS_NOTE], &[], serde_json::json!({}));
         assert_eq!(agent_result_of(&note_only), S5_REPORT);
+    }
+
+    /// #s801: a web-fetch Agent result as client 2.1.333 writes it when the run saved no file:
+    /// `savedFilesNote` is a copy of its one counted tail. The key is known (removing it from
+    /// `TOOL_RESULT_KNOWN_IGNORED` turns this red), and the card draws as before: the report, then
+    /// that tail behind a rule, verbatim, as #s456 keeps every tail.
+    #[test]
+    fn a_web_fetch_result_saved_files_note_is_known_and_its_tail_kept() {
+        const NOTE: &str = "[Harness note, not part of the agent's report: WebFetch saved no \
+            files during this run. Files it saves go under /tmp/web-fetch-s801/.]";
+        let jsonl = s456_agent_session(
+            &[],
+            &[NOTE],
+            serde_json::json!({"agentType": "web-fetch", "savedFilesNote": NOTE}),
+        );
+        let record: Value = serde_json::from_str(jsonl.lines().nth(2).unwrap()).unwrap();
+        let result = &record["toolUseResult"];
+        assert_eq!(
+            result["savedFilesNote"], NOTE,
+            "the fixture carries the key: {result}"
+        );
+        assert_eq!(
+            unknown_tool_result_keys(result),
+            Vec::<&str>::new(),
+            "a 2.1.333 web-fetch result, known: {result}"
+        );
+        let want = format!("{S5_REPORT}\n\n---\n\n{NOTE}");
+        assert_eq!(agent_result_of(&jsonl), want);
+        assert_eq!(tool_result_via_messages(&jsonl), want);
     }
 
     /// #s456: a note of a kind not met — anything but exactly the tools-used element — is kept
