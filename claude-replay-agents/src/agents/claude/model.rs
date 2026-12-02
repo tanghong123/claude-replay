@@ -2527,6 +2527,11 @@ const TOOL_RESULT_READ: &[&str] = &[
     "stderr",
     "stdout",
     "structuredPatch",
+    // #s805: moved OFF the ignored list, deliberately. It is read on a `SendMessage` result only:
+    // `false` there is a message that did not go, and the call is drawn failed (`send_failed`), the
+    // owner's choice on #s804. No other tool's `success` is read. The family's Qwenwork adapters
+    // share `apply_result`, so a tool of theirs named `SendMessage` would read it the same way.
+    "success",
     // #306: moved OFF the ignored list, deliberately — an Artifact result's `url` is the artifact's
     // own address, preferred over the first link in the prose (which a create from a type opens
     // with the TYPE's URL).
@@ -2749,7 +2754,6 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "statusChange",
     "stopped",
     "stored",
-    "success",
     "summary",
     "task",
     "taskId",
@@ -4418,8 +4422,6 @@ fn subtree_cost(
     }
 }
 
-/// Fill a `tool_use` block's result fields (output / diff line numbers / read
-/// count) from its matching `tool_result`'s `toolUseResult` metadata + text.
 /// #s805: whether a `SendMessage` result says the message did not go: the record's
 /// `toolUseResult.success` is `false`, or, on a record without one, the result text is the
 /// receipt's JSON saying so. The client writes the same receipt in both places (`{"success":
@@ -4440,6 +4442,8 @@ fn send_failed(txt: &str, tur: &Value) -> bool {
     }
 }
 
+/// Fill a `tool_use` block's result fields (output / diff line numbers / read
+/// count) from its matching `tool_result`'s `toolUseResult` metadata + text.
 fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool>) {
     match block {
         Block::ToolUse {
