@@ -431,7 +431,8 @@ Section G says how mdrev enforces each of these.
   - resetting or force-pushing the code's branches never touches it. A
     force-push to the ref itself — only raw git can do that — is noticed
     (F1), and each machine keeps what it had in a file aside, which mdrev
-    does not restore;
+    does not restore: plain git puts it back ("A store deleted or
+    rewritten", below);
   - opening the repository up one day means deleting one ref, which no clone
     has fetched.
 
@@ -696,16 +697,114 @@ switch's `notify`. The status says what turned review on — "shared review on,
 by the switch in <repo>'s refs/notes/mdrev-review, written by NAME on DATE" —
 and its JSON carries it as `switch` ([On the command line](#on-the-command-line)).
 
+**A change of channels or link is shown, asked and kept** (#s1566, guard 1).
+Anyone who can push notes could redirect where notifications go, so a change
+stays a person's, at their own terminal: `--notify` and `--link` show the
+channels and the link as they are and as they would be, one line each for
+what changes ("channels: email → chat", "link: … → …"), and ask
+`Write this? [y/N]`, on stderr, so the command's output stays its answer.
+Anything but yes writes nothing ("nothing written" on stderr, exit 1). The
+same holds for the file route, before `.mdrev.json` is touched. The commit
+says what it replaced in a `Changed:` line (`Changed: channels email →
+chat`): the switch's commit in the store, where `Machine:` and `Pushed-as:`
+follow it, and the file's in the code's own history. So who (the commit's
+author), when, old and new are kept where the change was written. An agent is never asked: it may
+not change them at all (E1), and a host's own panel shows its proposal before
+it runs.
+
+**A move is said, and the old channels hear of it** (#s1566, guard 1(b) and
+(c)). A paired machine's fetch reads the ref's history for the last change of
+the switch's channels or link — every commit that wrote `.mdrev.json`, so a
+raw-git one counts as mdrev's does; a switch dropped and put back unchanged
+(R4) is no change, nor is a change of state alone — and `--review-status`
+says it however long ago: "notifications last changed: channels email → chat,
+by NAME on DATE (commit)", in its JSON `switch.notifyChanged`. Each switch is
+compared with the one at its commit's parent, so across a merge the other
+side's switch is never taken for the one before. It reads the last 5,000
+commits that wrote the switch, with one git each for the list and for what
+they wrote; where they hold no change and the history goes on past them, it
+names none rather than guess. Where there are
+5,000, the oldest of them is read only as what the next one changed from: a
+change it made, even a first naming of channels, can't be told from what came
+before it, so no change is said, and nobody is named for it. For a week after
+the machine first sees such a change — from when its fetch found it, not the
+commit's date, which whoever wrote it chose — its first push that tells
+anyone says so at the top of every message — "Where this project's review
+notifications go changed on DATE, by NAME: channels email → chat." — and
+sends through the old channels too, those the new ones do not name, where the
+machine has their tool and the channel knows the person: the people the old
+channels reached learn where they went, and from whom. A message names only
+the old channels that carried it. Where the switch still names channels and
+an old channel reaches someone, the old channels send first, within half of
+the time left, each copy naming its own channel alone, and the new channels'
+copies then name those that took it to their reader — so one whose send
+fails, or never answers, is named in no copy that arrives. A slow old channel
+leaves the new ones that much less time. Where the switch names no channel
+now, every channel sends at once: an old channel's copy names that channel,
+and this machine's own channels' copies name none. The move counts as told
+once a message went through one of the old channels — the new ones alone
+tell nobody who was moved away; a push that got none through them leaves it
+to the next.
+But where this machine has the tool for none of the old channels, no later
+push from it could do better: its first push that tells anyone counts the
+move as told, so the new channels' readers are not told it again on every
+push for the week (#s3113). Where it has the tool for even one, a push that
+got nothing through them still leaves it to the next.
+Once per machine; the push's answer carries it as `notified.moved`. Where
+the switch now names no channel (`--notify none`, or its `notify` taken out
+and nothing put back), the old channels hear that it moved and nothing else
+— no note, no document, no link; a machine's own channels, where the switch
+leaves it to them, carry the notes with the word that it moved. Only a channel's name and an
+https link are written as the history has them, and a link only with no
+control or bidirectional character in it — the one test every link mdrev
+uses is held to, `--link` and the project's file included; anything else is
+said in words ("a name mdrev refuses"), and so is an author's name that is not one. A
+switch that first names channels, where none before it named any — after
+`--notify none`, a link alone, or nothing — moves nobody's, and is not told,
+through the new channels or any; one that names channels after a switch that
+had dropped them moves the people of the ones it dropped. A change of the link
+alone, where the switch names no channels before or after it, moves the people
+of the channels it last dropped while this machine has told them of that drop
+by no push yet: they hear of both with it, once. Otherwise it moves those this
+machine's own channels reach, which reached them before it, and is told once
+through those, where the switch named a link before; a first link, after a
+switch that named none, is a first naming and is not told. A machine reading the
+history for the first time (newly paired, or newly upgraded) takes a move as
+seen when it was made, unless the switch it last fetched said otherwise: it
+does not tell an old move again. On the team service, whose own channels
+decide, none of this applies.
+
+**Teammates need a release that reads the switch** (#s1566, guard 6): the
+one this change shipped in, the first to read it, or a later one. A release
+from before it finds no `.mdrev.json`, has no shared review there, and keeps
+its person's notes on their machine with nothing said — it cannot be told. So
+the person who turns the switch on is: a line of the turn-on message names
+that release ("teammates need … or later to see it"), the status of a project
+the switch turned on says it too, and its JSON carries it as `switch.needs`,
+as `--review-pointer`'s answer carries `needs`. A
+switch written in a later format than this mdrev's (`"v"` above 1) is still
+obeyed, and the status says to update mdrev to read all of it
+(`switch.newer`).
+
 **Every push carries it forward.** A push builds on `read-tree <tip>` and
 adds only `records/<id>.json`, after a lost race too, so the switch is kept by
 construction (every mdrev since 332b0f69 does this, so older ones carry it
-forward). In switch mode, a fetch that finds the ref gone creates nothing: the
+forward). A test holds this for a push that lost a race to a teammate's: it
+builds on the winner, and keeps the switch byte for byte — or, where the
+winner dropped it, puts back the one it knew (R4). In switch mode, a fetch that finds the ref gone creates nothing: the
 push is refused, the records wait, and the command to send the store back is
 given. A tip that has `records/` but no switch, where this machine knew one,
 was rewritten by a push without mdrev: the next push puts back the last switch
 this machine read, unchanged, and says so (R4). A switch that changed between
 two fetches is said in `--review-status` for a week, with who changed it and
-the commit (F1).
+the commit (F1): said as a move of the channels is, a refused name, link or
+author in words, in the text and in its JSON `switch.changed` alike. Who
+changed it is the commit that last changed what the switch says (its state,
+channels or link), read from the last 5,000 that wrote it, where what it says
+changed: a commit that only rewrote it saying the same is not named for that
+change, and where those 5,000 hold no change, nobody is. Nor is anyone where the
+change was made by the oldest of the 5,000, which can't be told from what came
+before it: what changed is still said (#s3113).
 
 **Older versions** see no store without a `.mdrev.json`: they carry the switch
 forward, but show no threads. One that offers `--review-pointer` there commits
@@ -928,6 +1027,63 @@ it. What it gives a commit to `.mdrev.json` — that it can move where this
 machine's records go, on the same server, to another copy of the same store
 — is in [shared-review-boundaries.md](shared-review-boundaries.md).
 
+**The server says it moved** (#s1566, guard 5). A repository renamed or
+moved on its server answers at the old address for a while and says where it
+went: git's own warning when an HTTP fetch is redirected ("redirecting to
+…"), GitLab's "Project … was moved to …" and GitHub's "This repository
+moved" over SSH. A store's fetch keeps what git says (it runs without
+`--quiet` for this), and where the server named another repository,
+`--review-status` says so with the command that follows it, in its JSON
+`storeMoved` (`{to, at, where, command?}`; `where` is `file` or `ref`, as in
+`switch.where`):
+
+- a `.mdrev.json` naming the store at the default ref: "the server says the
+  review store's repository moved to NEW: mdrev --review-pointer --store NEW
+  names it there in .mdrev.json — commit that and push it with your code, so
+  every clone follows";
+- a `.mdrev.json` naming it at a ref of its own: no command, since
+  `--review-pointer --store` names the default ref, and following it would
+  leave the store and this machine's pairing behind. The warning says to
+  change "remote" to the new address and keep "branch" as it is;
+- the switch in the project's own repository, which names no repository: "the
+  server says this repository moved to NEW: git remote set-url REMOTE NEW
+  follows it, and the switch, which names no repository, moves with it",
+  REMOTE being the checkout's remote that names the store (`upstream` in a
+  fork whose shared repository is upstream). Where no remote of the checkout
+  names the store, no command: the warning says to point the remote for it
+  at the new address.
+
+Once the store is named at the new address, the command having been run,
+the warning goes at once, before any fetch.
+
+A fetch the old address refuses, with the same words, says it in its failure
+in a word, and the status says the new address and its command as for a fetch
+that answered, never beside an older one. The warning goes when a fetch that
+answers says nothing of it; a refused fetch that says nothing leaves it as it
+was. Only a plain address that names another repository is offered: a
+redirect to another spelling of the same one is none, and an address that is
+not printable ASCII, or that the store's own address rule refuses (a remote
+helper such as `ext::` or `fd::`, a scheme git hands to a program, a leading
+dash, a host or user that starts with one), is never offered as a command.
+mdrev changes nothing itself: the file is reviewed with the code, and the
+person runs the command. A server can name another host: read the address
+before running it, as you would any you are given.
+
+Where the password comes from a credential helper, git says an HTTP
+redirect only when the server sends it before asking for credentials; with
+the password in the address (`https://user:pass@…`), git says it either way
+and the fetch succeeds (git 2.54). With a helper, a server that asks first
+and redirects after makes the fetch fail instead, whenever git has a second
+request to send: git follows the
+first request to the new address but sends the next one to the old address
+again, which answers it with a redirect too, and git stops with "RPC failed;
+HTTP 301", naming no address (git 2.54). Under git's protocol v2, the default,
+there is always a second request. Under the older protocol v0, a fetch with
+nothing new to bring sends none, and succeeds without a word. The status then
+shows the failure, or nothing; either way nothing of where the store went. The
+server's SSH notices, and a refused fetch that names the new address, are
+still said.
+
 ### The machine's copy
 
 One directory per store and machine, outside every checkout, so every clone
@@ -941,7 +1097,9 @@ and worktree of the project shares it:
   outbox/<id>.json  unpushed records
   outbox/sent/      pushed records, with what stayed local
   outbox/deleted/   records taken back before a push, and changes that came too late (*.diverged.json), kept
-  cache.json        the pushed records, in landing order, as of the last fetch, and the switch at the tip
+  cache.json        the pushed records, in landing order, as of the last fetch, the switch at the tip, and the
+                    last change of its channels or link, with when this machine first saw it (notifyHistory.seen)
+  move-told         the commit of the last such change this machine told the old channels of (#s1566)
   lock              held during a fetch, a push, an edit or a take-back
 ~/.mdrev/switch.json  each checkout's answer about the switch in its store's ref (#s1560)
 ```
@@ -996,6 +1154,58 @@ and worktree of the project shares it:
   prompts, a time limit on every network call, and the paired identity as the
   store commit's author.
 
+### A store deleted or rewritten
+
+mdrev never deletes the store or rewrites its history; only raw git or the
+server can: a force-push to the ref, the ref or the repository deleted. Each
+machine's next fetch notices (F1): `mdrev --review-status` warns, the event
+log has `review.rewritten`, and what the machine knew is kept beside
+`cache.json` as `cache.<old tip>.json`. The old commits stay in that machine's
+`store.git` too: mdrev never prunes it, and git's own automatic cleanup keeps
+a commit no ref reaches for two weeks at least.
+
+There is no command to put the store back (Hong, 2026-12-01, #s3790). Whoever
+can push the store's ref puts it back with plain git, from any machine whose
+copy still has the old commit:
+
+```bash
+ls ~/.mdrev/review/*/cache.*.json            # the copy kept aside, in the store's folder
+D=~/.mdrev/review/<that folder>
+OLD=$(jq -r .tip "$D/cache.<old tip>.json")  # the store's tip before
+git --git-dir "$D/store.git" cat-file -t "$OLD"   # "commit": this machine still has it
+```
+
+`URL` and `REF` are the store and its ref, as `mdrev --review-status` names
+them (`refs/notes/mdrev-review` unless the pointer says otherwise).
+
+- **The ref was deleted**, so the store is empty: push the old tip back as it
+  was. Every machine's next fetch reads the records again.
+
+  ```bash
+  git --git-dir "$D/store.git" push "$URL" "$OLD:$REF"
+  ```
+
+- **The ref was rewritten** and holds other commits now: never force the old
+  tip back over what was pushed since. Merge the two in a scratch repository
+  and push the merge, which adds to what is there:
+
+  ```bash
+  git init -q /tmp/store-restore && cd /tmp/store-restore
+  git fetch -q "$URL" "$REF" && git checkout -q -b now FETCH_HEAD
+  git --git-dir "$D/store.git" push -q /tmp/store-restore "$OLD:refs/heads/old"
+  git merge --allow-unrelated-histories -m "restore the records of $OLD" old
+  git push "$URL" "HEAD:$REF"
+  ```
+
+  Each record is a file of its own, `records/<id>.json`, added once, so the
+  two sides do not collide. Where both hold the same id with different
+  content — a record changed without mdrev — or a different switch in
+  `.mdrev.json`, keep the store's current one unless you mean otherwise.
+
+A machine whose copy no longer has the old commit can use another reviewer's;
+any machine that fetched the store before it changed has it. The aside file
+alone still lists every record the machine knew, to read.
+
 ### Records
 
 A record is a JSON file, `records/<id>.json` in the store:
@@ -1015,7 +1225,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.92",
+  "mdrev": "1.1.94",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1314,7 +1524,8 @@ put in the store (and those it found already there):
 3. One message per person: a mention if they are mentioned, else a
    subscriber's, listing every document of the push.
 4. Every channel the project names gets its messages; the tools run side by
-   side, within thirty seconds in all.
+   side, within thirty seconds in all — after a move, the old channels the
+   new copies name send first, within half of the time left (#s3261).
 5. Each record is stamped `notified` in `outbox/sent/`, so a record is
    announced once, whichever push found it in the store.
 
@@ -1386,7 +1597,9 @@ for; and
 
 where `why` is `subscribed`, `mentioned` or `confirm` (a code: the only
 message sent to an email the tool did not vouch for, since the code is the
-proof). It exits 0 with nothing on stdout or
+proof). `path`, `commit` and `link` may be left out: a code has none, nor has
+the one message the old channels get when a project's switch turns to telling
+nobody, which says only that it moved (#s2945). It exits 0 with nothing on stdout or
 `{"failed": [{"to": "…", "error": "…"}]}`; any other exit fails them all,
 with stderr's first line as the reason, cut at 200 characters. It sends as
 the person it runs for — their own mailbox, their own chat account — never

@@ -356,8 +356,8 @@
 .mdrev-host .topbar {background:var(--bg-soft);border-bottom:1px solid var(--rule);padding:calc(8px + var(--mdv-edge-t)) var(--mdv-edge-r) 7px var(--mdv-edge-l);flex-wrap:wrap;flex-shrink:0;align-items:center;gap:8px 12px;display:flex;position:relative;container:topbar/inline-size}
 .mdrev-host .app>.file-rail~.topbar {padding-left:0}
 .mdrev-host .topbar-row {--tier:2;padding:0 14px}
-.mdrev-host .outline-wrap.for-merged, .mdrev-host .rail-opener.for-merged, .mdrev-host .display-menu .display-doc, .mdrev-host .display-menu .display-build, .mdrev-host .display-menu .display-mode, .mdrev-host .history-picks {display:none}
-.mdrev-host .doc-tools {flex-wrap:wrap;align-items:center;gap:8px;display:flex}
+.mdrev-host .outline-wrap.for-merged, .mdrev-host .rail-opener.for-merged, .mdrev-host .display-menu .display-doc, .mdrev-host .display-menu .display-review, .mdrev-host .display-menu .display-build, .mdrev-host .display-menu .display-mode, .mdrev-host .history-picks {display:none}
+.mdrev-host .doc-tools, .mdrev-host .review-tools {flex-wrap:wrap;align-items:center;gap:8px;display:flex}
 .mdrev-host .build-in-menu {color:var(--ink-faint);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px}
 .mdrev-host .history-picks {border-bottom:1px solid var(--rule-soft);flex-wrap:wrap;gap:10px;padding:8px 12px 2px}
 .mdrev-host .topbar.tier-1 .topbar-row {--tier:1}
@@ -393,33 +393,20 @@
 .mdrev-host .topbar.tier-1.flow {column-gap:8px;padding-inline:8px}
 .mdrev-host .topbar.tier-1.flow .rail-opener.for-merged, .mdrev-host .topbar.tier-1.flow .outline-wrap.for-merged {order:-1;margin-left:0}
 .mdrev-host .topbar.tier-1.flow .agent-pair-wrap, .mdrev-host .topbar.tier-1.flow .agent-chip-wrap {margin-left:0}
-.mdrev-host .topbar.tier-1.flow:has(.display-wrap:not([hidden])) .build {display:none}
-.mdrev-host .topbar.tier-1.flow .display-build {display:flex}
-.mdrev-host .topbar[class*=reading-out-]:has(.display-wrap:not([hidden])) .display-doc {display:flex}
-.mdrev-host .topbar.reading-out-all:has(.display-wrap:not([hidden])) .controls>.reading {display:none}
-.mdrev-host .topbar.reading-out-1:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+1 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-1 .display-doc .doc-tools>:not(:nth-last-child(-n+1 of :not([hidden]))) {display:none}
-.mdrev-host .topbar.reading-out-2:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+2 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-2 .display-doc .doc-tools>:not(:nth-last-child(-n+2 of :not([hidden]))) {display:none}
-.mdrev-host .topbar.reading-out-3:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+3 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-3 .display-doc .doc-tools>:not(:nth-last-child(-n+3 of :not([hidden]))) {display:none}
-.mdrev-host .topbar.reading-out-4:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+4 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-4 .display-doc .doc-tools>:not(:nth-last-child(-n+4 of :not([hidden]))) {display:none}
-.mdrev-host .topbar.reading-out-5:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+5 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-5 .display-doc .doc-tools>:not(:nth-last-child(-n+5 of :not([hidden]))) {display:none}
-.mdrev-host .topbar.reading-out-6:has(.display-wrap:not([hidden])) .controls>.reading>:nth-last-child(-n+6 of :not([hidden])) {display:none}
-.mdrev-host .topbar.reading-out-6 .display-doc .doc-tools>:not(:nth-last-child(-n+6 of :not([hidden]))) {display:none}
+.mdrev-host .topbar.tier-1.flow[data-display-offered][data-display-offered] .build {display:none}
+.mdrev-host .topbar.tier-1.flow .display-build, .mdrev-host .topbar[class*=reading-out-][data-display-offered][data-display-offered] .display-doc {display:flex}
+.mdrev-host .topbar.reading-out-all[data-display-offered][data-display-offered] .controls>.reading {display:none}
+.mdrev-host .topbar.acts-out[data-display-offered][data-display-offered] .display-review {display:flex}
+.mdrev-host .topbar.acts-out .acts>.act-fold, .mdrev-host .topbar.reading-out-1[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+1 of :not([hidden])), .mdrev-host .topbar.reading-out-1 .display-doc .doc-tools>:not(:nth-last-child(-n+1 of :not([hidden]))), .mdrev-host .topbar.reading-out-2[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+2 of :not([hidden])), .mdrev-host .topbar.reading-out-2 .display-doc .doc-tools>:not(:nth-last-child(-n+2 of :not([hidden]))), .mdrev-host .topbar.reading-out-3[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+3 of :not([hidden])), .mdrev-host .topbar.reading-out-3 .display-doc .doc-tools>:not(:nth-last-child(-n+3 of :not([hidden]))), .mdrev-host .topbar.reading-out-4[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+4 of :not([hidden])), .mdrev-host .topbar.reading-out-4 .display-doc .doc-tools>:not(:nth-last-child(-n+4 of :not([hidden]))), .mdrev-host .topbar.reading-out-5[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+5 of :not([hidden])), .mdrev-host .topbar.reading-out-5 .display-doc .doc-tools>:not(:nth-last-child(-n+5 of :not([hidden]))), .mdrev-host .topbar.reading-out-6[data-display-offered][data-display-offered] .controls>.reading>:nth-last-child(-n+6 of :not([hidden])), .mdrev-host .topbar.reading-out-6 .display-doc .doc-tools>:not(:nth-last-child(-n+6 of :not([hidden]))) {display:none}
 .mdrev-host .topbar.tier-5 .history-picks {display:flex}
 .mdrev-host .topbar.tier-4 .display-wrap, .mdrev-host .topbar.tier-5 .display-wrap, .mdrev-host .topbar.set-read.tier-2 .display-wrap, .mdrev-host .topbar.set-annotate.tier-2 .display-wrap, .mdrev-host .app.is-phone .topbar .display-wrap {position:static}
 .mdrev-host .topbar.tier-4 .display-menu, .mdrev-host .topbar.tier-5 .display-menu, .mdrev-host .topbar.set-read.tier-2 .display-menu, .mdrev-host .topbar.set-annotate.tier-2 .display-menu, .mdrev-host .app.is-phone .topbar .display-menu {right:calc(8px + var(--mdv-edge-r));top:calc(100% - 6px)}
 .mdrev-host .topbar.tier-5 .controls {justify-content:flex-start;margin-left:0}
 .mdrev-host .topbar.tier-5 .controls>.acts {display:contents}
-.mdrev-host .topbar.title-1 .note-hint, .mdrev-host .topbar.title-2 .note-hint, .mdrev-host .topbar.title-2 .file-dir, .mdrev-host .topbar.title-2 .doc-time, .mdrev-host .topbar.title-3 .note-hint, .mdrev-host .topbar.title-3 .file-dir, .mdrev-host .topbar.title-3 .doc-time, .mdrev-host :is(.topbar.title-2:has(.display-wrap:not([hidden])) .build, .mdrev-host .topbar.title-3:has(.display-wrap:not([hidden])) .build) {display:none}
+.mdrev-host .topbar.title-1 .note-hint, .mdrev-host .topbar.title-2 .note-hint, .mdrev-host .topbar.title-2 .file-dir, .mdrev-host .topbar.title-2 .doc-time, .mdrev-host .topbar.title-3 .note-hint, .mdrev-host .topbar.title-3 .file-dir, .mdrev-host .topbar.title-3 .doc-time, .mdrev-host .topbar.title-2[data-display-offered][data-display-offered] .build, .mdrev-host .topbar.title-3[data-display-offered][data-display-offered] .build {display:none}
 .mdrev-host .topbar.title-2 .display-build, .mdrev-host .topbar.title-3 .display-build {display:flex}
-.mdrev-host .app:not(.is-phone) .topbar.title-3:has(.display-wrap:not([hidden])) .mdv-mode-wrap {display:none}
-.mdrev-host .app:not(.is-phone) .topbar.title-3:has(.display-wrap:not([hidden])) .mdv-mode-switch.in-title {display:none}
-.mdrev-host .app:not(.is-phone) .topbar.title-3:has(.display-wrap:not([hidden])) .mdv-auto-commit.in-title {display:none}
-.mdrev-host .app:not(.is-phone) .topbar.title-3:has(.display-wrap:not([hidden])) .display-mode {display:flex}
+.mdrev-host .app:not(.is-phone) .topbar.title-3[data-display-offered][data-display-offered] .mdv-mode-wrap, .mdrev-host .app:not(.is-phone) .topbar.title-3[data-display-offered][data-display-offered] .mdv-mode-switch.in-title, .mdrev-host .app:not(.is-phone) .topbar.title-3[data-display-offered][data-display-offered] .mdv-auto-commit.in-title {display:none}
+.mdrev-host .app:not(.is-phone) .topbar.title-3[data-display-offered][data-display-offered] .display-mode {display:flex}
 .mdrev-host .app:not(.is-phone) .topbar.title-3 .mdv-edit-tab {width:26px}
 .mdrev-host .app.is-phone .topbar .build {display:none}
 .mdrev-host .app.is-phone .topbar .display-build {display:flex}
@@ -454,6 +441,7 @@
 .mdrev-host .doc-star.on svg {fill:currentColor}
 .mdrev-host .doc-star[aria-disabled=true] {cursor:default}
 .mdrev-host .doc-star[data-state=unknown] {opacity:.55}
+.mdrev-host .app.is-phone .doc-star {justify-content:center;min-width:32px}
 .mdrev-host .controls {flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-left:auto;display:flex}
 .mdrev-host .topbar-tools {align-items:center;position:relative}
 .mdrev-host .topbar-tools .picker {padding:0}
@@ -489,9 +477,12 @@
 .mdrev-host .ctl[data-tooltip]:focus-visible:after, .mdrev-host .view-seg button[data-tooltip]:focus-visible:after {visibility:visible;opacity:1;transition-delay:0s;animation:none;display:block}
 .mdrev-host .topbar-tools .reading .ctl:after, .mdrev-host .topbar-tools .display-wrap>.ctl:after {left:auto;right:0;transform:none}
 .mdrev-host .display-wrap>.ctl.on:after {display:none}
-.mdrev-host .display-menu .doc-tools {position:relative}
-.mdrev-host .display-menu .doc-tools .ctl {position:static}
-.mdrev-host .display-menu .doc-tools .ctl:after {box-sizing:border-box;width:auto;max-width:none;top:calc(100% + 4px);left:0;right:0;transform:none}
+.mdrev-host .display-menu .doc-tools, .mdrev-host .display-menu .review-tools {position:relative}
+.mdrev-host .display-menu .doc-tools .ctl, .mdrev-host .display-menu .review-tools .ctl {position:static}
+.mdrev-host .display-menu .doc-tools .ctl:after, .mdrev-host .display-menu .review-tools .ctl:after {box-sizing:border-box;width:auto;max-width:none;top:calc(100% + 4px);left:0;right:0;transform:none}
+@media (pointer:coarse) {
+.mdrev-host .display-menu .doc-tools .ctl:before, .mdrev-host .display-menu .review-tools .ctl:before {content:none}
+}
 .mdrev-host .note-hint {color:var(--ink-faint);white-space:nowrap;align-items:center;gap:5px;font-size:11.5px;display:inline-flex}
 .mdrev-host .warn-wrap {display:inline-flex;position:relative}
 .mdrev-host .warn-ctl {color:var(--mod-fg);cursor:pointer;background:0 0;border:none;border-radius:5px;align-items:center;padding:2px;display:inline-flex}
@@ -651,6 +642,61 @@
 .mdrev-host .mdv-canvas-bar button:hover:not(:disabled) {background:var(--bg-soft);color:var(--ink)}
 .mdrev-host .mdv-canvas-bar button.on {background:var(--accent-soft);color:var(--accent);font-weight:600}
 .mdrev-host .mdv-canvas-bar button:disabled {opacity:.4;cursor:default}
+.mdrev-host .mdv-canvas-hit {display:none}
+@media (pointer:coarse) {
+@supports (-webkit-touch-callout:none) {
+.mdrev-host .mdv-canvas-bar {--mdv-row-reach:3px;--mdv-group-reach:clamp(0px, (var(--mdv-row-reach) - 1.5px) * 100, 5px)}
+.mdrev-host .mdv-canvas-views, .mdrev-host .mdv-canvas-pick, .mdrev-host .mdv-canvas-zoom {isolation:isolate;border-color:#0000;position:relative;overflow:visible}
+.mdrev-host .mdv-canvas-bar button {position:relative}
+.mdrev-host .mdv-canvas-bar .mdv-canvas-hit, .mdrev-host .mdv-canvas-bar .mdv-canvas-hit span {display:block;position:absolute;inset:0}
+.mdrev-host .mdv-canvas-bar button:not(:last-child)>.mdv-canvas-hit {right:-1px}
+.mdrev-host .mdv-canvas-bar .mdv-canvas-hit:before, .mdrev-host .mdv-canvas-bar .mdv-canvas-hit:after, .mdrev-host .mdv-canvas-bar .mdv-canvas-hit span:before, .mdrev-host .mdv-canvas-bar .mdv-canvas-hit span:after {content:none;z-index:var(--mdv-hit-z,-2);position:absolute}
+.mdrev-host .mdv-canvas-bar .mdv-canvas-hit:before {content:"";left:0;right:0;top:calc(-1 * var(--mdv-row-reach));bottom:calc(-1 * var(--mdv-row-reach))}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:after {content:"";width:1px;top:calc(100% - var(--mdv-row-reach))}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit:after {height:max(0px, var(--mdv-row-reach) - 1px);left:100%}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:before {height:max(0px, var(--mdv-row-reach) - 2px);left:calc(100% + 1px)}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span:after {height:clamp(0px, var(--mdv-row-reach) - 2.5px, .5px);left:calc(100% + 2px)}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:after {content:"";z-index:-1;width:1px}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:before {height:max(0px, var(--mdv-row-reach) - 1px);top:1px;left:100%}
+.mdrev-host .mdv-canvas-views>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:after, .mdrev-host .mdv-canvas-zoom>button:not(:first-child):not(:last-child)>.mdv-canvas-hit>span>span:after {height:max(0px, var(--mdv-row-reach) - 2px);top:2px;left:calc(100% + 1px)}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit:before, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit:before {left:calc(-1 * var(--mdv-group-reach));bottom:0}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit:before {top:-4px;left:-7px}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit:after {content:"";height:var(--mdv-row-reach);top:100%;left:0;right:0}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span>span:before {content:"";width:1px;top:calc(100% - var(--mdv-row-reach))}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span:before {height:max(0px, var(--mdv-row-reach) - 1px);left:100%}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span:after {height:max(0px, var(--mdv-row-reach) - 2px);left:calc(100% + 1px)}
+.mdrev-host .mdv-canvas-views>button:first-child>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit>span>span:before {height:clamp(0px, var(--mdv-row-reach) - 2.5px, .5px);left:calc(100% + 2px)}
+.mdrev-host .mdv-canvas-views>button:not(:first-child)>.mdv-canvas-hit>span>span>span:before, .mdrev-host .mdv-canvas-zoom>button:not(:first-child)>.mdv-canvas-hit>span>span>span:before {content:"";top:0;bottom:0;right:100%}
+.mdrev-host .mdv-canvas-views>button:not(:first-child)>.mdv-canvas-hit>span>span>span:before {width:7px}
+.mdrev-host .mdv-canvas-zoom>button:not(:first-child)>.mdv-canvas-hit>span>span>span:before {width:var(--mdv-group-reach)}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit {--mdv-near:min(var(--mdv-group-reach), var(--mdv-row-reach) + 1px)}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span>span:before {content:"";width:var(--mdv-near);left:100%;top:var(--mdv-near);bottom:calc(-1 * var(--mdv-row-reach))}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit:after {content:"";left:calc(100% + var(--mdv-near));width:calc(var(--mdv-group-reach) - var(--mdv-near));top:calc(var(--mdv-row-reach) + 2px);bottom:calc(-1 * var(--mdv-row-reach))}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span>span:after, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span>span:after {content:"";z-index:-1;width:1px}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span:before {height:max(0px, var(--mdv-near) - 1px);top:1px;left:100%}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span:after {height:max(0px, var(--mdv-near) - 2px);top:2px;left:calc(100% + 1px)}
+.mdrev-host .mdv-canvas-views>button:last-child>.mdv-canvas-hit>span>span:after, .mdrev-host .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit>span>span:after {height:max(0px, var(--mdv-near) - 3px);top:3px;left:calc(100% + 2px)}
+.mdrev-host .mdv-canvas-pick>button>.mdv-canvas-hit:before {left:calc(-1 * var(--mdv-group-reach));bottom:-4px;right:-2px}
+.mdrev-host .mdv-canvas-pick>button>.mdv-canvas-hit:after {content:"";width:7px;top:0;bottom:-4px;left:100%}
+.mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button>.mdv-canvas-hit:before {inset:-4px 0}
+.mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:first-child>.mdv-canvas-hit:before {left:-7px}
+.mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:last-child>.mdv-canvas-hit:before {right:-7px}
+.mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit:after, .mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit>span:before, .mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit>span:after, .mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit>span>span:before, .mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit>span>span:after, .mdrev-host .mdv-canvas-full .mdv-canvas-zoom>button:nth-child(n)>.mdv-canvas-hit>span>span>span:before {content:none}
+.mdrev-host .mdv-canvas-bar button:nth-child(2)>.mdv-canvas-hit {--mdv-hit-z:-3}
+.mdrev-host .mdv-canvas-bar button:nth-child(3)>.mdv-canvas-hit {--mdv-hit-z:-4}
+.mdrev-host .mdv-canvas-bar button:nth-child(4)>.mdv-canvas-hit {--mdv-hit-z:-5}
+.mdrev-host .mdv-canvas-bar button:nth-child(5)>.mdv-canvas-hit {--mdv-hit-z:-6}
+.mdrev-host .mdv-canvas-bar button:nth-child(n+6)>.mdv-canvas-hit {--mdv-hit-z:-7}
+.mdrev-host .mdv-canvas-bar button:disabled>.mdv-canvas-hit {display:none}
+.mdrev-host .mdv-canvas-views:after, .mdrev-host .mdv-canvas-pick:after, .mdrev-host .mdv-canvas-zoom:after {content:"";border:1px solid var(--rule);box-shadow:0 0 0 2px var(--bg-soft);pointer-events:none;border-radius:6px;position:absolute;inset:-1px}
+.mdrev-host :is(.mdv-canvas-views:has(>button:focus-visible), .mdrev-host .mdv-canvas-pick:has(>button:focus-visible), .mdrev-host .mdv-canvas-zoom:has(>button:focus-visible)) {isolation:auto;border-color:var(--rule);position:static;overflow:hidden}
+.mdrev-host .mdv-canvas-views:has(>button:focus-visible):after {display:none}
+.mdrev-host .mdv-canvas-pick:has(>button:focus-visible):after {display:none}
+.mdrev-host .mdv-canvas-zoom:has(>button:focus-visible):after {display:none}
+.mdrev-host .mdv-canvas-bar :has(>button:focus-visible)>button {position:static}
+.mdrev-host .mdv-canvas-bar :has(>button:focus-visible) .mdv-canvas-hit {display:none}
+}
+}
 .mdrev-host .mdv-canvas-full[hidden] {display:none}
 .mdrev-host .mdv-canvas-full {z-index:200;padding:calc(clamp(.75rem, calc(var(--mdv-app-h,100vh) * .03), 2.5rem) + var(--mdv-edge-t)) calc(clamp(.75rem, calc(var(--mdv-app-w,100vw) * .03), 2.5rem) + var(--mdv-edge-r)) calc(clamp(.75rem, calc(var(--mdv-app-h,100vh) * .03), 2.5rem) + var(--mdv-edge-b)) calc(clamp(.75rem, calc(var(--mdv-app-w,100vw) * .03), 2.5rem) + var(--mdv-edge-l));-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);background:#0b0b0b8c;place-items:center;display:grid;position:fixed;inset:0}
 .mdrev-host .mdv-canvas-panel {background:var(--bg);border:1px solid var(--rule);width:100%;height:100%;min-height:0;box-shadow:var(--shadow);border-radius:10px;flex-direction:column;display:flex;overflow:hidden}
@@ -852,9 +898,8 @@
 .mdrev-host .app.bars-step .layout-doc {padding-top:var(--mdv-bar-h,0px)}
 .mdrev-host .app.bars-step>.main>.rail {margin-top:calc(-1 * var(--mdv-bar-h,0px));border-top:var(--mdv-bar-h,0px) solid transparent;background:linear-gradient(var(--rule-soft), var(--rule-soft)) 0 0 / 1px 100% no-repeat border-box, var(--bg-soft);border-left-color:#0000}
 .mdrev-host .app.bars-step>.topbar {z-index:65;transition:transform .18s}
-.mdrev-host .app.bars-step>.topbar[data-away]:not(:has(.history)):not(:has(.display-menu)):not(:has(.pick-pop)):not(:has(.switcher)):not(:has(.warn-pop)):not(:has(.outline-overlay)):not(:has([aria-expanded=true])):not(:has(:focus-visible)) {transform:translateY(calc(-100% + var(--mdv-edge-t)))}
-.mdrev-host .app.bars-step>.topbar[data-away]:not(:has(.history)):not(:has(.display-menu)):not(:has(.pick-pop)):not(:has(.switcher)):not(:has(.warn-pop)):not(:has(.outline-overlay)):not(:has([aria-expanded=true])):not(:has(:focus-visible))>.topbar-row>* {transform:translateY(calc(-1 * var(--mdv-edge-t)))}
-.mdrev-host .app.bars-step>.topbar[data-away]:not(:has(.history)):not(:has(.display-menu)):not(:has(.pick-pop)):not(:has(.switcher)):not(:has(.warn-pop)):not(:has(.outline-overlay)):not(:has([aria-expanded=true])):not(:has(:focus-visible))>:not(.topbar-row) {transform:translateY(calc(-1 * var(--mdv-edge-t)))}
+.mdrev-host .app.bars-step>.topbar[data-away]:not([data-held]) {transform:translateY(calc(-100% + var(--mdv-edge-t)))}
+.mdrev-host .app.bars-step>.topbar[data-away]:not([data-held])>.topbar-row>*, .mdrev-host .app.bars-step>.topbar[data-away]:not([data-held])>:not(.topbar-row) {transform:translateY(calc(-1 * var(--mdv-edge-t)))}
 .mdrev-host .app.bars-step>.topbar>.topbar-row>*, .mdrev-host .app.bars-step>.topbar>:not(.topbar-row) {transition:transform .18s}
 @media (prefers-reduced-motion:reduce) {
 .mdrev-host .app.bars-step>.topbar, .mdrev-host .app.bars-step>.topbar>.topbar-row>*, .mdrev-host .app.bars-step>.topbar>:not(.topbar-row) {transition:none}
@@ -963,6 +1008,8 @@
 .mdrev-host .ann-for-agent-status {color:var(--ink-faint);flex:none;font-size:10.5px}
 .mdrev-host .ann-about-link {all:unset;cursor:pointer;font-family:ui-monospace,Menlo,monospace;text-decoration:underline}
 .mdrev-host .ann-review {left:calc(16px + var(--mdv-pane-x,0px));bottom:calc(16px + var(--mdv-edge-b));z-index:30;max-width:min(420px, calc(var(--mdv-app-w,100vw) + var(--mdv-edge-l) - 32px - var(--mdv-pane-x,0px)));font-size:12.5px;position:fixed}
+.mdrev-host .app:has(.ann-invite-group.at-foot) .ann-review {visibility:hidden}
+.mdrev-host .app:has(.ann-invite-group.at-foot) .note-step:not(.on-phone) {visibility:hidden}
 .mdrev-host .app:has(.note-step:not(.on-phone)) .ann-review {max-width:min(420px, calc(var(--mdv-app-w,100vw) + var(--mdv-edge-l) - 32px - var(--mdv-pane-x,0px)), max(200px, calc(50% - (var(--mdv-pane-x,0px) + var(--mdv-edge-r)) / 2 - 80px - 16px - 8px)))}
 .mdrev-host .ann-review-pill, .mdrev-host .ann-review-panel {background:var(--bg);border:1px solid var(--rule);border-left:3px solid var(--shared);box-shadow:var(--shadow,0 2px 10px #1f232814);border-radius:8px;padding:6px 10px}
 .mdrev-host .ann-review-pill {flex-wrap:wrap;align-items:center;gap:8px;display:flex}
@@ -1124,8 +1171,9 @@
 .mdrev-host .ann-invite-group {right:14px;left:var(--ann-chip-left,auto);flex-direction:column;gap:5px;width:26px;display:flex;position:absolute}
 .mdrev-host .ann-invite {border:1px solid color-mix(in srgb, var(--accent) 38%, transparent);background:var(--accent-soft);width:26px;height:26px;color:var(--accent);cursor:pointer;box-shadow:0 1px 3px hsl(from var(--ink) h s l / 14%);border-radius:50%;padding:0;font-size:13px;line-height:1;transition:transform .12s,background .12s}
 .mdrev-host .ann-invite:hover {background:color-mix(in srgb, var(--accent) 24%, transparent);border-color:var(--accent);transform:scale(1.12)}
-.mdrev-host .ann-invite-group.is-beside {background:var(--bg);z-index:6;border-radius:999px;flex-direction:row;gap:6px;width:auto;padding:2px;box-shadow:0 2px 10px #0b0b0b24}
+.mdrev-host .ann-invite-group.is-beside, .mdrev-host .ann-invite-group.at-foot {background:var(--bg);z-index:6;border-radius:999px;flex-direction:row;gap:6px;width:auto;padding:2px;box-shadow:0 2px 10px #0b0b0b24}
 .mdrev-host .ann-invite-group.has-selection .ann-invite {animation:.16s ease-out both mdv-ann-invite-in}
+.mdrev-host .ann-invite-group.at-foot {z-index:42}
 .mdrev-host .ann-invite-group.has-selection .ann-invite:last-child {animation-delay:40ms}
 @keyframes mdv-ann-invite-in {0%{opacity:0;transform:translateY(3px)scale(.9)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce) {
@@ -1226,9 +1274,10 @@
 .mdrev-host .ann-orphan-toggle {text-align:left;width:100%;color:var(--ink-faint);background:var(--bg);border:1px solid var(--rule);cursor:pointer;border-radius:6px;padding:4px 8px;font-size:11.5px}
 .mdrev-host .ann-orphan-toggle:hover {color:var(--accent);border-color:var(--accent)}
 .mdrev-host .ann-card.ann-orphan {opacity:.85;width:auto;max-width:none;margin:0 0 4px;position:static}
-.mdrev-host .ann-whole {--ann-whole-lift:14px;--ann-whole-room:calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,0px) - var(--ann-whole-lift) - max(0px, calc(var(--shell-foot,0px) - 8px - var(--mdv-edge-b))) - 56px);right:calc(18px + var(--mdv-edge-r));bottom:calc(var(--ann-whole-lift) + var(--mdv-edge-b));z-index:41;flex-direction:column;align-items:flex-end;gap:8px;display:flex;position:fixed}
-.mdrev-host .app.corner-shift .ann-whole, .mdrev-host .app.corner-steps .ann-whole {--ann-whole-lift:74px}
-.mdrev-host .app.corner-shift.corner-steps .ann-whole {--ann-whole-lift:130px}
+.mdrev-host .ann-whole {--ann-whole-lift:var(--mdv-corner-lift,14px);--ann-whole-room:calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,0px) - var(--ann-whole-lift) - max(0px, calc(var(--shell-foot,0px) - 8px - var(--mdv-edge-b))) - 56px);right:calc(18px + var(--mdv-edge-r));bottom:calc(var(--ann-whole-lift) + var(--mdv-edge-b));z-index:41;flex-direction:column;align-items:flex-end;gap:8px;display:flex;position:fixed}
+.mdrev-host .app {--mdv-corner-lift:14px}
+.mdrev-host .app.corner-shift, .mdrev-host .app.corner-steps {--mdv-corner-lift:74px}
+.mdrev-host .app.corner-shift.corner-steps {--mdv-corner-lift:130px}
 .mdrev-host .app.corner-shift .ann-orphans, .mdrev-host .app.corner-steps .ann-orphans {bottom:calc(118px + var(--mdv-edge-b))}
 .mdrev-host .app.corner-shift.corner-steps .ann-orphans {bottom:calc(174px + var(--mdv-edge-b))}
 .mdrev-host .ann-whole-toggle {background:var(--bg);width:36px;height:36px;color:var(--ink-soft);border:1px solid var(--rule);cursor:pointer;border-radius:50%;justify-content:center;align-items:center;padding:0;display:inline-flex;position:relative;box-shadow:0 2px 10px #1f23281a}
@@ -1489,6 +1538,7 @@
 .mdrev-host .app.is-phone .mdv-mode-option:after {content:"";width:44px;min-width:100%;height:44px;margin-top:-22px;position:absolute;top:50%}
 .mdrev-host .app.is-phone .mdv-mode-option:first-child:after {right:0}
 .mdrev-host .app.is-phone .mdv-mode-option:last-child:after {left:0}
+.mdrev-host .app.is-phone .topbar .file-copy {z-index:1;position:relative}
 .mdrev-host .app.is-phone .topbar .mdv-mode-seg .mdv-mode-option[data-mdv-mode=edit], .mdrev-host .app.is-phone .topbar .mdv-mode-seg .mdv-edit-more {min-width:44px}
 .mdrev-host .app.is-phone .mdv-mode-seg .mdv-mode-option[data-mdv-mode=edit]:after {width:100%;min-width:0;left:0}
 .mdrev-host .app.is-phone .mdv-mode-seg .mdv-edit-more {border-radius:0 5px 5px 0;position:relative}
@@ -1502,6 +1552,21 @@
 .mdrev-host .topbar .view-seg button:before {left:0;right:0}
 .mdrev-host .topbar .view-seg button:first-child:before {left:-4px}
 .mdrev-host .topbar .view-seg button:last-child:before {right:-4px}
+.mdrev-host .app.is-phone .topbar.tier-1.fold-reading:not(.flow) .reading {gap:6px}
+.mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls .ctl:before, .mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls .view-seg button:last-child:before {right:-3px}
+.mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls>.display-wrap>.ctl:before {right:-4px}
+.mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls:has(>.display-wrap[hidden])>.reading>.ctl:nth-last-child(1 of :not([hidden])):before {right:-4px}
+.mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls:has(>.display-wrap[hidden]):not(:has(>.reading>:not([hidden])))>.acts>.ctl:nth-last-child(1 of :not([hidden])):before {right:-4px}
+.mdrev-host .topbar.tier-1.fold-reading:not(.flow) .controls:has(>.display-wrap[hidden]):not(:has(>.reading>:not([hidden])))>.acts>.view-seg:nth-last-child(1 of :not([hidden]))>button:last-child:before {right:-4px}
+.mdrev-host .app.is-phone .topbar.tier-1.fold-reading:not(.flow) .controls>.acts>.ctl:nth-last-child(1 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading:not(.flow) .controls>.acts>.view-seg:nth-last-child(1 of :not([hidden]))>button:last-child:before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading:not(.flow) .controls>.reading>.ctl:nth-last-child(1 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-1:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(2 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-2:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(3 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-3:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(4 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-4:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(5 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-5:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(6 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading.reading-out-6:not(.flow)[data-display-offered][data-display-offered] .controls>.reading>.ctl:nth-last-child(7 of :not([hidden])):before, .mdrev-host .app.is-phone .topbar.tier-1.fold-reading:not(.flow) .controls>.reading>.ctl:before {right:-4px}
+.mdrev-host .topbar:not(.flow) .pick-mini>.pick-glyph-wrap:first-child>.pick-glyph:before {right:-2px}
+.mdrev-host .topbar .pick-unit .picker-group .pick:not(.pick-pop .pick):before {left:0;right:0}
+.mdrev-host .topbar .pick-unit .picker-group .pick:not(.pick-pop .pick):first-child:before {left:-4px}
+.mdrev-host .topbar .pick-unit .picker-group .pick:not(.pick-pop .pick):last-child:before {right:-4px}
+.mdrev-host .topbar .picker>.pick-unit .picker-group {overflow:visible}
+.mdrev-host .topbar .picker>.pick-unit .picker-group .pick:first-child {border-radius:6px 0 0 6px}
+.mdrev-host .topbar .picker>.pick-unit .picker-group .pick:last-child {border-radius:0 6px 6px 0}
+.mdrev-host .topbar:not(.tier-1) .file-copy:before, .mdrev-host .topbar.tier-1.flow .file-copy:before {bottom:-4px}
 .mdrev-host .topbar .pick:not(.pick-pop .pick), .mdrev-host .topbar .file-copy, .mdrev-host .topbar .doc-star, .mdrev-host .topbar .note-hint-x {position:relative}
 .mdrev-host .app:not(.is-phone) .topbar .mdv-mode-seg.in-title {overflow:visible}
 .mdrev-host .app:not(.is-phone) .topbar .mdv-mode-seg.in-title>:first-child {border-radius:6px 0 0 6px}
@@ -1543,6 +1608,19 @@
 .mdrev-host .doc .mdv-src .mdv-mk-inl:not(.is-open) {display:none}
 .mdrev-host .doc .mdv-src .mdv-mk-url:not(.is-open) {text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;max-width:9em;display:inline-block;overflow:hidden}
 .mdrev-host .doc .mdv-src .mdv-mk-hang {white-space:pre;pointer-events:none;position:absolute;transform:translate(-100%)}
+.mdrev-host .doc h1.mdv-src .mdv-mk-hang, .mdrev-host .doc h2.mdv-src .mdv-mk-hang, .mdrev-host .doc h3.mdv-src .mdv-mk-hang, .mdrev-host .doc h4.mdv-src .mdv-mk-hang, .mdrev-host .doc h5.mdv-src .mdv-mk-hang, .mdrev-host .doc h6.mdv-src .mdv-mk-hang {--mdv-hang-fits:clamp(0, (var(--mdv-text-room,99) - var(--mdv-hang-need,0)) * 1000 + 1, 1);transform:translate(calc(-100% * var(--mdv-hang-fits)), calc(-100% * (1 - var(--mdv-hang-fits))));font-size:calc(1em - .4em * (1 - var(--mdv-hang-fits)));line-height:calc(1.2 + .1 * var(--mdv-hang-fits))}
+.mdrev-host .doc h1.mdv-src {--mdv-hang-need:var(--mdv-hang-need-1,1.24)}
+.mdrev-host .doc h2.mdv-src {--mdv-hang-need:var(--mdv-hang-need-2,1.79)}
+.mdrev-host .doc h3.mdv-src {--mdv-hang-need:var(--mdv-hang-need-3,2.16)}
+.mdrev-host .doc h4.mdv-src {--mdv-hang-need:var(--mdv-hang-need-4,2.55)}
+.mdrev-host .doc h5.mdv-src {--mdv-hang-need:var(--mdv-hang-need-5,3.26)}
+.mdrev-host .doc h6.mdv-src {--mdv-hang-need:var(--mdv-hang-need-6,3.86)}
+.mdrev-host .doc.face-sans h1.mdv-src {--mdv-hang-need:var(--mdv-hang-need-1,1.32)}
+.mdrev-host .doc.face-sans h2.mdv-src {--mdv-hang-need:var(--mdv-hang-need-2,1.91)}
+.mdrev-host .doc.face-sans h3.mdv-src {--mdv-hang-need:var(--mdv-hang-need-3,2.33)}
+.mdrev-host .doc.face-sans h4.mdv-src {--mdv-hang-need:var(--mdv-hang-need-4,2.77)}
+.mdrev-host .doc.face-sans h5.mdv-src {--mdv-hang-need:var(--mdv-hang-need-5,3.52)}
+.mdrev-host .doc.face-sans h6.mdv-src {--mdv-hang-need:var(--mdv-hang-need-6,4.16)}
 .mdrev-host .doc .mdv-src .mdv-mk-indent {letter-spacing:.55em}
 .mdrev-host .doc .mdv-src .mdv-soft {white-space:normal}
 .mdrev-host .doc .mdv-src .mdv-s-strong {font-weight:650}
@@ -1781,6 +1859,7 @@
 @media print {
 .mdrev-host .agent-move-ask {display:none!important}
 }
+.mdrev-host .mdv-math.is-selected-formula {background-color:var(--accent-soft)}
 @font-face {font-display:block;font-family:mdvKaTeX_AMS;font-style:normal;font-weight:400;src:url(./assets/KaTeX_AMS-Regular-BQhdFMY1.woff2)format("woff2"),url(./assets/KaTeX_AMS-Regular-DMm9YOAa.woff)format("woff"),url(./assets/KaTeX_AMS-Regular-DRggAlZN.ttf)format("truetype")}
 @font-face {font-display:block;font-family:mdvKaTeX_Caligraphic;font-style:normal;font-weight:700;src:url(./assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2)format("woff2"),url(./assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff)format("woff"),url(./assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf)format("truetype")}
 @font-face {font-display:block;font-family:mdvKaTeX_Caligraphic;font-style:normal;font-weight:400;src:url(./assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2)format("woff2"),url(./assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff)format("woff"),url(./assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf)format("truetype")}
