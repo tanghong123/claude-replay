@@ -3084,7 +3084,23 @@ const ARTIFACT_OPEN_SHAPE: &[&str] = &["artifact_id", "opened", "owned", "title"
 /// TEXT, 29,717 characters, which names the saved directory and both files and, by its size,
 /// carries both whole. REVISIT: a read whose text does not carry the files (a binary or a very
 /// large file), where `saved_to` would be the reader's only handle and the card should offer it.
+/// The read of ONE file met that case (#s814, [`ARTIFACT_FILE_READ_SHAPE`]), and its card offers
+/// the copy; this plural read's text still carries its files.
 const ARTIFACT_READ_SHAPE: &[&str] = &["files_read"];
+
+/// The whole of an Artifact `read` of ONE file (#s814, client 2.1.333, one record on denali,
+/// measured 2026-12-02; the call input is `{action: "read", url, path}`, `path` one string where
+/// the #s181 read takes a list): `{file_read: {url, title, path, saved_to, ver, size_bytes,
+/// content_type, sha256, source}}`, strings, `size_bytes` an integer, `source` true. The file was
+/// an HTML page of 103,525 bytes the client copied into the session's scratchpad
+/// (`<scratch>/<session id>/scratchpad/artifact-files/<uuid>/<name>`). The card draws the result
+/// TEXT, under 1,000 characters, which names `saved_to` and does NOT carry the file: the REVISIT
+/// [`ARTIFACT_READ_SHAPE`] names, met. So `saved_to` is read onto the call
+/// (`ToolUse::saved_copy`), which a page offers as a file. The 2.1.334 client's schema allows more
+/// optional keys inside `file_read` (`content`, which it strips before recording, `foreign`,
+/// `outside_writer`, `public_read`, `live`, `cowritten`, …); inside it, none is a shape question.
+/// REVISIT: `file_read` beside another key (reported, as for `files_read`).
+const ARTIFACT_FILE_READ_SHAPE: &[&str] = &["file_read"];
 
 /// Every key an Artifact `read` by URL alone was met with (#s308; the call input is `{action:
 /// "read", url}` with no `paths`): `{read: {bytes, code, codeText, result, durationMs, url, title},
@@ -3461,6 +3477,9 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s181 (client 2.1.303): an Artifact read's whole result is `{files_read}`, whose text the card
     // draws in full. Known only as the whole result, as CronList's `jobs` is.
     ("files_read", ARTIFACT_READ_SHAPE),
+    // #s814 (client 2.1.333): an Artifact read of one file is `{file_read}`, whose `saved_to` the
+    // adapter reads onto the call (`ToolUse::saved_copy`). Known only as the whole result.
+    ("file_read", ARTIFACT_FILE_READ_SHAPE),
     // #s308 (clients 2.1.311 and 2.1.312): an Artifact read by URL alone now carries `owned` beside
     // the flat-known `read` and `artifactRead`, true as in a create and a publish. Known only in
     // this shape.
@@ -4576,6 +4595,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             asked,
             saved_output,
             background_output,
+            saved_copy,
             ..
         } => {
             // #280: the reader's answers, from the result's structured half — and #281, why
@@ -4609,6 +4629,17 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     .get("backgroundOutputPath")
                     .and_then(Value::as_str)
                     .filter(|p| !p.trim().is_empty())
+                    .map(String::from);
+            }
+            // #s814: the copy the client saved of the one file an Artifact read fetched, which a
+            // page offers as it offers a cut output's saved whole. `output` is the client's text
+            // naming it; it does not carry the file. Only an absolute path is kept: a page offers
+            // a path as recorded and never resolves one against a directory.
+            if name == "Artifact" {
+                *saved_copy = tur
+                    .pointer("/file_read/saved_to")
+                    .and_then(Value::as_str)
+                    .filter(|p| p.starts_with('/'))
                     .map(String::from);
             }
             // An Edit's own patch first; a Bash command that edited files carries its diff
@@ -5837,6 +5868,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             sent_to: sent_to_from_input(name, input),
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         }
     }
 }
@@ -6710,6 +6742,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 sent_to: None,
                                 saved_output: None,
                                 background_output: None,
+                                saved_copy: None,
                             });
                         }
                         Some("advisor_tool_result") => {
@@ -6805,6 +6838,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     sent_to: None,
                                     saved_output: None,
                                     background_output: None,
+                                    saved_copy: None,
                                 });
                             }
                             let idx = out.len() - 1;
@@ -16799,6 +16833,101 @@ mod tests {
             unknown_tool_result_keys(&serde_json::json!({"files_read": {}, "stdout": "ok"})),
             vec!["files_read"],
             "beside another key, files_read is reported"
+        );
+    }
+
+    /// #s814: an Artifact read of ONE file (client 2.1.333, `{action: "read", url, path}`) is
+    /// `{file_read}`, known as the whole result, and the block carries `saved_to`, the copy the
+    /// client saved, for a page to offer: the result text names it and does not carry the file. A
+    /// read of several files (#s181) keeps no copy on the block, nor does another tool whose result
+    /// happens to hold `file_read`, and beside another key `file_read` is reported. Hand-written:
+    /// no real ids, URLs, paths or text.
+    #[test]
+    fn an_artifact_read_of_one_file_names_its_saved_copy() {
+        let saved = "/private/tmp/claude-502/-w/s-s814/scratchpad/artifact-files/c1/page.html";
+        let text = format!(
+            "File saved: {saved} (2048 bytes, text/html, sha256 00ff)\nArtifact file page.html, version v3."
+        );
+        let call = |id: &str, name: &str, input: Value| {
+            serde_json::json!({"type": "assistant", "version": "2.1.333", "sessionId": "s-s814",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let result = |id: &str, text: &str, tur: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.333", "sessionId": "s-s814",
+                "toolUseResult": tur, "message": {"content": [{"type": "tool_result",
+                "tool_use_id": id, "content": text}]}})
+            .to_string()
+        };
+        let file_read = serde_json::json!({"file_read": {
+            "url": "https://example.test/artifact/x", "title": "X", "path": "page.html",
+            "saved_to": saved, "ver": "v3", "size_bytes": 2048, "content_type": "text/html",
+            "sha256": "00ff", "source": true}});
+        let jsonl = [
+            call(
+                "a1",
+                "Artifact",
+                serde_json::json!({"action": "read", "url": "https://example.test/artifact/x",
+                    "path": "page.html"}),
+            ),
+            result("a1", &text, file_read.clone()),
+            call(
+                "a2",
+                "Artifact",
+                serde_json::json!({"action": "read", "url": "https://example.test/artifact/x",
+                    "paths": ["a.md"]}),
+            ),
+            result(
+                "a2",
+                "a.md, whole",
+                serde_json::json!({"files_read": {"url": "https://example.test/artifact/x",
+                    "files": [{"path": "a.md", "saved_to": "/w/scratch/a.md"}]}}),
+            ),
+            call("o1", "OtherTool", serde_json::json!({"q": "x"})),
+            result("o1", "done", file_read),
+        ]
+        .join("\n");
+        let calls: Vec<(String, Option<String>, Option<String>)> = parse(&jsonl)
+            .into_iter()
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    name,
+                    output,
+                    saved_copy,
+                    ..
+                } => Some((name, output, saved_copy)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (
+                    "Artifact".to_string(),
+                    Some(text.clone()),
+                    Some(saved.to_string())
+                ),
+                (
+                    "Artifact".to_string(),
+                    Some("a.md, whole".to_string()),
+                    None
+                ),
+                ("OtherTool".to_string(), Some("done".to_string()), None),
+            ],
+            "only the one-file read carries its copy, and every card keeps its text"
+        );
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s814"))
+            .collect();
+        assert!(
+            seen.is_empty(),
+            "a one-file read's result is known: {seen:?}"
+        );
+        assert_eq!(
+            unknown_tool_result_keys(&serde_json::json!({"file_read": {}, "stdout": "ok"})),
+            vec!["file_read"],
+            "beside another key, file_read is reported"
         );
     }
 

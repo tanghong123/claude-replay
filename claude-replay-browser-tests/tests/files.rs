@@ -10,7 +10,8 @@
 //!
 //! Ports 2811–2814, 2933 for #374's handed-over files on a phone, 3091–3093 for #s115's saved
 //! output of a cut Bash command, 3808–3809 for #s808's output file of a background command (its
-//! classic leg serves in-process, on no fixed port), 2937 for #s7's mentioned files
+//! classic leg serves in-process, on no fixed port), 3814–3815 for #s814's saved copy of an
+//! Artifact read (its classic leg serves in-process too), 2937 for #s7's mentioned files
 //! under the allowlist ceiling, 2970 for #s11's images in a tab of their own, 3203 for #s221's image
 //! groups and 3204 for #s573's touch screen in the desktop layout. The classic page
 //! (export.js) draws no preview pane and reads no file from disk: a path it offers is revealed or
@@ -1773,6 +1774,189 @@ fn a_background_commands_output_opens_from_its_note() {
     );
     assert_eq!(
         classic["rest"], "b808.output — the command's output",
+        "{classic}"
+    );
+    assert_eq!(classic["sig"], true, "with its stamp: {classic}");
+}
+
+/// #s814: an Artifact read of one file (Claude Code 2.1.333 records `file_read`, its `saved_to` the
+/// copy the client saved in the session's scratchpad) opens with a note offering that copy — its
+/// name the link, above the client's text naming it — which opens in the preview pane: on the
+/// desktop under the default policy, where the session's scratch explains it (#283), and on a
+/// remote phone under an allowlist naming that scratch. The copy here is an HTML page, so the pane
+/// shows it in its frame sandboxed without the monitor's origin, never as the monitor's own page.
+/// The classic page (`agent-replay --html`) draws the same note with the copy as its stamped path
+/// link.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn an_artifact_reads_saved_copy_opens_from_its_note() {
+    const SID814: &str = "5e5510a1-0000-4000-8000-000000000814";
+    let _serial = serial();
+    let base = base("files-artifact-copy");
+    let stores = Stores::new(&base);
+    let copies = stores
+        .root
+        .join("claude-scratch")
+        .join("-r")
+        .join(SID814)
+        .join("scratchpad")
+        .join("artifact-files")
+        .join("c814");
+    std::fs::create_dir_all(&copies).unwrap();
+    let copy = copies.join("tern-survey.html");
+    std::fs::write(
+        &copy,
+        "<!doctype html><title>Tern survey</title><h1>PROBE_S814_COPY</h1>",
+    )
+    .unwrap();
+    let path = copy.display().to_string();
+    let text = format!(
+        "File saved: {path} (66 bytes, text/html, sha256 0f14)\nArtifact file tern-survey.html, version v2."
+    );
+    let call = serde_json::json!({"type": "assistant", "version": "2.1.333", "timestamp": at("00:03"),
+        "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "a814", "name": "Artifact",
+        "input": {"action": "read", "url": "https://example.test/artifact/tern", "path": "tern-survey.html"}}]}});
+    let result = serde_json::json!({"type": "user", "version": "2.1.333", "timestamp": at("00:04"),
+        "toolUseResult": {"file_read": {"url": "https://example.test/artifact/tern", "title": "Tern survey",
+            "path": "tern-survey.html", "saved_to": path, "ver": "v2", "size_bytes": 66,
+            "content_type": "text/html", "sha256": "0f14", "source": true}},
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a814",
+            "content": text}]}});
+    let mut jsonl = user_at("read the survey page", &at("00:01"));
+    jsonl += &harness::assistant_at("Reading it.", &at("00:02"));
+    jsonl += &format!("{call}\n{result}\n");
+    jsonl += &harness::assistant_at("It is a survey page.", &at("00:05"));
+    let transcript = stores.claude_session(SID814, &jsonl);
+    let note =
+        format!("document.querySelector('.renderer-note-file[data-reference-path={path:?}]')");
+    // Opens every folded card and run, then answers whether the note is drawn.
+    let opened = format!("(function(){{ document.querySelectorAll('.renderer.closed > .renderer-head').forEach(function (h) {{ h.click(); }}); return !!{note}; }})()");
+    let framed = "(function(){ var f = document.querySelector('#previewBody iframe.artifact-html-frame'); return !!f && f.getAttribute('sandbox') === 'allow-scripts' && (f.srcdoc || '').indexOf('PROBE_S814_COPY') >= 0; })()";
+
+    // The app shell on the desktop, under the default policy: the note leads with the copy as a
+    // link, above the client's text, and opens the page in the pane's sandboxed frame.
+    let m = Monitor::spawn(Kind::V1, 3814, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID814}"));
+    until(
+        &tab,
+        &opened,
+        "the saved copy as a link on its note",
+        Duration::from_secs(30),
+        PANE,
+    );
+    let link = eval(&tab, &format!("(function(){{ var l = {note}; var n = [...document.querySelectorAll('.transcript pre, .transcript code')].find(function (e) {{ return e.textContent.indexOf('File saved: ') === 0; }}); return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, fsig: !!l.dataset.referenceFsig, above: !!n && l.getBoundingClientRect().bottom <= n.getBoundingClientRect().top + 1 }}); }})()"));
+    let link: serde_json::Value =
+        serde_json::from_str(link.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert_eq!(
+        link["text"], "tern-survey.html",
+        "the name is the link: {link}"
+    );
+    assert_eq!(link["rest"], "tern-survey.html — the saved copy", "{link}");
+    assert_eq!(
+        link["fsig"], true,
+        "offered for reading: the session's scratch explains it: {link}"
+    );
+    assert_eq!(
+        link["above"], true,
+        "above the client's text naming the copy: {link}"
+    );
+    eval(
+        &tab,
+        &format!("(function(){{ {note}.click(); return 'ok'; }})()"),
+    );
+    until(
+        &tab,
+        framed,
+        "the saved copy in the pane's sandboxed frame",
+        Duration::from_secs(30),
+        PANE,
+    );
+
+    // A remote phone, under an allowlist naming Claude Code's scratch.
+    let state = base.join("state-3815");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("render-policy.json"),
+        format!(
+            "{{\"mode\":\"allowlist\",\"dirs\":[{:?}]}}",
+            stores.root.join("claude-scratch").display().to_string()
+        ),
+    )
+    .unwrap();
+    let phone_monitor = Monitor::spawn_remote(Kind::V1, 3815, &base, Some(&stores));
+    let (_phone_browser, phone) = harness::remote_phone(390, 844);
+    phone_monitor.open_remote(&phone, &format!("?ui=app&session={SID814}"));
+    until(
+        &phone,
+        &format!("{opened} && !!{note}.dataset.referenceFsig"),
+        "the saved copy offered for reading on the phone",
+        Duration::from_secs(30),
+        PANE,
+    );
+    eval(
+        &phone,
+        &format!("(function(){{ {note}.click(); return 'ok'; }})()"),
+    );
+    until(
+        &phone,
+        framed,
+        "the saved copy in the pane's sandboxed frame on the phone",
+        Duration::from_secs(30),
+        PANE,
+    );
+
+    // The classic page, from this process's own server (as #s808's case serves it): the note's
+    // name is the stamped path link. Every variable set for it is put back, a panic included.
+    struct EnvBack(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for EnvBack {
+        fn drop(&mut self) {
+            for (k, v) in self.0.drain(..) {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+    let mut set: Vec<(&'static str, PathBuf)> = vec![("CLAUDE_REPLAY_CACHE", base.clone())];
+    set.extend(stores.envs());
+    let back = EnvBack(set.iter().map(|(k, _)| (*k, std::env::var_os(k))).collect());
+    for (k, v) in &set {
+        std::env::set_var(k, v);
+    }
+    let classic = {
+        let args = claude_replay_present::Args {
+            no_cache: true,
+            ..Default::default()
+        };
+        let server = claude_replay_html::start_server(&args, std::slice::from_ref(&transcript))
+            .expect("server");
+        let (_classic_browser, page) = chrome_tab();
+        page.navigate_to(&server.url_for_root(0).expect("hosted"))
+            .unwrap();
+        page.wait_until_navigated().unwrap();
+        let link = format!(".note .tool-path[data-path={path:?}]");
+        let found = format!("(function(){{ var l = document.querySelector({link:?}); if (l) return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, sig: l.hasAttribute('data-sig') }}); var b = document.getElementById('btn-exp'); if (b) b.click(); return ''; }})()");
+        let mut seen = String::new();
+        for _ in 0..40 {
+            seen = eval(&page, &found).as_str().unwrap_or("").to_string();
+            if !seen.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        seen
+    };
+    drop(back);
+    let classic: serde_json::Value = serde_json::from_str(&classic).unwrap_or_default();
+    assert_eq!(
+        classic["text"], "tern-survey.html",
+        "the classic page draws the name as the link: {classic}"
+    );
+    assert_eq!(
+        classic["rest"], "tern-survey.html — the saved copy",
         "{classic}"
     );
     assert_eq!(classic["sig"], true, "with its stamp: {classic}");

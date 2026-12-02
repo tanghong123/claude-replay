@@ -531,6 +531,12 @@ pub enum Block {
         /// as a file. `None` for a command run in the foreground and for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background_output: Option<String>,
+        /// The copy the client saved of the one artifact file an Artifact `read` fetched (#s814:
+        /// Claude Code's `file_read.saved_to`, 2.1.333), as recorded: absolute, inside the
+        /// session's scratch. `output` is the client's text naming it, which does not carry the
+        /// file; this is the path a page offers as a file. `None` for every other call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_copy: Option<String>,
     },
     /// A tool result with no matching tool_use (rare).
     ToolResult(String),
@@ -1275,6 +1281,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let think = |text: &str, secs: Option<u64>| Block::Thinking {
             text: text.into(),
@@ -1367,6 +1374,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let blocks = vec![
             Block::Thinking {
@@ -1412,6 +1420,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let hunk = Hunk {
             old_start: 1081,
@@ -1491,6 +1500,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let hunk = Hunk {
             old_start: 1,
@@ -1536,6 +1546,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let img = || {
             Block::Attachment(Attachment {
@@ -1649,6 +1660,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         assert_eq!(fold_key(&mk("Read")), "read");
         assert_eq!(fold_key(&mk("Grep")), "read");
@@ -1733,6 +1745,7 @@ mod tests {
             sent_to: None,
             saved_output: None,
             background_output: None,
+            saved_copy: None,
         };
         let bare = Block::Thinking {
             text: "x".into(),

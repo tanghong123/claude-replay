@@ -282,6 +282,7 @@ mod tests {
                     sent_to: None,
                     saved_output: None,
                     background_output: None,
+                    saved_copy: None,
                 }],
             },
             Block::ToolUse {
@@ -300,6 +301,7 @@ mod tests {
                 sent_to: None,
                 saved_output: None,
                 background_output: None,
+                saved_copy: None,
             },
             Block::SubAgent(SubAgent {
                 agent_id: "aXYZ".into(),

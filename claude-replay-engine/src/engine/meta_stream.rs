@@ -503,7 +503,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v108: #s808 — a Bash command run in the background names the file its output is written into
 /// (`ToolUse::background_output`, Claude Code's `backgroundOutputPath`), which a page offers. A
 /// v107 stream holds the client's sentence alone, with no path to offer.
-pub const FOLD_VERSION: u16 = 108;
+///
+/// v109: #s814 — an Artifact read of one file names the copy the client saved of it
+/// (`ToolUse::saved_copy`, Claude Code's `file_read.saved_to`), which a page offers. A v108 stream
+/// holds the client's text alone, with no path to offer.
+pub const FOLD_VERSION: u16 = 109;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
