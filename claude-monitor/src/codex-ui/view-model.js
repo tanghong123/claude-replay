@@ -370,6 +370,11 @@ export function viewRecord(record) {
   return rendererRecord(record, "fallback", `Unknown · ${record.kind || "record"}`);
 }
 
+/** The chip classes a head draws in its badge column (components.js `changeBadgeHtml`) rather
+ *  than its state pill, which a phone hides: a change's counts (#s23), the sandbox mark (#s381)
+ *  and a failure its exit code hid (#s827). */
+export const BADGE_CLASSES = new Set(["add", "del", "sandbox", "hiddenfail"]);
+
 function rendererRecord(record, renderer, name) {
   const head = record.head || {};
   const children = [];
@@ -381,8 +386,9 @@ function rendererRecord(record, renderer, name) {
   // #s23: a change's `+N` / `−N` chips are its BADGE (components.js `changeBadgeHtml`), never
   // part of the state pill — a phone hides the pill, and a count is not a state.
   const allChips = Array.isArray(head.chips) ? head.chips : [];
-  // #s381: a command that ran outside the sandbox wears its mark in the same badge column.
-  const change = allChips.filter(c => c && (c.c === "add" || c.c === "del" || c.c === "sandbox"));
+  // #s381: a command that ran outside the sandbox wears its mark in the same badge column, and
+  // #s827 one whose output reported a failure its exit code hid.
+  const change = allChips.filter(c => c && BADGE_CLASSES.has(c.c));
   const th = toolHead(change.length ? { ...head, chips: allChips.filter(c => !change.includes(c)) } : head);
   return {
     t: renderer === "thinking" ? "thinking" : renderer === "activity" ? "activity" : renderer === "task" ? "task" : renderer === "agent" ? "agent" : "tool",

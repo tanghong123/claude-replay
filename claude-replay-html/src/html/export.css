@@ -808,6 +808,8 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .chip.del { font-weight: 600; border: none; background: var(--delbg); color: var(--delfg); padding: 1px 7px; }
 .chip.fail { font-weight: 600; border: none; background: var(--delbg); color: var(--delfg); padding: 1px 7px; }
 .chip.sandbox { font-weight: 600; border: none; background: var(--warnbg); color: var(--warnfg); padding: 1px 7px; }
+/* #s827: what a command's output reported that its exit code hid, in the failure colour. */
+.chip.hiddenfail { font-weight: 600; border: none; background: var(--delbg); color: var(--delfg); padding: 1px 7px; }
 
 .think-body { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--border); padding-left: 12px; }
 

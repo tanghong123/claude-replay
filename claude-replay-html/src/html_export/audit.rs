@@ -380,6 +380,29 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         exit_code: None,
                         duration: None,
                         outside_sandbox: true,
+                        hidden_failure: None,
+                    });
+                }
+                b
+            },
+            // #s827: a command whose output reported failed tests its exit code hid — its head
+            // says so.
+            {
+                let mut b = tool_use(
+                    "Bash",
+                    "cargo test -p nests 2>&1 | tail -5",
+                    Some("test result: FAILED. 41 passed; 1 failed"),
+                    vec![],
+                    None,
+                    None,
+                );
+                if let Block::ToolUse { execution, .. } = &mut b {
+                    *execution = Some(crate::model::ToolExecution {
+                        status: None,
+                        exit_code: None,
+                        duration: None,
+                        outside_sandbox: false,
+                        hidden_failure: Some(crate::model::HiddenFailure::Tests),
                     });
                 }
                 b
@@ -792,6 +815,15 @@ pub fn audit_jsonl() -> String {
     push(
         json!({"type":"user","timestamp":stamp(),"sandboxed":false,"toolUseResult":{"stdout":"42","stderr":"","interrupted":false},
         "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":outside,"content":"42"}]}}),
+    );
+    // bash — a command whose output reported failed tests its exit code hid (#s827): the result
+    // is no error, and its head says what the run reported.
+    let hidden = "call-hidden-failure";
+    push(json!({"type":"assistant","timestamp":stamp(),
+        "message":{"role":"assistant","content":[{"type":"tool_use","id":hidden,"name":"Bash","input":{"command":"cargo test -p nests 2>&1 | tail -5"}}]}}));
+    push(
+        json!({"type":"user","timestamp":stamp(),"toolUseResult":{"stdout":"test result: FAILED. 41 passed; 1 failed","stderr":"","interrupted":false,"hiddenRunFailure":"tests"},
+        "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":hidden,"content":"test result: FAILED. 41 passed; 1 failed","is_error":false}]}}),
     );
 
     out

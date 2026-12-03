@@ -2577,6 +2577,13 @@ const TOOL_RESULT_READ: &[&str] = &[
     "bashEditDiff",
     // #s17: a Qwenwork Bash result's exit code, shown on the tool head as Codex's is.
     "exitCode",
+    // #s827 (client 2.1.334; one record in each of two stores, measured 2026-12-03, neither
+    // beside `is_error`): a Bash result whose printed text reports a failure
+    // its exit code hid, as after a pipe into `tail`, `tests` or `other` (the client's schema names
+    // no third). Read onto the call (`ToolExecution::hidden_failure`), which the pages and the TUI
+    // mark; its status is left as the result gave it. A value outside the two is not read and is
+    // still reported under this key (`unknown_tool_result_keys`).
+    "hiddenRunFailure",
     // #s5: moved OFF the ignored list, deliberately — it is read for a sub-agent's result only: as
     // the inline answer when it is a string (QoderWork's `agent-result`, #95), and as the report of
     // a result framed by client 2.1.289 and later, with its notes and tails (#s456,
@@ -3661,7 +3668,9 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
 ];
 
 /// The `toolUseResult` keys this adapter neither reads nor has already met (#264), in the
-/// order the result carries them.
+/// order the result carries them. A key read only for some of its values is reported with any
+/// other value (#s827: `hiddenRunFailure` beyond `tests` and `other`), by its name alone, since
+/// the channel holds no content.
 fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
     let Some(obj) = tur.as_object() else {
         return Vec::new();
@@ -3671,12 +3680,23 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
             .iter()
             .any(|(name, shape)| *name == k && obj.keys().all(|key| shape.contains(&key.as_str())))
     };
+    let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
     obj.keys()
         .map(String::as_str)
         .filter(|k| {
-            !TOOL_RESULT_READ.contains(k) && !TOOL_RESULT_KNOWN_IGNORED.contains(k) && !in_shape(k)
+            (!TOOL_RESULT_READ.contains(k) || unread_value(k))
+                && !TOOL_RESULT_KNOWN_IGNORED.contains(k)
+                && !in_shape(k)
         })
         .collect()
+}
+
+/// What a Bash result's output reported that its exit code hid (#s827, `hiddenRunFailure`), when
+/// the client wrote one of the two words it is known to write.
+fn hidden_failure(tur: &Value) -> Option<HiddenFailure> {
+    tur.get("hiddenRunFailure")
+        .and_then(Value::as_str)
+        .and_then(HiddenFailure::from_client)
 }
 
 /// Report any `toolUseResult` key this adapter neither reads nor has already met (#264).
@@ -4687,6 +4707,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -4716,6 +4737,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -4740,6 +4762,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 });
                 if e.exit_code.is_none() {
                     e.exit_code = exit_code;
@@ -4752,6 +4775,22 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                 // status already set: the client writes this phrase OR `is_error`, not both.
                 if e.status.is_none() && interpreted_exit(tur).is_some() {
                     e.status = Some(ToolStatus::Completed);
+                }
+            }
+            // #s827 (client 2.1.334): a Bash command whose output reported a failure its exit code
+            // hid, as after a pipe into `tail`. The card marks it; the status is left as the result
+            // gave it (no status, for a result that is no error), never Failed for this.
+            if name == "Bash" {
+                if let Some(hidden) = hidden_failure(tur) {
+                    execution
+                        .get_or_insert(ToolExecution {
+                            status: None,
+                            exit_code: None,
+                            duration: None,
+                            outside_sandbox: false,
+                            hidden_failure: None,
+                        })
+                        .hidden_failure = Some(hidden);
                 }
             }
             // An `Artifact` publish: the URL arrives only now, in the result's prose. With it
@@ -6796,6 +6835,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             exit_code: None,
                                             duration: None,
                                             outside_sandbox: false,
+                                            hidden_failure: None,
                                         });
                                     }
                                 }
@@ -7183,6 +7223,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                                     exit_code: None,
                                                     duration: None,
                                                     outside_sandbox: false,
+                                                    hidden_failure: None,
                                                 })
                                                 .outside_sandbox = true;
                                         }
@@ -8759,6 +8800,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             }),
             "the recorded failure is a structural fact"
         );
@@ -8800,6 +8842,7 @@ mod tests {
             exit_code: None,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         });
         let cases = [
             ("SendMessage", &sent, true, None, "a delivered send"),
@@ -12213,6 +12256,133 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s381"))
             .collect();
         assert!(seen.is_empty(), "nothing reported: {seen:?}");
+    }
+
+    /// #s827: Claude Code 2.1.334 records `hiddenRunFailure` on a Bash result whose output reported
+    /// a failure its exit code hid (a linter or a test run piped into `tail`). The call carries it,
+    /// `tests` or `other`, and keeps the status its result gave it: none for a result that is no
+    /// error, Failed for one that is. A word the client is not known to write is not read, and is
+    /// still reported under the key; another tool's result carrying the key marks nothing. Both
+    /// parse paths agree.
+    #[test]
+    fn a_bash_call_whose_output_reported_a_hidden_failure_carries_it() {
+        unknown_watch_keys(true);
+        let sid = "s-s827";
+        let call = |id: &str, name: &str, input: serde_json::Value, at: u32| {
+            serde_json::json!({"type":"assistant","version":"2.1.334","sessionId":sid,"timestamp":format!("2026-12-03T01:00:{at:02}.000Z"),
+                "message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":input}]}})
+            .to_string()
+        };
+        let result = |id: &str, out: &str, hidden: Option<&str>, is_error: bool, at: u32| {
+            let mut r = serde_json::json!({"type":"user","version":"2.1.334","sessionId":sid,"timestamp":format!("2026-12-03T01:00:{at:02}.500Z"),
+                "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":out,"is_error":is_error}]},
+                "toolUseResult":{"stdout":out,"stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}});
+            if let Some(h) = hidden {
+                r["toolUseResult"]["hiddenRunFailure"] = serde_json::json!(h);
+            }
+            r.to_string()
+        };
+        let bash = |cmd: &str| serde_json::json!({"command": cmd});
+        let lines = [
+            r#"{"type":"user","version":"2.1.334","sessionId":"s-s827","timestamp":"2026-12-03T01:00:00.000Z","message":{"role":"user","content":"lint and test the nests crate"}}"#.to_string(),
+            call("toolu_ls", "Bash", bash("ls nests"), 1),
+            result("toolu_ls", "north.txt", None, false, 1),
+            call("toolu_lint", "Bash", bash("cargo clippy 2>&1 | tail -20"), 2),
+            result("toolu_lint", "error: could not compile", Some("other"), false, 2),
+            call("toolu_test", "Bash", bash("cargo test 2>&1 | tail -5"), 3),
+            result("toolu_test", "test result: FAILED. 41 passed; 1 failed", Some("tests"), false, 3),
+            call("toolu_failed", "Bash", bash("cargo test"), 4),
+            result("toolu_failed", "test result: FAILED. 41 passed; 1 failed", Some("tests"), true, 4),
+            call("toolu_cov", "Bash", bash("cargo llvm-cov 2>&1 | tail -3"), 5),
+            result("toolu_cov", "coverage 61% under 80%", Some("coverage"), false, 5),
+            call("toolu_read", "Read", serde_json::json!({"file_path": "/r/nests/log.txt"}), 6),
+            result("toolu_read", "FAILED", Some("tests"), false, 6),
+            r#"{"type":"assistant","version":"2.1.334","sessionId":"s-s827","timestamp":"2026-12-03T01:00:09.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The linter and one test failed."}]}}"#.to_string(),
+        ];
+        let jsonl = lines.join("\n");
+        fn calls(blocks: &[Block]) -> Vec<(String, Option<ToolStatus>, Option<HiddenFailure>)> {
+            fn walk(
+                blocks: &[Block],
+                out: &mut Vec<(String, Option<ToolStatus>, Option<HiddenFailure>)>,
+            ) {
+                for b in blocks {
+                    match b {
+                        Block::ToolUse {
+                            target, execution, ..
+                        } => out.push((
+                            target.clone(),
+                            execution.and_then(|e| e.status),
+                            execution.and_then(|e| e.hidden_failure),
+                        )),
+                        Block::Thinking { tools, .. } => walk(tools, out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(blocks, &mut out);
+            out
+        }
+        let blocks = parse(&jsonl);
+        let got = calls(&blocks);
+        let of = |needle: &str| {
+            got.iter()
+                .find(|(t, ..)| t.contains(needle))
+                .map(|(_, s, h)| (*s, *h))
+                .unwrap_or_else(|| panic!("no call {needle}: {got:?}"))
+        };
+        assert_eq!(of("ls nests"), (None, None), "{got:?}");
+        assert_eq!(
+            of("cargo clippy"),
+            (None, Some(HiddenFailure::Other)),
+            "{got:?}"
+        );
+        assert_eq!(
+            of("cargo test 2>&1"),
+            (None, Some(HiddenFailure::Tests)),
+            "never Failed for this: {got:?}"
+        );
+        assert_eq!(
+            got.iter()
+                .find(|(t, ..)| t == "cargo test")
+                .map(|(_, s, h)| (*s, *h)),
+            Some((Some(ToolStatus::Failed), Some(HiddenFailure::Tests))),
+            "a failed result keeps its failure and carries the mark: {got:?}"
+        );
+        assert_eq!(of("llvm-cov"), (None, None), "an unknown word: {got:?}");
+        assert_eq!(of("log.txt"), (None, None), "another tool: {got:?}");
+        assert_eq!(
+            blocks,
+            parse_main(jsonl.lines(), &mut Vec::new()),
+            "both parse paths agree"
+        );
+        let seen: Vec<(String, String)> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some(sid))
+            .map(|s| (s.at.as_str().to_string(), s.name))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![(
+                "toolUseResult.key".to_string(),
+                "hiddenRunFailure".to_string()
+            )],
+            "only the unknown word is reported, under the key"
+        );
+        assert!(
+            unknown_tool_result_keys(
+                &serde_json::json!({"stdout": "", "hiddenRunFailure": "tests"})
+            )
+            .is_empty()
+                && unknown_tool_result_keys(
+                    &serde_json::json!({"stdout": "", "hiddenRunFailure": "other"})
+                )
+                .is_empty()
+        );
+        assert_eq!(
+            unknown_tool_result_keys(&serde_json::json!({"stdout": "", "hiddenRunFailure": 1})),
+            vec!["hiddenRunFailure"]
+        );
     }
 
     /// #s369: the 2.1.318 attachment `sandbox_instructions`, the client telling the model how its

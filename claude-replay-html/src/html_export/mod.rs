@@ -1705,6 +1705,11 @@ impl Emitter<'_> {
                         ]),
                     );
                 }
+                // #s827: what its calls' output reported that their exit codes hid, so a closed
+                // run says so.
+                if let Some(hidden) = crate::present::run_hidden_failure(tools) {
+                    push_chip(&mut head, chip_class("hiddenfail", hidden.phrase()));
+                }
                 // #s381: and a call in it that ran outside the sandbox, so a closed run says so.
                 if crate::present::run_outside_sandbox(tools) {
                     push_chip(
@@ -2257,6 +2262,13 @@ impl Emitter<'_> {
                                 chip(summary)
                             },
                         );
+                    }
+                    // #s827: what the command's output reported that its exit code hid. Classed
+                    // like the sandbox mark below, so the app shell draws it in its badge column
+                    // and the classic page as a chip in the failure colour; the call's status, and
+                    // so the `fail` chip, are left as they were.
+                    if let Some(hidden) = execution.hidden_failure {
+                        push_chip(&mut head, chip_class("hiddenfail", hidden.phrase()));
                     }
                     // #s381: a command that ran outside the sandbox the session ran with. Classed,
                     // so the app shell draws it as a badge of its own beside the change counts
@@ -5179,6 +5191,7 @@ mod tests {
                 nanos: 42_000_000,
             }),
             outside_sandbox: false,
+            hidden_failure: None,
         });
         let out = stream(&[block], &FoldPolicy::default());
         assert!(out[0]["head"]["chips"]
@@ -5203,6 +5216,7 @@ mod tests {
                 exit_code: Some(0),
                 duration: None,
                 outside_sandbox: outside,
+                hidden_failure: None,
             });
             stream(&[block], &FoldPolicy::default())[0]["head"]["chips"].clone()
         };
@@ -5229,6 +5243,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: true,
+                hidden_failure: None,
             });
         }
         let run = Block::Thinking {
@@ -5244,6 +5259,102 @@ mod tests {
             "{}",
             out[0]["head"]
         );
+    }
+
+    /// #s827: a Bash call whose output reported a failure its exit code hid carries a classed
+    /// chip saying what it reported, before the sandbox mark, and never the `fail` chip, which
+    /// stays the status's; a run holding such calls says failed tests first.
+    #[test]
+    fn a_call_whose_output_reported_a_hidden_failure_carries_a_hiddenfail_chip() {
+        use crate::model::{HiddenFailure, ToolExecution, ToolStatus};
+        let execution = |status, hidden, outside| ToolExecution {
+            status,
+            exit_code: None,
+            duration: None,
+            outside_sandbox: outside,
+            hidden_failure: hidden,
+        };
+        let call = |e: Option<ToolExecution>| {
+            let mut block = bash("cargo test 2>&1 | tail -5", "test result: FAILED");
+            if let Block::ToolUse { execution, .. } = &mut block {
+                *execution = e;
+            }
+            block
+        };
+        // The classed chips alone: a head also carries plain ones (its output's size).
+        let chips = |b: Block| {
+            let all = stream(&[b], &FoldPolicy::default())[0]["head"]["chips"].clone();
+            let classed: Vec<Value> = all
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.get("c").is_some())
+                .collect();
+            json!(classed)
+        };
+        let hidden = |x: &str| json!({"c": "hiddenfail", "x": x});
+        let sandbox = json!({"c": "sandbox", "x": crate::model::OUTSIDE_SANDBOX});
+        let tests = chips(call(Some(execution(
+            None,
+            Some(HiddenFailure::Tests),
+            true,
+        ))));
+        assert_eq!(
+            tests,
+            json!([hidden(crate::model::REPORTED_FAILED_TESTS), sandbox]),
+            "the mark alone, before the sandbox's"
+        );
+        let other = chips(call(Some(execution(
+            None,
+            Some(HiddenFailure::Other),
+            false,
+        ))));
+        assert_eq!(other, json!([hidden(crate::model::REPORTED_A_FAILURE)]));
+        assert_eq!(
+            chips(call(None)),
+            json!([]),
+            "a call without it is not marked"
+        );
+        // A call the result already failed keeps its failure chip and wears the mark beside it.
+        let failed = chips(call(Some(execution(
+            Some(ToolStatus::Failed),
+            Some(HiddenFailure::Tests),
+            false,
+        ))));
+        let failed = failed.as_array().unwrap();
+        assert_eq!(failed[0]["c"], "fail", "{failed:?}");
+        assert!(failed.contains(&hidden(crate::model::REPORTED_FAILED_TESTS)));
+        // A run says what its calls reported, failed tests first, whatever their order.
+        let run = |tools| Block::Thinking {
+            text: String::new(),
+            duration_secs: Some(3),
+            tools,
+        };
+        let line = |b: Block| {
+            stream(&[b], &FoldPolicy::default())[0]["head"]["chips"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c["c"] == "hiddenfail")
+                .collect::<Vec<_>>()
+        };
+        let mixed = run(vec![
+            call(Some(execution(None, Some(HiddenFailure::Other), false))),
+            call(Some(execution(None, Some(HiddenFailure::Tests), false))),
+            call(None),
+        ]);
+        assert_eq!(
+            line(mixed),
+            vec![hidden(crate::model::REPORTED_FAILED_TESTS)]
+        );
+        let lint = run(vec![
+            call(None),
+            call(Some(execution(None, Some(HiddenFailure::Other), false))),
+        ]);
+        assert_eq!(line(lint), vec![hidden(crate::model::REPORTED_A_FAILURE)]);
+        assert!(line(run(vec![call(None)])).is_empty());
     }
 
     /// §8.8 per-kind keylines: the emitter tags each fold with `kind` (→ `data-kind`),
@@ -6444,6 +6555,7 @@ mod tests {
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 }),
                 published: None,
                 asked: None,
@@ -7321,6 +7433,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             }),
             published: None,
             asked: None,

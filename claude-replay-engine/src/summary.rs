@@ -354,6 +354,7 @@ mod tests {
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 });
             }
             b
@@ -385,6 +386,7 @@ mod tests {
                     exit_code: None,
                     duration: None,
                     outside_sandbox: false,
+                    hidden_failure: None,
                 });
             }
             b

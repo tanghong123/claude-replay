@@ -1311,6 +1311,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer-change>.del{color:var(--red);background:var(--red-bg)}
 /* #s381: a Bash call that ran outside the sandbox its session ran with, beside the counts. */
 .renderer-change>.sandbox{color:var(--amber);background:var(--amber-bg);font-weight:560}
+/* #s827: what a command's output reported that its exit code hid, in the failure colour. */
+.renderer-change>.hiddenfail{color:var(--red);background:var(--red-bg);font-weight:560}
 /* #s628 (settled on #s622 under Hong's #s599 ruling, "New word: blocked, reason kept"): a narrow
    view (620px or less: a phone, an iPad upright) hides every call's state word, as the design demo
    does, so a call a hook, a rule or auto mode stopped before it ran, or one the person declined
