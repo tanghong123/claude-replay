@@ -501,6 +501,17 @@ fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, Vec<(u32, PathBuf)
     found.into_iter().collect()
 }
 
+/// A lookup's refusal from a scan that gave up on a probe (`cut`, #s819): only what a missing
+/// source could explain becomes [`NamedRefusal::ProbeCut`], no session by the name or a pane
+/// refusal; two sessions by the name, or the name given in another pane, were SEEN, and keep their
+/// own answers.
+fn cut_refusal(r: NamedRefusal, cut: bool) -> NamedRefusal {
+    match r {
+        NamedRefusal::NoneNamed | NamedRefusal::Pane(_) if cut => NamedRefusal::ProbeCut,
+        other => other,
+    }
+}
+
 /// The named record that speaks for the pane a send would type into (#s819): the one of the
 /// process the pane is linked to, so the name and the idle check are that process's own. A pane
 /// linked to another process of the session (one whose record gives no name, or another) is
@@ -1426,8 +1437,7 @@ impl Index {
         // a refusal from it is not the last word: the relay waits and asks again. What it did
         // find is still held to every pane rule, which refuses where a fact is missing.
         let cut = probes_given_up() != given_up;
-        self.named_in(&st, name)
-            .map_err(|r| if cut { NamedRefusal::ProbeCut } else { r })
+        self.named_in(&st, name).map_err(|r| cut_refusal(r, cut))
     }
 
     fn named_in(&self, st: &State, name: &str) -> Result<NamedTarget, NamedRefusal> {
@@ -5890,6 +5900,38 @@ mod tests {
             [703, 702],
             "two sessions"
         );
+    }
+
+    /// #s819: a scan that gave up on a probe turns only what a missing source could explain into
+    /// a wait; what it saw keeps its answer, and an uncut scan changes nothing.
+    #[test]
+    fn a_cut_scan_waits_only_where_a_missing_source_could_explain_the_refusal() {
+        let pane = || NamedRefusal::Pane(SendRefusal::NotInTmux);
+        let several = || NamedRefusal::Several(vec![1, 2]);
+        let other = || NamedRefusal::OtherProcess {
+            named: vec![1],
+            pane: 2,
+        };
+        assert_eq!(
+            cut_refusal(NamedRefusal::NoneNamed, true),
+            NamedRefusal::ProbeCut
+        );
+        assert_eq!(cut_refusal(pane(), true), NamedRefusal::ProbeCut);
+        assert_eq!(cut_refusal(several(), true), several());
+        assert_eq!(cut_refusal(other(), true), other());
+        for r in [NamedRefusal::NoneNamed, pane(), several(), other()] {
+            let again = match &r {
+                NamedRefusal::Pane(_) => pane(),
+                NamedRefusal::Several(_) => several(),
+                NamedRefusal::OtherProcess { .. } => other(),
+                _ => NamedRefusal::NoneNamed,
+            };
+            assert_eq!(
+                cut_refusal(r, false),
+                again,
+                "an uncut scan keeps every answer"
+            );
+        }
     }
 
     /// #s819: one session run in two panes, only one of them renamed. The pane a send would type
