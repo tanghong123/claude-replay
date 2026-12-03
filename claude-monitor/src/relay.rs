@@ -550,7 +550,7 @@ fn take_lock_within(path: &Path, wait: Duration) -> std::io::Result<Option<std::
 /// its proof take at most about 20 s).
 const PANE_LOCK_WAIT: Duration = Duration::from_secs(60);
 
-/// What a relay says when another relay held the pane past [`PANE_LOCK_WAIT`].
+/// What a relay says when another relay held the pane past `PANE_LOCK_WAIT` (60 s).
 pub const PANE_BUSY: &str = "another relay is typing into this pane";
 
 /// The lock that keeps two relays into one pane from interleaving, from the last look through
@@ -689,7 +689,7 @@ impl World {
     }
 }
 
-/// One relay, start to end: the body read from `stdin`, then tried every [`RETRY_EVERY`] while
+/// One relay, start to end: the body read from `stdin`, then tried every `RETRY_EVERY` (5 s) while
 /// it waits, until `--wait` runs out.
 pub fn run(args: &[String], stdin: impl Read, world: &World) -> Outcome {
     let a = match parse_args(args) {
