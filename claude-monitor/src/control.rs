@@ -2347,7 +2347,8 @@ pub(crate) fn tmux_send_checked(
 
 /// The reader's standing grant covers this exact pane and process (#133; #s234: or a herdr
 /// restore of it). A send asks it, and so does reading or answering a dialog there (#s298), and
-/// `agent-monitor relay` while it requires the grant (`relay::RELAY_REQUIRES_PANE_GRANT`, #s819).
+/// `agent-monitor relay` only where its switch asks it (`relay::RELAY_REQUIRES_PANE_GRANT`, off since
+/// the owner's choice on s822, #s823).
 pub(crate) fn granted(idx: &index::Index, target: &index::PaneTarget) -> bool {
     idx.consent().consents(
         target.addr.consent_sock().as_deref(),

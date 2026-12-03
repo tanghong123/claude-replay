@@ -21,11 +21,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The relay types only into a pane the page's grant covers, for that pane and process, exactly
-/// as the page's send asks it (`control::granted`), until the owner rules on decision s822
-/// (whether a relay, which the caller's own approval already gates, needs the page's grant too).
-/// Flipping this to `false` is the whole change: nothing else reads the grant for a relay.
-pub const RELAY_REQUIRES_PANE_GRANT: bool = true;
+/// Whether the relay types only into a pane the page's grant covers, for that pane and process,
+/// as the page's send asks it (`control::granted`). Off since the owner's choice on decision s822
+/// (#s823: "No grant for the relay: it types as the Mac own user could"): the relay runs as this
+/// Mac's own user over ssh, whose caller's approval already gates it. Nothing else reads the grant
+/// for a relay; the page's send and its dialog answers still ask it.
+pub const RELAY_REQUIRES_PANE_GRANT: bool = false;
 
 /// The most a body may hold, in characters, once its control characters are gone.
 pub const BODY_MAX_CHARS: usize = 2000;
@@ -1279,7 +1280,8 @@ mod tests {
     }
 
     /// The switch in both positions: on, a pane with no grant waits and the grant is asked; off,
-    /// the grant is never asked. The binary's own setting (on) is `tests/relay.rs`'s no-grant case.
+    /// the grant is never asked. The binary's own setting (off, #s823) is `tests/relay.rs`'s
+    /// delivered case, whose pane no grant covers.
     #[test]
     fn the_grant_switch_asks_the_grant_only_while_on() {
         assert_eq!(

@@ -81,13 +81,13 @@ struct World {
     sid: String,
     home: PathBuf,
     transcript: PathBuf,
-    socket: PathBuf,
     mux: Child,
     pid: u32,
 }
 
 impl World {
-    /// A world whose session is named `name`-<n>, idle, its input empty, its pane granted.
+    /// A world whose session is named `name`-<n>, idle, its input empty, and no page grant for its
+    /// pane: the relay asks none (#s823, the owner's choice on s822).
     fn new(tag: &str) -> World {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -232,12 +232,10 @@ impl World {
             sid,
             home,
             transcript,
-            socket,
             mux,
             pid,
         };
         w.record("idle");
-        w.grant();
         w
     }
 
@@ -266,27 +264,6 @@ impl World {
             record.to_string(),
         )
         .unwrap();
-    }
-
-    fn grant(&self) {
-        let store = claude_monitor::consent::ConsentStore::new(
-            claude_monitor::consent::consent_file(&self.dir.join("state")),
-        );
-        store
-            .grant(
-                Some(&format!("herdr:{}", self.socket.display())),
-                "w1:p2",
-                &self.sid,
-                self.pid,
-            )
-            .unwrap();
-    }
-
-    fn revoke(&self) {
-        claude_monitor::consent::ConsentStore::new(claude_monitor::consent::consent_file(
-            &self.dir.join("state"),
-        ))
-        .revoke(&self.sid);
     }
 
     /// The agent's transcript shows `id` once the Enter lands, as a turn that started would.
@@ -423,7 +400,8 @@ impl Drop for World {
 }
 
 /// Typed as one bracketed paste of the whole envelope, submitted once, seen in the transcript:
-/// delivered, kept in the ledger, and a repeat of the id types nothing.
+/// delivered, kept in the ledger, and a repeat of the id types nothing. No page grant covers the
+/// pane (#s823).
 #[test]
 fn a_relay_to_an_idle_session_is_delivered_once() {
     let w = World::new("d");
@@ -467,10 +445,10 @@ fn a_relay_to_an_idle_session_is_delivered_once() {
     assert_eq!(w.calls(), calls, "nor asks herdr anything");
 }
 
-/// A busy agent, a draft in the input, no grant: each waits, nothing typed and nothing kept, so
-/// the same id can be tried again.
+/// A busy agent, a draft in the input: each waits, nothing typed and nothing kept, so the same id
+/// can be tried again.
 #[test]
-fn a_relay_waits_for_a_busy_agent_a_draft_and_a_grant() {
+fn a_relay_waits_for_a_busy_agent_and_a_draft() {
     let w = World::new("w");
     w.record("busy");
     let (line, stderr, code) = w.relay("w1", "hello", true);
@@ -499,17 +477,6 @@ fn a_relay_waits_for_a_busy_agent_a_draft_and_a_grant() {
     assert!(
         line.starts_with("waiting: ") && line.contains("draft"),
         "{line}"
-    );
-
-    std::fs::write(w.dir.join("screen.txt"), empty_input()).unwrap();
-    w.revoke();
-    let (line, _, code) = w.relay("w1", "hello", true);
-    assert_eq!(
-        (line.as_str(), code),
-        (
-            "waiting: no pane grant: grant this pane on this Mac's monitor page",
-            75
-        )
     );
 
     assert!(w.sent().is_empty(), "nothing typed");

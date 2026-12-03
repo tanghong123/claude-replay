@@ -918,9 +918,10 @@ whose scan gave up on a probe (`ps` or `lsof` over its 15 s, counted by `probes_
 instead where no session by the name or a pane refusal is what it found, since what it did not see
 may be there (a box under load once read "no live session named" for one that was); two by the
 name, or the name given in another pane, were seen and keep their answers (`cut_refusal`). Then the
-page's own pane decision (`Index::resolve_named_pane`, the same as `resolve_pane_send`), its grant
-(behind one switch, `relay::RELAY_REQUIRES_PANE_GRANT`, on until the owner rules on s822), and the
-page's herdr or tmux send with `TypeHooks`: at the transport's last look the agent must be idle,
+page's own pane decision (`Index::resolve_named_pane`, the same as `resolve_pane_send`), but NOT
+its grant (#s823, the owner's choice on s822: "No grant for the relay: it types as the Mac own user
+could"; one switch, `relay::RELAY_REQUIRES_PANE_GRANT`, off, while the page's send and its dialog
+answers still ask the grant), and the page's herdr or tmux send with `TypeHooks`: at the transport's last look the agent must be idle,
 its record's `status` re-read as `idle` or `shell` (measured for #s819 over 18 sessions on
 2026-12-03: `shell` is a turn that ended with background shells running, and herdr read each such
 pane `done` or `idle`; `busy` read `working`), and in a herdr pane herdr's `idle` or `done`. A tmux
@@ -968,7 +969,8 @@ cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
 in a bare environment, a stand-in herdr on PATH, and a copy of `bash` named `claude`, waiting in
 `read` on a FIFO (a copy of a multi-call coreutils' `sleep` refuses a new name), under one named
 `herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
-`a_relay_waits_for_a_busy_agent_a_draft_and_a_grant`, `a_relay_not_seen_in_the_transcript_is_unknown`.
+`a_relay_waits_for_a_busy_agent_and_a_draft`, `a_relay_not_seen_in_the_transcript_is_unknown`
+(no case grants a pane).
 
 **Text in the preview pane is mdrev's viewer, as a guest** (#270,
 `design/mdrev-in-the-preview-pane.md`; every text file since #s13), and **mdrev is PINNED** (#274, the owner: "only depend on
