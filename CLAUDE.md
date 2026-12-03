@@ -965,8 +965,9 @@ cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
 `a_relay_leaves_a_pane_in_copy_mode_alone_and_waits`,
 `herdr_send_hooks_gate_the_last_look_and_bracket_the_paste`,
 `an_index_without_writes_leaves_the_cache_root_as_it_was`, and in `tests/relay.rs` the real binary
-in a bare environment, a stand-in herdr on PATH, and a copy of `sleep` named `claude` under a copy
-of `bash` named `herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
+in a bare environment, a stand-in herdr on PATH, and a copy of `bash` named `claude`, waiting in
+`read` on a FIFO (a copy of a multi-call coreutils' `sleep` refuses a new name), under one named
+`herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
 `a_relay_waits_for_a_busy_agent_a_draft_and_a_grant`, `a_relay_not_seen_in_the_transcript_is_unknown`.
 
 **Text in the preview pane is mdrev's viewer, as a guest** (#270,

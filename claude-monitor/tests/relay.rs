@@ -3,11 +3,13 @@
 //! a stand-in herdr on PATH that answers `agent get` and `pane read` from files and takes
 //! `pane.send_text` over its socket. No real pane, herdr or tmux server is touched.
 //!
-//! The "live Claude process" is a copy of `/bin/sleep` named `claude`, under a copy of
-//! `/bin/bash` named `herdr`, because the scan knows an agent by its executable's name and a
-//! herdr pane by herdr being the nearest multiplexer up the process's parents (`ucomm`). On macOS
-//! a copied system binary is killed at exec until it is signed again, so each copy is signed
-//! ad hoc (`codesign -s -`), which touches nothing but the copy.
+//! The "live Claude process" is a copy of `/bin/bash` named `claude`, waiting in its `read`
+//! builtin on a FIFO, under another copy named `herdr`, because the scan knows an agent by its
+//! executable's name and a herdr pane by herdr being the nearest multiplexer up the process's
+//! parents (`ucomm`). Not a copy of `sleep`: where coreutils is one multi-call binary (the Linux
+//! CI runner's) a copy named `claude` answers "unknown program 'claude'". On macOS a copied system
+//! binary is killed at exec until it is signed again, so each copy is signed ad hoc
+//! (`codesign -s -`), which touches nothing but the copy.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -172,10 +174,22 @@ impl World {
         let mux_exe = dir.join("mux/herdr");
         let claude_exe = dir.join("bin/claude");
         copy_binary("/bin/bash", &mux_exe);
-        copy_binary("/bin/sleep", &claude_exe);
+        copy_binary("/bin/bash", &claude_exe);
+        // It waits in a builtin, so it starts no child of its own: opened for reading and writing,
+        // the FIFO never gives an end of file, and `read` waits out its time.
+        let fifo = dir.join("wait.fifo");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
         let mux = Command::new(&mux_exe)
             .arg("-c")
-            .arg(format!("'{}' 600; :", claude_exe.display()))
+            .arg(format!(
+                "'{}' -c 'read -t 600 _ <> \"$0\"' '{}'; :",
+                claude_exe.display(),
+                fifo.display()
+            ))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", dir.join("home"))
