@@ -469,13 +469,17 @@ pub enum NamedRefusal {
     Several(Vec<u32>),
     /// The session's pane takes no send, for this reason.
     Pane(SendRefusal),
+    /// The session's pane is linked to a process whose record does not give the name (the same
+    /// session run in two panes, one of them renamed): `named` are the pids whose records give
+    /// it, `pane` the pid the pane send would type into.
+    OtherProcess { named: Vec<u32>, pane: u32 },
 }
 
 /// The live sessions whose processes' verified records give `name` (#s819): one entry per
-/// session, with the first such process and its record's directory, sorted by session. An attach
+/// session, with each such process and its record's directory, sorted by session. An attach
 /// client and its engine may both carry a record naming one session, which is one session.
-fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, u32, PathBuf)> {
-    let mut found: BTreeMap<String, (u32, PathBuf)> = BTreeMap::new();
+fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, Vec<(u32, PathBuf)>)> {
+    let mut found: BTreeMap<String, Vec<(u32, PathBuf)>> = BTreeMap::new();
     for p in procs {
         let (Some(given), Some(sid), Some(dir)) = (
             p.given_name.as_deref(),
@@ -487,13 +491,29 @@ fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, u32, PathBuf)> {
         if given == name {
             found
                 .entry(sid.to_string())
-                .or_insert_with(|| (p.pid, dir.clone()));
+                .or_default()
+                .push((p.pid, dir.clone()));
         }
     }
-    found
-        .into_iter()
-        .map(|(sid, (pid, dir))| (sid, pid, dir))
-        .collect()
+    found.into_iter().collect()
+}
+
+/// The named record that speaks for the pane a send would type into (#s819): the one of the
+/// process the pane is linked to, so the name and the idle check are that process's own. A pane
+/// linked to another process of the session (one whose record gives no name, or another) is
+/// refused: the name was given to a different pane.
+fn record_for_pane(
+    named: &[(u32, PathBuf)],
+    pane_pid: u32,
+) -> Result<(u32, PathBuf), NamedRefusal> {
+    named
+        .iter()
+        .find(|(pid, _)| *pid == pane_pid)
+        .cloned()
+        .ok_or_else(|| NamedRefusal::OtherProcess {
+            named: named.iter().map(|(pid, _)| *pid).collect(),
+            pane: pane_pid,
+        })
 }
 
 #[derive(Default)]
@@ -1399,12 +1419,21 @@ impl Index {
         self.scan(&mut st, &|_| {});
         st.scanned_at = Some(Instant::now());
         let mut found = named_sessions(&st.procs, name);
-        let (sid, record_pid, sessions_dir) = match found.len() {
+        let (sid, named) = match found.len() {
             0 => return Err(NamedRefusal::NoneNamed),
             1 => found.remove(0),
-            _ => return Err(NamedRefusal::Several(found.iter().map(|f| f.1).collect())),
+            _ => {
+                return Err(NamedRefusal::Several(
+                    found
+                        .iter()
+                        .filter_map(|f| f.1.first())
+                        .map(|p| p.0)
+                        .collect(),
+                ))
+            }
         };
         let pane = pane_target_in(&st, &sid).map_err(NamedRefusal::Pane)?;
+        let (record_pid, sessions_dir) = record_for_pane(&named, pane.pid)?;
         Ok(NamedTarget {
             pane,
             transcript: st.rows[&sid].path.clone(),
@@ -5822,16 +5851,49 @@ mod tests {
         procs[3].given_name = Some("hd-replay".into());
         let found = named_sessions(&procs, "hd-collab");
         assert_eq!(found.len(), 1, "one session, two processes");
-        assert_eq!((found[0].0.as_str(), found[0].1), (a, 700));
+        assert_eq!(found[0].0, a);
+        assert_eq!(
+            found[0].1.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [700, 701]
+        );
         assert_eq!(named_sessions(&procs, "hd-replay").len(), 1);
         assert!(named_sessions(&procs, "nobody").is_empty());
         named(&mut procs[3], a, "hd-replay");
         let two = named_sessions(&procs, "hd-replay");
         assert_eq!(
-            two.iter().map(|f| f.1).collect::<Vec<_>>(),
+            two.iter().map(|f| f.1[0].0).collect::<Vec<_>>(),
             [703, 702],
             "two sessions"
         );
+    }
+
+    /// #s819: one session run in two panes, only one of them renamed. The pane a send would type
+    /// into must be the renamed process's, whose record the idle check then reads; the other
+    /// pane is refused, naming both pids.
+    #[test]
+    fn a_named_session_types_only_into_the_pane_of_the_process_that_gave_the_name() {
+        let dir = PathBuf::from("/fixture/home/sessions");
+        let named = [(700, dir.clone())];
+        assert_eq!(record_for_pane(&named, 700), Ok((700, dir.clone())));
+        assert_eq!(
+            record_for_pane(&named, 701),
+            Err(NamedRefusal::OtherProcess {
+                named: vec![700],
+                pane: 701
+            })
+        );
+        // The same session under two processes, one of them named: only that one names it.
+        let sid = "11111111-2222-4333-8444-555555555555";
+        let mut procs = parse_ps("700 claude\n701 claude\n");
+        for p in procs.iter_mut() {
+            p.native_session = Identity::Verified(sid.into());
+            p.sessions_dir = Some(dir.clone());
+        }
+        procs[0].given_name = Some("hd-replay".into());
+        let found = named_sessions(&procs, "hd-replay");
+        assert_eq!(found.len(), 1);
+        assert!(record_for_pane(&found[0].1, 701).is_err());
+        assert_eq!(record_for_pane(&found[0].1, 700).unwrap().0, 700);
     }
 
     #[test]

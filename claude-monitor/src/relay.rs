@@ -138,6 +138,10 @@ pub fn parse_args(args: &[String]) -> Result<RelayArgs, String> {
             return Err(format!("{name} is given twice"));
         }
     }
+    // The id is judged as given, before any cleaning: `a<TAB>b` is refused, not read as `ab`.
+    if seen.get("--id").is_some_and(|id| !id_ok(id)) {
+        return Err("--id takes 1 to 64 of A-Z a-z 0-9 . _ : -".into());
+    }
     let mut take = |name: &str| -> Result<String, String> {
         seen.remove(name)
             .map(|v| clean_attr(&v))
@@ -254,7 +258,8 @@ pub fn envelope(a: &RelayArgs, via: &str, body: &str) -> String {
 }
 
 /// Is the agent idle enough to be typed to, at the transport's last look? Its own record's
-/// status must be `idle` or `shell` (measured 2026-12-03 over 18 sessions: `shell` is a turn that
+/// status must be `idle` or `shell` (measured for #s819 on 2026-12-03 over 18 sessions, by the
+/// task, not this code's tests: `shell` is a turn that
 /// ended with background shells still running, and herdr read each such pane `done` or `idle`;
 /// `busy` read `working`); in a herdr pane, herdr's status must be `idle` or `done` too. `record`
 /// is `None` where the record could not be read; `herdr` is `None` in a tmux pane.
@@ -299,6 +304,31 @@ pub fn refusal_outcome(r: SendRefusal) -> Outcome {
         | SendRefusal::PaneOtherTerminal
         | SendRefusal::ContinuedElsewhere
         | SendRefusal::PaneParked => Outcome::Failed(why),
+    }
+}
+
+/// What finding the session by its name came to, where it found no pane to type into.
+pub fn named_outcome(name: &str, r: NamedRefusal) -> Outcome {
+    let list = |pids: &[u32]| {
+        pids.iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    match r {
+        NamedRefusal::NoneNamed => {
+            Outcome::Failed(format!("no live session named {name} on this Mac"))
+        }
+        NamedRefusal::Several(pids) => Outcome::Failed(format!(
+            "{} live sessions are named {name} on this Mac (pids {}): rename one",
+            pids.len(),
+            list(&pids)
+        )),
+        NamedRefusal::OtherProcess { named, pane } => Outcome::Failed(format!(
+            "{name} is the name pid {} gave its session, but the session's pane is pid {pane}'s: nothing typed",
+            list(&named)
+        )),
+        NamedRefusal::Pane(r) => refusal_outcome(r),
     }
 }
 
@@ -573,19 +603,7 @@ fn attempt(
 ) -> Outcome {
     let target = match idx.resolve_named_pane(&a.to) {
         Ok(t) => t,
-        Err(NamedRefusal::NoneNamed) => {
-            return Outcome::Failed(format!("no live session named {} on this Mac", a.to))
-        }
-        Err(NamedRefusal::Several(pids)) => {
-            let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-            return Outcome::Failed(format!(
-                "{} live sessions are named {} on this Mac (pids {}): rename one",
-                pids.len(),
-                a.to,
-                pids.join(" and ")
-            ));
-        }
-        Err(NamedRefusal::Pane(r)) => return refusal_outcome(r),
+        Err(r) => return named_outcome(&a.to, r),
     };
     if let Err(outcome) =
         grant_verdict(world.requires_grant, || control::granted(idx, &target.pane))
@@ -800,6 +818,47 @@ mod tests {
         let mut a = args(&[]);
         a[7] = "no spaces".into();
         assert!(parse_args(&a).unwrap_err().contains("--id"));
+        a[7] = "a\tb".into();
+        assert!(
+            parse_args(&a).unwrap_err().contains("--id"),
+            "judged as given, not after its tab is dropped"
+        );
+    }
+
+    /// Two sessions with one name, and a name given in another pane than the one a send would
+    /// type into: each fails, naming the pids.
+    #[test]
+    fn a_name_that_does_not_pick_one_pane_fails_naming_the_pids() {
+        let o = named_outcome("hd-replay", NamedRefusal::Several(vec![702, 703]));
+        assert_eq!(
+            (o.line(), o.code()),
+            (
+                "failed: 2 live sessions are named hd-replay on this Mac (pids 702 and 703): rename one"
+                    .to_string(),
+                1
+            )
+        );
+        let o = named_outcome(
+            "hd-replay",
+            NamedRefusal::OtherProcess {
+                named: vec![700],
+                pane: 701,
+            },
+        );
+        assert_eq!(o.code(), 1);
+        assert!(
+            o.line().contains("700") && o.line().contains("701"),
+            "{}",
+            o.line()
+        );
+        assert_eq!(
+            named_outcome("x", NamedRefusal::NoneNamed).line(),
+            "failed: no live session named x on this Mac"
+        );
+        assert_eq!(
+            named_outcome("x", NamedRefusal::Pane(SendRefusal::PaneNotForeground)).code(),
+            75
+        );
     }
 
     /// The envelope, exactly: the attributes in order, escaped, with control characters dropped
