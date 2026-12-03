@@ -298,16 +298,21 @@ export function humanTokens(n) {
   return String(v);
 }
 
+/** #s828: the causes a compaction's head may name (`compact_cause`), as the tick's title words them. */
+const COMPACT_CAUSES = Object.freeze({ away: "while the person was away", cache: "after the prompt cache expired" });
 /** What the turns pane draws for a compaction record (#86): a glyph for how it happened —
  *  automatic (the context filled) or by hand (`/compact`) — its tooltip, and the context size
  *  from → to when the record knows both. No prose. */
 export function compactionTick(head = {}) {
   const manual = head.compact_trigger === "manual";
   const pre = Number(head.compact_pre) || 0, post = Number(head.compact_post) || 0;
+  // #s828: an automatic compaction the client ran for another reason than a full context says
+  // which, from the cause its notice named; "the context filled" is said only where none did.
+  const why = !manual && Object.hasOwn(COMPACT_CAUSES, head.compact_cause) ? COMPACT_CAUSES[head.compact_cause] : "";
   return {
     trigger: manual ? "manual" : "auto",
     glyph: manual ? "✂" : "⟳",
-    title: manual ? "Compacted by hand (/compact)" : "Compacted automatically — the context filled",
+    title: manual ? "Compacted by hand (/compact)" : why ? `Compacted automatically ${why}` : "Compacted automatically — the context filled",
     sizes: pre > 0 && post > 0 ? `${humanTokens(pre)} → ${humanTokens(post)}` : "",
   };
 }

@@ -281,11 +281,13 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
             o.insert("args".into(), json!(args));
             o.insert("output".into(), json!(output));
         }
+        // #s828: the cause stays off the stream (`--json` unchanged); the divider says it.
         Block::Compaction {
             trigger,
             pre_tokens,
             post_tokens,
             summary,
+            ..
         } => {
             o.insert("trigger".into(), json!(trigger.as_str()));
             o.insert("pre_tokens".into(), json!(pre_tokens));

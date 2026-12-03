@@ -1663,9 +1663,10 @@ impl Emitter<'_> {
                 pre_tokens,
                 post_tokens,
                 summary,
+                cause,
             } => {
                 let id = self.block_id();
-                let text = compaction_summary(*trigger, *pre_tokens, *post_tokens);
+                let text = compaction_summary(*trigger, *cause, *pre_tokens, *post_tokens);
                 o.insert("id".into(), json!(id));
                 // `epoch` is what tells the renderer to add the sidebar seam — the record has no
                 // `turn`, so the turn-driven sidebar path would otherwise pass it by.
@@ -1675,6 +1676,10 @@ impl Emitter<'_> {
                 // as a glyph and "from → to" must not parse prose. Sizes only when both are
                 // known, as the summary shows them.
                 head.insert("compact_trigger".into(), json!(trigger.as_str()));
+                // #s828: why the client compacted, where its notice said (`away`, `cache`).
+                if let Some(cause) = cause {
+                    head.insert("compact_cause".into(), json!(cause.as_str()));
+                }
                 if *pre_tokens > 0 && *post_tokens > 0 {
                     head.insert("compact_pre".into(), json!(pre_tokens));
                     head.insert("compact_post".into(), json!(post_tokens));
@@ -6727,6 +6732,7 @@ mod tests {
                 pre_tokens: 996_000,
                 post_tokens: 18_000,
                 summary: "continued…".into(),
+                cause: None,
             },
             Block::UserText("after".into()),
         ];
@@ -6768,6 +6774,56 @@ mod tests {
             .map(|e| (e.id.as_str(), e.epoch))
             .collect::<Vec<_>>();
         assert_eq!(rows, vec![("t1", false), ("b1", true), ("t2", false)]);
+        assert!(
+            d["head"].get("compact_cause").is_none(),
+            "no cause where no notice named one: {d}"
+        );
+    }
+
+    /// #s828: a divider whose notice named its cause carries it in the head, as a word the app
+    /// shell's tick reads (`compact_cause`), and says it in the summary every page shows.
+    #[test]
+    fn a_compactions_cause_rides_its_head() {
+        use crate::model::{CompactCause, CompactTrigger};
+        for (cause, word, summary) in [
+            (
+                CompactCause::WhileAway,
+                "away",
+                "context compacted · auto · while away · 996.0k → 18.0k",
+            ),
+            (
+                CompactCause::CacheExpired,
+                "cache",
+                "context compacted · auto · after the prompt cache expired · 996.0k → 18.0k",
+            ),
+        ] {
+            let blocks = vec![
+                Block::UserText("before".into()),
+                Block::Compaction {
+                    trigger: CompactTrigger::Auto,
+                    pre_tokens: 996_000,
+                    post_tokens: 18_000,
+                    summary: "continued…".into(),
+                    cause: Some(cause),
+                },
+            ];
+            let (jsonl, _) = build_jsonl(
+                &blocks,
+                &[Some(1000.0)],
+                &[],
+                &[],
+                &FoldPolicy::default(),
+                "/repo",
+                true,
+                false,
+                None,
+                json!({ "t": "meta" }),
+            );
+            let d: Value = serde_json::from_str(jsonl.lines().nth(2).unwrap()).unwrap();
+            assert_eq!(d["kind"], json!("compaction"));
+            assert_eq!(d["head"]["compact_cause"], json!(word));
+            assert_eq!(d["head"]["summary"], json!(summary));
+        }
     }
 
     /// #s754: a notice from agent-accounts is a record of its own kind, like a compaction no turn

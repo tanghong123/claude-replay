@@ -2,19 +2,30 @@
 //! HTML exporter both need (spawn chips, activity/turn summaries, tool display names, edit
 //! summaries, …). Pure text over `crate::model::{Block, SubAgent}`; no ratatui/theme.
 
-use crate::model::{Block, CompactTrigger, SubAgent, ToolDuration, ToolExecution, ToolStatus};
+use crate::model::{
+    Block, CompactCause, CompactTrigger, SubAgent, ToolDuration, ToolExecution, ToolStatus,
+};
 
-/// The compaction divider's one-line text — `context compacted · auto · 725k → 7.0k` (#108).
-/// Shared so the TUI rule, the HTML divider, and `--dump` say the same thing; each surface
-/// adds its own decoration (the TUI's `──` rule, the HTML's hairline).
-pub fn compaction_summary(trigger: CompactTrigger, pre_tokens: u64, post_tokens: u64) -> String {
+/// The compaction divider's one-line text — `context compacted · auto · 725k → 7.0k` (#108),
+/// and with its cause where the client named one, `context compacted · auto · while away ·
+/// 725k → 7.0k` (#s828). Shared so the TUI rule, the HTML divider, and `--dump` say the same
+/// thing; each surface adds its own decoration (the TUI's `──` rule, the HTML's hairline).
+pub fn compaction_summary(
+    trigger: CompactTrigger,
+    cause: Option<CompactCause>,
+    pre_tokens: u64,
+    post_tokens: u64,
+) -> String {
+    let why = cause
+        .map(|c| format!(" · {}", c.phrase()))
+        .unwrap_or_default();
     // Sizes only when the transcript recorded them — a boundary with no token figures still
     // deserves its divider, and `0 → 0` would be a claim the record never made.
     if pre_tokens == 0 && post_tokens == 0 {
-        return format!("context compacted · {trigger}");
+        return format!("context compacted · {trigger}{why}");
     }
     format!(
-        "context compacted · {trigger} · {} → {}",
+        "context compacted · {trigger}{why} · {} → {}",
         crate::metrics::human_tokens(pre_tokens),
         crate::metrics::human_tokens(post_tokens),
     )
@@ -445,6 +456,24 @@ pub fn run_changes(tools: &[Block]) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #s828: the cause goes after the trigger, with or without sizes, and none says nothing new.
+    #[test]
+    fn a_compaction_summary_names_its_cause_after_the_trigger() {
+        let away = Some(CompactCause::WhileAway);
+        assert_eq!(
+            compaction_summary(CompactTrigger::Auto, away, 725_000, 7_000),
+            "context compacted · auto · while away · 725.0k → 7.0k"
+        );
+        assert_eq!(
+            compaction_summary(CompactTrigger::Auto, Some(CompactCause::CacheExpired), 0, 0),
+            "context compacted · auto · after the prompt cache expired"
+        );
+        assert_eq!(
+            compaction_summary(CompactTrigger::Auto, None, 725_000, 7_000),
+            "context compacted · auto · 725.0k → 7.0k"
+        );
+    }
 
     /// #s83 and #s456: a receipt alone is its sentence and brings no reply; a receipt line saying
     /// the report follows, with a report after it (a resumed sub-agent's, framed hand-back

@@ -160,7 +160,12 @@ impl Entry {
         if kind == "compaction" {
             let head = record.get("head").unwrap_or(&Value::Null);
             let mut c = Map::new();
-            for k in ["compact_trigger", "compact_pre", "compact_post"] {
+            for k in [
+                "compact_trigger",
+                "compact_cause",
+                "compact_pre",
+                "compact_post",
+            ] {
                 if let Some(v) = head.get(k) {
                     c.insert(k.into(), v.clone());
                 }
@@ -573,7 +578,7 @@ mod tests {
                 {"kind": "read", "head": {"name": "Read", "path": "/r/a.md", "sig": "rv1"}},
                 {"kind": "tool", "head": {}},
             ]}]}),
-            json!({"t": "block", "kind": "compaction", "id": "b2", "epoch": true, "head": {"compact_trigger": "manual", "compact_pre": 9000, "compact_post": 100, "summary": "long"}}),
+            json!({"t": "block", "kind": "compaction", "id": "b2", "epoch": true, "head": {"compact_trigger": "auto", "compact_cause": "away", "compact_pre": 9000, "compact_post": 100, "summary": "long"}}),
             json!({"t": "block", "kind": "peer", "id": "t2", "turn": 2, "label": "tern: look", "head": {"from": "tern", "mode": "bypass", "other": 1}, "body": []}),
             json!({"t": "block", "kind": "tool", "tool": "Artifact", "id": "b3", "head": {"name": "Artifact", "artifact": {"url": "https://x/1", "name": "Deck", "icon": "chart"}, "path": "/r/a.md", "fsig": "fs1", "sig": "rv1"}}),
             json!({"t": "block", "kind": "user", "id": "t3", "turn": 3, "label": "about that", "reply_context": {"version": 1, "items": [{"quote": "q"}]}, "body": []}),
@@ -696,7 +701,7 @@ mod tests {
         let c = Entry::of(&r[2], 0, b"x").compaction.unwrap();
         assert_eq!(
             Value::Object(c),
-            json!({"compact_trigger": "manual", "compact_pre": 9000, "compact_post": 100})
+            json!({"compact_trigger": "auto", "compact_cause": "away", "compact_pre": 9000, "compact_post": 100})
         );
         let peer = Entry::of(&r[3], 0, b"x").turn.unwrap();
         assert_eq!(
@@ -755,7 +760,7 @@ mod tests {
         );
         assert_eq!(
             all["compactions"],
-            json!([{"r": 2, "head": {"compact_trigger": "manual", "compact_pre": 9000, "compact_post": 100}}])
+            json!([{"r": 2, "head": {"compact_trigger": "auto", "compact_cause": "away", "compact_pre": 9000, "compact_post": 100}}])
         );
         assert_eq!(
             all["notices"],

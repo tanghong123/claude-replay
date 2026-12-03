@@ -675,6 +675,7 @@ impl<'a> Replayer<'a> {
                         pre_tokens: *pre_tokens,
                         post_tokens: *post_tokens,
                         summary: String::new(),
+                        cause: None,
                     });
                 }
                 Message::CompactUsage {
@@ -717,6 +718,39 @@ impl<'a> Replayer<'a> {
                             }
                         }
                         _ => self.out.push(Block::ToolResult(text.clone())),
+                    }
+                }
+                Message::CompactCause { cause: why } => {
+                    // #s828: the notice comes a few records after its boundary, and between them
+                    // the client writes back what the compaction kept: the files (attachments)
+                    // and the session's context, of which the model in use folds to a loose note
+                    // (measured: 12 notices in 6 transcripts, each 14 to 16 lines on, nothing
+                    // else folded between). So the back-reference reaches over attachments and
+                    // loose notes and nothing else: any other block (work, a prompt) means this
+                    // notice follows no divider, and a later compaction's own boundary stops it
+                    // before an older one. Accepted, never measured: a notice with no boundary
+                    // of its own, after an automatic divider no notice followed with only notes
+                    // between (an API error, a hook's), would be given to that divider. Only an
+                    // automatic compaction takes one; one asked for by hand was not the client's
+                    // doing. The divider is in the open window, since nothing between them opens
+                    // a turn.
+                    let at = self
+                        .out
+                        .iter()
+                        .rposition(|b| !matches!(b, Block::Attachment(_) | Block::ToolResult(_)));
+                    if let Some(rel) = at {
+                        if let Block::Compaction {
+                            cause,
+                            trigger: CompactTrigger::Auto,
+                            ..
+                        } = &mut self.out[rel]
+                        {
+                            if cause.is_none() {
+                                *cause = Some(*why);
+                                // A divider a reader already holds just changed (#54/#61).
+                                note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
+                            }
+                        }
                     }
                 }
                 Message::SkillBody { text, fallback } => {
