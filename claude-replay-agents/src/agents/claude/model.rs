@@ -1633,6 +1633,21 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // API-error ASSISTANT record, the same stop recorded another way, read since #s470
             // (the assistant entry below).
             "refusedMessageId",
+            // #s829 (client 2.1.335): a boolean the client spreads only when set, so always `true`.
+            // The 2.1.335 bundle sets it on two kinds of record: (1) the continuation note above,
+            // now part of one retry (the `system` notice before it, dropped, ends "safeguards
+            // stopped the response above · continuing once with that noted"); (2) the error
+            // results it writes for calls in the stopped reply that had not finished (`is_error`,
+            // `toolDenialKind` "interrupted" or "cancelled"). Measured 2026-12-03 on denali: ONE
+            // record, writer (1), beside `refusedMessageId` naming the reply just before it
+            // (`stop_reason: "refusal"`, category "cyber"); 1.604.0 still folded that note under
+            // its `Block::SafetyStop` mark. Unread: the key says the client goes on once, which the
+            // mark and the work after it already show. REVISIT: (1) the key on a tool result,
+            // writer (2): how such a card reads (probably Failed, from `is_error`), and whether a
+            // call that never ran because its reply was stopped should say so, a RENDER question
+            // for the owner; (2) a value other than `true`; (3) the key on another record type, or
+            // on a note whose `refusedMessageId` names no stopped reply.
+            "refusalRetry",
             // #s500 (client 2.1.325): on the note the client writes to the model after it withdrew
             // a reply whose tool call it could not use (`isMeta`, `turnCompanion`, a string content
             // "The previous response failed to produce a valid tool call. Please retry the tool
@@ -13425,6 +13440,55 @@ mod tests {
             }),
             "{:#?}",
             parse(&bare)
+        );
+    }
+
+    /// #s829: Claude Code 2.1.335 marks the continuation note `refusalRetry: true` (one retry; the
+    /// notice before it says "continuing once with that noted"). The key is known, so the sweep
+    /// reports nothing, and the note still folds to ONE `SafetyStop` mark on both parse paths.
+    /// Removing the key from the user arm of the census turns this red.
+    #[test]
+    fn a_refusal_note_s_refusal_retry_is_known_and_the_stop_still_folds() {
+        unknown_watch_keys(true);
+        const NOTE: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded.";
+        let jsonl = r##"
+{"type":"user","version":"2.1.335","sessionId":"s-s829","uuid":"u1","timestamp":"2026-12-03T01:00:00.000Z","message":{"role":"user","content":"chart the gannet ledges"}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s829","uuid":"a1","timestamp":"2026-12-03T01:00:01.000Z","message":{"id":"msg_s829a","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"This request was flagged."},"content":[{"type":"thinking","thinking":"The ledges face the sea.","signature":"x"}]}}
+{"type":"system","subtype":"informational","level":"notice","isMeta":false,"version":"2.1.335","sessionId":"s-s829","uuid":"y1","timestamp":"2026-12-03T01:00:01.500Z","content":"The safeguards stopped the response above · continuing once with that noted"}
+{"type":"user","version":"2.1.335","sessionId":"s-s829","uuid":"u2","timestamp":"2026-12-03T01:00:02.000Z","isMeta":true,"turnCompanion":true,"ownNote":true,"refusedMessageId":"msg_s829a","refusalRetry":true,"message":{"role":"user","content":"NOTE"}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s829","uuid":"a2","timestamp":"2026-12-03T01:00:03.000Z","message":{"id":"msg_s829b","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"The ledge chart is in gannet-notes.md."}]}}
+"##
+        .replace("NOTE", NOTE);
+        assert!(
+            jsonl.contains(r#""refusalRetry":true"#),
+            "the fixture carries the key"
+        );
+        let blocks = parse(&jsonl);
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s829"))
+            .collect();
+        assert!(seen.is_empty(), "nothing reported: {seen:?}");
+        let marks: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::SafetyStop { .. }))
+            .collect();
+        assert_eq!(
+            marks,
+            [&Block::SafetyStop {
+                category: Some("cyber".into()),
+                note: NOTE.into()
+            }],
+            "one mark, the category and the note whole: {blocks:#?}"
+        );
+        assert!(
+            !blocks.iter().any(|b| matches!(b, Block::ToolResult(t) if t.contains("stopped by a safety classifier"))),
+            "the note does not draw as its own result line: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(jsonl.lines(), &mut Vec::new()),
+            "both parse paths agree"
         );
     }
 
