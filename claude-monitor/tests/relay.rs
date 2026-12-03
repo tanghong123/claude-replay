@@ -49,7 +49,11 @@ fn write_script(path: &Path, body: &str) {
 /// A system binary copied under another name, signed again on macOS so it runs.
 fn copy_binary(from: &str, to: &Path) {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::copy(from, to).unwrap();
+    // A `cp` child writes the copy, never this process (#s241): on Linux a test thread that forks
+    // while this one holds the file open for writing hands its child that descriptor, and the
+    // copy's exec then fails with ETXTBSY. CI met it here, as "the stand-in claude never started".
+    let copied = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(copied.success(), "cp {from} {}", to.display());
     if cfg!(target_os = "macos") {
         // codesign now and then refuses one of several run at once; a second try signs it.
         let mut said = String::new();
@@ -181,7 +185,8 @@ impl World {
             .current_dir(&proj)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // Kept, so a stand-in that cannot start says why in the assertion below.
+            .stderr(std::fs::File::create(dir.join("mux.stderr")).unwrap())
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -201,7 +206,8 @@ impl World {
             }
             assert!(
                 Instant::now() < deadline,
-                "the stand-in claude never started"
+                "the stand-in claude never started; its shell said: {:?}",
+                std::fs::read_to_string(dir.join("mux.stderr")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(50));
         };
