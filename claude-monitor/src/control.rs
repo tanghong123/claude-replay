@@ -730,14 +730,20 @@ pub fn tmux_cmd(sock: Option<&str>, args: &[&str], what: &str) -> Result<()> {
 ///     its first choice, so then nothing is submitted (`paste_then_enter`).
 ///  4. `display-message` announces the send on the pane's STATUS LINE (§3.3 — verified NOT
 ///     to enter stdin), so the injection is visible in the target, never silent.
+///
+/// `before_first_byte` runs once the prompt is in tmux's buffer and before it is pasted
+/// ([`TypeHooks`]); an `Err` from it pastes nothing and holds.
 pub fn tmux_send(
     sock: Option<&str>,
     pane: &str,
     prompt: &str,
     shows: impl Fn() -> InputLine,
+    before_first_byte: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), HerdrSendError> {
+    tmux_load(sock, prompt).map_err(HerdrSendError::Failed)?;
+    before_first_byte().map_err(HerdrSendError::Held)?;
     paste_then_enter(
-        || tmux_paste(sock, pane, prompt),
+        || tmux_paste(sock, pane),
         shows,
         // 3) submit with a single Enter.
         || tmux_cmd(sock, &["send-keys", "-t", pane, "Enter"], "send-keys Enter"),
@@ -782,11 +788,12 @@ fn paste_then_enter(
     enter().map_err(HerdrSendError::Failed)
 }
 
-/// Steps 1 and 2 of [`tmux_send`]: the prompt into a named buffer through stdin, then pasted
-/// bracketed into the pane.
-fn tmux_paste(sock: Option<&str>, pane: &str, prompt: &str) -> Result<()> {
-    const BUF: &str = "agent-monitor-send";
+/// The named tmux buffer a send pastes from.
+const TMUX_SEND_BUF: &str = "agent-monitor-send";
 
+/// Step 1 of [`tmux_send`]: the prompt into a named buffer through stdin. Nothing reaches the pane.
+fn tmux_load(sock: Option<&str>, prompt: &str) -> Result<()> {
+    const BUF: &str = TMUX_SEND_BUF;
     // 1) prompt → a named tmux buffer, via stdin (never argv).
     {
         use std::io::Write;
@@ -811,10 +818,14 @@ fn tmux_paste(sock: Option<&str>, pane: &str, prompt: &str) -> Result<()> {
             anyhow::bail!("tmux load-buffer failed (exit {:?})", status.code());
         }
     }
-    // 2) paste it bracketed into the pane, deleting the buffer after.
+    Ok(())
+}
+
+/// Step 2 of [`tmux_send`]: the buffer pasted bracketed into the pane, and deleted after.
+fn tmux_paste(sock: Option<&str>, pane: &str) -> Result<()> {
     tmux_cmd(
         sock,
-        &["paste-buffer", "-d", "-p", "-b", BUF, "-t", pane],
+        &["paste-buffer", "-d", "-p", "-b", TMUX_SEND_BUF, "-t", pane],
         "paste-buffer",
     )
 }
@@ -1478,19 +1489,34 @@ pub(crate) fn herdr_run(
 /// a `-` is typed literally). A multi-line prompt arrives as one draft; its newline does not
 /// submit (measured).
 fn herdr_send_text(socket: &std::path::Path, pane: &str, text: &str) -> Result<()> {
-    use std::io::{BufRead, Write};
+    herdr_send_text_on(&herdr_connect(socket)?, pane, text)
+}
+
+/// A connection to the pane's herdr server, bounded as every herdr step is.
+fn herdr_connect(socket: &std::path::Path) -> Result<std::os::unix::net::UnixStream> {
     let stream = std::os::unix::net::UnixStream::connect(socket)
         .with_context(|| format!("connect to the herdr server at {}", socket.display()))?;
     stream.set_read_timeout(Some(HERDR_STEP))?;
     stream.set_write_timeout(Some(HERDR_STEP))?;
+    Ok(stream)
+}
+
+/// [`herdr_send_text`] over a connection already made.
+fn herdr_send_text_on(
+    stream: &std::os::unix::net::UnixStream,
+    pane: &str,
+    text: &str,
+) -> Result<()> {
+    use std::io::{BufRead, Write};
     let request = json!({
         "id": "agent-monitor-send",
         "method": "pane.send_text",
         "params": {"pane_id": pane, "text": text},
     });
-    (&stream).write_all(format!("{request}\n").as_bytes())?;
+    let mut writer = stream;
+    writer.write_all(format!("{request}\n").as_bytes())?;
     let mut reply = String::new();
-    std::io::BufReader::new(&stream)
+    std::io::BufReader::new(stream)
         .read_line(&mut reply)
         .context("read the herdr server's reply")?;
     let v: serde_json::Value = serde_json::from_str(reply.trim()).context("the herdr reply")?;
@@ -1644,6 +1670,40 @@ pub enum HerdrSendError {
     Failed(anyhow::Error),
 }
 
+/// What a caller other than the page asks of a pane send (#s819, `agent-monitor relay`). The
+/// page's send passes [`TypeHooks::NONE`] and behaves as it always did.
+pub struct TypeHooks<'a> {
+    /// One more check at the transport's last look before typing, given herdr's agent status
+    /// (`Some("unknown")` when herdr names none) in a herdr pane and `None` in a tmux pane. An
+    /// `Err` holds the send with that reason, nothing typed.
+    pub gate: &'a dyn Fn(Option<&str>) -> Result<(), String>,
+    /// Runs once, after every check and right before the first byte reaches the pane (on a herdr
+    /// server already connected to; with the prompt already in tmux's buffer). An `Err` holds the
+    /// send, nothing typed. Whatever the send answers after it ran, something may have been typed.
+    pub before_first_byte: &'a dyn Fn() -> Result<(), String>,
+    /// Type the prompt into a herdr pane as ONE bracketed paste (`ESC[200~ … ESC[201~`), the
+    /// markers put around it after every control character is taken out, as a terminal pastes.
+    /// A tmux send always pastes bracketed (`paste-buffer -p`).
+    pub bracketed: bool,
+}
+
+fn no_gate(_: Option<&str>) -> Result<(), String> {
+    Ok(())
+}
+
+fn nothing_first() -> Result<(), String> {
+    Ok(())
+}
+
+impl TypeHooks<'static> {
+    /// The page's send: no further check, nothing before the first byte, typed as text.
+    pub const NONE: TypeHooks<'static> = TypeHooks {
+        gate: &no_gate,
+        before_first_byte: &nothing_first,
+        bracketed: false,
+    };
+}
+
 /// Type a prompt into a live agent's herdr pane (#s226): prove the pane runs this session and
 /// that its input is empty and no dialog is open (`herdr_send_verdict`), type the prompt through
 /// the socket, look AGAIN — the typed text must be in the input and no dialog open — and only
@@ -1666,10 +1726,12 @@ pub fn herdr_send(
         client_wait,
         prompt,
         images,
+        &TypeHooks::NONE,
     )
 }
 
-fn herdr_send_with(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn herdr_send_with(
     program: &std::ffi::OsStr,
     socket: Option<&str>,
     pane: &str,
@@ -1677,6 +1739,7 @@ fn herdr_send_with(
     client_wait: bool,
     prompt: &str,
     images: &SentImages,
+    hooks: &TypeHooks,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
     let look = || -> Result<(HerdrAgent, InputLine), HerdrSendError> {
@@ -1700,6 +1763,12 @@ fn herdr_send_with(
         &herdr_cli(program, &socket, &["agent", "get", pane]).map_err(HerdrSendError::Failed)?,
     );
     herdr_send_verdict(sid, pane, &agent, InputLine::Empty, false).map_err(HerdrSendError::Held)?;
+    // #s819: the caller's own check, at this last look.
+    (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")))
+        .map_err(HerdrSendError::Held)?;
+    if !images.items.is_empty() {
+        (hooks.before_first_byte)().map_err(HerdrSendError::Held)?;
+    }
     // #s237: each image first, as Claude Code takes a pasted path (measured): saved, then its
     // path PASTED (bracketed, as a terminal pastes) becomes `[Image #N]` in the input, and on
     // Enter an image in the prompt itself. Saved only now, past every check, so a held send
@@ -1740,10 +1809,17 @@ fn herdr_send_with(
             )));
         }
     }
-    let text = herdr_text(prompt);
+    let mut text = herdr_text(prompt);
+    // #s819: one bracketed paste, its markers put on after `herdr_text` took every control
+    // character out, so none from the prompt can end the paste.
+    if hooks.bracketed && !text.is_empty() {
+        text = format!("\u{1b}[200~{text}\u{1b}[201~");
+    }
     if !text.is_empty() {
         if images.items.is_empty() {
-            herdr_send_text(&socket, pane, &text).map_err(HerdrSendError::Failed)?;
+            let stream = herdr_connect(&socket).map_err(HerdrSendError::Failed)?;
+            (hooks.before_first_byte)().map_err(HerdrSendError::Held)?;
+            herdr_send_text_on(&stream, pane, &text).map_err(HerdrSendError::Failed)?;
         } else {
             herdr_send_text(&socket, pane, &format!(" {text}")).map_err(part_way)?;
         }
@@ -2127,35 +2203,8 @@ fn send_tmux_checked(
         return Ok(no_consent_body());
     }
     Ok(match &target.addr {
-        index::PaneAddr::Tmux { sock, pane } => {
-            // #s336, #s335: nothing is typed while a dialog is open, nor unless the agent holds
-            // the pane's foreground right now.
-            let read = |args: &[&str]| {
-                index::run_bounded_env(args, &[], std::time::Duration::from_secs(5))
-            };
-            if let Err(why) = tmux_before_typing(&target, read) {
-                return Ok(json!({"ok": false, "code": "held", "error": why}));
-            }
-            // #s339: a pane the reader scrolled back goes back to its agent first.
-            let quit = || {
-                tmux_cmd(
-                    sock.as_deref(),
-                    &["copy-mode", "-q", "-t", pane],
-                    "copy-mode -q",
-                )
-            };
-            if let Err(why) = leave_pane_mode(sock.as_deref(), pane, read, quit) {
-                return Ok(json!({"ok": false, "code": "held", "error": why}));
-            }
-            // A pane scrolled back while the paste is awaited would take the Enter as leaving
-            // the mode (#s339): no input counts as shown there.
-            let shows = || match pane_modes(sock.as_deref(), pane, &read) {
-                Some(0) => {
-                    tmux_input_line(target.agent, &read(&tmux_capture(sock.as_deref(), pane)))
-                }
-                _ => InputLine::Missing,
-            };
-            match tmux_send(sock.as_deref(), pane, prompt, shows) {
+        index::PaneAddr::Tmux { .. } => {
+            match tmux_send_checked(&target, prompt, &TypeHooks::NONE) {
                 Ok(()) => json!({"ok": true, "sid": sid, "via": "tmux"}),
                 Err(HerdrSendError::Held(why)) => {
                     json!({"ok": false, "code": "held", "error": why})
@@ -2188,9 +2237,52 @@ fn send_tmux_checked(
     })
 }
 
+/// A send into a live agent's tmux pane, every check made right before typing (#s336, #s335,
+/// #s338, #s339), with a caller's own hooks (#s819; the page passes [`TypeHooks::NONE`]).
+pub(crate) fn tmux_send_checked(
+    target: &index::PaneTarget,
+    prompt: &str,
+    hooks: &TypeHooks,
+) -> Result<(), HerdrSendError> {
+    let index::PaneAddr::Tmux { sock, pane } = &target.addr else {
+        return Err(HerdrSendError::Held(
+            "not a tmux pane, so nothing was typed".into(),
+        ));
+    };
+    // #s336, #s335: nothing is typed while a dialog is open, nor unless the agent holds
+    // the pane's foreground right now.
+    let read = |args: &[&str]| index::run_bounded_env(args, &[], std::time::Duration::from_secs(5));
+    tmux_before_typing(target, read).map_err(HerdrSendError::Held)?;
+    // #s339: a pane the reader scrolled back goes back to its agent first.
+    let quit = || {
+        tmux_cmd(
+            sock.as_deref(),
+            &["copy-mode", "-q", "-t", pane],
+            "copy-mode -q",
+        )
+    };
+    leave_pane_mode(sock.as_deref(), pane, read, quit).map_err(HerdrSendError::Held)?;
+    // #s819: the caller's own check, at this last look.
+    (hooks.gate)(None).map_err(HerdrSendError::Held)?;
+    // A pane scrolled back while the paste is awaited would take the Enter as leaving
+    // the mode (#s339): no input counts as shown there.
+    let shows = || match pane_modes(sock.as_deref(), pane, &read) {
+        Some(0) => tmux_input_line(target.agent, &read(&tmux_capture(sock.as_deref(), pane))),
+        _ => InputLine::Missing,
+    };
+    tmux_send(
+        sock.as_deref(),
+        pane,
+        prompt,
+        shows,
+        hooks.before_first_byte,
+    )
+}
+
 /// The reader's standing grant covers this exact pane and process (#133; #s234: or a herdr
-/// restore of it). A send asks it, and so does reading or answering a dialog there (#s298).
-fn granted(idx: &index::Index, target: &index::PaneTarget) -> bool {
+/// restore of it). A send asks it, and so does reading or answering a dialog there (#s298), and
+/// `agent-monitor relay` while it requires the grant (`relay::RELAY_REQUIRES_PANE_GRANT`, #s819).
+pub(crate) fn granted(idx: &index::Index, target: &index::PaneTarget) -> bool {
     idx.consent().consents(
         target.addr.consent_sock().as_deref(),
         target.addr.pane(),
@@ -2788,6 +2880,14 @@ mod tests {
             self.send_images(prompt, &no_images())
         }
         fn send_images(&self, prompt: &str, images: &SentImages) -> Result<(), HerdrSendError> {
+            self.send_with(prompt, images, &TypeHooks::NONE)
+        }
+        fn send_with(
+            &self,
+            prompt: &str,
+            images: &SentImages,
+            hooks: &TypeHooks,
+        ) -> Result<(), HerdrSendError> {
             herdr_send_with(
                 self.fake.as_os_str(),
                 self.socket.to_str(),
@@ -2796,6 +2896,7 @@ mod tests {
                 false,
                 prompt,
                 images,
+                hooks,
             )
         }
         /// Serve one `pane.send_text` per entry, in turn; after each, the pane shows that entry's
@@ -2919,6 +3020,95 @@ mod tests {
             !calls.contains("line one"),
             "the prompt is never an argv: {calls}"
         );
+    }
+
+    /// #s819: a caller's hooks. Its gate sees herdr's status at the last look and holds with
+    /// nothing typed; its last word before the first byte runs once, after every check, and can
+    /// hold too; and a bracketed send is ONE paste whose markers go on after the prompt's own
+    /// control characters were taken out.
+    #[test]
+    fn herdr_send_hooks_gate_the_last_look_and_bracket_the_paste() {
+        let w = HerdrWorld::new("k");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let seen = std::cell::RefCell::new(Vec::<String>::new());
+        let firsts = std::cell::Cell::new(0);
+        let gate = |status: Option<&str>| {
+            seen.borrow_mut().push(status.unwrap_or("-").to_string());
+            if status == Some("idle") {
+                Err("the agent is idle, and this gate says no".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        let first = || {
+            firsts.set(firsts.get() + 1);
+            Ok(())
+        };
+        let hooks = TypeHooks {
+            gate: &gate,
+            before_first_byte: &first,
+            bracketed: true,
+        };
+        let held = w.send_with("hello", &no_images(), &hooks);
+        assert!(
+            matches!(held, Err(HerdrSendError::Held(ref why)) if why.contains("gate says no")),
+            "{}",
+            shown(&held)
+        );
+        assert_eq!(*seen.borrow(), ["idle"]);
+        assert_eq!(firsts.get(), 0, "nothing was about to be typed");
+        assert!(w.listener.borrow().is_some(), "no one connected");
+
+        // A last word that says no: connected, nothing typed.
+        let done = format!(r#"{{"agent_status":"done","agent_session":{{"value":"{SID}"}}}}"#);
+        w.set(
+            &done,
+            &screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        let refuse = || Err("someone else typed it first".to_string());
+        let server = w.serve((idle.clone(), screen("\u{276f}\u{a0}[Pasted text #1]")));
+        let held = w.send_with(
+            "x",
+            &no_images(),
+            &TypeHooks {
+                gate: &gate,
+                before_first_byte: &refuse,
+                bracketed: true,
+            },
+        );
+        assert!(
+            matches!(held, Err(HerdrSendError::Held(ref why)) if why.contains("typed it first")),
+            "{}",
+            shown(&held)
+        );
+        // The server took a connection that carried nothing; its thread may fail answering it.
+        let request = server.join().unwrap_or_default();
+        assert!(request.is_empty(), "nothing was typed: {request}");
+
+        let w = HerdrWorld::new("b");
+        w.set(
+            &done,
+            &screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        let server = w.serve((done.clone(), screen("\u{276f}\u{a0}[Pasted text #1]")));
+        let sent = w.send_with(
+            "line one\u{1b}[201~\nline two\r\u{7}",
+            &no_images(),
+            &TypeHooks {
+                gate: &gate,
+                before_first_byte: &first,
+                bracketed: true,
+            },
+        );
+        assert!(sent.is_ok(), "{}", shown(&sent));
+        assert_eq!(firsts.get(), 1, "once, right before the first byte");
+        let request: serde_json::Value =
+            serde_json::from_str(server.join().unwrap().trim()).unwrap();
+        assert_eq!(
+            request["params"]["text"], "\u{1b}[200~line one[201~\nline two\n\u{1b}[201~",
+            "the prompt's own ESC is gone; the markers are the paste's"
+        );
+        assert_eq!(w.calls().matches("pane send-keys w1:p2 enter").count(), 1);
     }
 
     fn data_url(kind: &str, bytes: &[u8]) -> String {
@@ -3198,6 +3388,7 @@ mod tests {
             false,
             "x",
             &no_images(),
+            &TypeHooks::NONE,
         );
         assert!(
             matches!(bad, Err(HerdrSendError::Held(ref why)) if why.contains("not a herdr pane id"))
@@ -3211,6 +3402,7 @@ mod tests {
             false,
             "x",
             &no_images(),
+            &TypeHooks::NONE,
         );
         assert!(matches!(not_a_socket, Err(HerdrSendError::Failed(_))));
         let none = herdr_send_with(
@@ -3221,6 +3413,7 @@ mod tests {
             false,
             "x",
             &no_images(),
+            &TypeHooks::NONE,
         );
         assert!(matches!(none, Err(HerdrSendError::Failed(_))));
         assert_eq!(
