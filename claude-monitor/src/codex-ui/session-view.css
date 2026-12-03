@@ -1904,6 +1904,8 @@
 :where(#sessionView.pl-max-w-620) .renderer-state-more{display:none}
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head:has(>.renderer-change){grid-template-columns:11px max-content minmax(0,1fr) max-content}
 :where(#sessionView) .renderer[data-target="full"]>.renderer-head>.renderer-change{grid-row:2;grid-column:3;justify-self:start}
+:where(#sessionView) .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail)){grid-template-columns:11px max-content minmax(0,max-content) minmax(min-content,max-content) minmax(max-content,1fr)}
+:where(#sessionView) .renderer-change:has(>.hiddenfail){flex-wrap:wrap;row-gap:2px}
 :where(#sessionView) .renderer-target-link{direction:rtl}
 :where(#sessionView) .ctx-report{margin:4px 0 2px;padding:11px 13px;border:1px solid var(--process-content-border,var(--line));border-radius:8px;background:var(--process-content-bg,var(--panel))}
 :where(#sessionView) .ctx-head{margin-bottom:8px;color:var(--sub);font:11px/1.5 var(--mono)}
