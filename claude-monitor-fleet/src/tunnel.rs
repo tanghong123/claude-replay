@@ -230,6 +230,33 @@ impl Drop for Tunnel {
     }
 }
 
+#[cfg(test)]
+impl Tunnel {
+    /// A forward for a test, with no ssh: `cat` on the same kind of stdin pipe, so it runs, as a
+    /// held forward does, until it is killed. The ports are what the test says.
+    pub(crate) fn stand_in(local_port: u16, remote_port: u16) -> Self {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the stand-in forward");
+        let stdin = child.stdin.take().expect("its stdin is piped");
+        Self {
+            child,
+            _stdin: stdin,
+            local_port,
+            remote_port,
+        }
+    }
+
+    /// The forward drops, as an ssh does under a laptop lid: its child exits and is reaped.
+    pub(crate) fn drop_forward(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// A free loopback port, chosen by the kernel. The listener is closed immediately: the point is
 /// the number, and the process that will use it is `ssh`.
 pub fn free_port() -> Result<u16> {

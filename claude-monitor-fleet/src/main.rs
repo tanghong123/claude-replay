@@ -333,6 +333,21 @@ fn probe_authority(local: u16, spec: Option<&Reopen>) -> u16 {
     spec.map_or(local, |s| s.remote_port)
 }
 
+/// The answer to `GET /api/fleet`: `{"envs": [{"name", "url", "up", "code", "why"}, …]}`, one
+/// entry per environment, in the order they were brought up.
+///
+/// It has two readers. The fleet's own page follows `url`. The Agent Monitor Mac app runs
+/// `agent-monitor-fleet up --port N` as its tunnel helper and reads this answer every few seconds
+/// (design/monitor-hub.md D10). The app makes the shape a contract:
+/// - It keeps an entry only when `name` is a non-empty string and `url` is exactly
+///   `http://127.0.0.1:<port>/`. It sets anything else aside.
+/// - It sends to a machine only while `up` is JSON `true`. Any other value reads as down.
+/// - While a dropped forward is being re-opened, `url` keeps the old local port and `up` is
+///   false. That is what keeps the app from sending a token to a port another process may now
+///   hold.
+///
+/// Changing any of these changes the app's contract.
+/// `the_fleet_answer_keeps_the_shape_the_mac_app_reads` holds it.
 fn health_json(live: &Mutex<Vec<Live>>) -> String {
     let mut envs = Vec::new();
     if let Ok(mut guard) = live.lock() {
@@ -820,6 +835,132 @@ mod tests {
         assert_eq!(env["up"], false);
         assert_eq!(env["why"], "the monitor is not answering");
         assert_eq!(env["url"], format!("http://127.0.0.1:{dead}/"));
+    }
+
+    /// A loopback listener that answers every request with `200`, as a monitor does, until it is
+    /// dropped.
+    struct Answering {
+        port: u16,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Answering {
+        fn start() -> Self {
+            use std::io::{Read, Write};
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopping = Arc::clone(&stop);
+            let thread = std::thread::spawn(move || {
+                while !stopping.load(Ordering::Relaxed) {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    // An accepted stream inherits the listener's non-blocking mode on macOS.
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 256];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut buffer) {
+                            Ok(n) if n > 0 => request.extend_from_slice(&buffer[..n]),
+                            _ => break,
+                        }
+                    }
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                }
+            });
+            Self {
+                port,
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for Answering {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// #s820: the answer the Mac app reads, held as it reads it (see [`health_json`]). Four
+    /// machines: this one answering, one with nothing behind it, one through a forward that is
+    /// held, and one whose forward has dropped. At the dropped one's old local port something
+    /// answers HTTP, as another process may once the port is free. It must still read as down at
+    /// that old address, since a probe of the port would say up.
+    #[test]
+    fn the_fleet_answer_keeps_the_shape_the_mac_app_reads() {
+        let here = Answering::start();
+        let near = Answering::start();
+        let taken = Answering::start();
+        let dead = tunnel::free_port().unwrap();
+        let forward = |tunnel: Tunnel, host: &str| {
+            Some(Forward {
+                tunnel,
+                spec: Reopen {
+                    host: host.into(),
+                    ssh_options: Vec::new(),
+                    remote_port: 2727,
+                },
+            })
+        };
+        let mut dropped = Tunnel::stand_in(taken.port, 2727);
+        dropped.drop_forward();
+        let env = |name: &str, port: u16, forward: Option<Forward>| Live {
+            name: name.into(),
+            via: String::new(),
+            detail: String::new(),
+            port,
+            forward,
+        };
+        let live = Mutex::new(vec![
+            env("here", here.port, None),
+            env("gone", dead, None),
+            env(
+                "near",
+                near.port,
+                forward(Tunnel::stand_in(near.port, 2727), "near"),
+            ),
+            env("far", taken.port, forward(dropped, "far")),
+        ]);
+
+        let json: serde_json::Value = serde_json::from_str(&health_json(&live)).unwrap();
+        let envs = json["envs"].as_array().expect("`envs` is an array");
+        let read: Vec<(String, String, bool)> = envs
+            .iter()
+            .map(|e| {
+                (
+                    e["name"].as_str().expect("`name` is a string").to_owned(),
+                    e["url"].as_str().expect("`url` is a string").to_owned(),
+                    e["up"]
+                        .as_bool()
+                        .expect("`up` is a JSON bool: the app reads anything else as down"),
+                )
+            })
+            .collect();
+        let at = |port: u16| format!("http://127.0.0.1:{port}/");
+        assert_eq!(
+            read,
+            vec![
+                ("here".to_owned(), at(here.port), true),
+                ("gone".to_owned(), at(dead), false),
+                ("near".to_owned(), at(near.port), true),
+                ("far".to_owned(), at(taken.port), false),
+            ],
+            "each machine by name, at http://127.0.0.1:<port>/ exactly, in the fleet's order"
+        );
+        assert_eq!(
+            envs[3]["why"], "the ssh tunnel dropped — re-opening it",
+            "the dropped forward is down for its tunnel, whatever answers at its old port"
+        );
     }
 
     /// #s150: a probe names the monitor's own port, which through a forward is the remote one the
