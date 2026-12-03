@@ -911,12 +911,13 @@ Aries and the box stewards reach an agent on another Claude account by ssh to it
 `agent-monitor relay --to NAME --from-name … --from-box … --id … --task … --note … --reply …
 [--wait S]` there with the body on stdin; agent-monitor never writes across hosts. The session is
 the one live Claude whose own process record (believed by pid and start, as `claude_registry`
-believes it) gives that `name`, its `nameSource` not `derived` (measured on Claude Code 2.1.335:
-a name set by the person says `user`); none or two fail. Then the page's own pane decision
-(`Index::resolve_named_pane`, the same as `resolve_pane_send`), its grant (behind one switch,
+believes it) gives that `name`, its `nameSource` not `derived` (measured for #s819: a name set by
+the person says `user`); none or two fail, and so does a pane linked to another process of the
+session than the one whose record gave the name (the session resumed in a second pane). Then the
+page's own pane decision (`Index::resolve_named_pane`, the same as `resolve_pane_send`), its grant (behind one switch,
 `relay::RELAY_REQUIRES_PANE_GRANT`, on until the owner rules on s822), and the page's herdr or
 tmux send with `TypeHooks`: at the transport's last look the agent must be idle, its record's
-`status` re-read as `idle` or `shell` (measured over 18 sessions on 2026-12-03: `shell` is a turn
+`status` re-read as `idle` or `shell` (measured for #s819 over 18 sessions on 2026-12-03: `shell` is a turn
 that ended with background shells running, and herdr read each such pane `done` or `idle`; `busy`
 read `working`), and in a herdr pane herdr's `idle` or `done`. The message is one envelope,
 `<relayed-session-message from-name from-box to via id task note reply>`, its attributes escaped,
@@ -931,9 +932,15 @@ types nothing and answers from the record; a per-pane lock holds from the last l
 Enter. Its index is Claude-only and `without_writes`: no cost ledger, no agent-state pass, no
 `started-by.json`, and no root claim beside the live monitor. Over ssh PATH is `/usr/bin:/bin:…`,
 where herdr and tmux are not, so a missing one fails by name; callers run it through a login shell
-or with `/opt/homebrew/bin` on PATH. The cases are `relay::tests` and `tests/relay.rs` (the real
-binary in a bare environment, a stand-in herdr on PATH, and a copy of `sleep` named `claude` under
-a copy of `bash` named `herdr`, each signed ad hoc on macOS).
+or with `/opt/homebrew/bin` on PATH. The cases: `the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body`,
+`the_agent_is_typed_to_only_while_idle`, `the_grant_switch_asks_the_grant_only_while_on`,
+`the_ledger_answers_a_repeat_from_the_last_record_of_its_key`,
+`a_named_session_types_only_into_the_pane_of_the_process_that_gave_the_name`,
+`herdr_send_hooks_gate_the_last_look_and_bracket_the_paste`,
+`an_index_without_writes_leaves_the_cache_root_as_it_was`, and in `tests/relay.rs` the real binary
+in a bare environment, a stand-in herdr on PATH, and a copy of `sleep` named `claude` under a copy
+of `bash` named `herdr`, each signed ad hoc on macOS: `a_relay_to_an_idle_session_is_delivered_once`,
+`a_relay_waits_for_a_busy_agent_a_draft_and_a_grant`, `a_relay_not_seen_in_the_transcript_is_unknown`.
 
 **Text in the preview pane is mdrev's viewer, as a guest** (#270,
 `design/mdrev-in-the-preview-pane.md`; every text file since #s13), and **mdrev is PINNED** (#274, the owner: "only depend on
