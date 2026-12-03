@@ -1,5 +1,12 @@
 # Design: `claude-monitor-fleet` — several machines, one page
 
+> **The page of tabs is RETIRED (#s824, 2026-12-03).** The owner chose on #s821 that the Agent
+> Monitor Mac app lists every machine instead (`design/monitor-hub.md` D10, D12). The binary stays
+> as the app's tunnel helper: `up` still holds one SSH tunnel per machine and answers
+> `/api/fleet`, but serves no page and opens no browser; `/` says the page is retired and where
+> machines are read now. What follows is the design as it was built, kept for its reasoning about
+> tunnels, discovery and the config, which still holds.
+>
 > **v1 — BUILT.** The crate exists (`claude-monitor-fleet/`), the `monitor-fleet` integration
 > installs the Skill and slash command that let an agent drive it from one prompt, and the whole
 > thing is additive: `claude-monitor` is not modified, not extended, and gains no flag.

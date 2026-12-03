@@ -30,7 +30,7 @@ headless** — no TTY required.
 
 The workspace ships four runtime binaries — `agent-replay` (the viewer + exporters),
 `agent-monitor` (every session on the machine, one loopback page), `agent-monitor-fleet`
-(several machines' monitors behind one page), and `agent-jdi` (an unattended-run
+(SSH tunnels to several machines' monitors, for the Mac app), and `agent-jdi` (an unattended-run
 supervisor). The crates keep the historical `claude-replay-*` package names; only the
 binaries carry the product name.
 
@@ -870,7 +870,7 @@ batches reads/writes to avoid layout thrash.
 | `claude-replay-tui/src/store.rs` | `ArcLog` — the TUI's durable `Arc<Block>` store |
 | `claude-replay-html/src/html_export/{mod,bundle,serve,record_store}.rs` + `src/html/` | HTML render core · offline writers · live server · the wire-projection `RecordStore` · embedded CSS/JS |
 | `claude-monitor/` | `agent-monitor` — the machine-wide session index: scanner/state/cards + the rail page, embedding the HTML session view |
-| `claude-monitor-fleet/` | `agent-monitor-fleet` — several machines' monitors behind one page (SSH tunnels + probe) |
+| `claude-monitor-fleet/` | `agent-monitor-fleet` — SSH tunnels to several machines' monitors, published on `/api/fleet` for the Mac app (tunnels + probe; its page of tabs retired, #s824) |
 | `src/jdi/` | the `agent-jdi` supervisor |
 
 [`Block`]: ../claude-replay-engine/src/model.rs

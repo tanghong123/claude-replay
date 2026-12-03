@@ -555,6 +555,12 @@ unless a later build runs the tunnels itself (outside the sandbox, or with `~/.s
 of its own, D10; phase 0a found a sandboxed app cannot use the reader's keys); then the binary and
 its formula could retire too. Removing a feature is the owner's (section 5).
 
+Decided on #s821 (2026-12-03, the owner: retire the page, and let the Mac app add machines as the
+iOS app does, agent-monitor-app #s157). Done on #s824: `up` serves no page and opens no browser
+(`--no-open` is still accepted and does nothing); `/` answers a short notice that the page is
+retired and where machines are read now; `/api/fleet`, the tunnels and their re-opening, the
+config, `discover`, `status`, the binary and its formula are unchanged.
+
 ## 4. Security
 
 - **No monitor exposes more than today.** A tailnet monitor sees the app as one more paired phone,
@@ -652,7 +658,8 @@ recommendation:
   pairing without it (#s618).
 - **Retiring the fleet's page, and perhaps its binary and formula** (D12): removing a feature.
   Options: retire the page once the Mac app lists every machine the tabs did (recommended), keep it
-  beside the app, or retire the binary too if the app can run the tunnels itself.
+  beside the app, or retire the binary too if the app can run the tunnels itself. Decided on #s821:
+  the page retires, the binary and formula stay (D12).
 
 ## 6. Phases
 
@@ -725,6 +732,6 @@ D7's By device, so the per-machine layouts come with D7.
 3. **Machines reachable only by ssh** (D10, phase 4): decided 2026-11-17, the fleet's binary as the
    Mac app's tunnel helper (agent-monitor-app #s15). The `Host` a tunnelled monitor wants:
    decided 2026-12-03 on #s818, the monitor's port from the pairing link (no contract change).
-   Still open for phase 4: whether the fleet's page retires (D12).
+   Whether the fleet's page retires (D12): decided 2026-12-03 on #s821, it retires (#s824).
 4. **Notifications** (D11, phase 5): none in the first release (recommended), or pushes sent by each
    monitor.

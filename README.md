@@ -183,7 +183,7 @@ receipts (status and ids, no conversation text) stay on this machine for 30 days
 | **agent-monitor** | the page above (crate `claude-monitor`) |
 | **[agent-replay](#agent-replay--read-one-transcript)** | a read-only terminal and browser viewer for one transcript |
 | **[agent-jdi](#agent-jdi--supervise-unattended-runs)** | runs an agent unattended and lets you hand off and take over |
-| **[agent-monitor-fleet](#agent-monitor-fleet--several-machines-monitors-on-one-page)** | several machines' monitors on one page |
+| **[agent-monitor-fleet](#agent-monitor-fleet--ssh-tunnels-for-the-mac-app)** | SSH tunnels to other machines' monitors, for the Mac app |
 
 The repository keeps its original name, `claude-replay`, from when it held only the viewer
 for Claude Code.
@@ -503,12 +503,20 @@ Native Node tests run through `cargo test` and CI. Real Chrome cases live in
 `claude-replay-browser-tests` and use the repository's hermetic Monitor/Stores/
 phone harness; no private App runtime is required.
 
-## `agent-monitor-fleet` — several machines' monitors on one page
+## `agent-monitor-fleet` — SSH tunnels for the Mac app
 
 The workspace also builds **`agent-monitor`**: one loopback page showing every agent
 session on *this* machine. It is single-machine on purpose and stays that way —
-**`agent-monitor-fleet`** is a separate binary that opens one SSH tunnel per machine
-and serves a switcher whose tabs are those monitors' own pages, unmodified, in iframes.
+**`agent-monitor-fleet`** is a separate binary that opens one SSH tunnel per machine and
+says where each one is on `/api/fleet`, so the Agent Monitor Mac app can list machines it
+reaches only by SSH beside the others. The app runs in Apple's sandbox, where it cannot use
+your SSH keys, so the fleet holds the tunnels for it. A machine on your tailnet, or this Mac,
+needs no fleet: the app pairs with its monitor directly, as the iOS app does.
+
+**The fleet's page of tabs is retired.** It showed each machine's monitor
+page in an iframe; the Mac app lists every machine now. `up` no longer opens a browser
+(`--no-open` is still accepted and does nothing), and its address answers a short notice
+saying so. Each machine's own monitor page is unchanged at its own address.
 
 ```bash
 cargo install --path claude-monitor   # → ~/.cargo/bin/agent-monitor
@@ -522,15 +530,17 @@ retired.
 ```bash
 cargo install --path claude-monitor-fleet   # → ~/.cargo/bin/agent-monitor-fleet
 agent-monitor-fleet discover --add         # find the monitors you have, and keep them
-agent-monitor-fleet up                     # tunnels + the page, opened in your browser
+agent-monitor-fleet up --port N            # the tunnels, and /api/fleet for the Mac app
 ```
+
+Pick any free port for `N`. In the Mac app, open Machines and give The fleet the same port.
 
 That is the whole first run. `discover` without `--add` probes and writes nothing, and
 `up --discover` uses what it finds once without saving — either is a way to look before
 anything lands in the config.
 
 ```bash
-agent-monitor-fleet up [--port N] [--no-open] [--discover]
+agent-monitor-fleet up [--port N] [--discover]
 agent-monitor-fleet discover [--add] [--host DEST]... [--ssh-config PATH]
 agent-monitor-fleet status     # probe the configured environments; open nothing
 agent-monitor-fleet list       # what is in the config
@@ -557,17 +567,15 @@ monitor is reported as exactly that instead of being filled in.
 
 **`up`** brings environments up one at a time, since a host-key or passphrase prompt needs
 the terminal to itself, and one that doesn't answer is **skipped with the reason** rather
-than costing you the others. It prints the URL on stdout — `--no-open` leaves the browser
-alone, `--port N` pins the page's own port instead of letting the kernel choose — and holds
-the tunnels for as long as it runs, taking them down when it stops, on `Ctrl-C` or `kill`
-alike. **A tunnel that drops is re-opened**: a laptop lid, a changed network or a timed-out
-connection costs that one tab a few seconds instead of costing it the rest of the run — with
-backoff for a host that stays away, and on the same local port whenever it is still free, so
-the tab follows its machine by itself. A *monitor* that is down is still only reported; the
-fleet starts nothing on your machines. On the page, `1`–`9` pick a tab, `[` / `]` cycle, `r`
-reloads the visible one, the URL fragment names the current machine so a bookmark points at
-it, and the dot beside each name is health this process polls (the tabs are cross-origin, so
-the browser can't ask them anything — this process can).
+than costing you the others. It prints its URL on stdout — `--port N` pins its own port,
+which the Mac app is told once, instead of letting the kernel choose — and holds the tunnels
+for as long as it runs, taking them down when it stops, on `Ctrl-C` or `kill` alike. **A
+tunnel that drops is re-opened**: a laptop lid, a changed network or a timed-out connection
+costs that one machine a few seconds instead of costing it the rest of the run — with backoff
+for a host that stays away, and on the same local port whenever it is still free. Where it
+lands on another port, `/api/fleet` names the new one and the app follows. A *monitor* that is
+down is still only reported; the fleet starts nothing on your machines. `/api/fleet` gives
+each machine's name, the loopback URL its tunnel is on now, and whether it answers.
 
 One prompt is enough if you'd rather ask an agent: install the Skill with
 `./integrations/install-skill.sh monitor-fleet`, then `/monitor-fleet` in Claude Code or

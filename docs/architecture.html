@@ -311,7 +311,7 @@
       <b>read-only</b> and <b>fully testable headless</b> — no TTY required.</p>
     <p>The workspace ships four runtime binaries — <code>agent-replay</code> (the viewer +
       exporters), <code>agent-monitor</code> (every session on the machine, one loopback
-      page), <code>agent-monitor-fleet</code> (several machines' monitors behind one page),
+      page), <code>agent-monitor-fleet</code> (SSH tunnels to several machines' monitors, for the Mac app),
       and <code>agent-jdi</code> (an unattended-run supervisor). The crates keep the
       historical <code>claude-replay-*</code> package names; only the binaries carry the
       product name.</p>
@@ -1199,7 +1199,7 @@ cache: SessionCache&lt;
         <tr><td><code>claude-replay-tui/src/store.rs</code></td><td class="role"><code>ArcLog</code> — the TUI's durable <code>Arc&lt;Block&gt;</code> store</td></tr>
         <tr><td><code>claude-replay-html/src/html_export/{mod,bundle,serve,record_store}.rs</code> + <code>src/html/</code></td><td class="role">HTML render core · offline writers · live server · the wire-projection <code>RecordStore</code> · embedded CSS/JS</td></tr>
         <tr><td><code>claude-monitor/</code></td><td class="role"><code>agent-monitor</code> — the machine-wide session index: scanner/state/cards + the rail page, embedding the HTML session view</td></tr>
-        <tr><td><code>claude-monitor-fleet/</code></td><td class="role"><code>agent-monitor-fleet</code> — several machines' monitors behind one page (SSH tunnels + probe)</td></tr>
+        <tr><td><code>claude-monitor-fleet/</code></td><td class="role"><code>agent-monitor-fleet</code> — SSH tunnels to several machines' monitors, published on <code>/api/fleet</code> for the Mac app (tunnels + probe; its page of tabs retired)</td></tr>
         <tr><td><code>src/jdi/</code></td><td class="role">the <code>agent-jdi</code> supervisor</td></tr>
       </tbody>
     </table></div>

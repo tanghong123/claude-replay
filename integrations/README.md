@@ -12,8 +12,8 @@ this document already name that path.
 
 - [`jdi-handoff`](#jdi-handoff-integration) — hand a live session to an
   unattended `agent-jdi` run.
-- [`monitor-fleet`](#monitor-fleet-integration) — put several machines'
-  `claude-monitor` instances on one page.
+- [`monitor-fleet`](#monitor-fleet-integration) — hold SSH tunnels to other
+  machines' `agent-monitor` for the Agent Monitor Mac app.
 
 ## `jdi-handoff` integration
 
@@ -120,21 +120,24 @@ unattended run and resume it interactively.
 
 ## `monitor-fleet` integration
 
-Ask an agent to manage several machines at once, and it puts every reachable
-`claude-monitor` on one page. Both clients use the same agent-neutral Skill;
-Claude Code also gets its native `/monitor-fleet` slash command.
+Ask an agent to bring machines you reach only by SSH into the Agent Monitor
+Mac app, and it sets up the tunnels the app reads. Both clients use the same
+agent-neutral Skill; Claude Code also gets its native `/monitor-fleet` slash
+command.
 
-`claude-monitor` shows one machine and binds loopback only, and it stays that
+`agent-monitor` shows one machine and binds loopback only, and it stays that
 way — this integration adds no flag to it and no remote mode. What both entry
-points drive is `claude-monitor-fleet`, a separate binary that opens one SSH
-tunnel per environment and serves a switcher whose tabs are each machine's
-unmodified monitor page in an iframe. `design/monitor-fleet.md` explains why it
-is a companion rather than an extension point.
+points drive is `agent-monitor-fleet`, a separate binary that opens one SSH
+tunnel per environment and says where each one is on `/api/fleet`, which the
+Mac app reads (the app runs in Apple's sandbox, where it cannot use your SSH
+keys). Its old page of tabs, each machine's monitor page in an iframe, is
+retired. `design/monitor-fleet.md` explains why it is a companion rather than
+an extension point.
 
 Install the binary, then the integration:
 
 ```sh
-cargo install --path claude-monitor-fleet
+brew install tanghong123/tap/agent-monitor-fleet
 ./integrations/install-skill.sh monitor-fleet
 ```
 
@@ -150,16 +153,18 @@ The layout matches the other integrations:
 
 Open a new client session, then one prompt is enough:
 
-- Claude Code: `/monitor-fleet`, or say "put all my monitors on one page".
+- Claude Code: `/monitor-fleet`, or say "add my ssh-only machines to the Mac app".
 - Codex: `$monitor-fleet`, or select `monitor-fleet` through `/skills`.
 
 Either way the agent runs the same three steps, and the first one is the point:
 
 ```sh
-claude-monitor-fleet discover        # probe; writes nothing
-claude-monitor-fleet discover --add  # keep what was found
-claude-monitor-fleet up              # tunnels + the switcher page
+agent-monitor-fleet discover          # probe; writes nothing
+agent-monitor-fleet discover --add    # keep what was found
+agent-monitor-fleet up --port N       # the tunnels, and /api/fleet on port N
 ```
+
+Then give the Mac app that port (Machines, The fleet).
 
 **Nothing about your machines is assumed.** The config ships empty, every host
 in it is one you or discovery put there, each monitor's port is read from that
@@ -171,12 +176,13 @@ so "no monitor there" stays "no monitor there".
 Discovery probes this machine and every literal `Host` in your SSH config using
 `ssh BatchMode`, so a host that would ask for a passphrase is skipped rather
 than left hanging; load the key into an agent, or add that host with
-`claude-monitor-fleet add`, where prompts work. Two `Host` aliases for the same
+`agent-monitor-fleet add`, where prompts work. Two `Host` aliases for the same
 machine are collapsed into one environment.
 
 `up` holds the tunnels for as long as it runs and takes them down when it stops,
 including on `Ctrl-C` or `kill` — the port is yours again either way. A tunnel
 that drops while it runs is re-opened, per environment and with backoff, on the
-same local port when that port is still free, so a network blip costs one tab a
-few seconds. A monitor that is down is still only reported: the fleet starts
-nothing on anyone's machine.
+same local port when that port is still free, so a network blip costs one
+machine a few seconds; where it lands on another port, `/api/fleet` names the
+new one and the app follows. A monitor that is down is still only reported: the
+fleet starts nothing on anyone's machine.

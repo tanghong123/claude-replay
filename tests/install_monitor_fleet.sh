@@ -51,7 +51,7 @@ assert_install
 
 # The Skill must tell an agent to discover rather than to assume, since a shipped host name or port
 # would be someone else's machine (the same rule `Fleet::default()` enforces in code).
-grep -Fq "claude-monitor-fleet discover" "$canonical" || fail "Skill omits discovery"
+grep -Fq "agent-monitor-fleet discover" "$canonical" || fail "Skill omits discovery"
 grep -Fq "never assume a port" "$canonical" || fail "Skill omits the no-assumed-port rule"
 
 # Two integrations, two installations: installing one must leave the other's files alone.

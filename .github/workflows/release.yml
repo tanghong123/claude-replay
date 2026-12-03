@@ -304,7 +304,7 @@ jobs:
 
           cat > tap/Formula/agent-monitor-fleet.rb <<EOF
           class AgentMonitorFleet < Formula
-            desc "Several machines' agent-monitor pages behind one loopback page"
+            desc "SSH tunnels to several machines' agent-monitor, for the Agent Monitor Mac app"
             homepage "https://github.com/tanghong123/claude-replay"
             version "${ver}"
             license "MIT"

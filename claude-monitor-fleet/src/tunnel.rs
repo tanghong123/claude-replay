@@ -7,10 +7,10 @@
 //! nothing. [`Tunnel::open`] takes the port [`crate::probe`] read out of that machine's own lock.
 //!
 //! **The local port is allocated, not assigned.** A ladder (first host gets N, second N+1, …)
-//! collides with whatever else the user is running, and the collision surfaces as an empty tab.
-//! Here the kernel picks a free port, and the tunnel is not reported up until the forward answers
-//! HTTP — so a failure is a failure at start, with ssh's own diagnostics on the terminal, rather
-//! than a blank iframe later.
+//! collides with whatever else the user is running, and the collision surfaces as a machine that
+//! never loads. Here the kernel picks a free port, and the tunnel is not reported up until the
+//! forward answers HTTP — so a failure is a failure at start, with ssh's own diagnostics on the
+//! terminal, rather than a blank view later.
 //!
 //! **The tunnel is tied to this process by a pipe, not only by `Drop`.** Rust runs no destructor
 //! when the process is signalled, so `Drop` alone loses to `Ctrl-C`, `pkill` and `kill -9` — and a
@@ -21,8 +21,8 @@
 //!
 //! **A forward that drops is re-openable on the same local port.** Owning the tunnel for the
 //! process's lifetime means putting it back after a laptop lid or a changed network, not only
-//! reporting it gone; and because the switcher's URLs are rendered once, the repair aims at the
-//! port that page already names. That is [`Tunnel::reopen`] — the deciding, retrying and backing
+//! reporting it gone; and because the Mac app's open view of a machine is at that port, the repair
+//! aims at the port it already had. That is [`Tunnel::reopen`] — the deciding, retrying and backing
 //! off is the caller's, this module only re-establishes one forward.
 //!
 //! The remote side is `127.0.0.1` because a monitor binds loopback only, by design. The tunnel is
@@ -107,12 +107,11 @@ impl Tunnel {
         Err(last.unwrap_or_else(|| anyhow::anyhow!("no attempt was made")))
     }
 
-    /// Put a dropped forward back, on the local port the page already knows if that port is still
-    /// free.
+    /// Put a dropped forward back, on the local port it had if that port is still free.
     ///
-    /// Keeping the number matters more than it looks: the switcher's `ENVS` — every iframe `src`,
-    /// every bookmark — is written once, when the page is rendered, so a re-open that lands on the
-    /// same port is invisible to the browser. It cannot be promised, though. The dead ssh released
+    /// Keeping the number matters more than it looks: the Mac app's open view of the machine is at
+    /// that port, so a re-open that lands on it is invisible there, while a new one is followed
+    /// only at the app's next read of `/api/fleet`. It cannot be promised, though. The dead ssh released
     /// the port and anything on the machine may have taken it since, so the port actually bound is
     /// [`Self::local_port`] and the caller republishes it.
     ///
@@ -202,8 +201,8 @@ impl Tunnel {
         self.local_port
     }
 
-    /// Whether the ssh child is still running. A tunnel can die under a laptop lid; the page
-    /// shows it rather than pretending.
+    /// Whether the ssh child is still running. A tunnel can die under a laptop lid; `/api/fleet`
+    /// says so rather than pretending.
     pub fn is_up(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
@@ -270,7 +269,7 @@ pub fn free_port() -> Result<u16> {
 /// Binding is the only test that means anything — a port is free if the kernel will hand it over —
 /// and the same race as [`Tunnel::open`] applies afterwards, which `ExitOnForwardFailure` turns
 /// into a loud ssh exit rather than a half-open forward. Preferring `want` is what keeps a re-opened
-/// forward on the number the page has already rendered; falling back is what keeps a re-open
+/// forward on the number the Mac app already reaches it at; falling back is what keeps a re-open
 /// possible at all once something else has taken it.
 pub fn port_preferring(want: u16) -> Result<u16> {
     if want != 0 && std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, want)).is_ok() {
@@ -377,11 +376,11 @@ mod tests {
         );
     }
 
-    /// What makes a re-open invisible to the browser: the page's URL for a machine is rendered once,
-    /// so a forward that comes back on the same number costs the user nothing. A number someone else
+    /// What makes a re-open invisible to the Mac app: its open view of a machine is at that port, so
+    /// a forward that comes back on the same number costs the reader nothing. A number someone else
     /// has taken must be given up instead of handed to an ssh that would exit on the bind.
     #[test]
-    fn a_reopen_keeps_the_port_the_page_knows_unless_it_is_gone() {
+    fn a_reopen_keeps_the_port_it_had_unless_it_is_gone() {
         // Losing the number to something else on the machine between choosing and binding is the
         // very race the fallback exists for — and a parallel test in this binary is one such
         // racer — so a lost round is retried instead of being read as a broken promise.

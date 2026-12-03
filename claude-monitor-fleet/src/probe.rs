@@ -11,7 +11,7 @@
 //! reports the port the monitor actually took, on the machine it actually runs on.
 //!
 //! The same shell program runs locally and remotely, over `sh -s` with the snippet on stdin.
-//! One implementation means the local tab cannot drift from the remote ones, and passing the
+//! One implementation means the local entry cannot drift from the remote ones, and passing the
 //! optional cache root as `$1` instead of interpolating it keeps a path with a space or a quote
 //! in it from becoming a shell injection.
 
@@ -33,7 +33,7 @@ pub struct Found {
     pub alive: Option<bool>,
     /// What that machine calls itself — `/etc/machine-id` where there is one, its hostname
     /// otherwise, empty if it would say neither. This is how ONE machine reached through two
-    /// `Host` aliases is recognised as one machine instead of offered as two identical tabs.
+    /// `Host` aliases is recognised as one machine instead of offered as two identical machines.
     pub machine: String,
 }
 
@@ -191,8 +191,8 @@ pub fn parse(stdout: &str) -> Vec<Found> {
 /// What makes two findings the SAME monitor: one machine, one cache root, one process.
 ///
 /// Two `Host` aliases for one box (a short name and a fully-qualified one, a direct route and one
-/// through a jump host) are two destinations and one machine, and forwarding to both would give the
-/// user two tabs showing the identical page. When a machine will not say who it is, the destination
+/// through a jump host) are two destinations and one machine, and forwarding to both would list
+/// the same machine twice. When a machine will not say who it is, the destination
 /// name stands in — an unknown identity must never merge two hosts that are genuinely different.
 pub fn machine_key(dest: Option<&str>, f: &Found) -> (String, String, u32) {
     let who = if f.machine.is_empty() {

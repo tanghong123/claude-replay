@@ -1,6 +1,6 @@
 [package]
 name = "claude-monitor-fleet"
-description = "Several machines' claude-monitor pages behind one loopback page, over SSH tunnels the user already has"
+description = "SSH tunnels to several machines' agent-monitor, over keys the user already has, for the Agent Monitor Mac app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

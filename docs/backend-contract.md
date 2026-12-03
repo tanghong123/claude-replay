@@ -176,7 +176,7 @@ A `Row` (the fields the page reads; the server sends a few more for other reader
 | `dialog` | `"question"`, `"permission"` or `"plan"`, optional | a dialog the page can answer |
 | `cost`, `costPartial`, `costOwn`, `costSubs` | number or `true`, optional | the cost, its own and its sub-agents' |
 
-Also sent, for the attention report and the fleet page rather than the parts: `conf`, `visited`,
+Also sent, for the attention report rather than the parts: `conf`, `visited`,
 `ambig`, `pidSource`, `sock`, `turns`, `tools`, `subs`, `child`,
 `costSubsPartial` and `stateSource`. They are part of the contract all the same: removing one
 moves the version.

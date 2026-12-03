@@ -1,11 +1,14 @@
-//! `agent-monitor-fleet` — several machines' monitors behind one loopback page.
+//! `agent-monitor-fleet` — SSH tunnels to several machines' monitors, for the Agent Monitor Mac app.
 //!
 //! `agent-monitor` answers "what is happening on THIS machine" and is documented as
 //! single-machine on purpose (`design/claude-monitor.md`: "Not multi-machine. Everything assumes
 //! one filesystem and one process table."). That is a good boundary and this crate does not move
 //! it: the monitor gains no flag, no remote mode and no extension point. This is a separate
 //! binary that opens the mechanism the design already named — an SSH tunnel — once per machine,
-//! and serves a switcher whose tabs are those monitors' own pages in iframes.
+//! and publishes where each tunnel is on `/api/fleet`, which the Mac app reads to list those
+//! machines beside every other (`design/monitor-hub.md` D10: the sandboxed app cannot run `ssh`
+//! with the reader's keys). Its page of tabs, those monitors' own pages in iframes, is retired
+//! (#s824, D12): `/` says so and where the machines are read now.
 //!
 //! Nothing about the user's setup is assumed. There is no default host list (`config`), no default
 //! port ladder (`tunnel`), and the port each monitor serves on is read from that monitor's own
@@ -13,7 +16,7 @@
 //! config and adds nothing to it. On a machine with no SSH config and no monitor running, every
 //! command still works and reports finding nothing.
 //!
-//! Read-only and loopback, like the monitor: this process forwards ports and serves one HTML file.
+//! Read-only and loopback, like the monitor: this process forwards ports and answers `/api/fleet`.
 
 mod config;
 mod probe;
@@ -28,20 +31,34 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tunnel::Tunnel;
 
-/// The switcher page — this crate's own markup, `{{VERSION}}` and `{{ENVS}}` substituted.
-const FLEET_TEMPLATE: &str = include_str!("fleet.html");
+/// What `/` answers since the page of tabs retired (#s824): that it did, and where the machines
+/// are read now. `{{VERSION}}` substituted.
+const RETIRED_PAGE: &str = "<!doctype html>
+<html lang=\"en\"><head><meta charset=\"utf-8\"><title>agent-monitor-fleet</title>
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em}
+code{font-size:90%}</style></head><body>
+<h1>agent-monitor-fleet {{VERSION}}</h1>
+<p>The fleet's page of tabs is retired. This fleet still holds an SSH tunnel to each machine in
+its config, for the <b>Agent Monitor</b> Mac app, which lists those machines with every other:
+in the app, open Machines and give The fleet this port.</p>
+<p>Each machine's own monitor page is still at its own address. Where each machine is now, and
+whether it answers: <a href=\"/api/fleet\"><code>/api/fleet</code></a>.</p>
+</body></html>
+";
 
 const HELP: &str = "\
-agent-monitor-fleet — one page over several machines' agent-monitor instances
+agent-monitor-fleet — SSH tunnels to several machines' agent-monitor, for the Agent Monitor Mac app
 
 USAGE:
-  agent-monitor-fleet up [--port N] [--no-open] [--discover]
+  agent-monitor-fleet up [--port N] [--discover]
   agent-monitor-fleet discover [--add] [--host DEST]... [--ssh-config PATH]
   agent-monitor-fleet list | status
   agent-monitor-fleet add NAME [--ssh DEST] [--ssh-option ARG]... [--cache-root PATH] [--port N]
   agent-monitor-fleet remove NAME
 
-  up          Open one SSH tunnel per configured environment and serve the switcher.
+  up          Open one SSH tunnel per configured environment and answer /api/fleet, which the
+              Mac app reads (Machines, The fleet, this --port). The page of tabs is retired.
               --discover uses what discovery finds instead of the config, without saving it.
   discover    Probe this machine and every literal Host in your SSH config for a running
               monitor. --add writes what it finds to the config.
@@ -86,10 +103,9 @@ fn main() -> Result<()> {
 struct Live {
     name: String,
     via: String,
-    detail: String,
     /// The loopback port on THIS machine — a tunnel's local end, or the local monitor's own port.
     /// Not fixed for the process's life: a re-opened forward can land on a different one, and
-    /// `/api/fleet` publishes it so the page follows.
+    /// `/api/fleet` publishes it so the Mac app follows.
     port: u16,
     /// `None` for this machine: there is nothing to forward.
     forward: Option<Forward>,
@@ -98,7 +114,7 @@ struct Live {
 /// A forward this process holds, together with what it takes to put it back.
 ///
 /// The two live in one field on purpose. A tunnel whose re-open recipe could go missing is a tunnel
-/// that can drop and stay dropped while the page cheerfully reports it as being repaired.
+/// that can drop and stay dropped while `/api/fleet` cheerfully reports it as being repaired.
 struct Forward {
     tunnel: Tunnel,
     spec: Reopen,
@@ -136,7 +152,6 @@ fn location(env: &Env) -> &str {
 
 fn up(args: &[String]) -> Result<()> {
     let mut port = 0u16; // 0 ⇒ the kernel picks; a fixed default would be a guess about the user's ports
-    let mut open_browser = true;
     let mut use_discovery = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -147,7 +162,9 @@ fn up(args: &[String]) -> Result<()> {
                     .and_then(|v| v.parse().ok())
                     .context("--port needs a number")?
             }
-            "--no-open" => open_browser = false,
+            // Nothing is opened since the page retired (#s824); still accepted, so a script or a
+            // login item written for the page keeps working.
+            "--no-open" => {}
             "--discover" => use_discovery = true,
             other => anyhow::bail!("up: unknown flag {other:?}"),
         }
@@ -187,21 +204,7 @@ fn up(args: &[String]) -> Result<()> {
         "nothing came up — no environment answered"
     );
 
-    let envs_json = serde_json::to_string(&serde_json::Value::Array(
-        live.iter()
-            .map(|l| {
-                serde_json::json!({
-                    "name": l.name,
-                    "url": l.url(),
-                    "via": l.via,
-                    "detail": l.detail,
-                })
-            })
-            .collect(),
-    ))?;
-    let page = FLEET_TEMPLATE
-        .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
-        .replace("{{ENVS}}", &envs_json);
+    let page = retired_page();
 
     // The tunnels live here for the rest of the process: dropping this vec takes them down on a
     // normal exit, and each tunnel's stdin pipe takes it down on the paths where no destructor runs
@@ -212,23 +215,20 @@ fn up(args: &[String]) -> Result<()> {
         Arc::new(move |req: &claude_replay_html::Request| -> HttpResponse {
             match req.name {
                 "" | "index.html" => HttpResponse::html(page.clone()),
-                // Health is probed HERE, not in the page: the tabs are cross-origin, so the
-                // browser cannot ask them anything, and this process can.
+                // Health is probed HERE: the Mac app reaches each machine through its tunnel and
+                // asks this process where each one is and whether it answers.
                 "api/fleet" => HttpResponse::json(health_json(&live)),
-                _ => HttpResponse::not_found("the fleet serves / and /api/fleet"),
+                _ => HttpResponse::not_found("the fleet serves /api/fleet"),
             }
         })
     };
     let bound = spawn_listener(port, handler).with_context(|| format!("bind 127.0.0.1:{port}"))?;
     let url = format!("http://127.0.0.1:{bound}/");
     eprintln!(
-        "fleet serving {url} (loopback only — Ctrl-C to stop, tunnels close with it; \
-         a tunnel that drops is re-opened)"
+        "fleet serving {url}api/fleet for the Agent Monitor Mac app (loopback only — Ctrl-C to \
+         stop, tunnels close with it; a tunnel that drops is re-opened)"
     );
     println!("{url}");
-    if open_browser {
-        open_url(&url);
-    }
     // Holding the tunnels is not a one-off: networks change and laptops sleep, so one thread watches
     // the forwards this process owns and puts back the ones that drop, per environment.
     {
@@ -242,13 +242,7 @@ fn up(args: &[String]) -> Result<()> {
 
 /// Resolve one configured environment to something reachable from here.
 fn bring_up(env: &Env) -> Result<Live> {
-    let (remote_port, root) = resolve_port(env)?;
-    let detail = match (&env.ssh, &root) {
-        (Some(h), Some(r)) => format!("{h} — monitor on port {remote_port}, cache root {r}"),
-        (Some(h), None) => format!("{h} — monitor on port {remote_port}"),
-        (None, Some(r)) => format!("this machine — port {remote_port}, cache root {r}"),
-        (None, None) => format!("this machine — port {remote_port}"),
-    };
+    let (remote_port, _root) = resolve_port(env)?;
     match &env.ssh {
         None => {
             anyhow::ensure!(
@@ -258,7 +252,6 @@ fn bring_up(env: &Env) -> Result<Live> {
             Ok(Live {
                 name: env.name.clone(),
                 via: "this machine".into(),
-                detail,
                 port: remote_port,
                 forward: None,
             })
@@ -268,7 +261,6 @@ fn bring_up(env: &Env) -> Result<Live> {
             Ok(Live {
                 name: env.name.clone(),
                 via: format!("ssh {host}"),
-                detail,
                 port: tunnel.local_port(),
                 forward: Some(Forward {
                     tunnel,
@@ -287,7 +279,7 @@ fn bring_up(env: &Env) -> Result<Live> {
 /// from that machine's lock.
 ///
 /// Two monitors and no `cache_root` is refused rather than guessed. Picking one silently is how an
-/// aggregator ends up showing yesterday's build next to a tab labelled with today's.
+/// aggregator ends up showing yesterday's build under a name labelled with today's.
 fn resolve_port(env: &Env) -> Result<(u16, Option<String>)> {
     if let Some(p) = env.port {
         return Ok((p, env.cache_root.clone()));
@@ -336,9 +328,9 @@ fn probe_authority(local: u16, spec: Option<&Reopen>) -> u16 {
 /// The answer to `GET /api/fleet`: `{"envs": [{"name", "url", "up", "code", "why"}, …]}`, one
 /// entry per environment, in the order they were brought up.
 ///
-/// It has two readers. The fleet's own page follows `url`. The Agent Monitor Mac app runs
-/// `agent-monitor-fleet up --port N` as its tunnel helper and reads this answer every few seconds
-/// (design/monitor-hub.md D10). The app makes the shape a contract:
+/// Its reader is the Agent Monitor Mac app, which runs `agent-monitor-fleet up --port N` as its
+/// tunnel helper and reads this answer every few seconds (design/monitor-hub.md D10); the fleet's
+/// own page, which followed `url` too, is retired (#s824). The app makes the shape a contract:
 /// - It keeps an entry only when `name` is a non-empty string and `url` is exactly
 ///   `http://127.0.0.1:<port>/`. It sets anything else aside.
 /// - It sends to a machine only while `up` is JSON `true`. Any other value reads as down. `up`
@@ -369,8 +361,8 @@ fn health_json(live: &Mutex<Vec<Live>>) -> String {
             };
             envs.push(serde_json::json!({
                 "name": l.name,
-                // Published every poll, not only at render time: a re-opened forward can land on
-                // a different local port, and this is how the page's tab follows its machine.
+                // Published every poll: a re-opened forward can land on a different local port,
+                // and this is how the Mac app follows its machine.
                 "url": l.url(),
                 "up": code.is_some(),
                 "code": code,
@@ -408,8 +400,8 @@ fn backoff_after(previous: Duration) -> Duration {
 /// The fleet is not a supervisor of other people's processes (`design/monitor-fleet.md` §7): a
 /// monitor that is down stays down and is reported down. A forward is not someone else's process.
 /// This process spawned it, the machine it runs on sleeps and changes networks, and without this
-/// the first blip costs a tab for the rest of the process's life while the page truthfully reports
-/// a tunnel nobody is going to fix. So a dropped forward is re-opened, and a stopped monitor is
+/// the first blip costs a machine for the rest of the process's life while `/api/fleet` truthfully
+/// reports a tunnel nobody is going to fix. So a dropped forward is re-opened, and a stopped monitor is
 /// still only reported.
 ///
 /// Per environment, and re-opening happens OUTSIDE the lock: `ssh` can take twenty seconds to
@@ -471,7 +463,7 @@ fn supervise(live: &Mutex<Vec<Live>>) {
                     } else {
                         eprintln!(
                             "  {name:<20} forward re-opened → 127.0.0.1:{port} \
-                             (port {had_port} was taken; the page follows)"
+                             (port {had_port} was taken; /api/fleet names the new one)"
                         );
                     }
                 }
@@ -488,29 +480,9 @@ fn supervise(live: &Mutex<Vec<Live>>) {
     }
 }
 
-/// Best effort, never fatal — the URL is on stdout either way.
-fn open_url(url: &str) {
-    // `$BROWSER` first: on a machine where the desktop opener is wrong or absent, this is the
-    // only thing the user can actually set.
-    if let Some(browser) = std::env::var_os("BROWSER").filter(|b| !b.is_empty()) {
-        let _ = std::process::Command::new(browser)
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    let prog = "open";
-    #[cfg(target_os = "windows")]
-    let prog = "explorer";
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let prog = "xdg-open";
-    let _ = std::process::Command::new(prog)
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+/// What `/` answers: the retirement notice, naming this build.
+fn retired_page() -> String {
+    RETIRED_PAGE.replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -560,8 +532,8 @@ fn survey(what: &Survey) -> Result<Vec<Discovered>> {
     // twenty-host config a two-minute wait.
     let mut out = Vec::new();
     // One machine reached through two `Host` aliases (`box` and `box.internal`, a direct route and
-    // one through a jump host) is still ONE monitor, and offering it twice would give the user two
-    // tabs showing the identical page. The first destination to report a monitor keeps it: this
+    // one through a jump host) is still ONE monitor, and offering it twice would list the same
+    // machine twice in the Mac app. The first destination to report a monitor keeps it: this
     // machine is probed first, so a monitor here is never offered as a tunnel back to itself, and
     // remote aliases fall back to the order the user's own ssh config lists them in.
     let mut seen: HashMap<(String, String, u32), String> = HashMap::new();
@@ -808,31 +780,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The page is data-driven: with no environments it says so, and it never contains a host or a
-    /// port this crate chose.
+    /// The page of tabs is retired (#s824): `/` says so, names where the machines are read now and
+    /// the answer the Mac app reads, and carries no tab, frame or script of the old page.
     #[test]
-    fn the_page_carries_only_what_the_server_puts_in_it() {
-        let page = FLEET_TEMPLATE
-            .replace("{{VERSION}}", "0.0.0-test")
-            .replace("{{ENVS}}", "[]");
+    fn the_page_says_it_is_retired_and_where_the_machines_are_read() {
+        let page = retired_page();
         assert!(!page.contains("{{"), "every placeholder is substituted");
-        assert!(page.contains("const ENVS = [];"));
-        assert!(
-            page.contains("discover --add"),
-            "an empty fleet tells the user how to fill it"
-        );
+        assert!(page.contains(env!("CARGO_PKG_VERSION")));
+        assert!(page.contains("page of tabs is retired"));
+        assert!(page.contains("Agent Monitor</b> Mac app"));
+        assert!(page.contains("href=\"/api/fleet\""));
+        for gone in ["<iframe", "<script", "ENVS"] {
+            assert!(!page.contains(gone), "the retired page carries no {gone}");
+        }
     }
 
     /// Health is reported per environment, and a local entry with nothing behind it reads as down
     /// rather than as "no tunnel, therefore fine". The payload also carries the environment's
-    /// current URL, which is what lets a tab follow a forward re-opened on another port.
+    /// current URL, which is what lets the Mac app follow a forward re-opened on another port.
     #[test]
     fn health_reports_a_dead_target_as_down() {
         let dead = tunnel::free_port().unwrap();
         let live = Mutex::new(vec![Live {
             name: "gone".into(),
             via: "this machine".into(),
-            detail: String::new(),
             port: dead,
             forward: None,
         }]);
@@ -926,7 +897,6 @@ mod tests {
         let env = |name: &str, port: u16, forward: Option<Forward>| Live {
             name: name.into(),
             via: String::new(),
-            detail: String::new(),
             port,
             forward,
         };

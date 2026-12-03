@@ -23,7 +23,7 @@ pub struct Env {
     /// Display label and the key for `add`/`remove`. Arbitrary — a hostname, a role, a nickname.
     pub name: String,
     /// The SSH destination to tunnel through, exactly as `ssh` would take it. `None` means
-    /// **this machine**: no tunnel, the iframe points straight at the local monitor.
+    /// **this machine**: no tunnel, `/api/fleet` names the local monitor's own port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<String>,
     /// Extra arguments handed to `ssh` verbatim (`-J bastion`, `-p 2222`, `-o …`). The user's
@@ -44,7 +44,7 @@ pub struct Env {
 }
 
 impl Env {
-    /// Whether this entry describes the machine the fleet page itself runs on.
+    /// Whether this entry describes the machine the fleet itself runs on.
     pub fn is_local(&self) -> bool {
         self.ssh.is_none()
     }

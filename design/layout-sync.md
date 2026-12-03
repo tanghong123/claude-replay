@@ -445,8 +445,8 @@ Not needed, and not proposed:
 - **window layout**: which sessions an app shows side by side, window sizes, a Herdr pane's
   geometry. The monitor shows one session at a time.
 - **editing the arrangement inside the monitor** (renaming a group, pinning a session there).
-- **other machines.** The fleet view (`agent-monitor-fleet`) shows each machine's own monitor, and
-  each of those arranges by its own machine's apps.
+- **other machines.** The Mac and iOS apps show each machine's own monitor (the fleet's page of tabs,
+  which did so first, is retired, #s824), and each of those arranges by its own machine's apps.
 
 **Language.** Agent Monitor's interface is English only, and stays so: the new labels ("Arrange",
 "Like the Claude app", "Not in the Claude app", the fallback notice) are English, and no
