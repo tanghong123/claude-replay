@@ -1,0 +1,559 @@
+//! #s819: `agent-monitor relay`, the real binary, in a bare environment as ssh gives it, against a
+//! scratch world: a Claude home whose `sessions/<pid>.json` names a live process, a transcript, and
+//! a stand-in herdr on PATH that answers `agent get` and `pane read` from files and takes
+//! `pane.send_text` over its socket. No real pane, herdr or tmux server is touched.
+//!
+//! The "live Claude process" is a copy of `/bin/sleep` named `claude`, under a copy of
+//! `/bin/bash` named `herdr`, because the scan knows an agent by its executable's name and a
+//! herdr pane by herdr being the nearest multiplexer up the process's parents (`ucomm`). On macOS
+//! a copied system binary is killed at exec until it is signed again, so each copy is signed
+//! ad hoc (`codesign -s -`), which touches nothing but the copy.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const RULE: &str =
+    "\u{1b}[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500} herdr-probe \u{2500}\u{1b}[0m";
+
+/// A Claude pane's screen with `input` in its box.
+fn screen(input: &str) -> String {
+    format!("Some reply\n{RULE}\n{input}\n{RULE}\n  \u{23f8} manual mode on\n")
+}
+
+fn empty_input() -> String {
+    screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m")
+}
+
+fn agent(sid: &str, status: &str) -> String {
+    format!(r#"{{"agent_status":"{status}","agent_session":{{"value":"{sid}"}}}}"#)
+}
+
+/// An executable written whole before anything runs it: a draft, then a `cp` child (#s241: on
+/// Linux a file another thread's fork holds open for writing refuses to exec).
+fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, body).unwrap();
+    assert!(Command::new("cp")
+        .arg(&draft)
+        .arg(path)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A system binary copied under another name, signed again on macOS so it runs.
+fn copy_binary(from: &str, to: &Path) {
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::copy(from, to).unwrap();
+    if cfg!(target_os = "macos") {
+        // codesign now and then refuses one of several run at once; a second try signs it.
+        let mut said = String::new();
+        let signed = (0..4).any(|_| {
+            let out = Command::new("/usr/bin/codesign")
+                .args(["-s", "-", "-f"])
+                .arg(to)
+                .output()
+                .unwrap();
+            said = String::from_utf8_lossy(&out.stderr).into_owned();
+            out.status.success() || {
+                std::thread::sleep(Duration::from_millis(200));
+                false
+            }
+        });
+        assert!(signed, "codesign {}: {said}", to.display());
+    }
+}
+
+struct World {
+    dir: PathBuf,
+    name: String,
+    sid: String,
+    home: PathBuf,
+    transcript: PathBuf,
+    socket: PathBuf,
+    mux: Child,
+    pid: u32,
+}
+
+impl World {
+    /// A world whose session is named `name`-<n>, idle, its input empty, its pane granted.
+    fn new(tag: &str) -> World {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Short: the socket's path must fit a Unix socket's 104 bytes.
+        let dir = std::env::temp_dir().join(format!("rl{}{tag}{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Each world's own session id: one index sees every world's processes.
+        let sid = format!(
+            "5e1a7000-2222-4333-8444-{:06}{n:06}",
+            std::process::id() % 1_000_000
+        );
+        let home = dir.join("claude");
+        let proj = dir.join("proj");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+        let slug: String = proj
+            .display()
+            .to_string()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let store = home.join("projects").join(slug);
+        std::fs::create_dir_all(&store).unwrap();
+        let transcript = store.join(format!("{sid}.jsonl"));
+        let ts = "2026-12-03T10:00:00.000Z";
+        std::fs::write(
+            &transcript,
+            format!(
+                "{}\n{}\n",
+                json!({"type": "user", "sessionId": sid, "cwd": proj, "timestamp": ts,
+                    "uuid": "u1", "message": {"role": "user", "content": "hello"}}),
+                json!({"type": "assistant", "sessionId": sid, "cwd": proj, "timestamp": ts,
+                    "uuid": "a1", "parentUuid": "u1",
+                    "message": {"role": "assistant", "content": [{"type": "text", "text": "hi"}]}}),
+            ),
+        )
+        .unwrap();
+
+        // The stand-in herdr, on PATH as `herdr`.
+        let stub = dir.join("stub");
+        std::fs::create_dir_all(&stub).unwrap();
+        write_script(
+            &stub.join("herdr"),
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
+                d = dir.display(),
+                t = transcript.display(),
+            ),
+        );
+        std::fs::write(dir.join("agent.json"), agent(&sid, "idle")).unwrap();
+        std::fs::write(dir.join("screen.txt"), empty_input()).unwrap();
+
+        // The stand-in herdr server: each `pane.send_text` is logged, and the pane then shows a
+        // draft, as Claude shows a paste.
+        let socket = dir.join("herdr.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (sent, shown) = (dir.join("sent.jsonl"), dir.join("screen.txt"));
+        std::thread::spawn(move || {
+            use std::io::{BufRead, Write};
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut line = String::new();
+                if std::io::BufReader::new(&stream)
+                    .read_line(&mut line)
+                    .is_err()
+                    || line.is_empty()
+                {
+                    continue;
+                }
+                let mut log = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&sent)
+                    .unwrap();
+                log.write_all(line.as_bytes()).unwrap();
+                std::fs::write(&shown, screen("\u{276f}\u{a0}[Pasted text #1 +3 lines]")).unwrap();
+                let _ = (&stream)
+                    .write_all(b"{\"id\":\"agent-monitor-send\",\"result\":{\"type\":\"ok\"}}\n");
+            }
+        });
+
+        // The live "Claude": `claude` under `herdr`, in the project, its pane in its environment.
+        let mux_exe = dir.join("mux/herdr");
+        let claude_exe = dir.join("bin/claude");
+        copy_binary("/bin/bash", &mux_exe);
+        copy_binary("/bin/sleep", &claude_exe);
+        let mux = Command::new(&mux_exe)
+            .arg("-c")
+            .arg(format!("'{}' 600; :", claude_exe.display()))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", dir.join("home"))
+            .env("HERDR_PANE_ID", "w1:p2")
+            .env("HERDR_SOCKET_PATH", &socket)
+            .env("CLAUDE_CONFIG_DIR", &home)
+            .current_dir(&proj)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let pid = loop {
+            let out = Command::new("ps")
+                .args(["-axo", "pid=,ppid="])
+                .output()
+                .unwrap();
+            let found = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
+                let mut w = l.split_whitespace();
+                let pid: u32 = w.next()?.parse().ok()?;
+                let ppid: u32 = w.next()?.parse().ok()?;
+                (ppid == mux.id()).then_some(pid)
+            });
+            if let Some(pid) = found {
+                break pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the stand-in claude never started"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let name = format!("relay-e2e-{}-{tag}{n}", std::process::id());
+        let w = World {
+            dir,
+            name,
+            sid,
+            home,
+            transcript,
+            socket,
+            mux,
+            pid,
+        };
+        w.record("idle");
+        w.grant();
+        w
+    }
+
+    /// The process's own record, as Claude Code 2.1.335 writes it, with this status.
+    fn record(&self, status: &str) {
+        let out = Command::new("ps")
+            .args(["-o", "lstart=", "-p", &self.pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        let start = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(!start.is_empty(), "the stand-in claude's start");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let record = json!({
+            "pid": self.pid, "sessionId": self.sid, "startedAt": now - 1000, "procStart": start,
+            "version": "2.1.335", "kind": "interactive", "entrypoint": "cli",
+            "name": self.name, "nameSource": "user", "updatedAt": now,
+            "status": status, "statusUpdatedAt": now,
+        });
+        std::fs::write(
+            self.home.join(format!("sessions/{}.json", self.pid)),
+            record.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn grant(&self) {
+        let store = claude_monitor::consent::ConsentStore::new(
+            claude_monitor::consent::consent_file(&self.dir.join("state")),
+        );
+        store
+            .grant(
+                Some(&format!("herdr:{}", self.socket.display())),
+                "w1:p2",
+                &self.sid,
+                self.pid,
+            )
+            .unwrap();
+    }
+
+    fn revoke(&self) {
+        claude_monitor::consent::ConsentStore::new(claude_monitor::consent::consent_file(
+            &self.dir.join("state"),
+        ))
+        .revoke(&self.sid);
+    }
+
+    /// The agent's transcript shows `id` once the Enter lands, as a turn that started would.
+    fn starts_on_enter(&self, id: &str) {
+        let line = json!({"type": "user", "sessionId": self.sid, "timestamp": "2026-12-03T10:01:00.000Z",
+            "uuid": "u2", "message": {"role": "user",
+            "content": format!("<relayed-session-message from-name=\"Aries\" id=\"{id}\">\nhi\n</relayed-session-message>")}});
+        std::fs::write(self.dir.join("append.jsonl"), format!("{line}\n")).unwrap();
+    }
+
+    /// `agent-monitor relay` with `args` after the session's name, the body on stdin, in a bare
+    /// environment: PATH as ssh gives it (with the stand-in herdr first unless `herdr` is false),
+    /// HOME and every store in the world, no HERDR_* or TMUX* and no terminal.
+    fn relay(&self, id: &str, body: &str, herdr: bool) -> (String, String, i32) {
+        self.relay_to(&self.name, id, body, herdr)
+    }
+
+    fn relay_to(&self, to: &str, id: &str, body: &str, herdr: bool) -> (String, String, i32) {
+        let path = if herdr {
+            format!(
+                "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+                self.dir.join("stub").display()
+            )
+        } else {
+            "/usr/bin:/bin:/usr/sbin:/sbin".to_string()
+        };
+        let stores = self.dir.join("stores");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-monitor"))
+            .args([
+                "relay",
+                "--to",
+                to,
+                "--from-name",
+                "Aries",
+                "--from-box",
+                "hong-devserver",
+                "--id",
+                id,
+                "--task",
+                "s819",
+                "--note",
+                "2026-12-03T10:00:00Z",
+                "--reply",
+                "aries-tell Aries",
+            ])
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", self.dir.join("home"))
+            .env("TMPDIR", &self.dir)
+            .env("AGENT_MONITOR_STATE", self.dir.join("state"))
+            .env("AGENT_MONITOR_CACHE", self.dir.join("cache"))
+            .env("CLAUDE_PROJECTS_DIR", self.home.join("projects"))
+            .env("CLAUDE_SCRATCH_ROOT", stores.join("claude-scratch"))
+            .env("CLAUDE_DESKTOP_SESSIONS_DIR", stores.join("claude-desktop"))
+            .env("CODEX_HOME", stores.join("codex"))
+            .env("QODER_PROJECTS_DIR", stores.join("qoder"))
+            .env("QODERWORK_PROJECTS_DIR", stores.join("qoderwork"))
+            .env("QWENWORK_PROJECTS_DIR", stores.join("qwenwork"))
+            .env("ARIES_STATE_DIR", stores.join("aries"))
+            .env("AGENT_ACCOUNTS_STATE", stores.join("agent-accounts"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(body.as_bytes()).unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(
+            stdout.matches('\n').count(),
+            1,
+            "stdout is one line: {stdout:?}\nstderr: {stderr}"
+        );
+        (
+            stdout.trim_end().to_string(),
+            stderr,
+            out.status.code().unwrap_or(-1),
+        )
+    }
+
+    /// What reached the herdr server: each `pane.send_text`'s text.
+    fn sent(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("sent.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<Value>(l).unwrap()["params"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.join("calls.log")).unwrap_or_default()
+    }
+
+    fn ledger(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.dir.join("state/relayed.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Nothing was written under the cache root: the relay is a second scanner beside a monitor.
+    fn cache_untouched(&self) {
+        let cache = self.dir.join("cache");
+        let left: Vec<_> = std::fs::read_dir(&cache)
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(
+            left.is_empty(),
+            "the relay wrote under the cache root: {left:?}"
+        );
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").arg(self.pid.to_string()).status();
+        let _ = self.mux.kill();
+        let _ = self.mux.wait();
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// Typed as one bracketed paste of the whole envelope, submitted once, seen in the transcript:
+/// delivered, kept in the ledger, and a repeat of the id types nothing.
+#[test]
+fn a_relay_to_an_idle_session_is_delivered_once() {
+    let w = World::new("d");
+    w.starts_on_enter("A1835.n3");
+    let (line, stderr, code) = w.relay("A1835.n3", "Please look at s819.\n", true);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    let sent = w.sent();
+    assert_eq!(sent.len(), 1, "one paste");
+    let expected = format!(
+        "\u{1b}[200~<relayed-session-message from-name=\"Aries\" from-box=\"hong-devserver\" to=\"{}\" via=\"herdr\" id=\"A1835.n3\" task=\"s819\" note=\"2026-12-03T10:00:00Z\" reply=\"aries-tell Aries\">\nPlease look at s819.\n</relayed-session-message>\u{1b}[201~",
+        w.name
+    );
+    assert_eq!(sent[0], expected);
+    assert_eq!(w.calls().matches("pane send-keys w1:p2 enter").count(), 1);
+    let ledger = w.ledger();
+    assert_eq!(
+        ledger
+            .iter()
+            .map(|r| r["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["typing", "delivered"],
+        "written before the first byte, then settled"
+    );
+    assert!(
+        !ledger.iter().any(|r| r.to_string().contains("Please look")),
+        "no body kept"
+    );
+    assert!(
+        std::fs::read_to_string(&w.transcript)
+            .unwrap()
+            .contains("id=\\\"A1835.n3\\\""),
+        "the proof the relay read"
+    );
+    w.cache_untouched();
+
+    let calls = w.calls();
+    let (again, _, code) = w.relay("A1835.n3", "Please look at s819.\n", true);
+    assert!(again.starts_with("delivered: already, at "), "{again}");
+    assert_eq!(code, 0);
+    assert_eq!(w.sent().len(), 1, "a repeat types nothing");
+    assert_eq!(w.calls(), calls, "nor asks herdr anything");
+}
+
+/// A busy agent, a draft in the input, no grant: each waits, nothing typed and nothing kept, so
+/// the same id can be tried again.
+#[test]
+fn a_relay_waits_for_a_busy_agent_a_draft_and_a_grant() {
+    let w = World::new("w");
+    w.record("busy");
+    let (line, stderr, code) = w.relay("w1", "hello", true);
+    assert_eq!(
+        (line.as_str(), code),
+        ("waiting: the agent is busy", 75),
+        "{stderr}"
+    );
+
+    w.record("idle");
+    std::fs::write(w.dir.join("agent.json"), agent(&w.sid, "working")).unwrap();
+    let (line, _, code) = w.relay("w1", "hello", true);
+    assert_eq!(
+        (line.as_str(), code),
+        ("waiting: the agent is working (herdr)", 75)
+    );
+
+    std::fs::write(w.dir.join("agent.json"), agent(&w.sid, "idle")).unwrap();
+    std::fs::write(
+        w.dir.join("screen.txt"),
+        screen("\u{276f}\u{a0}half a thought"),
+    )
+    .unwrap();
+    let (line, _, code) = w.relay("w1", "hello", true);
+    assert_eq!(code, 75, "{line}");
+    assert!(
+        line.starts_with("waiting: ") && line.contains("draft"),
+        "{line}"
+    );
+
+    std::fs::write(w.dir.join("screen.txt"), empty_input()).unwrap();
+    w.revoke();
+    let (line, _, code) = w.relay("w1", "hello", true);
+    assert_eq!(
+        (line.as_str(), code),
+        (
+            "waiting: no pane grant: grant this pane on this Mac's monitor page",
+            75
+        )
+    );
+
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
+    w.cache_untouched();
+}
+
+/// No session by that name, and no herdr on PATH: failed, nothing typed.
+#[test]
+fn a_relay_fails_for_no_such_name_and_for_a_missing_herdr() {
+    let w = World::new("f");
+    let other = format!("{}-nobody", w.name);
+    let (line, _, code) = w.relay_to(&other, "f1", "hello", true);
+    assert_eq!(
+        (line, code),
+        (
+            format!("failed: no live session named {other} on this Mac"),
+            1
+        )
+    );
+
+    let (line, _, code) = w.relay("f2", "hello", false);
+    assert_eq!(code, 1, "{line}");
+    assert!(
+        line.starts_with("failed: herdr not found on PATH"),
+        "{line}"
+    );
+    assert!(w.sent().is_empty());
+}
+
+/// Typed and submitted, but the transcript never shows it: unknown, and a repeat says so without
+/// typing again.
+#[test]
+fn a_relay_not_seen_in_the_transcript_is_unknown() {
+    let w = World::new("u");
+    let (line, stderr, code) = w.relay("u1", "hello", true);
+    assert_eq!(
+        (line.as_str(), code),
+        (
+            "unknown: typed and submitted, not seen in the transcript",
+            4
+        ),
+        "{stderr}"
+    );
+    let (again, _, code) = w.relay("u1", "hello", true);
+    assert!(
+        again.starts_with("unknown: typed before at ") && again.ends_with(", not seen to start"),
+        "{again}"
+    );
+    assert_eq!(code, 4);
+    assert_eq!(w.sent().len(), 1, "typed once");
+}
+
+/// A body past 2,000 characters is refused before anything is looked at.
+#[test]
+fn a_relay_refuses_a_long_body() {
+    let w = World::new("l");
+    let (line, _, code) = w.relay("l1", &"x".repeat(2001), true);
+    assert_eq!(
+        (line.as_str(), code),
+        (
+            "failed: the body is over 2,000 characters; send a summary and point at the note",
+            1
+        )
+    );
+    assert!(w.calls().is_empty());
+}
