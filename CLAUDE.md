@@ -906,6 +906,34 @@ rises over the top bar with its choices beside what is asked; ✎ and the compos
 amber dot while Claude asks
 (`a_herdr_dialog_is_answered_from_the_compose_box`). Hooks were measured and not used: a question's
 PreToolUse hook holds the terminal while it waits.
+**`agent-monitor relay` types a message from another session into one of this Mac's** (#s819):
+Aries and the box stewards reach an agent on another Claude account by ssh to its Mac, running
+`agent-monitor relay --to NAME --from-name … --from-box … --id … --task … --note … --reply …
+[--wait S]` there with the body on stdin; agent-monitor never writes across hosts. The session is
+the one live Claude whose own process record (believed by pid and start, as `claude_registry`
+believes it) gives that `name`, its `nameSource` not `derived` (measured on Claude Code 2.1.335:
+a name set by the person says `user`); none or two fail. Then the page's own pane decision
+(`Index::resolve_named_pane`, the same as `resolve_pane_send`), its grant (behind one switch,
+`relay::RELAY_REQUIRES_PANE_GRANT`, on until the owner rules on s822), and the page's herdr or
+tmux send with `TypeHooks`: at the transport's last look the agent must be idle, its record's
+`status` re-read as `idle` or `shell` (measured over 18 sessions on 2026-12-03: `shell` is a turn
+that ended with background shells running, and herdr read each such pane `done` or `idle`; `busy`
+read `working`), and in a herdr pane herdr's `idle` or `done`. The message is one envelope,
+`<relayed-session-message from-name from-box to via id task note reply>`, its attributes escaped,
+its body at most 2,000 characters with every control character but a newline gone and its closing
+tag written `&lt;/…`, typed as ONE bracketed paste (herdr: the markers put on after `herdr_text`;
+tmux: `paste-buffer -p`). Nothing clears a draft, answers a dialog or presses Esc. stdout is ONE
+line, `delivered` (0), `waiting:` (75), `failed:` (1) or `unknown:` (4, typed but its `id=\"…\"`
+not seen in the transcript's appended bytes within 15 s); a usage error exits 2. Each relay is kept
+in `<state dir>/relayed.jsonl` under a lock, keyed by from-box, from-name and id, written before
+the first byte (the hook `before_first_byte`, on a herdr server already connected to), so a repeat
+types nothing and answers from the record; a per-pane lock holds from the last look through the
+Enter. Its index is Claude-only and `without_writes`: no cost ledger, no agent-state pass, no
+`started-by.json`, and no root claim beside the live monitor. Over ssh PATH is `/usr/bin:/bin:…`,
+where herdr and tmux are not, so a missing one fails by name; callers run it through a login shell
+or with `/opt/homebrew/bin` on PATH. The cases are `relay::tests` and `tests/relay.rs` (the real
+binary in a bare environment, a stand-in herdr on PATH, and a copy of `sleep` named `claude` under
+a copy of `bash` named `herdr`, each signed ad hoc on macOS).
 
 **Text in the preview pane is mdrev's viewer, as a guest** (#270,
 `design/mdrev-in-the-preview-pane.md`; every text file since #s13), and **mdrev is PINNED** (#274, the owner: "only depend on
