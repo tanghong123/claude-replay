@@ -1644,6 +1644,15 @@ impl HttpResponse {
     pub fn html(body: String) -> Self {
         Self::ok("text/html; charset=utf-8", body.into_bytes())
     }
+    /// The reply with an `ETag` over its body (#s832), for a route a client polls with
+    /// `If-None-Match`: mdrev's viewer reads a document's text every 6 s where the host has no
+    /// push, and the monitor's listener answers a poll that names this tag 304, with no body
+    /// ([`not_modified_when`]). Masking a body gives it the tag of what is sent, and gzip makes it
+    /// weak, so a tag always names the bytes its client was given.
+    pub(crate) fn with_etag(mut self) -> Self {
+        self.headers.push(format!("ETag: {}", etag_of(&self.body)));
+        self
+    }
     pub fn json(body: String) -> Self {
         Self::ok("application/json; charset=utf-8", body.into_bytes())
     }
@@ -3383,7 +3392,11 @@ fn serve_connection_timed<R: Into<HttpReply>>(
     let r = if redirect_root {
         r
     } else {
-        prepare_reply(r, &headers, &method)
+        not_modified_when(
+            prepare_reply(r, &headers, &method),
+            &method,
+            header_value(&headers, "if-none-match"),
+        )
     };
     let head = if redirect_root {
         format!(
@@ -3844,6 +3857,15 @@ fn gzip_when(mut r: HttpResponse, method: &str, accepts_gzip: bool, remote: bool
     r.body = gz;
     r.headers.push("Content-Encoding: gzip".to_string());
     r.headers.push("Vary: Accept-Encoding".to_string());
+    // The same text, coded otherwise: a strong tag names exact bytes, so it goes weak (#s832).
+    if let Some(at) = header_line(&r.headers, "etag") {
+        if let Some((_, value)) = r.headers[at].split_once(':') {
+            let value = value.trim();
+            if !value.starts_with("W/") {
+                r.headers[at] = format!("ETag: W/{value}");
+            }
+        }
+    }
     r
 }
 
@@ -3880,7 +3902,59 @@ fn mask_when(mut r: HttpResponse, masked: bool) -> HttpResponse {
         return r;
     }
     super::mask::mask_body(r.content_type, &mut r.body);
+    // A tag over the bytes before masking would let a client keep a copy masked under another
+    // policy, or the desktop's and the phone's copies share a tag (#s832).
+    if let Some(tag) = header_line(&r.headers, "etag") {
+        r.headers[tag] = format!("ETag: {}", etag_of(&r.body));
+    }
     r
+}
+
+/// The first 128 bits of SHA-256 over a body, quoted: a strong validator (#s832).
+fn etag_of(body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(body)[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("\"{hex}\"")
+}
+
+/// Where a reply's header lines hold `name` (any case), if they do.
+fn header_line(headers: &[String], name: &str) -> Option<usize> {
+    headers.iter().position(|h| {
+        h.split_once(':')
+            .is_some_and(|(n, _)| n.trim().eq_ignore_ascii_case(name))
+    })
+}
+
+/// #s832: a GET whose `If-None-Match` names the reply's own `ETag` (or is `*`) is answered
+/// `304 Not Modified`, with no body and the reply's other header lines. A tag matches by the weak
+/// comparison `If-None-Match` takes (RFC 9110 13.1.2): `W/` aside, the same quoted string. The
+/// monitor's listener does it after [`finish_reply`], so the tag it compares is the one the
+/// client was sent; a host that mounts the route table answers `If-None-Match` itself.
+fn not_modified_when(reply: HttpReply, method: &str, if_none_match: Option<&str>) -> HttpReply {
+    let HttpReply::Buffered(mut r) = reply else {
+        return reply;
+    };
+    let (Some(asked), Some(at)) = (if_none_match, header_line(&r.headers, "etag")) else {
+        return r.into();
+    };
+    if method != "GET" || !r.code.starts_with("200") || r.stream.is_some() {
+        return r.into();
+    }
+    let opaque = |t: &str| t.trim().trim_start_matches("W/").to_string();
+    let tag = opaque(r.headers[at].split_once(':').map_or("", |(_, v)| v));
+    if asked.trim() != "*" && !asked.split(',').any(|t| opaque(t) == tag) {
+        return r.into();
+    }
+    r.code = "304 Not Modified";
+    r.body = Vec::new();
+    r.headers.retain(|h| {
+        !h.split_once(':')
+            .is_some_and(|(n, _)| n.trim().eq_ignore_ascii_case("content-encoding"))
+    });
+    r.into()
 }
 
 /// Whether a file's first 64 KB decode as UTF-8 (a character cut at the end of the sample
@@ -3978,6 +4052,8 @@ fn response_head(r: &HttpResponse, cookie: &str) -> String {
     };
     let length = match &r.stream {
         Some((_, len)) => format!("Content-Length: {len}\r\n"),
+        // A 304 has no body, and a length would describe the 200 it stands for (#s832).
+        None if r.code.starts_with("304") => String::new(),
         None => format!("Content-Length: {}\r\n", r.body.len()),
     };
     format!(
@@ -5791,6 +5867,116 @@ mod tests {
         let (head, plain) = get(&format!("127.0.0.1:{port}"));
         assert!(!head.contains("Content-Encoding"), "{head}");
         assert_eq!(plain, body.as_bytes());
+    }
+
+    /// #s832: mdrev's viewer polls a document's text every 6 s with `If-None-Match`, so a reply
+    /// carrying an `ETag` is answered 304 with no body while the client names its tag (by the weak
+    /// comparison: `W/` aside, in a list, or `*`), and whole once the text changes. Only a GET.
+    /// Across a network the text is gzipped and its tag weak, and the poll that names it is a 304.
+    #[test]
+    fn a_poll_that_names_the_tag_is_answered_304_without_the_text() {
+        use std::io::{Read, Write};
+        let text = std::sync::Arc::new(std::sync::Mutex::new("# One\n".repeat(3000)));
+        let served = text.clone();
+        let handler: RouteHandler = std::sync::Arc::new(move |_: &Request| {
+            let now = served.lock().unwrap().clone();
+            HttpResponse::ok("text/plain; charset=utf-8", now.into_bytes()).with_etag()
+        });
+        let port = spawn_listener_gated(0, handler, AuthGate::for_test(Some("t0k"))).unwrap();
+        let ask = |method: &str, host: &str, extra: &str| {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(
+                format!("{method} /api/mdrev/text HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer t0k\r\n{extra}Connection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+            let mut raw = Vec::new();
+            s.read_to_end(&mut raw).unwrap();
+            let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (
+                String::from_utf8_lossy(&raw[..split]).to_string(),
+                raw[split + 4..].to_vec(),
+            )
+        };
+        let tag_of = |head: &str| {
+            head.lines()
+                .find_map(|l| l.strip_prefix("ETag: "))
+                .map(str::to_string)
+        };
+        let here = format!("127.0.0.1:{port}");
+        let (head, body) = ask("GET", &here, "");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let tag = tag_of(&head).expect("the text carries an ETag");
+        assert_eq!(body, text.lock().unwrap().as_bytes());
+        for asked in [
+            tag.clone(),
+            format!("W/{tag}"),
+            format!("\"other\", {tag}"),
+            "*".to_string(),
+        ] {
+            let (head, body) = ask("GET", &here, &format!("If-None-Match: {asked}\r\n"));
+            assert!(
+                head.starts_with("HTTP/1.1 304 Not Modified"),
+                "{asked}: {head}"
+            );
+            assert!(body.is_empty(), "{asked}");
+            assert!(!head.contains("Content-Length"), "{head}");
+            assert_eq!(tag_of(&head).as_deref(), Some(tag.as_str()), "{head}");
+        }
+        let (head, _) = ask("GET", &here, "If-None-Match: \"other\"\r\n");
+        assert!(head.starts_with("HTTP/1.1 200"), "another tag: {head}");
+        let (head, _) = ask(
+            "POST",
+            &here,
+            &format!("If-None-Match: {tag}\r\nContent-Length: 0\r\n"),
+        );
+        assert!(!head.starts_with("HTTP/1.1 304"), "only a GET: {head}");
+        text.lock().unwrap().push_str("## Two\n");
+        let (head, body) = ask("GET", &here, &format!("If-None-Match: {tag}\r\n"));
+        assert!(head.starts_with("HTTP/1.1 200"), "a changed text: {head}");
+        assert!(body.ends_with(b"## Two\n"));
+        assert_ne!(
+            tag_of(&head),
+            Some(tag),
+            "the changed text has a tag of its own"
+        );
+
+        let remote = "box.tail0.ts.net:2727";
+        let (head, _) = ask("GET", remote, "Accept-Encoding: gzip\r\n");
+        assert!(head.contains("Content-Encoding: gzip"), "{head}");
+        let weak = tag_of(&head).unwrap();
+        assert!(weak.starts_with("W/\""), "gzip makes the tag weak: {head}");
+        let (head, body) = ask(
+            "GET",
+            remote,
+            &format!("Accept-Encoding: gzip\r\nIf-None-Match: {weak}\r\n"),
+        );
+        assert!(head.starts_with("HTTP/1.1 304"), "{head}");
+        assert!(!head.contains("Content-Encoding"), "{head}");
+        assert!(body.is_empty());
+    }
+
+    /// #s832: masking gives a tagged body the tag of the bytes it sends, so a masked client's copy
+    /// and the desktop's never share a tag, and a poll can never keep a copy masked otherwise.
+    #[test]
+    fn a_masked_text_carries_the_tag_of_its_masked_bytes() {
+        let key = format!("sk-ant-api03-{}", "A".repeat(40));
+        let text = format!("the key is {key}\n");
+        let reply =
+            || HttpResponse::ok("text/plain; charset=utf-8", text.clone().into_bytes()).with_etag();
+        let tags = |r: &HttpResponse| {
+            r.headers
+                .iter()
+                .filter_map(|h| h.strip_prefix("ETag: "))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let desk = mask_when(reply(), false);
+        let phone = mask_when(reply(), true);
+        assert_ne!(phone.body, text.as_bytes(), "the key is masked");
+        assert_eq!(tags(&desk), vec![etag_of(text.as_bytes())]);
+        assert_eq!(tags(&phone), vec![etag_of(&phone.body)]);
+        assert_ne!(tags(&desk), tags(&phone));
     }
 
     #[test]

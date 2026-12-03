@@ -9,7 +9,7 @@
 //! owner named the right-most pane, which only the app shell has. 2826–2829 are #271: the pane's
 //! document in a tab of its own (`/markdown`). 3070–3071 are #s13:
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
-//! older than its monitor.
+//! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -435,6 +435,72 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
         eval(&tab, NOTE_INVITE).as_i64(),
         Some(1),
         "and mdrev invites one"
+    );
+}
+
+/// #s832: with no push from the monitor, mdrev's viewer reads the document's text every 6 s with
+/// `If-None-Match`. A poll of a document that has not changed is a 304 with no body, so an open
+/// preview costs a phone nothing while nobody edits; an edit is still on screen within one poll.
+/// Before it every poll was a 200 with the whole file (mdviewer#s3669 measured it on 1.604.0).
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_preview_polls_an_unchanged_document_for_nothing_and_still_shows_an_edit() {
+    let _serial = serial();
+    drop(mdrev_cli());
+    let (base, stores, repo) = fixture("mdrev-poll");
+    let m = Monitor::spawn(Kind::V1, 3832, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    open_shell(&m, &tab);
+    // Every answer to the viewer's text reads, in order, with the length of its body.
+    eval(
+        &tab,
+        "window.__texts = []; const f = window.fetch; window.fetch = function (u) { const p = f.apply(this, arguments); const url = String(u && u.url || u); if (url.indexOf('/api/mdrev/text?') >= 0) p.then(r => r.clone().text().then(t => window.__texts.push([r.status, t.length]))); return p; }; 'ok'",
+    );
+    open_guide(&tab, &repo);
+    until(
+        &tab,
+        "!!document.querySelector('#previewBody .mdrev-host h1')",
+        "mdrev to render the guide",
+        Duration::from_secs(30),
+        PANE,
+    );
+    assert_eq!(h1(&tab), "The guide");
+    until(
+        &tab,
+        "window.__texts.filter(a => a[0] === 304).length >= 2",
+        "two polls of the unchanged guide answered 304",
+        Duration::from_secs(30),
+        "JSON.stringify(window.__texts)",
+    );
+    let before = eval(&tab, "JSON.stringify(window.__texts)");
+    let polls: Vec<(i64, i64)> = serde_json::from_str(before.as_str().unwrap()).unwrap();
+    assert_eq!(polls[0].0, 200, "the first read is the text: {polls:?}");
+    // The reads that name no tag yet (the mount's, the history check's, the poll's first) are 200s;
+    // from the first 304 on, the viewer polls with the tag, and every poll until the edit is a 304.
+    let first = polls.iter().position(|&(status, _)| status == 304).unwrap();
+    assert!(
+        polls[first..]
+            .iter()
+            .all(|&(status, len)| status == 304 && len == 0),
+        "every poll with the tag is a 304 with no body: {polls:?}"
+    );
+    eprintln!("#s832: the reads before the edit: {polls:?}");
+    std::fs::write(
+        repo.join("docs/guide.md"),
+        "# The guide, edited\n\nSome **bold** prose.\n",
+    )
+    .unwrap();
+    until(
+        &tab,
+        &format!("{:?} === ((document.querySelector('#previewBody .mdrev-host h1') || {{}}).textContent || '').trim()", "The guide, edited"),
+        "the edit on screen within one poll",
+        Duration::from_secs(15),
+        "JSON.stringify(window.__texts)",
+    );
+    assert_eq!(
+        eval(&tab, "window.__texts[window.__texts.length - 1][0]").as_i64(),
+        Some(200),
+        "the edit came in a 200"
     );
 }
 

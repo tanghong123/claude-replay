@@ -594,7 +594,9 @@ fn held_route(req: &Request, route: &str, held: &Mutex<Held>) -> HttpResponse {
     }
     match (req.method, route) {
         ("GET", "text") => match held.lock().unwrap_or_else(|e| e.into_inner()).get(&path) {
-            Some(text) => HttpResponse::ok("text/plain; charset=utf-8", text.into_bytes()),
+            Some(text) => {
+                HttpResponse::ok("text/plain; charset=utf-8", text.into_bytes()).with_etag()
+            }
             // Evicted, or the monitor restarted: the page falls back to its own copy.
             None => HttpResponse::not_found("no longer held"),
         },
@@ -808,7 +810,7 @@ fn text(rel: &Release, d: &Doc, req: &Request) -> HttpResponse {
     let rev = param(req, "rev").unwrap_or_else(|| "current".to_string());
     if rev == "current" {
         return match read_text(&d.real) {
-            Ok(t) => HttpResponse::ok("text/plain; charset=utf-8", t.into_bytes()),
+            Ok(t) => HttpResponse::ok("text/plain; charset=utf-8", t.into_bytes()).with_etag(),
             Err(r) => r,
         };
     }
@@ -870,7 +872,7 @@ fn text_reply(bytes: Vec<u8>) -> HttpResponse {
         return status("413 Content Too Large", error("too large"));
     }
     match String::from_utf8(bytes) {
-        Ok(t) => HttpResponse::ok("text/plain; charset=utf-8", t.into_bytes()),
+        Ok(t) => HttpResponse::ok("text/plain; charset=utf-8", t.into_bytes()).with_etag(),
         Err(_) => status("415 Unsupported Media Type", error("not text")),
     }
 }
@@ -2397,6 +2399,15 @@ esac
             ("200 OK", b"# Hi\n".as_slice()),
             "held text needs no pairing: it never touches the disk"
         );
+        assert_eq!(
+            text.headers
+                .iter()
+                .filter(|h| h.starts_with("ETag: \""))
+                .count(),
+            1,
+            "held text carries its tag too (#s832): {:?}",
+            text.headers
+        );
         for (route, want) in [("revisions", "[]"), ("annotations", "[]")] {
             assert_eq!(
                 call(&f, &held, route, &req("GET", &q, b"", false)).body,
@@ -2983,6 +2994,20 @@ esac
             ("200 OK", b"# One\n".as_slice()),
             "git show at the listed revision"
         );
+        // #s832: the viewer polls `rev=current` with `If-None-Match`, and the listener answers a
+        // poll that names the tag 304: each text carries the tag of its own bytes.
+        let tag = |r: &HttpResponse| {
+            r.headers
+                .iter()
+                .filter_map(|h| h.strip_prefix("ETag: "))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tag(&now).len(), 1, "{:?}", now.headers);
+        assert_eq!(tag(&old).len(), 1, "{:?}", old.headers);
+        assert_ne!(tag(&now), tag(&old), "two texts, two tags");
+        let again = call(&f, &held, "text", &req("GET", &q, b"", true));
+        assert_eq!(tag(&again), tag(&now), "the same text, the same tag");
 
         let revs = call(&f, &held, "revisions", &req("GET", &q, b"", true));
         let list: Vec<Value> = serde_json::from_slice(&revs.body).unwrap();
