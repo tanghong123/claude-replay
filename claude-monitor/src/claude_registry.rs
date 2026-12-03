@@ -58,6 +58,45 @@ impl Identity {
 pub(crate) struct Record {
     pub(crate) identity: Identity,
     pub(crate) parked_job: Option<String>,
+    /// The session's name as the person gave it (`name`, #s819): what `agent-monitor relay --to`
+    /// finds a session by. A name the client made up (`nameSource: derived`) is no name here;
+    /// measured on Claude Code 2.1.335, a name set with `--name` or `/rename` says `user`.
+    pub(crate) name: Option<String>,
+}
+
+/// The name a record gives its session (#s819): `name`, unless the client derived it.
+fn given_name(record: &Value) -> Option<String> {
+    if record.get("nameSource").and_then(Value::as_str) == Some("derived") {
+        return None;
+    }
+    record
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+/// The status a process's record says right now (#s819): `idle`, `busy`, `shell` (a turn that
+/// ended with background shells still running), `waiting`, as Claude Code 2.1.335 writes it. Read
+/// fresh, with the process's start, and only while the record still names `session`: `None` when
+/// the record cannot be verified, `Some("unknown")` when it carries no status.
+pub(crate) fn status_now(dir: &Path, pid: u32, session: &str) -> Option<String> {
+    // SAFETY: geteuid has no preconditions and only reads this process's effective UID.
+    let uid = unsafe { libc::geteuid() };
+    let starts = process_starts(&[pid], uid);
+    let path = dir.join(format!("{pid}.json"));
+    let record = retry_partial(|| attempt(&path, uid))?;
+    let named = validated_session(&record, pid, starts.get(&pid).map(String::as_str))?;
+    if named != session {
+        return None;
+    }
+    Some(
+        record
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+    )
 }
 
 /// Read the record of each `(pid, sessions directory)` pair, for processes already known to be
@@ -102,6 +141,7 @@ fn read_record(dir: &Path, pid: u32, uid: u32, start: Option<&str>) -> Option<Re
     Some(Record {
         identity: Identity::Verified(session),
         parked_job,
+        name: given_name(&record),
     })
 }
 
@@ -279,6 +319,74 @@ mod tests {
             assert_eq!(found.identity.session(), Some(SID));
             assert!(found.parked_job.is_none());
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s819: a record names its session by the name the person gave it; a derived name is none.
+    #[test]
+    fn a_record_gives_its_name_unless_the_client_derived_it() {
+        let dir = std::env::temp_dir().join(format!("cm-registry-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: geteuid only reads this process's effective UID.
+        let uid = unsafe { libc::geteuid() };
+        let path = dir.join("42.json");
+        for (extra, name) in [
+            (
+                json!({"name": "hd-collab", "nameSource": "user"}),
+                Some("hd-collab"),
+            ),
+            (json!({"name": "hd-collab"}), Some("hd-collab")),
+            (
+                json!({"name": "fix-the-thing", "nameSource": "derived"}),
+                None,
+            ),
+            (json!({"name": "", "nameSource": "user"}), None),
+            (json!({"name": 7, "nameSource": "user"}), None),
+            (json!({}), None),
+        ] {
+            let mut record = json!({"pid": 42, "sessionId": SID, "procStart": "start"});
+            for (k, v) in extra.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            std::fs::write(&path, record.to_string()).unwrap();
+            let found = read_record(&dir, 42, uid, Some("start")).unwrap();
+            assert_eq!(found.name.as_deref(), name, "{record}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #s819: the status is read fresh, against this process's own start, and only while the
+    /// record still names the session.
+    #[test]
+    fn the_status_is_read_from_a_record_this_process_still_holds() {
+        let dir = std::env::temp_dir().join(format!("cm-registry-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        let out = std::process::Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        let start = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let write = |status: Option<&str>, start: &str| {
+            let mut record = json!({"pid": pid, "sessionId": SID, "procStart": start});
+            if let Some(status) = status {
+                record["status"] = json!(status);
+            }
+            std::fs::write(dir.join(format!("{pid}.json")), record.to_string()).unwrap();
+        };
+        write(Some("shell"), &start);
+        assert_eq!(status_now(&dir, pid, SID).as_deref(), Some("shell"));
+        assert_eq!(
+            status_now(&dir, pid, "22222222-2222-4333-8444-555555555555"),
+            None,
+            "a record naming another session says nothing of this one"
+        );
+        write(None, &start);
+        assert_eq!(status_now(&dir, pid, SID).as_deref(), Some("unknown"));
+        write(Some("idle"), "Thu Jan  1 00:00:00 1970");
+        assert_eq!(status_now(&dir, pid, SID), None, "a reused pid's record");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

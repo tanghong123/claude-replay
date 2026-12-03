@@ -271,6 +271,23 @@ fn pane_send_target(st: &State, sid: &str) -> Result<(u32, PaneAddr), SendRefusa
     Ok((pid, addr))
 }
 
+/// [`pane_send_target`] with what a send needs beside the pane: the session's agent, whether its
+/// process names it exactly, and whether its client waits on a dialog right now.
+fn pane_target_in(st: &State, sid: &str) -> Result<PaneTarget, SendRefusal> {
+    let (pid, addr) = pane_send_target(st, sid)?;
+    let row = &st.rows[sid];
+    Ok(PaneTarget {
+        sid: sid.to_string(),
+        pid,
+        agent: row.agent,
+        named: st.send_links.get(sid).is_some_and(|l| l.named),
+        addr,
+        client_wait: claude_replay_core::adapter(row.agent)
+            .client_wait(&row.path)
+            .is_some(),
+    })
+}
+
 /// The resume decision of `resolve_send` over one scan's state, pure: the session to resume, or
 /// why it may not be.
 fn resume_target(st: &State, sid: &str) -> Result<SendTarget, SendRefusal> {
@@ -424,7 +441,59 @@ pub struct Index {
     /// records, and through them herdr: what tells which session is live and in which pane.
     /// A host whose sessions do not run on its own server turns them off (#s426).
     probes: bool,
+    /// Whether a scan may write under the cache root (#s819): the cost ledger's entries
+    /// (`costs/`), the agent-state dumps (`state/`) and the worker edges (`started-by.json`).
+    /// `agent-monitor relay` scans beside a live monitor that owns that root, so its index
+    /// writes none of them ([`Index::without_writes`]).
+    writes: bool,
     state: std::sync::Mutex<State>,
+}
+
+/// A live session found by the name the person gave it, resolved for a pane send (#s819).
+pub struct NamedTarget {
+    pub pane: PaneTarget,
+    /// The session's transcript, which the relay reads for proof that the message started a turn.
+    pub transcript: PathBuf,
+    /// The process whose record carries the name, and where that record is: the relay reads its
+    /// status again there right before typing.
+    pub record_pid: u32,
+    pub sessions_dir: PathBuf,
+}
+
+/// Why no session could be found by name, or why the one found takes no pane send (#s819).
+#[derive(Debug, PartialEq, Eq)]
+pub enum NamedRefusal {
+    /// No live Claude process's verified record gives that name.
+    NoneNamed,
+    /// More than one live session has that name: the pids of each.
+    Several(Vec<u32>),
+    /// The session's pane takes no send, for this reason.
+    Pane(SendRefusal),
+}
+
+/// The live sessions whose processes' verified records give `name` (#s819): one entry per
+/// session, with the first such process and its record's directory, sorted by session. An attach
+/// client and its engine may both carry a record naming one session, which is one session.
+fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, u32, PathBuf)> {
+    let mut found: BTreeMap<String, (u32, PathBuf)> = BTreeMap::new();
+    for p in procs {
+        let (Some(given), Some(sid), Some(dir)) = (
+            p.given_name.as_deref(),
+            p.native_session.session(),
+            p.sessions_dir.as_ref(),
+        ) else {
+            continue;
+        };
+        if given == name {
+            found
+                .entry(sid.to_string())
+                .or_insert_with(|| (p.pid, dir.clone()));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(sid, (pid, dir))| (sid, pid, dir))
+        .collect()
 }
 
 #[derive(Default)]
@@ -716,6 +785,12 @@ struct Proc {
     /// `apply_session_files`): the session the record names (the one the process started on) and
     /// the job's id, the first eight characters of the session the conversation moved to.
     parked: Option<Parked>,
+    /// The name the person gave the session in this process's verified record (#s819,
+    /// `claude_registry::Record::name`): what `agent-monitor relay --to` finds a session by.
+    given_name: Option<String>,
+    /// Where this process's record was read, when it verified (#s819): the relay reads its status
+    /// again there right before typing.
+    sessions_dir: Option<PathBuf>,
 }
 
 /// What a process's own record says about a move (#s294). Measured on Claude Code 2.1.312, on
@@ -1138,6 +1213,7 @@ impl Index {
             state_dir,
             stores: None,
             probes: true,
+            writes: true,
             state: std::sync::Mutex::new(State {
                 ignored,
                 started_by_edges,
@@ -1159,6 +1235,15 @@ impl Index {
     /// alone shows, and nothing to send into.
     pub fn without_process_probes(mut self) -> Self {
         self.probes = false;
+        self
+    }
+
+    /// Write nothing under the cache root (#s819): no cost ledger (a scan prices nothing), no
+    /// agent-state pass (its dumps under `state/`, and the herdr reader it starts), and the worker
+    /// edges kept in memory only. For `agent-monitor relay`, a second scanner beside the monitor
+    /// that owns the root; rows then carry no cost and no `agentState`.
+    pub fn without_writes(mut self) -> Self {
+        self.writes = false;
         self
     }
 
@@ -1301,17 +1386,30 @@ impl Index {
         st.procs_at = None;
         self.scan(&mut st, &|_| {});
         st.scanned_at = Some(Instant::now());
-        let (pid, addr) = pane_send_target(&st, sid)?;
-        let row = &st.rows[sid];
-        Ok(PaneTarget {
-            sid: sid.to_string(),
-            pid,
-            agent: row.agent,
-            named: st.send_links.get(sid).is_some_and(|l| l.named),
-            addr,
-            client_wait: claude_replay_core::adapter(row.agent)
-                .client_wait(&row.path)
-                .is_some(),
+        pane_target_in(&st, sid)
+    }
+
+    /// Resolve a LIVE send target by the name the person gave the session (#s819, `agent-monitor
+    /// relay --to`): exactly one live Claude session whose process's verified record gives that
+    /// name (`nameSource` not `derived`), then the same decision as [`Index::resolve_pane_send`],
+    /// on one fresh scan.
+    pub fn resolve_named_pane(&self, name: &str) -> Result<NamedTarget, NamedRefusal> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.procs_at = None;
+        self.scan(&mut st, &|_| {});
+        st.scanned_at = Some(Instant::now());
+        let mut found = named_sessions(&st.procs, name);
+        let (sid, record_pid, sessions_dir) = match found.len() {
+            0 => return Err(NamedRefusal::NoneNamed),
+            1 => found.remove(0),
+            _ => return Err(NamedRefusal::Several(found.iter().map(|f| f.1).collect())),
+        };
+        let pane = pane_target_in(&st, &sid).map_err(NamedRefusal::Pane)?;
+        Ok(NamedTarget {
+            pane,
+            transcript: st.rows[&sid].path.clone(),
+            record_pid,
+            sessions_dir,
         })
     }
 
@@ -1524,6 +1622,48 @@ impl Index {
         // Presence comes from the scan (§13): a deleted transcript's row vanishes.
         st.rows.retain(|sid, _| seen.contains(sid));
 
+        // #s819: the cost pass persists its cursors under the cache root, so an index that may
+        // not write there prices nothing.
+        if self.writes {
+            self.cost_pass(st);
+        }
+
+        self.prove_by_growth(st);
+        self.note_forks_from_argv(st);
+        self.bank_started_by(st);
+
+        let mut facts = Vec::new();
+        let mut snapshot = self.assemble(st, &mut facts);
+        // Bank the per-session link the assemble pass resolved (#133) for the send
+        // routes: pid (finished when None), tmux address, and proven-ness.
+        st.send_links = facts
+            .iter()
+            .map(|f| {
+                (
+                    f.sid.clone(),
+                    SendLink {
+                        pid: f.pid,
+                        pane: f.pane.clone(),
+                        confirmed: f.confirmed,
+                        named: f.named,
+                    },
+                )
+            })
+            .collect();
+        // #s577: a live row the page offers no send says why, by the pane decision itself.
+        annotate_send_blocks(&mut snapshot, st);
+        // The agent-state pass (#194): derive busy/wait/idle from what this tick just
+        // observed and dump transitions + the snapshot under `<cache_root>/state/`. An index that
+        // may not write there (#s819) runs none of it.
+        if self.writes {
+            st.state_tracker.tick(&self.cache_root, &facts);
+        }
+        annotate_agent_state(&mut snapshot, &st.state_tracker);
+        st.snapshot = snapshot.to_string();
+    }
+
+    /// The cost pass of a scan (§14, cost.rs).
+    fn cost_pass(&self, st: &mut State) {
         // ── The cost pass (§14, cost.rs) ─────────────────────────────────────────────
         // Budgeted per CYCLE across all files: a cold start streams prices in over a few
         // polls instead of stalling the first paint; steady-state appends are a few KiB
@@ -1590,36 +1730,6 @@ impl Index {
         st.sub_cost_entries
             .retain(|path, _| seen_sub_costs.contains(path));
         st.sub_costs = aggregate_sub_costs(&st.sub_cost_entries);
-
-        self.prove_by_growth(st);
-        self.note_forks_from_argv(st);
-        self.bank_started_by(st);
-
-        let mut facts = Vec::new();
-        let mut snapshot = self.assemble(st, &mut facts);
-        // Bank the per-session link the assemble pass resolved (#133) for the send
-        // routes: pid (finished when None), tmux address, and proven-ness.
-        st.send_links = facts
-            .iter()
-            .map(|f| {
-                (
-                    f.sid.clone(),
-                    SendLink {
-                        pid: f.pid,
-                        pane: f.pane.clone(),
-                        confirmed: f.confirmed,
-                        named: f.named,
-                    },
-                )
-            })
-            .collect();
-        // #s577: a live row the page offers no send says why, by the pane decision itself.
-        annotate_send_blocks(&mut snapshot, st);
-        // The agent-state pass (#194): derive busy/wait/idle from what this tick just
-        // observed and dump transitions + the snapshot under `<cache_root>/state/`.
-        st.state_tracker.tick(&self.cache_root, &facts);
-        annotate_agent_state(&mut snapshot, &st.state_tracker);
-        st.snapshot = snapshot.to_string();
     }
 
     /// Bank the pairing that GROWTH proves (#146).
@@ -1709,7 +1819,10 @@ impl Index {
             // Bounded by the store: a worker whose transcript is gone takes its edge with it.
             let rows = &st.rows;
             st.started_by_edges.retain(|sid, _| rows.contains_key(sid));
-            write_started_by(&self.cache_root.join(STARTED_BY_FILE), &st.started_by_edges);
+            // #s819: an index that may not write under the root keeps its edges in memory.
+            if self.writes {
+                write_started_by(&self.cache_root.join(STARTED_BY_FILE), &st.started_by_edges);
+            }
         }
     }
 
@@ -3630,8 +3743,12 @@ fn apply_registry(procs: &mut [Proc], default_home: &Path) {
         })
         .collect();
     let mut found = crate::claude_registry::scan(&targets);
+    let dirs: HashMap<u32, PathBuf> = targets.into_iter().collect();
     for p in procs.iter_mut() {
         let record = found.remove(&p.pid).unwrap_or_default();
+        let verified = record.identity.session().is_some();
+        p.given_name = record.name.filter(|_| verified);
+        p.sessions_dir = verified.then(|| dirs.get(&p.pid).cloned()).flatten();
         p.parked = record
             .identity
             .session()
@@ -4173,6 +4290,8 @@ fn parse_ps_with(out: &str, is_file: &dyn Fn(&str) -> bool) -> Vec<Proc> {
             claude_home_unknown: false,
             cli_launch: false,
             parked: None,
+            given_name: None,
+            sessions_dir: None,
         });
     }
     procs
@@ -5625,6 +5744,94 @@ mod tests {
             "no process was read"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s819: `agent-monitor relay` scans beside a live monitor, so its index writes nothing under
+    /// the cache root. The same scan with writes on makes the cost ledger's entries and the state
+    /// dumps there, which is what makes the empty root mean something.
+    #[test]
+    fn an_index_without_writes_leaves_the_cache_root_as_it_was() {
+        let base = std::env::temp_dir().join(format!("cm-index-nowrite-{}", std::process::id()));
+        let _env = StateEnv::set(base.join("state"));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = base.join("projects");
+        let proj = store.join("-tmp-nowrite-repo");
+        std::fs::create_dir_all(&proj).unwrap();
+        let ts = iso_utc(SystemTime::now() - Duration::from_secs(600));
+        std::fs::write(
+            proj.join("cccccccc-0000-4000-8000-000000000003.jsonl"),
+            format!(
+                "{{\"sessionId\":\"x\",\"type\":\"user\",\"cwd\":\"/tmp/nowrite-repo\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n{{\"type\":\"assistant\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"assistant\",\"model\":\"claude-opus-4-1\",\"content\":[{{\"type\":\"text\",\"text\":\"hi\"}}],\"usage\":{{\"input_tokens\":10,\"output_tokens\":5}}}}}}\n"
+            ),
+        )
+        .unwrap();
+        let tree = |root: &Path| -> Vec<String> {
+            fn walk(dir: &Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    out.push(e.path().display().to_string());
+                    if e.path().is_dir() {
+                        walk(&e.path(), out);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(root, &mut out);
+            out.sort();
+            out
+        };
+        let quiet = base.join("quiet-cache");
+        std::fs::create_dir_all(&quiet).unwrap();
+        let idx = Index::new(quiet.clone(), base.join("state"), vec![Agent::CLAUDE])
+            .with_stores(vec![(Agent::CLAUDE, store.clone())])
+            .without_process_probes()
+            .without_writes();
+        let json: Value = serde_json::from_str(&idx.sessions_json(|_| {})).unwrap();
+        assert_eq!(json["groups"].as_array().unwrap().len(), 1, "{json}");
+        assert!(tree(&quiet).is_empty(), "{:?}", tree(&quiet));
+        let busy = base.join("busy-cache");
+        let idx = Index::new(busy.clone(), base.join("state"), vec![Agent::CLAUDE])
+            .with_stores(vec![(Agent::CLAUDE, store)])
+            .without_process_probes();
+        idx.sessions_json(|_| {});
+        let written = tree(&busy);
+        assert!(
+            written.iter().any(|p| p.contains("/costs/"))
+                && written.iter().any(|p| p.contains("/state/")),
+            "the same scan with writes on writes there: {written:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s819: a session is found by the name its process's verified record gives it; one session
+    /// held by two processes (an attach client and its engine) is one, and a process with no
+    /// verified record, or another name, finds nothing.
+    #[test]
+    fn a_session_is_found_by_the_name_its_verified_record_gives() {
+        let a = "11111111-2222-4333-8444-555555555555";
+        let b = "22222222-2222-4333-8444-555555555555";
+        let mut procs = parse_ps("700 claude\n701 claude\n702 claude\n703 claude\n");
+        let named = |p: &mut Proc, sid: &str, name: &str| {
+            p.native_session = Identity::Verified(sid.into());
+            p.given_name = Some(name.into());
+            p.sessions_dir = Some(PathBuf::from("/fixture/home/sessions"));
+        };
+        named(&mut procs[0], a, "hd-collab");
+        named(&mut procs[1], a, "hd-collab");
+        named(&mut procs[2], b, "hd-replay");
+        // A name with no verified record names nothing.
+        procs[3].given_name = Some("hd-replay".into());
+        let found = named_sessions(&procs, "hd-collab");
+        assert_eq!(found.len(), 1, "one session, two processes");
+        assert_eq!((found[0].0.as_str(), found[0].1), (a, 700));
+        assert_eq!(named_sessions(&procs, "hd-replay").len(), 1);
+        assert!(named_sessions(&procs, "nobody").is_empty());
+        named(&mut procs[3], a, "hd-replay");
+        let two = named_sessions(&procs, "hd-replay");
+        assert_eq!(
+            two.iter().map(|f| f.1).collect::<Vec<_>>(),
+            [703, 702],
+            "two sessions"
+        );
     }
 
     #[test]
