@@ -510,9 +510,11 @@ app reaches each tunnelled monitor at the loopback port the helper opened:
   framework by hand): `Host: 127.0.0.1:<the monitor's port>` is answered 200, a `Host` naming
   another port (a tunnel's local end, by address or as `localhost`) 403, and no `Host` 200; a read
   of `/api/sessions` is 200 whatever the `Host` (file reads check it, like writes). So the relay
-  speaks HTTP/1.1 itself over the Network framework for a tunnelled machine, and either sends the
-  monitor's port, which the fleet would have to publish (a fleet change), or sends no `Host`.
-  Section 5 weighs the two.
+  speaks HTTP/1.1 itself over the Network framework for a tunnelled machine, with `Host:
+  127.0.0.1:<the monitor's port>`, the port taken from the pairing link the app is given for that
+  machine (#s818, section 5): only a paired monitor needs it, since an unpaired gate asks only that
+  `Host` be a loopback name and serves no files or writes, and pairing hands the app the link, which
+  names the monitor's own port. Until it is paired the relay sends the tunnel's own loopback address.
 - **Admission**, as the fleet's tabs are admitted today: an unpaired Linux monitor admits the tunnel
   as its own user, with no token: its list and its transcripts, but not `/file` (files, images by
   path, mdrev on a file, the HTML preview) and no writes, as D8 says of an unpaired This Mac. A
@@ -642,8 +644,12 @@ recommendation:
   is, which then becomes something it relies on. For the `Host` a tunnelled monitor wants: the
   fleet adds each machine's monitor port to `/api/fleet` (a field that only adds); or the app takes
   the port from a paired monitor's pairing link (no change, but only for a paired monitor); or the
-  relay sends no `Host` and relies on the gate letting that pass. Recommended: the fleet's field,
-  since it covers every tunnelled monitor and leans on no leniency.
+  relay sends no `Host` and relies on the gate letting that pass. Decided on #s818 (2026-12-03, no
+  contract change, so recorded rather than asked): the pairing link. The gate needs the monitor's
+  own port in `Host` only for files and writes, which only a paired monitor serves, so the link
+  covers every case that needs it; its cost is a monitor whose port changes after pairing, which is
+  paired again. No `Host` is ruled out: HTTP/1.1 requires one, and the gate already refuses page
+  pairing without it (#s618).
 - **Retiring the fleet's page, and perhaps its binary and formula** (D12): removing a feature.
   Options: retire the page once the Mac app lists every machine the tabs did (recommended), keep it
   beside the app, or retire the binary too if the app can run the tunnels itself.
@@ -717,8 +723,8 @@ D7's By device, so the per-machine layouts come with D7.
 2. ~~**Writes** (D9, phase 3)~~: decided 2026-11-17, writes come with the web-app mount
    (agent-monitor-app #s14, D9).
 3. **Machines reachable only by ssh** (D10, phase 4): decided 2026-11-17, the fleet's binary as the
-   Mac app's tunnel helper (agent-monitor-app #s15). Still open for phase 4: with the helper, the
-   monitor's port in `/api/fleet` (recommended) or no `Host`; then whether the fleet's page retires
-   (D12).
+   Mac app's tunnel helper (agent-monitor-app #s15). The `Host` a tunnelled monitor wants:
+   decided 2026-12-03 on #s818, the monitor's port from the pairing link (no contract change).
+   Still open for phase 4: whether the fleet's page retires (D12).
 4. **Notifications** (D11, phase 5): none in the first release (recommended), or pushes sent by each
    monitor.
