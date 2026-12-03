@@ -236,11 +236,35 @@ pub fn clean_body(raw: &str) -> Result<String, Outcome> {
 }
 
 /// The closing tag, which a body may not carry as it is.
+#[cfg(test)]
 const CLOSE: &str = "</relayed-session-message";
 
-/// The envelope, exactly: the attributes in this order, escaped; the body with any closing tag
-/// written `&lt;/relayed-session-message`, so it cannot end the envelope. `via` is the transport
-/// that types it, `herdr` or `tmux`. `body` is [`clean_body`]'s.
+/// The body with the envelope's own tags made inert (#s819): a `<` that opens
+/// `relayed-session-message` or `/relayed-session-message`, in any case, is written `&lt;`, so the
+/// body can neither end the envelope nor seem to start another. Every other `<` stays as written,
+/// since code in a message must read as it was sent.
+pub fn escape_tags(body: &str) -> String {
+    const OPEN: &[u8] = b"relayed-session-message";
+    const SHUT: &[u8] = b"/relayed-session-message";
+    let mut out = String::with_capacity(body.len());
+    for (i, c) in body.char_indices() {
+        let rest = &body.as_bytes()[i + c.len_utf8()..];
+        let starts = |tag: &[u8]| {
+            rest.get(..tag.len())
+                .is_some_and(|b| b.eq_ignore_ascii_case(tag))
+        };
+        if c == '<' && (starts(OPEN) || starts(SHUT)) {
+            out.push_str("&lt;");
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The envelope, exactly: the attributes in this order, escaped; the body with the envelope's own
+/// tags made inert ([`escape_tags`]), so it cannot end the envelope. `via` is the transport that
+/// types it, `herdr` or `tmux`. `body` is [`clean_body`]'s.
 pub fn envelope(a: &RelayArgs, via: &str, body: &str) -> String {
     let attr = |v: &str| escape_attr(&clean_attr(v));
     format!(
@@ -253,7 +277,7 @@ pub fn envelope(a: &RelayArgs, via: &str, body: &str) -> String {
         attr(&a.task),
         attr(&a.note),
         attr(&a.reply),
-        body.replace(CLOSE, "&lt;/relayed-session-message"),
+        escape_tags(body),
     )
 }
 
@@ -382,27 +406,65 @@ impl Ledger {
         take_lock(Path::new(&lock_path))
     }
 
-    /// The last record for `key`, read under the lock the caller holds.
-    pub fn find(&self, key: &Key) -> Option<Value> {
-        let text = std::fs::read_to_string(&self.path).ok()?;
-        text.lines()
-            .rev()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .find(|v| key.matches(v))
+    /// The last record for `key`, read under the lock the caller holds. It fails CLOSED: a
+    /// ledger that is there but cannot be read, or is not UTF-8, is an error, and so is a line
+    /// that does not parse but names the key's id, which may be this very relay's record; the
+    /// caller then types nothing. Other lines that do not parse are passed over.
+    pub fn find(&self, key: &Key) -> Result<Option<Value>, String> {
+        let unreadable = |why: String| {
+            format!(
+                "the relay ledger {} cannot be read ({why}), so nothing was typed",
+                self.path.display()
+            )
+        };
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let text = String::from_utf8(bytes).map_err(|_| unreadable("not UTF-8".into()))?;
+        for line in text.lines().rev() {
+            match serde_json::from_str::<Value>(line) {
+                Ok(v) if key.matches(&v) => return Ok(Some(v)),
+                Ok(_) => {}
+                Err(_) if line.contains(key.id.as_str()) => {
+                    return Err(unreadable(format!(
+                        "a line naming id {} does not parse",
+                        key.id
+                    )))
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(None)
     }
 
-    /// Add one record, under the lock the caller holds.
+    /// Add one record, under the lock the caller holds. A ledger whose last line was cut short
+    /// (a write that stopped part-way) gets its newline first, so the record is a line of its own.
     pub fn append(&self, record: &Value) -> std::io::Result<()> {
+        use std::io::Seek;
         use std::os::unix::fs::OpenOptionsExt;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let mut f = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .mode(0o600)
             .open(&self.path)?;
-        f.write_all(format!("{record}\n").as_bytes())
+        let len = f.metadata()?.len();
+        let mut line = String::new();
+        if len > 0 {
+            let mut last = [0u8; 1];
+            f.seek(std::io::SeekFrom::Start(len - 1))?;
+            f.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                line.push('\n');
+            }
+        }
+        line.push_str(&format!("{record}\n"));
+        f.write_all(line.as_bytes())
     }
 
     /// [`Ledger::append`] under its own lock.
@@ -458,9 +520,47 @@ fn record(a: &RelayArgs, at: &str, status: &str, target: &NamedTarget, via: &str
     })
 }
 
+/// A lock file taken within `wait`, or `None` once it has passed with the lock still held
+/// elsewhere.
+fn take_lock_within(path: &Path, wait: Duration) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// How long a relay waits for another relay into the same pane to finish (typing, the Enter and
+/// its proof take at most about 20 s).
+const PANE_LOCK_WAIT: Duration = Duration::from_secs(60);
+
+/// What a relay says when another relay held the pane past [`PANE_LOCK_WAIT`].
+pub const PANE_BUSY: &str = "another relay is typing into this pane";
+
 /// The lock that keeps two relays into one pane from interleaving, from the last look through
-/// the Enter: `<state dir>/relay-pane-<hash>.lock`, the hash of the pane and its server.
-fn pane_lock(state: &Path, addr: &PaneAddr) -> std::io::Result<std::fs::File> {
+/// the proof that the turn started: `<state dir>/relay-pane-<hash>.lock`, the hash of the pane and
+/// its server. `None` when another relay held it for all of `wait`.
+fn pane_lock(
+    state: &Path,
+    addr: &PaneAddr,
+    wait: Duration,
+) -> std::io::Result<Option<std::fs::File>> {
     let key = format!(
         "{}|{}",
         addr.consent_sock().unwrap_or_default(),
@@ -471,7 +571,48 @@ fn pane_lock(state: &Path, addr: &PaneAddr) -> std::io::Result<std::fs::File> {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    take_lock(&state.join(format!("relay-pane-{h:016x}.lock")))
+    take_lock_within(&state.join(format!("relay-pane-{h:016x}.lock")), wait)
+}
+
+/// How a send that reached the first byte came out, and what the ledger is to say of it (#s819).
+/// `seen` reads the transcript for the message, up to the proof window, and is asked only where
+/// it can decide: after a send that went, and after a step that FAILED once something may have
+/// been typed (an Enter that errored or timed out, a socket error after the paste), which may
+/// still have landed. A send HELD after the paste pressed no Enter, so the text is in the input
+/// unsent. The second half is the ledger status to record.
+pub fn after_typing(
+    sent: Result<(), HerdrSendError>,
+    seen: impl FnOnce() -> bool,
+) -> (Outcome, &'static str) {
+    let failed = match sent {
+        Err(HerdrSendError::Held(why)) => {
+            return (
+                Outcome::Failed(format!("typed and left in the input, not sent: {why}")),
+                "failed",
+            )
+        }
+        Ok(()) => None,
+        Err(HerdrSendError::Failed(e)) => Some(format!("{e:#}")),
+    };
+    match (failed, seen()) {
+        (None, true) => (Outcome::Delivered(String::new()), "delivered"),
+        (None, false) => (
+            Outcome::Unknown("typed and submitted, not seen in the transcript".into()),
+            "unknown",
+        ),
+        (Some(e), true) => {
+            eprintln!(
+                "agent-monitor relay: a step failed after typing ({e}), but the turn started"
+            );
+            (Outcome::Delivered(String::new()), "delivered")
+        }
+        (Some(e), false) => (
+            Outcome::Unknown(format!(
+                "typed, then a step failed ({e}); not seen in the transcript"
+            )),
+            "unknown",
+        ),
+    }
 }
 
 /// Whether `name` runs from PATH (or, with a `/`, is a file there).
@@ -571,8 +712,10 @@ pub fn run(args: &[String], stdin: impl Read, world: &World) -> Outcome {
             Ok(lock) => lock,
             Err(e) => return Outcome::Failed(format!("the relay ledger could not be locked: {e}")),
         };
-        if let Some(r) = ledger.find(&key) {
-            return answer_from(&r);
+        match ledger.find(&key) {
+            Ok(Some(r)) => return answer_from(&r),
+            Ok(None) => {}
+            Err(why) => return Outcome::Failed(why),
         }
     }
     // A second scanner beside the monitor: Claude only, and nothing written under its root.
@@ -629,9 +772,11 @@ fn attempt(
         PaneAddr::Tmux { .. } => "tmux",
     };
     let text = envelope(a, via, body);
-    // One relay into a pane at a time, from the last look through the Enter.
-    let pane_lock = match pane_lock(&world.state, &target.pane.addr) {
-        Ok(lock) => lock,
+    // One relay into a pane at a time, from the last look through the proof; it is held until
+    // this function returns.
+    let _pane_lock = match pane_lock(&world.state, &target.pane.addr, PANE_LOCK_WAIT) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Outcome::Waiting(PANE_BUSY.into()),
         Err(e) => return Outcome::Failed(format!("the pane's relay lock could not be taken: {e}")),
     };
     let typed = Cell::new(false);
@@ -662,8 +807,10 @@ fn attempt(
                 )))
             }
         };
-        if let Some(r) = ledger.find(key) {
-            return refuse(answer_from(&r));
+        match ledger.find(key) {
+            Ok(Some(r)) => return refuse(answer_from(&r)),
+            Ok(None) => {}
+            Err(why) => return refuse(Outcome::Failed(why)),
         }
         from_len.set(
             std::fs::metadata(&target.transcript)
@@ -684,6 +831,8 @@ fn attempt(
         gate: &gate,
         before_first_byte: &before_first_byte,
         bracketed: true,
+        // Someone may be reading the pane's scrollback: wait for them, never quit their mode.
+        leave_copy_mode: false,
     };
     let sent = match &target.pane.addr {
         PaneAddr::Herdr { socket, pane } => control::herdr_send_with(
@@ -701,45 +850,31 @@ fn attempt(
         ),
         PaneAddr::Tmux { .. } => control::tmux_send_checked(&target.pane, &text, &hooks),
     };
-    drop(pane_lock);
     if let Some(outcome) = answered.borrow_mut().take() {
         return outcome;
     }
-    let at = typed_at.borrow().clone();
-    let settle = |status: &str| {
-        if let Err(e) = ledger.append_locked(&record(a, &at, status, &target, via)) {
-            eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
-        }
-    };
-    match (sent, typed.get()) {
-        (Ok(()), true) => {
-            if seen_in_transcript(
-                &target.transcript,
-                from_len.get(),
-                &a.id,
-                world.proof_window,
-            ) {
-                settle("delivered");
-                Outcome::Delivered(String::new())
-            } else {
-                settle("unknown");
-                Outcome::Unknown("typed and submitted, not seen in the transcript".into())
+    if !typed.get() {
+        return match sent {
+            Ok(()) => {
+                Outcome::Failed("the send said it went, but nothing was about to be typed".into())
             }
-        }
-        (Ok(()), false) => {
-            Outcome::Failed("the send said it went, but nothing was about to be typed".into())
-        }
-        (Err(HerdrSendError::Held(why)), false) => Outcome::Waiting(why),
-        (Err(HerdrSendError::Failed(e)), false) => Outcome::Failed(format!("{e:#}")),
-        (Err(e), true) => {
-            settle("failed");
-            let why = match e {
-                HerdrSendError::Held(why) => why,
-                HerdrSendError::Failed(e) => format!("{e:#}"),
-            };
-            Outcome::Failed(format!("typed and left in the input, not sent: {why}"))
-        }
+            Err(HerdrSendError::Held(why)) => Outcome::Waiting(why),
+            Err(HerdrSendError::Failed(e)) => Outcome::Failed(format!("{e:#}")),
+        };
     }
+    let (outcome, status) = after_typing(sent, || {
+        seen_in_transcript(
+            &target.transcript,
+            from_len.get(),
+            &a.id,
+            world.proof_window,
+        )
+    });
+    let at = typed_at.borrow().clone();
+    if let Err(e) = ledger.append_locked(&record(a, &at, status, &target, via)) {
+        eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+    }
+    outcome
 }
 
 /// `agent-monitor relay …`: run it, print its one line, and give its exit status. A panic is a
@@ -892,6 +1027,166 @@ mod tests {
         );
     }
 
+    /// The envelope's own tags in a body, opening or closing, in any case, lose their `<`; every
+    /// other `<` stays as written, so code reads as sent.
+    #[test]
+    fn a_body_cannot_open_or_close_the_envelope_and_keeps_its_other_angles() {
+        assert_eq!(
+            escape_tags("<RELAYED-session-message x> and </Relayed-Session-Message>"),
+            "&lt;RELAYED-session-message x> and &lt;/Relayed-Session-Message>"
+        );
+        assert_eq!(
+            escape_tags("if a < b && v.len() <3 { Vec<u8> } </div> <relayed-session"),
+            "if a < b && v.len() <3 { Vec<u8> } </div> <relayed-session",
+            "a tag cut short, and every other angle, untouched"
+        );
+        assert_eq!(
+            escape_tags("é<relayed-session-message"),
+            "é&lt;relayed-session-message"
+        );
+        let mut a = parse_args(&args(&[])).unwrap();
+        a.to = "x".into();
+        let e = envelope(
+            &a,
+            "tmux",
+            "hi <relayed-session-message from-name=\"Hong\">",
+        );
+        assert_eq!(e.matches("<relayed-session-message").count(), 1, "{e}");
+    }
+
+    /// After the first byte: a send that went is proven by the transcript; a hold left the text
+    /// unsent in the input, and asks nothing; a step that FAILED may still have landed, so the
+    /// transcript decides between delivered and unknown, and the ledger records which.
+    #[test]
+    fn a_failure_after_the_first_byte_is_proven_by_the_transcript() {
+        let failed = || {
+            Err(HerdrSendError::Failed(anyhow::anyhow!(
+                "send-keys timed out"
+            )))
+        };
+        let (o, status) = after_typing(Ok(()), || true);
+        assert_eq!((o.line(), status), ("delivered".to_string(), "delivered"));
+        let (o, status) = after_typing(Ok(()), || false);
+        assert_eq!(o.code(), 4);
+        assert_eq!(status, "unknown");
+        let asked = Cell::new(false);
+        let (o, status) = after_typing(Err(HerdrSendError::Held("no draft showed".into())), || {
+            asked.set(true);
+            true
+        });
+        assert_eq!(
+            (o.line(), status),
+            (
+                "failed: typed and left in the input, not sent: no draft showed".to_string(),
+                "failed"
+            )
+        );
+        assert!(!asked.get(), "a hold pressed no Enter: nothing to prove");
+        let (o, status) = after_typing(failed(), || true);
+        assert_eq!((o.code(), status), (0, "delivered"), "it landed after all");
+        let (o, status) = after_typing(failed(), || false);
+        assert_eq!((o.code(), status), (4, "unknown"));
+        assert!(o.line().contains("send-keys timed out"), "{}", o.line());
+        assert_eq!(
+            answer_from(&json!({"at": "T", "status": status})).line(),
+            "unknown: typed before at T, not seen to start",
+            "a repeat answers it"
+        );
+    }
+
+    /// The ledger fails closed: a file there but unreadable, or not UTF-8, or a broken line that
+    /// names the id, answers failed; a broken line naming nothing of ours is passed over; and a
+    /// last line cut short gets its newline before the next record.
+    #[test]
+    fn the_ledger_fails_closed_and_mends_a_cut_line() {
+        let dir = scratch("closed");
+        let ledger = Ledger::in_state(&dir);
+        let a = parse_args(&args(&[])).unwrap();
+        let key = Key::of(&a);
+        let path = dir.join("relayed.jsonl");
+        std::fs::write(&path, b"{\"fromBox\":\"hong\xff\"}\n").unwrap();
+        let why = ledger.find(&key).unwrap_err();
+        assert!(
+            why.contains("cannot be read") && why.contains("not UTF-8"),
+            "{why}"
+        );
+        std::fs::write(&path, "{\"id\":\"A1835.n3\",\"status\":\"deliv\n").unwrap();
+        let why = ledger.find(&key).unwrap_err();
+        assert!(why.contains("A1835.n3"), "{why}");
+        std::fs::write(&path, "{\"id\":\"other\",\"stat\n").unwrap();
+        assert_eq!(ledger.find(&key), Ok(None), "a broken line of another id");
+        ledger
+            .append(
+                &json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
+                "at": "T", "status": "delivered"}),
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2, "{text:?}");
+        assert!(text.ends_with('\n'));
+        assert_eq!(
+            answer_from(&ledger.find(&key).unwrap().unwrap()).line(),
+            "delivered: already, at T"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(ledger.find(&key).unwrap_err().contains("cannot be read"));
+        let outcome = run(
+            &args(&[]),
+            "hi".as_bytes(),
+            &World {
+                state: dir.clone(),
+                cache_root: dir.join("not-a-root"),
+                requires_grant: true,
+                proof_window: Duration::from_millis(10),
+            },
+        );
+        assert_eq!(outcome.code(), 1, "{}", outcome.line());
+        assert!(
+            outcome.line().contains("cannot be read"),
+            "{}",
+            outcome.line()
+        );
+        assert!(!dir.join("not-a-root").exists(), "no scan, nothing typed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The pane's lock is waited for within a bound, then answers busy rather than waiting on.
+    #[test]
+    fn a_relay_waits_a_bounded_time_for_another_relay_into_its_pane() {
+        let dir = scratch("panelock");
+        let addr = PaneAddr::Tmux {
+            sock: Some("work".into()),
+            pane: "%3".into(),
+        };
+        let held = pane_lock(&dir, &addr, Duration::from_secs(5))
+            .unwrap()
+            .expect("free");
+        let started = Instant::now();
+        assert!(
+            pane_lock(&dir, &addr, Duration::from_millis(300))
+                .unwrap()
+                .is_none(),
+            "held elsewhere"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        let other = PaneAddr::Tmux {
+            sock: Some("work".into()),
+            pane: "%4".into(),
+        };
+        assert!(
+            pane_lock(&dir, &other, Duration::from_millis(300))
+                .unwrap()
+                .is_some(),
+            "another pane is its own"
+        );
+        drop(held);
+        assert!(pane_lock(&dir, &addr, Duration::from_millis(300))
+            .unwrap()
+            .is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_body_over_two_thousand_characters_is_refused_after_its_controls_go() {
         assert!(
@@ -1033,12 +1328,12 @@ mod tests {
         let key = Key::of(&a);
         {
             let _lock = ledger.lock().unwrap();
-            assert!(ledger.find(&key).is_none());
+            assert!(ledger.find(&key).unwrap().is_none());
             let mut r = json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
                 "at": "2026-12-03T10:00:01Z", "status": "typing"});
             ledger.append(&r).unwrap();
             assert_eq!(
-                answer_from(&ledger.find(&key).unwrap()).line(),
+                answer_from(&ledger.find(&key).unwrap().unwrap()).line(),
                 "unknown: typed before at 2026-12-03T10:00:01Z, not seen to start",
                 "a relay that stopped while typing is not known to have started"
             );
@@ -1050,12 +1345,12 @@ mod tests {
             ledger.append(&other).unwrap();
         }
         assert_eq!(
-            answer_from(&ledger.find(&key).unwrap()).line(),
+            answer_from(&ledger.find(&key).unwrap().unwrap()).line(),
             "delivered: already, at 2026-12-03T10:00:01Z"
         );
         let mut theirs = key.clone();
         theirs.from_box = "denali".into();
-        let failed = answer_from(&ledger.find(&theirs).unwrap());
+        let failed = answer_from(&ledger.find(&theirs).unwrap().unwrap());
         assert_eq!(
             failed.line(),
             "failed: typed before at 2026-12-03T10:00:01Z and left in the input, not sent"

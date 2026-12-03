@@ -740,13 +740,17 @@ pub fn tmux_send(
     shows: impl Fn() -> InputLine,
     before_first_byte: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), HerdrSendError> {
-    tmux_load(sock, prompt).map_err(HerdrSendError::Failed)?;
-    before_first_byte().map_err(HerdrSendError::Held)?;
-    paste_then_enter(
-        || tmux_paste(sock, pane),
+    let buf = send_buffer_name();
+    through_own_buffer(
+        || tmux_load(sock, &buf, prompt),
+        before_first_byte,
+        || tmux_paste(sock, &buf, pane),
         shows,
         // 3) submit with a single Enter.
         || tmux_cmd(sock, &["send-keys", "-t", pane, "Enter"], "send-keys Enter"),
+        || {
+            let _ = tmux_cmd(sock, &["delete-buffer", "-b", &buf], "delete-buffer");
+        },
         std::time::Duration::from_millis(150),
     )?;
     // 4) announce on the status line — visibility without touching stdin (§3.3).
@@ -788,12 +792,47 @@ fn paste_then_enter(
     enter().map_err(HerdrSendError::Failed)
 }
 
-/// The named tmux buffer a send pastes from.
-const TMUX_SEND_BUF: &str = "agent-monitor-send";
+/// The tmux buffer one send pastes from: its own, `agent-monitor-send-<pid>-<n>` (#s819). A tmux
+/// buffer is the SERVER's, so two sends sharing one name (two relays into two panes of one server,
+/// or a relay beside the page's send) could each paste the other's prompt between its load and
+/// its paste.
+fn send_buffer_name() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "agent-monitor-send-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
 
-/// Step 1 of [`tmux_send`]: the prompt into a named buffer through stdin. Nothing reaches the pane.
-fn tmux_load(sock: Option<&str>, prompt: &str) -> Result<()> {
-    const BUF: &str = TMUX_SEND_BUF;
+/// [`tmux_send`]'s steps around its own buffer (#s819): load it, run `before_first_byte`, paste
+/// it (`-d` deletes it as it pastes), then the Enter once a draft shows. On every path that does
+/// not paste it (a failed load, a hold before the first byte, a failed paste) `delete` drops the
+/// buffer, so no prompt is left on the server for another paste to take.
+#[allow(clippy::too_many_arguments)]
+fn through_own_buffer(
+    load: impl FnOnce() -> Result<()>,
+    before_first_byte: &dyn Fn() -> Result<(), String>,
+    paste: impl FnOnce() -> Result<()>,
+    shows: impl Fn() -> InputLine,
+    enter: impl FnOnce() -> Result<()>,
+    delete: impl Fn(),
+    step: std::time::Duration,
+) -> Result<(), HerdrSendError> {
+    if let Err(e) = load() {
+        delete();
+        return Err(HerdrSendError::Failed(e));
+    }
+    if let Err(why) = before_first_byte() {
+        delete();
+        return Err(HerdrSendError::Held(why));
+    }
+    paste_then_enter(|| paste().inspect_err(|_| delete()), shows, enter, step)
+}
+
+/// Step 1 of [`tmux_send`]: the prompt into its own named buffer through stdin. Nothing reaches
+/// the pane.
+fn tmux_load(sock: Option<&str>, buf: &str, prompt: &str) -> Result<()> {
     // 1) prompt → a named tmux buffer, via stdin (never argv).
     {
         use std::io::Write;
@@ -802,7 +841,7 @@ fn tmux_load(sock: Option<&str>, prompt: &str) -> Result<()> {
             cmd.arg("-L").arg(sock);
         }
         let mut child = cmd
-            .args(["load-buffer", "-b", BUF, "-"])
+            .args(["load-buffer", "-b", buf, "-"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -822,10 +861,10 @@ fn tmux_load(sock: Option<&str>, prompt: &str) -> Result<()> {
 }
 
 /// Step 2 of [`tmux_send`]: the buffer pasted bracketed into the pane, and deleted after.
-fn tmux_paste(sock: Option<&str>, pane: &str) -> Result<()> {
+fn tmux_paste(sock: Option<&str>, buf: &str, pane: &str) -> Result<()> {
     tmux_cmd(
         sock,
-        &["paste-buffer", "-d", "-p", "-b", TMUX_SEND_BUF, "-t", pane],
+        &["paste-buffer", "-d", "-p", "-b", buf, "-t", pane],
         "paste-buffer",
     )
 }
@@ -928,6 +967,23 @@ fn leave_pane_mode(
         return Err(PANE_IN_MODE.into());
     }
     Ok(())
+}
+
+/// What a relay says while a tmux pane is in a mode it will not leave (#s819).
+pub(crate) const PANE_IN_COPY_MODE: &str = "the pane is in copy mode";
+
+/// A send that must not take a pane out of its mode (#s819's relay): a pane in one holds, and so
+/// does one whose mode cannot be read. Nothing is run against the pane.
+fn stay_out_of_pane_mode(
+    sock: Option<&str>,
+    pane: &str,
+    read: impl Fn(&[&str]) -> String,
+) -> Result<(), String> {
+    match pane_modes(sock, pane, &read) {
+        Some(0) => Ok(()),
+        Some(_) => Err(PANE_IN_COPY_MODE.into()),
+        None => Err("the tmux pane could not be read, so nothing was typed".into()),
+    }
 }
 
 /// How many modes a tmux pane is in (`#{pane_in_mode}`, a count: a chooser can be open over copy
@@ -1685,6 +1741,10 @@ pub struct TypeHooks<'a> {
     /// markers put around it after every control character is taken out, as a terminal pastes.
     /// A tmux send always pastes bracketed (`paste-buffer -p`).
     pub bracketed: bool,
+    /// Take a tmux pane the reader scrolled back out of its mode before typing (#s339), as the
+    /// page's send does for the reader who pressed it. `false` leaves a pane in a mode alone and
+    /// holds instead: someone else may be reading its scrollback (#s819's relay).
+    pub leave_copy_mode: bool,
 }
 
 fn no_gate(_: Option<&str>) -> Result<(), String> {
@@ -1701,6 +1761,7 @@ impl TypeHooks<'static> {
         gate: &no_gate,
         before_first_byte: &nothing_first,
         bracketed: false,
+        leave_copy_mode: true,
     };
 }
 
@@ -2253,15 +2314,20 @@ pub(crate) fn tmux_send_checked(
     // the pane's foreground right now.
     let read = |args: &[&str]| index::run_bounded_env(args, &[], std::time::Duration::from_secs(5));
     tmux_before_typing(target, read).map_err(HerdrSendError::Held)?;
-    // #s339: a pane the reader scrolled back goes back to its agent first.
-    let quit = || {
-        tmux_cmd(
-            sock.as_deref(),
-            &["copy-mode", "-q", "-t", pane],
-            "copy-mode -q",
-        )
-    };
-    leave_pane_mode(sock.as_deref(), pane, read, quit).map_err(HerdrSendError::Held)?;
+    if hooks.leave_copy_mode {
+        // #s339: a pane the reader scrolled back goes back to its agent first.
+        let quit = || {
+            tmux_cmd(
+                sock.as_deref(),
+                &["copy-mode", "-q", "-t", pane],
+                "copy-mode -q",
+            )
+        };
+        leave_pane_mode(sock.as_deref(), pane, read, quit).map_err(HerdrSendError::Held)?;
+    } else {
+        // #s819: someone may be reading the pane's scrollback; wait for them instead.
+        stay_out_of_pane_mode(sock.as_deref(), pane, read).map_err(HerdrSendError::Held)?;
+    }
     // #s819: the caller's own check, at this last look.
     (hooks.gate)(None).map_err(HerdrSendError::Held)?;
     // A pane scrolled back while the paste is awaited would take the Enter as leaving
@@ -3048,6 +3114,7 @@ mod tests {
             gate: &gate,
             before_first_byte: &first,
             bracketed: true,
+            leave_copy_mode: false,
         };
         let held = w.send_with("hello", &no_images(), &hooks);
         assert!(
@@ -3074,6 +3141,7 @@ mod tests {
                 gate: &gate,
                 before_first_byte: &refuse,
                 bracketed: true,
+                leave_copy_mode: false,
             },
         );
         assert!(
@@ -3098,6 +3166,7 @@ mod tests {
                 gate: &gate,
                 before_first_byte: &first,
                 bracketed: true,
+                leave_copy_mode: false,
             },
         );
         assert!(sent.is_ok(), "{}", shown(&sent));
@@ -4014,6 +4083,99 @@ mod tests {
         assert_eq!(outcome, Err(PANE_IN_MODE.into()), "a tmux without -q");
         let (outcome, quit, _) = run(&[""], true);
         assert!(outcome.is_err() && !quit, "an unreadable pane");
+    }
+
+    /// #s819: a relay never takes a pane out of copy mode, where someone may be reading its
+    /// scrollback: a pane in a mode holds, one that cannot be read holds, and only the mode is read.
+    #[test]
+    fn a_relay_leaves_a_pane_in_copy_mode_alone_and_waits() {
+        use std::cell::RefCell;
+        let run = |answer: &str| {
+            let asked = RefCell::new(Vec::new());
+            let outcome = stay_out_of_pane_mode(Some("work"), "%3", |args| {
+                asked.borrow_mut().push(args.join(" "));
+                answer.to_string()
+            });
+            (outcome, asked.into_inner())
+        };
+        let (outcome, asked) = run("0\n");
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(
+            asked,
+            ["tmux -L work display-message -p -t %3 #{pane_in_mode}"],
+            "nothing but the mode is asked"
+        );
+        assert_eq!(run("1\n").0, Err(PANE_IN_COPY_MODE.into()));
+        assert_eq!(run("2\n").0, Err(PANE_IN_COPY_MODE.into()));
+        assert!(run("").0.is_err(), "an unreadable pane");
+    }
+
+    /// #s819: each tmux send pastes from a buffer of its own, since a tmux buffer is the server's;
+    /// and on every path that does not paste it, the buffer is deleted.
+    #[test]
+    fn each_tmux_send_has_its_own_buffer_and_drops_it_unpasted() {
+        use std::cell::RefCell;
+        let (a, b) = (send_buffer_name(), send_buffer_name());
+        assert_ne!(a, b, "two sends, two buffers");
+        let prefix = format!("agent-monitor-send-{}-", std::process::id());
+        assert!(a.starts_with(&prefix) && b.starts_with(&prefix), "{a} {b}");
+        let step = Duration::from_millis(1);
+        // Each path: what ran, in order.
+        let run = |load_ok: bool, first_ok: bool, paste_ok: bool, shows: InputLine| {
+            let log = RefCell::new(Vec::<&str>::new());
+            let first = || {
+                log.borrow_mut().push("first");
+                if first_ok {
+                    Ok(())
+                } else {
+                    Err("the ledger says no".to_string())
+                }
+            };
+            let outcome = through_own_buffer(
+                || {
+                    log.borrow_mut().push("load");
+                    if load_ok {
+                        Ok(())
+                    } else {
+                        Err(anyhow::anyhow!("load-buffer failed"))
+                    }
+                },
+                &first,
+                || {
+                    log.borrow_mut().push("paste");
+                    if paste_ok {
+                        Ok(())
+                    } else {
+                        Err(anyhow::anyhow!("paste-buffer failed"))
+                    }
+                },
+                || shows,
+                || {
+                    log.borrow_mut().push("enter");
+                    Ok(())
+                },
+                || log.borrow_mut().push("delete"),
+                step,
+            );
+            (outcome, log.into_inner())
+        };
+        let (outcome, log) = run(true, true, true, InputLine::Draft);
+        assert!(outcome.is_ok());
+        assert_eq!(log, ["load", "first", "paste", "enter"], "pasted with -d");
+        let (outcome, log) = run(false, true, true, InputLine::Draft);
+        assert!(matches!(outcome, Err(HerdrSendError::Failed(_))));
+        assert_eq!(log, ["load", "delete"]);
+        let (outcome, log) = run(true, false, true, InputLine::Draft);
+        assert!(
+            matches!(outcome, Err(HerdrSendError::Held(ref why)) if why == "the ledger says no")
+        );
+        assert_eq!(log, ["load", "first", "delete"], "a hold drops the buffer");
+        let (outcome, log) = run(true, true, false, InputLine::Draft);
+        assert!(matches!(outcome, Err(HerdrSendError::Failed(_))));
+        assert_eq!(log, ["load", "first", "paste", "delete"]);
+        let (outcome, log) = run(true, true, true, InputLine::Empty);
+        assert!(matches!(outcome, Err(HerdrSendError::Held(_))));
+        assert_eq!(log, ["load", "first", "paste"], "pasted, so -d took it");
     }
 
     /// #s247: a helper the agent leaves behind holding stderr open must not hold the reply: the
