@@ -913,7 +913,10 @@ Aries and the box stewards reach an agent on another Claude account by ssh to it
 the one live Claude whose own process record (believed by pid and start, as `claude_registry`
 believes it) gives that `name`, its `nameSource` not `derived` (measured for #s819: a name set by
 the person says `user`); none or two fail, and so does a pane linked to another process of the
-session than the one whose record gave the name (the session resumed in a second pane). Then the
+session than the one whose record gave the name (the session resumed in a second pane). A lookup
+whose scan gave up on a probe (`ps` or `lsof` over its 15 s, counted by `probes_given_up`) waits
+instead, since what it did not see may be there: a box under load once read "no live session
+named" for one that was. Then the
 page's own pane decision (`Index::resolve_named_pane`, the same as `resolve_pane_send`), its grant (behind one switch,
 `relay::RELAY_REQUIRES_PANE_GRANT`, on until the owner rules on s822), and the page's herdr or
 tmux send with `TypeHooks`: at the transport's last look the agent must be idle, its record's

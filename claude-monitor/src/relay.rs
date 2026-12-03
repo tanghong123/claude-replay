@@ -329,6 +329,10 @@ pub fn named_outcome(name: &str, r: NamedRefusal) -> Outcome {
             list(&named)
         )),
         NamedRefusal::Pane(r) => refusal_outcome(r),
+        NamedRefusal::ProbeCut => Outcome::Waiting(
+            "this Mac's process probe went over its time limit, so the session could not be seen"
+                .into(),
+        ),
     }
 }
 
@@ -859,6 +863,8 @@ mod tests {
             named_outcome("x", NamedRefusal::Pane(SendRefusal::PaneNotForeground)).code(),
             75
         );
+        // A scan that gave up on a probe is not the last word: the session may be there.
+        assert_eq!(named_outcome("x", NamedRefusal::ProbeCut).code(), 75);
     }
 
     /// The envelope, exactly: the attributes in order, escaped, with control characters dropped

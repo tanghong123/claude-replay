@@ -473,6 +473,9 @@ pub enum NamedRefusal {
     /// session run in two panes, one of them renamed): `named` are the pids whose records give
     /// it, `pane` the pid the pane send would type into.
     OtherProcess { named: Vec<u32>, pane: u32 },
+    /// The scan gave up on a process probe (`ps` or `lsof` over its time limit, or one still
+    /// stuck from before), so it could not see whether the session is there: ask again.
+    ProbeCut,
 }
 
 /// The live sessions whose processes' verified records give `name` (#s819): one entry per
@@ -1415,9 +1418,19 @@ impl Index {
     /// on one fresh scan.
     pub fn resolve_named_pane(&self, name: &str) -> Result<NamedTarget, NamedRefusal> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let given_up = probes_given_up();
         st.procs_at = None;
         self.scan(&mut st, &|_| {});
         st.scanned_at = Some(Instant::now());
+        // A scan that went on without a probe may have missed the session or its process, so
+        // a refusal from it is not the last word: the relay waits and asks again. What it did
+        // find is still held to every pane rule, which refuses where a fact is missing.
+        let cut = probes_given_up() != given_up;
+        self.named_in(&st, name)
+            .map_err(|r| if cut { NamedRefusal::ProbeCut } else { r })
+    }
+
+    fn named_in(&self, st: &State, name: &str) -> Result<NamedTarget, NamedRefusal> {
         let mut found = named_sessions(&st.procs, name);
         let (sid, named) = match found.len() {
             0 => return Err(NamedRefusal::NoneNamed),
@@ -1432,7 +1445,7 @@ impl Index {
                 ))
             }
         };
-        let pane = pane_target_in(&st, &sid).map_err(NamedRefusal::Pane)?;
+        let pane = pane_target_in(st, &sid).map_err(NamedRefusal::Pane)?;
         let (record_pid, sessions_dir) = record_for_pane(&named, pane.pid)?;
         Ok(NamedTarget {
             pane,
@@ -4180,6 +4193,16 @@ fn lsof_argv(pids: &str) -> [&str; 6] {
 /// How long one scan subprocess (`ps`, `lsof`) may take before its answer is given up on.
 pub(crate) const SCAN_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How many scan probes this process has given up on, or not started because one of their
+/// program was still abandoned (#s819): a lookup that saw this move knows its scan went on
+/// without a source, so what it did not find may be there.
+static PROBES_GIVEN_UP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// See [`PROBES_GIVEN_UP`].
+pub(crate) fn probes_given_up() -> u64 {
+    PROBES_GIVEN_UP.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The programs whose last probe was given up on and is still running (#s266).
 fn abandoned_probes() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
     static ABANDONED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
@@ -4209,6 +4232,7 @@ pub(crate) fn run_bounded_env(
     use std::process::{Command, Stdio};
     let program = args[0].to_string();
     if abandoned_probes().lock().unwrap().contains(&program) {
+        PROBES_GIVEN_UP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         return String::new();
     }
     let Ok(mut child) = Command::new(args[0])
@@ -4234,6 +4258,7 @@ pub(crate) fn run_bounded_env(
         let _ = child.wait();
         return String::from_utf8_lossy(&out).into_owned();
     }
+    PROBES_GIVEN_UP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     abandoned_probes().lock().unwrap().insert(program.clone());
     let _ = child.kill();
     std::thread::spawn(move || {
@@ -6760,6 +6785,7 @@ mod tests {
     #[test]
     fn an_abandoned_scan_probe_is_not_started_again_while_it_runs() {
         let started = Instant::now();
+        let given_up = probes_given_up();
         assert_eq!(
             run_bounded(
                 &["sh", "-c", "sleep 1 & exec sleep 30"],
@@ -6767,11 +6793,18 @@ mod tests {
             ),
             ""
         );
+        // #s819: a lookup can tell its scan went on without this probe.
+        let after_cut = probes_given_up();
+        assert!(after_cut > given_up, "a probe given up on is counted");
         let marker = std::env::temp_dir().join(format!("cm-probe-guard-{}", std::process::id()));
         let touch = format!("echo ran > {}", marker.display());
         assert_eq!(
             run_bounded(&["sh", "-c", &touch], Duration::from_secs(5)),
             ""
+        );
+        assert!(
+            probes_given_up() > after_cut,
+            "a probe not started while its program is abandoned is counted too"
         );
         assert!(
             !marker.exists(),
