@@ -7096,7 +7096,7 @@ fn phone_layers_amiss(
 /// menu's `open` class or `hidden`, with the frames that made it, each of its transitions as it runs,
 /// starts, ends or is cancelled, and every focus move, press and key, timed from the recorder's
 /// start. Installed once per page.
-const S498_TRACE: &str = "(function(){ if (window.__s498) return true; var t0 = performance.now(), log = []; var at = function(){ return Math.round(performance.now() - t0); }; var name = function(e){ return !e ? 'nothing' : e.id ? '#' + e.id : (e.tagName || 'document').toLowerCase(); }; var stack = function(){ return (new Error().stack || '').split('\\n').slice(2, 8).map(function(l){ return l.trim(); }).join(' | '); }; window.__s498 = { log: log, mark: function(what){ log.push({ at: at(), what: what }); } }; var m = document.getElementById('sessionCopyMenu'), cl = m.classList; ['toggle', 'add', 'remove'].forEach(function(k){ var f = cl[k].bind(cl); cl[k] = function(){ var before = cl.contains('open'); var r = f.apply(null, arguments); if (before !== cl.contains('open')) log.push({ at: at(), what: (before ? '-open' : '+open') + ' by ' + k, by: stack() }); return r; }; }); var hd = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden'); Object.defineProperty(m, 'hidden', { configurable: true, get: function(){ return hd.get.call(m); }, set: function(v){ var before = hd.get.call(m); hd.set.call(m, v); if (before !== !!v) log.push({ at: at(), what: 'hidden=' + !!v, by: stack() }); } }); ['focusin', 'focusout'].forEach(function(type){ document.addEventListener(type, function(e){ log.push({ at: at(), what: type + ' ' + name(e.target) }); }, true); }); document.addEventListener('pointerdown', function(e){ log.push({ at: at(), what: 'pointerdown ' + e.pointerType + ' on ' + name(e.target) }); }, true); document.addEventListener('keydown', function(e){ log.push({ at: at(), what: 'keydown ' + e.key }); }, true); ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'].forEach(function(type){ m.addEventListener(type, function(e){ if (e.target === m) log.push({ at: at(), what: type + ' ' + e.propertyName }); }); }); return true; })()";
+const S498_TRACE: &str = "(function(){ if (window.__s498) return true; var m = document.getElementById('sessionCopyMenu'); if (!m) return false; var t0 = performance.now(), log = []; var at = function(){ return Math.round(performance.now() - t0); }; var name = function(e){ return !e ? 'nothing' : e.id ? '#' + e.id : (e.tagName || 'document').toLowerCase(); }; var stack = function(){ return (new Error().stack || '').split('\\n').slice(2, 8).map(function(l){ return l.trim(); }).join(' | '); }; window.__s498 = { log: log, mark: function(what){ log.push({ at: at(), what: what }); } }; var cl = m.classList; ['toggle', 'add', 'remove'].forEach(function(k){ var f = cl[k].bind(cl); cl[k] = function(){ var before = cl.contains('open'); var r = f.apply(null, arguments); if (before !== cl.contains('open')) log.push({ at: at(), what: (before ? '-open' : '+open') + ' by ' + k, by: stack() }); return r; }; }); var hd = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden'); Object.defineProperty(m, 'hidden', { configurable: true, get: function(){ return hd.get.call(m); }, set: function(v){ var before = hd.get.call(m); hd.set.call(m, v); if (before !== !!v) log.push({ at: at(), what: 'hidden=' + !!v, by: stack() }); } }); ['focusin', 'focusout'].forEach(function(type){ document.addEventListener(type, function(e){ log.push({ at: at(), what: type + ' ' + name(e.target) }); }, true); }); document.addEventListener('pointerdown', function(e){ log.push({ at: at(), what: 'pointerdown ' + e.pointerType + ' on ' + name(e.target) }); }, true); document.addEventListener('keydown', function(e){ log.push({ at: at(), what: 'keydown ' + e.key }); }, true); ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'].forEach(function(type){ m.addEventListener(type, function(e){ if (e.target === m) log.push({ at: at(), what: type + ' ' + e.propertyName }); }); }); return true; })()";
 
 /// Appends a review sheet to the view as `openReviewSheet` (preview.js) does on a phone: the case's
 /// sessions offer no Markdown file to review, so it is put there by hand, its close control at its top
@@ -7344,13 +7344,14 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
         &format!("(function(){{ var shown = {shown}; var v = document.getElementById('sessionView').getBoundingClientRect(), t = document.getElementById('sessionTitle').getBoundingClientRect(); return {{ layout: {VIEW_LAYOUT}, dock: shown('.phone-dock'), handle: shown('drawerHandle'), titleInset: Math.round(t.left - v.left) }}; }})()"),
     );
     let beside_layers = phone_layers_amiss(&tab, &[]);
+    let beside_review = review_sheet_amiss(&tab);
     // #s498: `CR_S498_AMPLIFY=<n>` loads the page beside the list again n times and walks its layers
     // each time, the step that failed once (1 in 7 at load) taken n more times in one run, each walk
-    // printing what was amiss (run with `--nocapture`). A walk amiss here fails the case below.
-    let amplify: usize = std::env::var("CR_S498_AMPLIFY")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0);
+    // printing its result (run with `--nocapture`). A walk amiss here fails the case below.
+    let amplify: usize = std::env::var("CR_S498_AMPLIFY").map_or(0, |n| {
+        n.parse()
+            .unwrap_or_else(|_| panic!("CR_S498_AMPLIFY={n:?} is not a number of walks"))
+    });
     let mut amplified = Vec::new();
     for i in 0..amplify {
         open(&tab, 900.0, "the page beside the list again");
@@ -7373,7 +7374,6 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
             amplified.len()
         );
     }
-    let beside_review = review_sheet_amiss(&tab);
     harness::eval(&tab, "localStorage.removeItem('am-sidebar-width')");
     // An 1100px window on the rail, the right pane open.
     harness::mouse_window(&tab, 1100, 900);
