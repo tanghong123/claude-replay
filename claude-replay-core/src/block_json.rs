@@ -520,6 +520,7 @@ mod tests {
                     nanos: 530_000_000,
                 }),
                 outside_sandbox: false,
+                hidden_failure: None,
             }),
             published: None,
             asked: None,
@@ -554,6 +555,28 @@ mod tests {
         let mut o = Map::new();
         block_fields(&blocked, &mut o);
         assert_eq!(Value::Object(o)["status"], "blocked");
+        // #s827: what a command's output reported that its exit code hid is the pages' and the
+        // TUI's mark only: a call carrying nothing else writes what a call with no execution does.
+        let with = |execution: Option<ToolExecution>| {
+            let mut call = b.clone();
+            if let Block::ToolUse { execution: e, .. } = &mut call {
+                *e = execution;
+            }
+            let mut o = Map::new();
+            block_fields(&call, &mut o);
+            Value::Object(o)
+        };
+        assert_eq!(
+            with(Some(ToolExecution {
+                status: None,
+                exit_code: None,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: Some(crate::model::HiddenFailure::Tests),
+            })),
+            with(None),
+            "--json does not carry it"
+        );
     }
 
     /// #s83: a SendMessage carries the words it sent as `sent`, beside its receipt as `output`.

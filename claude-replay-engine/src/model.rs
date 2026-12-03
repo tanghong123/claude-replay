@@ -75,7 +75,52 @@ pub struct ToolExecution {
     /// command runs outside it. The pages and the TUI mark such a card; `--json` does not carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_sandbox: bool,
+    /// The command's output reported a failure that its exit code did not show (#s827): Claude
+    /// Code 2.1.334 records `hiddenRunFailure` on a Bash result when the printed text of a test
+    /// run, a build, a type check or a linter reports a failure and the exit code may be another
+    /// program's, as after a pipe into `tail`. It is not the call's status: the call keeps the
+    /// status its result gave it, and is never Failed for this. The pages and the TUI mark such a
+    /// card; `--json` does not carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_failure: Option<HiddenFailure>,
 }
+
+/// What a command's output reported that its exit code hid (`ToolExecution::hidden_failure`,
+/// #s827), as Claude Code names it: `tests` for failed tests, `other` for the rest (a linter's
+/// errors, coverage under its bar, a file that did not load).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HiddenFailure {
+    Tests,
+    Other,
+}
+
+impl HiddenFailure {
+    /// The client's own word for it, `None` for a word it is not known to write.
+    pub fn from_client(word: &str) -> Option<Self> {
+        match word {
+            "tests" => Some(Self::Tests),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+
+    /// The mark a card wears for it, on every surface that draws one.
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::Tests => REPORTED_FAILED_TESTS,
+            Self::Other => REPORTED_A_FAILURE,
+        }
+    }
+}
+
+/// The mark on a call whose output reported failed tests its exit code hid
+/// (`HiddenFailure::Tests`, #s827).
+pub const REPORTED_FAILED_TESTS: &str = "reported failed tests";
+
+/// The mark on a call whose output reported another failure its exit code hid
+/// (`HiddenFailure::Other`, #s827).
+pub const REPORTED_A_FAILURE: &str = "reported a failure";
 
 /// A tool call that PUBLISHED something — a durable, addressable thing the reader may want to
 /// open, rather than an effect confined to the machine. Today that is Claude's `Artifact`

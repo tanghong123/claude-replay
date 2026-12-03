@@ -1110,6 +1110,12 @@ fn with_execution(
         };
         line.spans.push(Span::styled(summary, patch(style)));
     }
+    // #s827: what the command's output reported that its exit code hid, in the failure style.
+    if let Some(hidden) = execution.hidden_failure {
+        line.spans.push(Span::styled("  ", patch(Style::default())));
+        line.spans
+            .push(Span::styled(hidden.phrase(), patch(theme::diff_del())));
+    }
     // #s381: a command that ran outside the sandbox its session ran with.
     if execution.outside_sandbox {
         line.spans.push(Span::styled("  ", patch(Style::default())));
@@ -1192,6 +1198,11 @@ fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
             let summary = thinking_summary(text, *duration_secs, tools);
             let mut line = vec![Span::styled(format!("  {summary}"), header)];
             line.extend(change_spans(tools));
+            // #s827: what its calls' output reported that their exit codes hid.
+            if let Some(hidden) = crate::present::run_hidden_failure(tools) {
+                line.push(Span::raw("  "));
+                line.push(Span::styled(hidden.phrase(), theme::diff_del()));
+            }
             // #s381: a call in the run that ran outside the sandbox, so the closed run says so.
             if crate::present::run_outside_sandbox(tools) {
                 line.push(Span::raw("  "));
@@ -2212,6 +2223,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             }),
             published: None,
             asked: None,
@@ -2470,6 +2482,7 @@ mod tests {
                 nanos: 42_000_000,
             }),
             outside_sandbox: false,
+            hidden_failure: None,
         });
 
         let collapsed = texts(&render_collapsed(&block)).join("\n");
@@ -2491,6 +2504,7 @@ mod tests {
                 exit_code,
                 duration: None,
                 outside_sandbox: true,
+                hidden_failure: None,
             };
             let line = with_execution(tool_header("Bash", "curl x", None), Some(&execution), None);
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -2523,6 +2537,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: outside,
+                hidden_failure: None,
             }),
             published: None,
             asked: None,
@@ -2564,6 +2579,7 @@ mod tests {
                 exit_code: Some(1),
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             };
             let line = with_execution(tool_header("Bash", "rg x", None), Some(&execution), None);
             let last = line.spans.last().expect("a summary span").clone();
@@ -2590,6 +2606,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             };
             let line = with_execution(
                 tool_header("Bash", "make deploy", None),

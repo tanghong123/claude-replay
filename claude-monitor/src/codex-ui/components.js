@@ -5,7 +5,7 @@ import { backend } from "./backend.js";
 import { handOver } from "./attachment-viewer.js";
 import { svg } from "./icons.js";
 import { fleetGroups } from "./shared/fleet.js";
-import { escapeText, literalText, partsHtml, peerHue, placeholderUnit } from "./view-model.js";
+import { BADGE_CLASSES, escapeText, literalText, partsHtml, peerHue, placeholderUnit } from "./view-model.js";
 import { rememberCap, resultBodyHtml } from "./shared/parts.js";
 import { interactionHtml } from "./shared/interaction.js";
 import { headStepOf, headStepState, nextHeadStep } from "./shared/tool-head.js";
@@ -253,10 +253,11 @@ function besideHtml(view, h, capability) {
 }
 
 /** What a change did, on its head (#s23): green `+N`, red `−N`, beside the target and never in
- *  the state pill — which a phone hides, and which is where the owner looked for it. Empty for
- *  a record that changed no file. */
+ *  the state pill — which a phone hides, and which is where the owner looked for it; and the marks
+ *  that ride beside them (#s381 outside the sandbox, #s827 a failure the exit code hid). Empty for
+ *  a record that has none. A kind it does not know is drawn as a count added. */
 export const changeBadgeHtml = change => change?.length
-  ? `<span class="renderer-change">${change.map(c => `<span class="${c.kind === "del" ? "del" : c.kind === "sandbox" ? "sandbox" : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
+  ? `<span class="renderer-change">${change.map(c => `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
   : "";
 
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart

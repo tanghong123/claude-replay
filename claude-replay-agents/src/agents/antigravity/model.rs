@@ -312,6 +312,7 @@ fn join_result(block: &mut Block, text: &str, status: &Value, _is_error: Option<
         exit_code: None,
         duration: None,
         outside_sandbox: false,
+        hidden_failure: None,
     });
 }
 

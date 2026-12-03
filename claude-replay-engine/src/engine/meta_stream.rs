@@ -507,7 +507,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v109: #s814 — an Artifact read of one file names the copy the client saved of it
 /// (`ToolUse::saved_copy`, Claude Code's `file_read.saved_to`), which a page offers. A v108 stream
 /// holds the client's text alone, with no path to offer.
-pub const FOLD_VERSION: u16 = 109;
+///
+/// v110: #s827 — a Bash call whose output reported a failure its exit code hid carries
+/// `ToolExecution::hidden_failure` (Claude Code's `hiddenRunFailure`), which the pages and the TUI
+/// mark. A v109 stream holds no execution for such a call, so its card reads as a plain success.
+pub const FOLD_VERSION: u16 = 110;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

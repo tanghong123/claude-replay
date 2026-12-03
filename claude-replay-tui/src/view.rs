@@ -3294,6 +3294,99 @@ mod tests {
         t.backend().buffer().clone()
     }
 
+    /// #s827: a Bash call whose output reported a failure its exit code hid says so in the
+    /// failure style: on a closed run's line (failed tests first), and on each call's header once
+    /// the run is open. A call without it says nothing.
+    #[test]
+    fn a_hidden_run_failure_is_drawn_on_the_run_and_its_call() {
+        use crate::model::{
+            HiddenFailure, ToolExecution, REPORTED_A_FAILURE, REPORTED_FAILED_TESTS,
+        };
+        let bash = |cmd: &str, hidden: Option<HiddenFailure>| Block::ToolUse {
+            name: "Bash".into(),
+            target: cmd.into(),
+            diffs: Vec::new(),
+            output: Some("done".into()),
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: hidden.map(|h| ToolExecution {
+                status: None,
+                exit_code: None,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: Some(h),
+            }),
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+        };
+        let run = || Block::Thinking {
+            text: String::new(),
+            duration_secs: Some(3),
+            tools: vec![
+                bash("ls nests", None),
+                bash("cargo clippy 2>&1 | tail -20", Some(HiddenFailure::Other)),
+                bash("cargo test 2>&1 | tail -5", Some(HiddenFailure::Tests)),
+            ],
+        };
+        // Where a phrase is drawn on screen: its row's text, and the style of its first cell.
+        let find = |buf: &Buffer, phrase: &str| {
+            (0..buf.area.height).find_map(|y| {
+                let cells: Vec<&str> = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                let text = cells.concat();
+                let at = text.find(phrase)?;
+                let mut bytes = 0;
+                let x = cells.iter().position(|c| {
+                    let here = bytes;
+                    bytes += c.len();
+                    here == at
+                })?;
+                Some((row(buf, y), buf[(x as u16, y)].fg))
+            })
+        };
+        let failure = crate::theme::diff_del()
+            .fg
+            .expect("the failure style has a colour");
+        let mut closed = View::new(vec![run()], "s", false, FoldPolicy::default());
+        let buf = draw(&mut closed, 100, 6);
+        let (line, fg) = find(&buf, REPORTED_FAILED_TESTS).expect("the closed run says so");
+        assert_eq!(fg, failure, "{line}");
+        assert!(
+            find(&buf, REPORTED_A_FAILURE).is_none(),
+            "the run says failed tests first, once"
+        );
+        let mut open = View::new(vec![run()], "s", false, FoldPolicy::none());
+        let buf = draw(&mut open, 100, 16);
+        let screen = (0..buf.area.height)
+            .map(|y| row(&buf, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (lint, fg) = find(&buf, REPORTED_A_FAILURE).expect("the linter's call says so");
+        assert!(lint.contains("cargo clippy") && fg == failure, "{screen}");
+        let line_of = |needle: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(needle))
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            line_of("cargo test").contains(REPORTED_FAILED_TESTS),
+            "{screen}"
+        );
+        let ls = line_of("ls nests");
+        assert!(
+            !ls.contains(REPORTED_FAILED_TESTS) && !ls.contains(REPORTED_A_FAILURE),
+            "{screen}"
+        );
+    }
+
     fn row(buf: &Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
     }

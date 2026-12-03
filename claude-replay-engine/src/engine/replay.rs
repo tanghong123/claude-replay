@@ -255,6 +255,7 @@ pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
             exit_code: None,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         })
         .status = Some(crate::model::ToolStatus::Declined);
     *output = words.map(str::to_string);
@@ -287,6 +288,7 @@ pub fn mark_blocked(block: &mut Block, reason: Option<&str>) -> bool {
             exit_code: None,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         })
         .status = Some(crate::model::ToolStatus::Blocked);
     if let Some(reason) = reason {
@@ -609,6 +611,7 @@ impl<'a> Replayer<'a> {
                                         exit_code: None,
                                         duration: None,
                                         outside_sandbox: false,
+                                        hidden_failure: None,
                                     })
                                     .outside_sandbox = true;
                                 note_patch(&mut patch_floor, self.base + rel, emitted_frontier);

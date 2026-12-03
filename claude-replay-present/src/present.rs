@@ -408,8 +408,6 @@ pub fn change_counts(b: &Block) -> Option<(usize, usize)> {
     Some((adds, dels))
 }
 
-/// What a RUN changed (#s23): the sum of its calls' [`change_counts`], `None` when none of them
-/// changed a file.
 /// Whether a run holds a call that ran outside the sandbox its session ran with (#s381), so its
 /// line wears the mark while it is closed, as it wears the change counts.
 pub fn run_outside_sandbox(tools: &[Block]) -> bool {
@@ -418,6 +416,25 @@ pub fn run_outside_sandbox(tools: &[Block]) -> bool {
         .any(|t| matches!(t, Block::ToolUse { execution: Some(e), .. } if e.outside_sandbox))
 }
 
+/// What the calls of a run reported that their exit codes hid (#s827), so its line wears the mark
+/// while it is closed: failed tests where any call reported them, else another failure where any
+/// call reported one, else `None`.
+pub fn run_hidden_failure(tools: &[Block]) -> Option<crate::model::HiddenFailure> {
+    use crate::model::HiddenFailure;
+    let hidden = tools.iter().filter_map(|t| match t {
+        Block::ToolUse {
+            execution: Some(e), ..
+        } => e.hidden_failure,
+        _ => None,
+    });
+    hidden.fold(None, |seen, h| match (seen, h) {
+        (Some(HiddenFailure::Tests), _) | (_, HiddenFailure::Tests) => Some(HiddenFailure::Tests),
+        _ => Some(HiddenFailure::Other),
+    })
+}
+
+/// What a RUN changed (#s23): the sum of its calls' [`change_counts`], `None` when none of them
+/// changed a file.
 pub fn run_changes(tools: &[Block]) -> Option<(usize, usize)> {
     tools
         .iter()
@@ -584,6 +601,7 @@ mod tests {
                 exit_code: None,
                 duration: None,
                 outside_sandbox: false,
+                hidden_failure: None,
             });
         }
         assert_eq!(change_counts(&failed), None, "an edit that changed nothing");
@@ -602,6 +620,7 @@ mod tests {
             exit_code: None,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         };
         let failed = ran(ToolStatus::Failed);
         assert_eq!(
@@ -690,6 +709,7 @@ mod tests {
             exit_code: None,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         };
         assert_eq!(tool_execution_summary(&blocked), "blocked");
         assert!(tool_execution_failed(&blocked));
@@ -705,6 +725,7 @@ mod tests {
                 nanos: 230_000_000,
             }),
             outside_sandbox: false,
+            hidden_failure: None,
         };
         assert_eq!(tool_execution_summary(&execution), "exit 7 · 1.23s");
         assert!(tool_execution_failed(&execution));
@@ -720,6 +741,7 @@ mod tests {
             exit_code,
             duration: None,
             outside_sandbox: false,
+            hidden_failure: None,
         };
         let interpreted = ran(Some(ToolStatus::Completed), Some(1));
         assert!(!tool_execution_failed(&interpreted));

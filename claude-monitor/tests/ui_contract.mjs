@@ -5004,6 +5004,22 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   console.log("#s381 sandbox mark cases passed");
 }
 
+// ── #s827: a Bash call whose output reported a failure its exit code hid wears it as a badge ────
+{
+  // Claude Code 2.1.334's `hiddenRunFailure`: the server sends a chip classed `hiddenfail`, which
+  // rides the badge column beside the sandbox mark, never the state pill, and leaves the call's
+  // state as it was: the call is not a failed one.
+  const bash = viewRecord({ t: "block", id: "b4", kind: "bash", tool: "Bash", fold: true, open: 0, head: { name: "Bash", target: "cargo test 2>&1 | tail -5", chips: [{ x: "1 lines" }, { c: "hiddenfail", x: "reported failed tests" }, { c: "sandbox", x: "outside the sandbox" }] }, body: [] });
+  assert.deepEqual(bash.change, [{ kind: "hiddenfail", text: "reported failed tests" }, { kind: "sandbox", text: "outside the sandbox" }], "the mark is a badge, before the sandbox's");
+  assert.doesNotMatch(bash.pill || "", /reported/, "…and never part of the state pill");
+  assert.equal(bash.pill, "1 lines", "the other chips still say what they said");
+  assert.equal(bash.error, false, "the call is not drawn as a failed call");
+  assert.equal(changeBadgeHtml(bash.change), '<span class="renderer-change"><span class="hiddenfail">reported failed tests</span><span class="sandbox">outside the sandbox</span></span>');
+  const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
+  assert.match(css, /\.renderer-change>\.hiddenfail\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
+  console.log("#s827 hidden failure mark cases passed");
+}
+
 // ── #s628: on a narrow row a call stopped before it ran keeps its word ─────────────────────────
 {
   // Settled on #s622 under Hong's #s599 ruling ("New word: blocked, reason kept"): a view 620px wide
