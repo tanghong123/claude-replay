@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "mdrev"
-version = "1.1.94"
+version = "1.1.95"
 dependencies = [
  "serde_json",
  "sha2",

@@ -9,10 +9,10 @@ the monitor does with it.
 
 | | |
 | --- | --- |
-| release | mdrev 1.1.94 |
-| source | <https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.94/mdrev-embed-1.1.94.tar.gz> |
-| sha256 | `5f03dbce69263b92e87824b8ded1cc465c79f768c8090453ecbcedfb304c81f7` (the release's published digest) |
-| vendored | 2026-12-02 |
+| release | mdrev 1.1.95 |
+| source | <https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.95/mdrev-embed-1.1.95.tar.gz> |
+| sha256 | `19f3ee8965be8e65758428e40ed178b3b210ce8e5e7e1d2f8b754e98882f6f91` (the release's published digest) |
+| vendored | 2026-12-03 |
 
 The source is the release's `mdrev-embed-<version>.tar.gz`, which mdrev's release notes call "the
 kit alone", checked against the sha256 digest the release publishes for it. The application

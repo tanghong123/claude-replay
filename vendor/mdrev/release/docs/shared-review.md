@@ -687,6 +687,18 @@ naming that same repository):
   own terminal (#s1566).
 - Pairing at a terminal, in a project that names no store, offers the switch
   ("Turn shared review on there, for everyone?") before it pairs.
+- Writing a note in the viewer where it is off (#s3484; Hong's choice C on
+  #s3467): the note's composer says only its writer can see it, and offers
+  *turn on…* beside *not now*. On a computer, *turn on…* shows what turning on
+  does and this command, `mdrev --review-pointer <checkout>`, to run in a
+  terminal: the page runs nothing, so the checks above stay where they are.
+  On the team service it opens the repository's Turn on in Settings. A switch
+  someone set to off gets no such line. On a computer it shows only where
+  shared review is known to be off: the project's repository answered the
+  last ask for its switch, and holds none. Before that ask, or where it got
+  no answer (offline, a remote that cannot be reached), nothing is said, so
+  the page never calls it off where it only could not ask. *Not now* keeps it away for that
+  repository in that browser. Turning on shares no note (A1).
 
 **Turning it off, and changing channels.** Anyone who can push to the
 store's ref can, as anyone who can turn it on (#s1553's accepted cost).
@@ -1225,7 +1237,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.94",
+  "mdrev": "1.1.95",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }

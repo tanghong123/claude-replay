@@ -242,6 +242,7 @@ B 节中的每条规则，以及每一项保留给人的行为，都是 mdrev �
 - `--in-file`、已经存在的 `.mdrev.json`，或指向另一个仓库的 `--store`，走下面的文件做法。
 - 智能体照旧遵守 E1：只能是项目自己的评审库、经它所属之人同意、从不用 `--notify` 或 `--link`——也从不用 `--off`，那是人在自己终端上的事（#s1566）。
 - 在没有指明评审库的项目里于终端配对时，会先提议写开关（"Turn shared review on there, for everyone?"），再配对。
+- 在没有开启共享评审的仓库里，于查看器中写批注时（#s3484；Hong 在 #s3467 选的 C）：批注框说明这条批注只有写的人能看到，并在 *以后再说* 旁边给出 *开启…*。在电脑上，*开启…* 说明开启会带来什么，并给出这条命令 `mdrev --review-pointer <checkout>`，在终端里运行：页面自己什么都不运行，所以上面那些检查仍在原处。在团队服务上，它打开设置里这个仓库的开启。有人把开关设为关闭的仓库，不出现这一行。在电脑上，只有确知没有开启时才出现：上次去项目的仓库查开关，仓库回答了，而且里面没有开关。还没查过，或者没查到（离线、远端连不上），就什么都不说，所以页面不会在只是没问到的时候说没有开启。*以后再说* 让它在这个浏览器里、对这个仓库不再出现。开启不会共享任何批注（A1）。
 
 **关闭它，以及改渠道。** 能推送评审库引用的人都可以，与能打开它的人相同（#s1553 接受的代价）。`mdrev --review-pointer --off` 写入 `"state": "off"`：项目不再指明评审库，发件箱里等待的记录显示为等待另一个评审库，推送被拒绝。`--notify a,b`、`--notify none` 和 `--link` 改写开关的 `notify`。状态会说明是什么打开了评审——"shared review on, by the switch in <repo>'s refs/notes/mdrev-review, written by NAME on DATE"——其 JSON 以 `switch` 字段带出。
 
@@ -427,7 +428,7 @@ git --git-dir "$D/store.git" cat-file -t "$OLD"   # 输出 commit，说明本机
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.94",
+  "mdrev": "1.1.95",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }

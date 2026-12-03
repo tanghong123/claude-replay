@@ -39906,9 +39906,17 @@ function discoverDue(root5) {
     return {};
   return discoveryDue(rememberedSwitch(root5)) ? { discover: "due" } : {};
 }
+function switchAskedOf(root5) {
+  if (isCopy(root5) || readPointerOrNull(root5))
+    return {};
+  const e = rememberedSwitch(root5);
+  if (!e || !e.repo || e.state !== "none" && e.state !== "unknown")
+    return {};
+  return { switchAsked: e.state === "none" && !e.failed && !e.refused ? "none" : "unknown" };
+}
 async function reviewStatus(source, opts = {}) {
   if (opts.quick && source.isGit && !sharedReviewInPlay(source.repoRoot))
-    return { configured: false, pending: [], elsewhere: [], ...discoverDue(source.repoRoot) };
+    return { configured: false, pending: [], elsewhere: [], ...discoverDue(source.repoRoot), ...switchAskedOf(source.repoRoot) };
   let store = null;
   let error;
   try {
@@ -39919,7 +39927,7 @@ async function reviewStatus(source, opts = {}) {
   const elsewhere2 = source.isGit ? await otherOutboxes(source.repoRoot, store?.dir) : [];
   if (!store) {
     const sw = source.isGit ? switchStatus(source.repoRoot, null) : void 0;
-    return { configured: false, ...error ? { error } : {}, pending: [], elsewhere: elsewhere2, ...sw ? { switch: sw } : {}, ...opts.quick && source.isGit ? discoverDue(source.repoRoot) : {} };
+    return { configured: false, ...error ? { error } : {}, pending: [], elsewhere: elsewhere2, ...sw ? { switch: sw } : {}, ...opts.quick && source.isGit ? discoverDue(source.repoRoot) : {}, ...source.isGit ? switchAskedOf(source.repoRoot) : {} };
   }
   const followed = await follow(source.repoRoot, store, { fresh: opts.fetch === true });
   const pairing = followed.pairing;
