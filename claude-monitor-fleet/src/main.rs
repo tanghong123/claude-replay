@@ -341,10 +341,13 @@ fn probe_authority(local: u16, spec: Option<&Reopen>) -> u16 {
 /// (design/monitor-hub.md D10). The app makes the shape a contract:
 /// - It keeps an entry only when `name` is a non-empty string and `url` is exactly
 ///   `http://127.0.0.1:<port>/`. It sets anything else aside.
-/// - It sends to a machine only while `up` is JSON `true`. Any other value reads as down.
+/// - It sends to a machine only while `up` is JSON `true`. Any other value reads as down. `up`
+///   is true for any HTTP answer, a paired monitor's `401` included, so a paired machine reads
+///   up.
 /// - While a dropped forward is being re-opened, `url` keeps the old local port and `up` is
-///   false. That is what keeps the app from sending a token to a port another process may now
-///   hold.
+///   false. From the app's first read after the drop, that is what keeps it from sending a token
+///   to a port another process may now hold. `supervise` keeps the dead forward in place until
+///   `Tunnel::reopen` returns, for this reason.
 ///
 /// Changing any of these changes the app's contract.
 /// `the_fleet_answer_keeps_the_shape_the_mac_app_reads` holds it.
@@ -447,6 +450,10 @@ fn supervise(live: &Mutex<Vec<Live>>) {
                 }
             }
         }
+        // The dead forward and its old port stay in `Live` until `reopen` returns: they are what
+        // `/api/fleet` reads the machine as down from, and the Mac app sends nothing to a machine
+        // read down (see `health_json`). Without the forward the old port would be probed as this
+        // machine's, and whatever answers there now would read as up.
         for (i, name, spec, had_port) in dropped {
             match Tunnel::reopen(&spec.host, &spec.ssh_options, spec.remote_port, had_port) {
                 Ok(tunnel) => {
@@ -837,8 +844,8 @@ mod tests {
         assert_eq!(env["url"], format!("http://127.0.0.1:{dead}/"));
     }
 
-    /// A loopback listener that answers every request with `200`, as a monitor does, until it is
-    /// dropped.
+    /// A loopback listener that answers every request with `status`, as a monitor does (`200 OK`
+    /// unpaired, `401 Unauthorized` paired and asked with no token), until it is dropped.
     struct Answering {
         port: u16,
         stop: Arc<std::sync::atomic::AtomicBool>,
@@ -846,7 +853,7 @@ mod tests {
     }
 
     impl Answering {
-        fn start() -> Self {
+        fn start(status: &'static str) -> Self {
             use std::io::{Read, Write};
             use std::sync::atomic::{AtomicBool, Ordering};
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -871,7 +878,8 @@ mod tests {
                             _ => break,
                         }
                     }
-                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                    let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                    let _ = stream.write_all(reply.as_bytes());
                 }
             });
             Self {
@@ -892,15 +900,16 @@ mod tests {
     }
 
     /// #s820: the answer the Mac app reads, held as it reads it (see [`health_json`]). Four
-    /// machines: this one answering, one with nothing behind it, one through a forward that is
-    /// held, and one whose forward has dropped. At the dropped one's old local port something
-    /// answers HTTP, as another process may once the port is free. It must still read as down at
-    /// that old address, since a probe of the port would say up.
+    /// machines: this one answering, one with nothing behind it, one through a held forward to a
+    /// paired monitor (a `401`, which is up: the app sends to paired machines), and one whose
+    /// forward has dropped. At the dropped one's old local port something answers HTTP, as another
+    /// process may once the port is free. It must still read as down at that old address, since a
+    /// probe of the port would say up.
     #[test]
     fn the_fleet_answer_keeps_the_shape_the_mac_app_reads() {
-        let here = Answering::start();
-        let near = Answering::start();
-        let taken = Answering::start();
+        let here = Answering::start("200 OK");
+        let near = Answering::start("401 Unauthorized");
+        let taken = Answering::start("200 OK");
         let dead = tunnel::free_port().unwrap();
         let forward = |tunnel: Tunnel, host: &str| {
             Some(Forward {
@@ -956,6 +965,10 @@ mod tests {
                 ("far".to_owned(), at(taken.port), false),
             ],
             "each machine by name, at http://127.0.0.1:<port>/ exactly, in the fleet's order"
+        );
+        assert_eq!(
+            envs[2]["code"], 401,
+            "a paired monitor's challenge is an answer: up"
         );
         assert_eq!(
             envs[3]["why"], "the ssh tunnel dropped — re-opening it",
