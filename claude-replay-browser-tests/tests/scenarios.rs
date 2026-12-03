@@ -21635,6 +21635,292 @@ fn app_shell_marks_a_bash_call_outside_the_sandbox() {
     scenario_a_bash_call_outside_the_sandbox_is_marked(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)
+
+/// Claude Code 2.1.334 records `hiddenRunFailure` on a Bash result whose output reports a failure
+/// that its exit code does not show, as after a pipe into `tail`: "tests" for failed tests,
+/// "other" for the rest (a linter's errors). The call is not a failed call (its result is no
+/// error, and its card is not drawn failed), but its head says what the run reported, and so does
+/// the line of the run that holds it, so a closed run says so. A call without the key says
+/// nothing. The app shell draws it in the badge column, which a phone keeps while it hides the
+/// state pill, beside the sandbox mark when the call wears that too.
+fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let tests = "reported failed tests";
+    let other = "reported a failure";
+    let read = format!(
+        "(function(){{ \
+           var marks = [...document.querySelectorAll('.chip.hiddenfail, .renderer-change > .hiddenfail')]; \
+           var shown = marks.filter(function(m){{ var r = m.getBoundingClientRect(); return r.width > 0 && r.height > 0; }}); \
+           var rows = shown.map(function(m){{ \
+             var box = m.closest('.fold, .renderer'); \
+             var head = box && (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || box); \
+             var t = head ? (head.querySelector('.tool-target, .renderer-target') || {{}}).textContent || '' : ''; \
+             var failed = !!(box && (box.getAttribute('data-state') === 'failed' || (head && head.querySelector('.chip.fail')))); \
+             var mr = m.getBoundingClientRect(), hr = head.getBoundingClientRect(); \
+             return {{ text: m.textContent.trim(), target: t.trim(), failed: failed, \
+                       clipped: m.scrollWidth > m.clientWidth + 1, inside: mr.left >= hr.left - 1 && mr.right <= hr.right + 1 }}; \
+           }}); \
+           var pill = [...document.querySelectorAll('.renderer-state')].filter(function(p){{ \
+             return p.textContent.indexOf({tests:?}) >= 0 || p.textContent.indexOf({other:?}) >= 0; }}).length; \
+           return JSON.stringify({{ all: marks.length, shown: shown.length, rows: rows, inPill: pill, w: innerWidth }}); \
+         }})()"
+    );
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = serde_json::from_str(eval(tab, &read).as_str().unwrap_or("null"))
+                .unwrap_or(serde_json::Value::Null);
+            if done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let closed = poll("one mark shown, on the closed run's line", &|v| {
+        v["shown"] == 1
+    });
+    assert_eq!(
+        closed["rows"][0]["text"], tests,
+        "{surface:?}: a run holding failed tests says so first: {closed}"
+    );
+    assert!(
+        closed["rows"][0]["target"]
+            .as_str()
+            .is_none_or(|t| !t.contains("cargo")),
+        "{surface:?}: the shown mark is the run's, not a call's: {closed}"
+    );
+    assert_eq!(
+        closed["inPill"], 0,
+        "{surface:?}: never in the state pill: {closed}"
+    );
+    // Open the run: each call wears what its own run reported, the plain call nothing, and none
+    // is drawn as a failed call.
+    let open = "(function(){ \
+           var m = [...document.querySelectorAll('.chip.hiddenfail, .renderer-change > .hiddenfail')] \
+             .find(function(m){ var r = m.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); \
+           var box = m.closest('.fold, .renderer'); \
+           (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || m).click(); return true; })()";
+    eval(tab, open);
+    let check_calls = |v: &serde_json::Value| {
+        let rows = v["rows"].as_array().cloned().unwrap_or_default();
+        let wears = |needle: &str| -> Vec<String> {
+            rows.iter()
+                .filter(|r| r["target"].as_str().is_some_and(|t| t.contains(needle)))
+                .filter_map(|r| r["text"].as_str().map(str::to_string))
+                .collect()
+        };
+        assert_eq!(
+            wears("cargo clippy"),
+            vec![other.to_string()],
+            "{surface:?}: the linter's call says a failure: {v}"
+        );
+        assert_eq!(
+            wears("cargo test"),
+            vec![tests.to_string()],
+            "{surface:?}: the test run's call says failed tests: {v}"
+        );
+        assert!(
+            wears("ls nests").is_empty(),
+            "{surface:?}: a call without the key says nothing: {v}"
+        );
+        assert!(
+            rows.iter().all(|r| r["failed"] == false),
+            "{surface:?}: a marked call is not drawn as a failed call: {v}"
+        );
+    };
+    let opened = poll("three marks shown once the run is open", &|v| {
+        v["shown"] == 3
+    });
+    check_calls(&opened);
+    // At a phone's width the badge column stays while the state pill goes, and the test run's
+    // head holds both of its badges whole.
+    if surface == Surface::AppShell {
+        harness::phone(tab, 390, 844);
+        poll("the marks still shown at a phone's width", &|v| {
+            v["w"] == 390 && v["shown"] == 3
+        });
+        harness::until(
+            tab,
+            &format!(
+                "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                harness::VIEW_CAUGHT_UP
+            ),
+            "the view to read its phone's box",
+            Duration::from_secs(10),
+            "document.getElementById('sessionView').className",
+        );
+        let phone = poll(
+            "the marks still shown once the view reads its phone's box",
+            &|v| v["w"] == 390 && v["shown"] == 3,
+        );
+        check_calls(&phone);
+        let pill_hidden = eval(
+            tab,
+            "[...document.querySelectorAll('.renderer-state')].every(function(p){ return getComputedStyle(p).display === 'none'; })",
+        );
+        assert_eq!(
+            pill_hidden,
+            serde_json::json!(true),
+            "{surface:?}: the phone hides the pill, so the mark had to be a badge: {phone}"
+        );
+        for row in phone["rows"].as_array().unwrap() {
+            assert!(
+                row["clipped"] == false && row["inside"] == true,
+                "{surface:?}: at a phone's width each mark is whole, inside its head: {phone}"
+            );
+        }
+        let both = eval(
+            tab,
+            "(function(){ var out = []; document.querySelectorAll('.renderer-change').forEach(function (c) { \
+               var s = c.querySelector(':scope > .sandbox'), h = c.querySelector(':scope > .hiddenfail'); \
+               if (!s || !h) return; var head = c.closest('.renderer-head').getBoundingClientRect(); \
+               [s, h].forEach(function (m) { var r = m.getBoundingClientRect(); \
+                 out.push({ text: m.textContent.trim(), w: Math.round(r.width), clipped: m.scrollWidth > m.clientWidth + 1, \
+                            inside: r.left >= head.left - 1 && r.right <= head.right + 1 }); }); }); \
+               return JSON.stringify(out); })()",
+        );
+        let both: serde_json::Value =
+            serde_json::from_str(both.as_str().unwrap_or("null")).unwrap_or_default();
+        let both = both.as_array().cloned().unwrap_or_default();
+        assert!(
+            both.len() == 2
+                && both.iter().all(|m| m["w"].as_i64().unwrap_or(0) > 0
+                    && m["clipped"] == false
+                    && m["inside"] == true),
+            "{surface:?}: the test run's head holds both badges whole at a phone's width: {both:?}"
+        );
+        // Held sideways the state pill is back, beside the badges, and keeps its own width.
+        harness::phone(tab, 874, 402);
+        let heads = "(function(){ \
+               var out = []; \
+               document.querySelectorAll('.renderer > .renderer-head').forEach(function (h) { \
+                 var c = h.querySelector(':scope > .renderer-change'), s = h.querySelector(':scope > .renderer-state'); \
+                 if (!c || !c.querySelector('.hiddenfail') || !s || !s.textContent.trim() || getComputedStyle(s).display === 'none') return; \
+                 var cr = c.getBoundingClientRect(), sr = s.getBoundingClientRect(); \
+                 if (!cr.width) return; \
+                 out.push({ badge: [Math.round(cr.left), Math.round(cr.right)], state: [Math.round(sr.left), Math.round(sr.right)], \
+                            clipped: s.scrollWidth > s.clientWidth + 1, text: s.textContent.trim() }); }); \
+               return JSON.stringify({ w: innerWidth, heads: out }); })()";
+        let mut side = serde_json::Value::Null;
+        for _ in 0..40 {
+            side = serde_json::from_str(eval(tab, heads).as_str().unwrap_or("null"))
+                .unwrap_or(serde_json::Value::Null);
+            if side["w"] == 874 && side["heads"].as_array().is_some_and(|h| !h.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let rows = side["heads"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !rows.is_empty(),
+            "{surface:?}: held sideways, a marked head shows the badge beside a state: {side}"
+        );
+        let n = |v: &serde_json::Value| v.as_i64().unwrap_or(-1);
+        for row in &rows {
+            assert!(
+                n(&row["badge"][1]) <= n(&row["state"][0]) + 1 && row["clipped"] == false,
+                "{surface:?}: held sideways, the state sits whole beside the badge, not under it: {side}"
+            );
+        }
+    }
+}
+
+/// Twelve turns in a session run with the Bash sandbox on, then a turn with three Bash calls, as
+/// Claude Code 2.1.334 records them (#s827): a plain one; a linter piped into `tail` whose output
+/// reported errors (`hiddenRunFailure` "other"); and a test run piped into `tail` that reported
+/// failed tests ("tests"), which also ran outside the sandbox, so its head wears two badges. Every
+/// result is no error: the pipe's `tail` exited 0.
+fn hidden_failure_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let mut transcript = line(serde_json::json!({
+        "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.334",
+        "attachment": {"type": "sandbox_instructions",
+                       "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+    }));
+    transcript += &long_session(12, Shape::default());
+    transcript += &user_at("Lint and test the nests crate.", &now_minus(60));
+    for (id, cmd, hidden, inside, out, ago) in [
+        ("toolu_ls", "ls nests", None, true, "north.txt", 58u64),
+        (
+            "toolu_lint",
+            "cargo clippy -p nests --all-targets 2>&1 | tail -20",
+            Some("other"),
+            true,
+            "error: unused variable: `eggs`\nerror: could not compile `nests` due to 1 previous error",
+            56,
+        ),
+        (
+            "toolu_test",
+            "cargo test -p nests --no-fail-fast --features burrows,eggs,chicks 2>&1 | tail -5",
+            Some("tests"),
+            false,
+            "test result: FAILED. 41 passed; 1 failed; 0 ignored",
+            54,
+        ),
+    ] {
+        let mut input = serde_json::json!({"command": cmd});
+        if !inside {
+            input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": now_minus(ago), "version": "2.1.334",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}
+        }));
+        let mut result = serde_json::json!({
+            "stdout": out, "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false
+        });
+        if let Some(h) = hidden {
+            result["hiddenRunFailure"] = serde_json::json!(h);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": now_minus(ago - 1), "version": "2.1.334", "sandboxed": inside,
+            "toolUseResult": result,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": out, "is_error": false}]}
+        }));
+    }
+    transcript += &assistant_at("The linter and one test failed.", &now_minus(50));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_marks_a_bash_call_whose_output_reports_a_hidden_failure() {
+    let _serial = serial();
+    let fx = hidden_failure_fixture("scenario-hidden-failure-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
+        &page.tab,
+        Surface::Classic,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_marks_a_bash_call_whose_output_reports_a_hidden_failure() {
+    let _serial = serial();
+    let fx = hidden_failure_fixture("scenario-hidden-failure-app");
+    let page = open(Surface::AppShell, &fx, 3233);
+    scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
+        &page.tab,
+        Surface::AppShell,
+    );
+}
+
 // ── scenario: a reply the safety classifier stopped is marked (#s378)
 
 /// Claude Code keeps a reply the safety classifier stopped (its thinking alone), records the
