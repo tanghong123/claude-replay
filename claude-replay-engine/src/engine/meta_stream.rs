@@ -515,7 +515,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v111: #s828 — a compaction the client ran while the person was away, or after the prompt cache
 /// expired, carries `Block::Compaction::cause`, read from the notice that follows its boundary,
 /// which the divider names. A v110 stream holds every such divider as a plain `auto` one.
-pub const FOLD_VERSION: u16 = 111;
+///
+/// v112: #s831 — a compaction's summary leaves out the client's reminder naming the tools used
+/// before it (clients 2.1.331 on), as #s726 left out its notice. A v111 stream holds that reminder
+/// as text in the divider's summary.
+pub const FOLD_VERSION: u16 = 112;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
