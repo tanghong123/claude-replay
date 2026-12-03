@@ -22014,6 +22014,153 @@ fn app_shell_marks_a_bash_call_whose_output_reports_a_hidden_failure() {
     );
 }
 
+// ── scenario: a compaction says why the client ran it, where its notice named a cause (#s828)
+
+/// Claude Code 2.1.335 compacts an idle session on its own and, a few records after the boundary,
+/// writes a notice whose `tag` names why (`compacted_while_away`). The divider says so on both
+/// pages, after the trigger, and so does the app shell's tick in the Turns pane, which otherwise
+/// claims the context filled; the classic page's turn list carries the divider's own words. A
+/// compaction no notice follows says nothing new, and the notice itself draws nothing.
+fn scenario_a_compaction_says_why_the_client_ran_it(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let read = "(function(){ \
+        var heads = [...document.querySelectorAll('#stream .fold[data-kind=\"compaction\"] .fold-h, .renderer')] \
+          .map(function (h) { return (h.classList.contains('renderer') ? (h.querySelector('.renderer-head') || {}).textContent || '' : h.textContent).replace(/\\s+/g, ' ').trim(); }) \
+          .filter(function (t) { return /compacted/i.test(t); }); \
+        var side = [...document.querySelectorAll('#turnlist .side-epoch, .side-epoch')].map(function (e) { return e.textContent.trim(); }); \
+        var ticks = [...document.querySelectorAll('#navigatorTurns .outline-epoch')].map(function (e) { return e.getAttribute('title') || ''; }); \
+        return JSON.stringify({ heads: heads, side: side, ticks: ticks, notice: document.body.innerText.indexOf('Compacted while idle') >= 0 }); \
+      })()";
+    let mut last = serde_json::Value::Null;
+    for _ in 0..40 {
+        last = serde_json::from_str(eval(tab, read).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null);
+        let ready = last["heads"].as_array().is_some_and(|h| h.len() == 2)
+            && match surface {
+                Surface::Classic => last["side"].as_array().is_some_and(|s| s.len() == 2),
+                Surface::AppShell => last["ticks"].as_array().is_some_and(|t| t.len() == 2),
+            };
+        if ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let heads: Vec<&str> = last["heads"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{surface:?}: no dividers: {last}"))
+        .iter()
+        .filter_map(|h| h.as_str())
+        .collect();
+    assert_eq!(heads.len(), 2, "{surface:?}: two dividers drawn: {last}");
+    assert!(
+        heads[0].contains("context compacted · auto · while away · 594.7k → 8.6k"),
+        "{surface:?}: the divider its notice followed names the cause after the trigger: {last}"
+    );
+    assert!(
+        heads[1].contains("context compacted · auto · 594.7k → 8.6k"),
+        "{surface:?}: a divider no notice followed says what it always did: {last}"
+    );
+    assert_eq!(
+        last["notice"], false,
+        "{surface:?}: the notice itself draws nothing: {last}"
+    );
+    match surface {
+        Surface::Classic => assert_eq!(
+            last["side"],
+            serde_json::json!([
+                "context compacted · auto · while away · 594.7k → 8.6k",
+                "context compacted · auto · 594.7k → 8.6k"
+            ]),
+            "the turn list carries each divider's words: {last}"
+        ),
+        Surface::AppShell => {
+            let ticks: Vec<&str> = last["ticks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t.as_str())
+                .collect();
+            assert!(
+                ticks[0].starts_with("Compacted automatically while the person was away"),
+                "the tick says why, not that the context filled: {last}"
+            );
+            assert!(
+                ticks[1].starts_with("Compacted automatically — the context filled"),
+                "a tick no notice named a cause for keeps its words: {last}"
+            );
+        }
+    }
+}
+
+/// Twelve plain turns (the classic page opens on a session over three screens tall), then three
+/// more with two automatic compactions between them, as Claude Code 2.1.335 writes them: the
+/// first one the client ran while the person was away (the boundary, its summary, two files it
+/// put back, the model in use, then the notice naming the cause by its tag), the second one the
+/// context forced (no notice).
+fn compaction_cause_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let summary = |ts: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true,
+                               "timestamp": ts, "message": {"role": "user", "content": "This session is being continued from an earlier conversation."}})
+        )
+    };
+    let mut t = long_session(12, Shape::default());
+    t += &user_at("Count the tern nests.", &now_minus(300));
+    t += &assistant_at("Forty nests on the north shore.", &now_minus(295));
+    t += &harness::compaction_at(&now_minus(200));
+    t += &summary(&now_minus(200));
+    t += &harness::restored_file_at("/r/nests.md", "nests.md", 3, &now_minus(199));
+    t += &harness::restored_file_at("/r/burrows.md", "burrows.md", 3, &now_minus(199));
+    // The model in use, which every measured notice had after the files.
+    t += &format!(
+        "{}\n",
+        serde_json::json!({"type": "attachment", "timestamp": now_minus(199),
+                           "attachment": {"type": "model", "identity": {"modelId": "claude-opus-5-5", "marketingName": "Opus 5.5"},
+                                          "text": "model"}})
+    );
+    t += &format!(
+        "{}\n",
+        serde_json::json!({"type": "system", "subtype": "informational", "level": "notice", "isMeta": false,
+                           "tag": "compacted_while_away", "version": "2.1.335", "timestamp": now_minus(198),
+                           "content": "Compacted while idle, before the prompt cache expired"})
+    );
+    t += &user_at("And the skua burrows?", &now_minus(120));
+    t += &assistant_at("Twelve burrows.", &now_minus(115));
+    t += &harness::compaction_at(&now_minus(100));
+    t += &summary(&now_minus(100));
+    t += &user_at("And the petrels?", &now_minus(60));
+    t += &assistant_at("Nine petrels.", &now_minus(55));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 15,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_says_why_a_compaction_ran() {
+    let _serial = serial();
+    let fx = compaction_cause_fixture("scenario-compaction-cause-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_compaction_says_why_the_client_ran_it(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_says_why_a_compaction_ran() {
+    let _serial = serial();
+    let fx = compaction_cause_fixture("scenario-compaction-cause-app");
+    let page = open(Surface::AppShell, &fx, 3234);
+    scenario_a_compaction_says_why_the_client_ran_it(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a reply the safety classifier stopped is marked (#s378)
 
 /// Claude Code keeps a reply the safety classifier stopped (its thinking alone), records the
