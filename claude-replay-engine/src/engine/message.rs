@@ -349,6 +349,10 @@ pub enum Message {
     /// block it degrades to a `SystemNote`-style result block, which is what this content
     /// rendered as before compactions were paired.
     CompactSummary { text: String },
+    /// Why the client compacted (#s828), from the notice it writes a few records after the
+    /// boundary. The fold sets it on the divider that notice follows, reaching back over the
+    /// files the compaction put back and nothing else; with no such divider it is ignored.
+    CompactCause { cause: crate::model::CompactCause },
 }
 
 impl Message {

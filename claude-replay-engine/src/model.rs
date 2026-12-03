@@ -675,7 +675,52 @@ pub enum Block {
         /// The continuation summary the agent wrote back into the transcript. Empty when
         /// the transcript carried a boundary with no summary after it.
         summary: String,
+        /// Why the client compacted when it was not the context filling (#s828): read from the
+        /// notice it writes a few records after the boundary, which names the cause by a tag.
+        /// The boundary's own trigger says `auto` either way. `None` for every compaction no
+        /// such notice follows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<CompactCause>,
     },
+}
+
+/// Why the client compacted on its own other than for a full context (#s828), from the tag of
+/// the notice that follows the boundary (Claude Code 2.1.335). Each is worded from the TAG, never
+/// from the notice's sentence: one tag carries more than one sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactCause {
+    /// `compacted_while_away`: the session was compacted while the person was away.
+    WhileAway,
+    /// `compacted_after_cache_expiry`: the prompt cache had expired.
+    CacheExpired,
+}
+
+impl CompactCause {
+    /// The cause a notice's `tag` names, or `None` for any other tag.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "compacted_while_away" => Some(Self::WhileAway),
+            "compacted_after_cache_expiry" => Some(Self::CacheExpired),
+            _ => None,
+        }
+    }
+
+    /// The words the divider adds after its trigger: `context compacted · auto · while away`.
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::WhileAway => "while away",
+            Self::CacheExpired => "after the prompt cache expired",
+        }
+    }
+
+    /// A stable word for a page's structured field (`away`, `cache`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WhileAway => "away",
+            Self::CacheExpired => "cache",
+        }
+    }
 }
 
 /// What caused a [`Block::Compaction`] — the agent running out of context, or the human

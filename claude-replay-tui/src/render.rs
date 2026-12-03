@@ -1031,6 +1031,7 @@ fn compaction_rule(b: &Block) -> Line<'static> {
         trigger,
         pre_tokens,
         post_tokens,
+        cause,
         ..
     } = b
     else {
@@ -1039,7 +1040,7 @@ fn compaction_rule(b: &Block) -> Line<'static> {
     Line::styled(
         format!(
             "── {} ──",
-            crate::present::compaction_summary(*trigger, *pre_tokens, *post_tokens)
+            crate::present::compaction_summary(*trigger, *cause, *pre_tokens, *post_tokens)
         ),
         theme::dim(),
     )
@@ -3019,6 +3020,7 @@ mod tests {
             pre_tokens: 996_000,
             post_tokens: 18_000,
             summary: "This session is being continued…\nsecond line".into(),
+            cause: None,
         };
         let t = texts(&render_one(&block, 80, Hl::Styled));
         assert_eq!(
@@ -3041,6 +3043,34 @@ mod tests {
             render_one(&block, 80, Hl::Styled)[0].style.fg,
             theme::dim().fg
         );
+    }
+
+    /// #s828: a compaction whose notice named its cause says it in the rule, after the trigger,
+    /// and the collapsed header is still the first line drawn.
+    #[test]
+    fn a_compaction_rule_names_the_cause_its_notice_gave() {
+        use crate::model::{CompactCause, CompactTrigger};
+        for (cause, rule) in [
+            (
+                CompactCause::WhileAway,
+                "── context compacted · auto · while away · 996.0k → 18.0k ──",
+            ),
+            (
+                CompactCause::CacheExpired,
+                "── context compacted · auto · after the prompt cache expired · 996.0k → 18.0k ──",
+            ),
+        ] {
+            let block = Block::Compaction {
+                trigger: CompactTrigger::Auto,
+                pre_tokens: 996_000,
+                post_tokens: 18_000,
+                summary: "This session is being continued…".into(),
+                cause: Some(cause),
+            };
+            let t = texts(&render_one(&block, 120, Hl::Styled));
+            assert_eq!(t[0], rule);
+            assert_eq!(texts(&[render_header(&block)])[0], t[0]);
+        }
     }
 
     /// #s754: an agent-accounts notice is a dim rule naming the tool and its headline, which is its
@@ -3098,6 +3128,7 @@ mod tests {
             pre_tokens: 0,
             post_tokens: 0,
             summary: String::new(),
+            cause: None,
         };
         let t = texts(&render_one(&block, 80, Hl::Styled));
         assert_eq!(

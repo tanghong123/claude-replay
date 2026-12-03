@@ -426,6 +426,21 @@ fn compact_boundary(v: &Value) -> Option<Message> {
     })
 }
 
+/// #s828: the cause a compaction notice names by its `tag` on an `informational` record at level
+/// `notice` (`compacted_while_away`, `compacted_after_cache_expiry`; Claude Code 2.1.335). Any
+/// other tag labels another notice and is no cause; a warning keeps its drawn note (#238), since
+/// no compaction tag was measured on one.
+fn compact_cause(v: &Value) -> Option<CompactCause> {
+    if v.get("subtype").and_then(Value::as_str) != Some("informational")
+        || v.get("level").and_then(Value::as_str) != Some("notice")
+    {
+        return None;
+    }
+    v.get("tag")
+        .and_then(Value::as_str)
+        .and_then(CompactCause::from_tag)
+}
+
 /// Injected/system content Claude flags at the event level (`isMeta`/`isCompactSummary`) —
 /// folds as a system result block; caveat-only noise is dropped. Used by the frozen
 /// reference parser [`parse_main`]; the streaming path uses [`classify_user_string`].
@@ -2330,6 +2345,17 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             "source",
             "choice",
             "persistedAsDefault",
+            // #s828 (client 2.1.335): a fixed snake_case label on an `informational` record naming
+            // which notice it is; the client's code writes it on many notices, at level warning and
+            // at level notice. Measured 2026-12-03: 12 records on one Mac and 10 on another, every
+            // one `compacted_while_away` at level notice, 14 to 16 lines after an `auto`
+            // compact_boundary. Read for `compacted_while_away` and `compacted_after_cache_expiry`
+            // (`compact_cause`), at level notice only, which name why the client compacted; the
+            // divider says so. Every other tag is unread: a warning is drawn from its content
+            // (#238), a notice stays dropped. A `compacted_…` tag not known here is reported as
+            // `system.tag.<label>` (`note_unknown_record_keys`). REVISIT when a tag on a warning
+            // the page draws would word it differently.
+            "tag",
         ],
     ),
     (
@@ -2397,6 +2423,26 @@ fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
             v.get("version").and_then(|x| x.as_str()),
             v.get("sessionId").and_then(|x| x.as_str()),
         );
+    }
+    // #s828: a `tag` naming a compaction is read for the causes known here, so one that is not
+    // (a third `compacted_…` label) is a row of its own, by the label, a fixed snake_case word
+    // the client writes, never content; one that is not such a word is `system.tag.compacted_*`.
+    if ty == "system" {
+        let tag = v.get("tag").and_then(Value::as_str).unwrap_or("");
+        if tag.starts_with("compacted_") && CompactCause::from_tag(tag).is_none() {
+            let label = tag.len() <= 64 && tag.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+            note_unknown(
+                "claude",
+                UnknownAt::RecordKey,
+                &if label {
+                    format!("system.tag.{tag}")
+                } else {
+                    "system.tag.compacted_*".to_string()
+                },
+                v.get("version").and_then(|x| x.as_str()),
+                v.get("sessionId").and_then(|x| x.as_str()),
+            );
+        }
     }
 }
 
@@ -5310,6 +5356,18 @@ pub(crate) fn decode_line_known(
                 });
             }
         }
+        // #s828 (client 2.1.335): the notice that says why the client compacted, a few records
+        // after the boundary, read by its `tag` alone (one tag carries more than one sentence, so
+        // its words are never read). The fold sets the cause on the divider it follows; the notice
+        // itself draws nothing, as a notice-level record never did.
+        Some("system")
+            if v.get("subtype").and_then(|s| s.as_str()) == Some("informational")
+                && compact_cause(&v).is_some() =>
+        {
+            if let Some(cause) = compact_cause(&v) {
+                msgs.push(Message::CompactCause { cause });
+            }
+        }
         // The turn's own recap (#239). Verified against a real pair rather than assumed: the
         // summary reads "all queued tasks are done and released through v1.7.1… Next: your
         // decision on task #17", and the turn it follows is exactly that work. So it describes
@@ -6941,6 +6999,28 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     }
                 }
             }
+            // #s828 mirror: a compaction notice gives its cause to the automatic divider it
+            // follows, reaching back over attachments and loose notes alone (the fold's
+            // `CompactCause` arm).
+            Some("system")
+                if v.get("subtype").and_then(|s| s.as_str()) == Some("informational")
+                    && compact_cause(&v).is_some() =>
+            {
+                let why = compact_cause(&v);
+                if let Some(Block::Compaction {
+                    cause,
+                    trigger: CompactTrigger::Auto,
+                    ..
+                }) = out
+                    .iter_mut()
+                    .rev()
+                    .find(|b| !matches!(b, Block::Attachment(_) | Block::ToolResult(_)))
+                {
+                    if cause.is_none() {
+                        *cause = why;
+                    }
+                }
+            }
             // #238 mirror: a scheduled fire, and the client's warnings about the run.
             Some("system")
                 if v.get("subtype").and_then(|s| s.as_str()) == Some("scheduled_task_fire")
@@ -6977,6 +7057,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         pre_tokens,
                         post_tokens,
                         summary: String::new(),
+                        cause: None,
                     });
                 }
             }
@@ -9672,6 +9753,7 @@ mod tests {
             pre_tokens,
             post_tokens,
             summary,
+            cause,
         }) = blocks
             .iter()
             .find(|b| matches!(b, Block::Compaction { .. }))
@@ -9681,6 +9763,7 @@ mod tests {
         assert_eq!(*trigger, CompactTrigger::Auto);
         assert_eq!((*pre_tokens, *post_tokens), (594718, 8617));
         assert_eq!(summary, "This session is being continued…");
+        assert_eq!(*cause, None, "no notice named a cause");
         // Two human turns — the compaction is a seam between them, not a third.
         assert_eq!(ut.len(), 2, "compaction must not open a turn: {ut:?}");
     }
@@ -11067,6 +11150,196 @@ mod tests {
             mine,
             vec!["system.aKeyBesideContextUsageS457".to_string()],
             "contextUsage and commandRun are known; the made-up key beside them is reported"
+        );
+    }
+
+    /// #s828: the notice Claude Code 2.1.335 writes a few records after a compaction names why by
+    /// its `tag`, and the divider it follows carries that cause, on both parse paths. It reaches
+    /// back over what the client writes between them, the files the compaction put back and the
+    /// model in use (a loose note, which every measured notice had after the files), and nothing
+    /// else, so a notice with work between it and its boundary, or with no divider before it,
+    /// changes nothing; a compaction asked for by hand takes no cause; a tag at level warning is
+    /// drawn as the warning it is; a tag naming another notice is no cause; a divider keeps the
+    /// first cause it was given; and the notice draws nothing. `tag` is in the census while the
+    /// sweep asks, a `compacted_…` tag not known here is reported by its label, and a made-up key
+    /// beside a tag is still reported (named for this case alone, since the report is
+    /// process-global).
+    #[test]
+    fn a_compaction_notice_gives_its_divider_the_cause() {
+        use serde_json::json;
+        unknown_watch_keys(true);
+        let at = |s: u32| format!("2026-12-03T01:00:{s:02}.000Z");
+        let base = |kind: &str, s: u32| {
+            json!({"type": kind, "version": "2.1.335", "sessionId": "s-s828",
+                   "uuid": format!("{kind}-{s}"), "timestamp": at(s)})
+        };
+        let with = |mut v: Value, more: Value| {
+            for (k, x) in more.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let prompt = |text: &str, s: u32| {
+            with(
+                base("user", s),
+                json!({"message": {"role": "user", "content": text}}),
+            )
+        };
+        let answer = |text: &str, s: u32| {
+            with(
+                base("assistant", s),
+                json!({"message": {"id": format!("m{s}"), "role": "assistant", "model": "claude-opus-5-5",
+                                   "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}),
+            )
+        };
+        let boundary_by = |trigger: &str, s: u32| {
+            with(
+                base("system", s),
+                json!({"subtype": "compact_boundary", "isMeta": false, "level": "info",
+                       "content": "Conversation compacted",
+                       "compactMetadata": {"trigger": trigger, "preTokens": 594718, "postTokens": 8617}}),
+            )
+        };
+        let boundary = |s: u32| boundary_by("auto", s);
+        let model = |s: u32| {
+            json!({"type": "attachment", "version": "2.1.335", "sessionId": "s-s828", "timestamp": at(s),
+                   "attachment": {"type": "model", "identity": {"modelId": "claude-opus-5-5", "marketingName": "Opus 5.5"},
+                                  "text": "model"}})
+        };
+        let summary = |s: u32| {
+            with(
+                base("user", s),
+                json!({"isCompactSummary": true,
+                       "message": {"role": "user", "content": "This session is being continued…"}}),
+            )
+        };
+        let file = |name: &str, s: u32| {
+            json!({"type": "attachment", "version": "2.1.335", "sessionId": "s-s828", "timestamp": at(s),
+                   "attachment": {"type": "file", "filename": format!("/w/{name}"), "displayPath": name,
+                                  "content": {"type": "text", "file": {"filePath": format!("/w/{name}"), "content": "one"}}}})
+        };
+        let notice = |tag: &str, s: u32| {
+            with(
+                base("system", s),
+                json!({"subtype": "informational", "level": "notice", "isMeta": false, "tag": tag,
+                       "content": "Compacted while idle, before the prompt cache expired"}),
+            )
+        };
+        let mut other = notice("no_bash_shell", 33);
+        other["aKeyBesideTagS828"] = json!(1);
+        let mut warning = notice("compacted_while_away", 45);
+        warning["level"] = json!("warning");
+        warning["content"] = json!("A warning that names a compaction");
+        let lines = [
+            prompt("Count the tern nests.", 1),
+            answer("Forty.", 2),
+            // The measured shape: the boundary, its summary, the files put back, the model in use
+            // (a loose note), then the notice.
+            boundary(3),
+            summary(4),
+            file("nests.md", 5),
+            file("burrows.md", 6),
+            model(7),
+            notice("compacted_while_away", 8),
+            prompt("And the skua burrows?", 10),
+            answer("Twelve.", 11),
+            // The cache's cause; a second notice after it changes nothing.
+            boundary(12),
+            summary(13),
+            model(13),
+            notice("compacted_after_cache_expiry", 14),
+            notice("compacted_while_away", 15),
+            prompt("And the petrels?", 20),
+            // A compaction in the middle of the work, the work going on before a notice.
+            boundary(21),
+            summary(22),
+            answer("Nine petrels.", 23),
+            notice("compacted_while_away", 24),
+            prompt("And the gulls?", 30),
+            // A notice no divider precedes, and one naming another notice.
+            notice("compacted_while_away", 31),
+            answer("Thirty gulls.", 32),
+            other,
+            // A compaction asked for by hand.
+            prompt("Compact now.", 35),
+            boundary_by("manual", 36),
+            summary(37),
+            model(38),
+            notice("compacted_while_away", 39),
+            // A tag at level warning: the warning is drawn, and no cause is read from it.
+            prompt("And the shags?", 40),
+            boundary(41),
+            summary(42),
+            model(43),
+            warning,
+            // A compaction tag not known here, and one that is not a snake_case word.
+            prompt("And the auks?", 50),
+            boundary(51),
+            summary(52),
+            notice("compacted_for_reasons", 53),
+            prompt("And the puffins?", 55),
+            boundary(56),
+            summary(57),
+            notice("compacted_V2 now", 58),
+        ];
+        let jsonl: String = lines.iter().map(|v| v.to_string() + "\n").collect();
+        let blocks = both_paths(&jsonl);
+        let causes: Vec<Option<CompactCause>> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Compaction { cause, .. } => Some(*cause),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            causes,
+            [
+                Some(CompactCause::WhileAway),
+                Some(CompactCause::CacheExpired),
+                None,
+                None,
+                None,
+                None,
+                None
+            ],
+            "each divider its own notice's cause, the first one given; none past work, by hand, \
+             from a warning or from a tag not known here: {blocks:#?}"
+        );
+        assert!(
+            !blocks
+                .iter()
+                .any(|b| matches!(b, Block::ToolResult(t) if t.contains("Compacted"))),
+            "the notice draws nothing: {blocks:#?}"
+        );
+        assert!(
+            blocks.iter().any(
+                |b| matches!(b, Block::ToolResult(t) if t == "A warning that names a compaction")
+            ),
+            "a warning is drawn as it always was: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|b| matches!(b, Block::ToolResult(t) if t.starts_with("model: Opus 5.5")))
+                .count(),
+            4,
+            "the model notes stay drawn: {blocks:#?}"
+        );
+        let mut mine: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.at == UnknownAt::RecordKey && s.example.as_deref() == Some("s-s828"))
+            .map(|s| s.name)
+            .collect();
+        mine.sort();
+        assert_eq!(
+            mine,
+            vec![
+                "system.aKeyBesideTagS828".to_string(),
+                "system.tag.compacted_*".to_string(),
+                "system.tag.compacted_for_reasons".to_string()
+            ],
+            "tag is known; a compaction tag not known here (by its label where it is a snake_case \
+             word), and the made-up key beside a tag, are reported"
         );
     }
 

@@ -511,7 +511,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v110: #s827 — a Bash call whose output reported a failure its exit code hid carries
 /// `ToolExecution::hidden_failure` (Claude Code's `hiddenRunFailure`), which the pages and the TUI
 /// mark. A v109 stream holds no execution for such a call, so its card reads as a plain success.
-pub const FOLD_VERSION: u16 = 110;
+///
+/// v111: #s828 — a compaction the client ran while the person was away, or after the prompt cache
+/// expired, carries `Block::Compaction::cause`, read from the notice that follows its boundary,
+/// which the divider names. A v110 stream holds every such divider as a plain `auto` one.
+pub const FOLD_VERSION: u16 = 111;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

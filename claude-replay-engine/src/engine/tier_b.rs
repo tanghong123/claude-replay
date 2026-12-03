@@ -344,6 +344,7 @@ mod tests {
                 pre_tokens: 594_718,
                 post_tokens: 8_617,
                 summary: "This session is being continued…".into(),
+                cause: None,
             },
         ]
     }

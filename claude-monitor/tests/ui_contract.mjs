@@ -2797,6 +2797,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const manual = compactionTick({ compact_trigger: "manual" });
   assert.equal(manual.glyph, "✂"); assert.equal(manual.sizes, "", "no sizes when the record has none");
   assert.equal(compactionTick({}).trigger, "auto", "an unknown trigger reads as automatic");
+  // #s828: the cause a compaction's notice named replaces "the context filled", and only for auto.
+  assert.deepEqual(compactionTick({ compact_trigger: "auto", compact_cause: "away", compact_pre: 594718, compact_post: 8617 }), { trigger: "auto", glyph: "⟳", title: "Compacted automatically while the person was away", sizes: "594.7K → 8.6K" });
+  assert.equal(compactionTick({ compact_trigger: "auto", compact_cause: "cache" }).title, "Compacted automatically after the prompt cache expired");
+  assert.equal(compactionTick({ compact_trigger: "auto", compact_cause: "toString" }).title, "Compacted automatically — the context filled", "a cause not known here says what it always did");
+  assert.equal(compactionTick({ compact_trigger: "manual", compact_cause: "away" }).title, "Compacted by hand (/compact)", "a compaction asked for by hand stays one");
   // #s754: a notice from agent-accounts is a tick of the same shape, the tool's glyph and its kind.
   assert.deepEqual(noticeTick({ kind: "called-off", headline: "The move is called off." }), { glyph: "⚇", title: "The move is called off.", sizes: "called off", what: "notice" });
   assert.equal(noticeTick({}).title, "A notice from agent-accounts", "an index entry with no headline still names the tool");
@@ -2815,6 +2820,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(css, /\.session-navigator>\.outline-caption\{position:sticky;top:0;z-index:20;background:var\(--bg\)\}/, "the Outline caption takes the page background (#87)");
   const modRs = readFileSync(new URL("../../claude-replay-html/src/html_export/mod.rs", import.meta.url), "utf8");
   assert.match(modRs, /head\.insert\("compact_trigger"\.into\(\), json!\(trigger\.as_str\(\)\)\);/, "the wire carries the trigger");
+  assert.match(modRs, /head\.insert\("compact_cause"\.into\(\), json!\(cause\.as_str\(\)\)\);/, "…and the cause (#s828)");
   console.log("#86/#87 compaction tick cases passed");
 }
 

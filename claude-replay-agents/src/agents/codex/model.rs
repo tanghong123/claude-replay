@@ -3386,6 +3386,7 @@ mod tests {
                 pre_tokens: 244_585,
                 post_tokens: 17_186,
                 summary,
+                cause: None,
             }] if summary == "synthetic continuation"
         ));
 
@@ -3449,6 +3450,7 @@ mod tests {
                 pre_tokens: 0,
                 post_tokens: 0,
                 summary,
+                cause: None,
             } if summary == "synthetic continuation"
         )));
         assert!(blocks
