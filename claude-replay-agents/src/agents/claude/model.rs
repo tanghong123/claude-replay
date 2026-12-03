@@ -825,6 +825,11 @@ const HANDBACK_FOLLOWS: &str = "The report follows:\n";
 /// dropped in silence. Nothing on the block is new: the extras are part of the result's text, so
 /// `--json` keeps its fields (the owner's rule on a public stream, the #s456 filing review).
 ///
+/// #s830 (client 2.1.335, one Agent result): the tools-used element is no longer a note in
+/// `content` (`harnessNoteCount` 0) but the result's own `toolsUsedLine`, so `content` holds the
+/// report and the tails alone; the model's text still holds the element, indented, as the first
+/// part above the frame, and a report cut from that text leaves it out by that key.
+///
 /// So a result is unframed when it carries the frame at a LINE START (an indented note or report
 /// may quote it; the frame itself is at column zero) and is the client's hand-back: an `Agent`
 /// result (`agentId`) whose text opens with the frame (2.1.289's shape) or that carries the harness
@@ -866,9 +871,11 @@ fn unframe_agent_report(txt: String, tur: &Value) -> String {
         let Some(receipt_end) = txt.find('\n').filter(|&i| i < frame) else {
             return txt;
         };
-        let Some((report, extras)) = handback_from_content(hb)
-            .or_else(|| handback_from_text(&txt, receipt_end, frame, text_counts(hb)))
-        else {
+        let Some((report, extras)) = handback_from_content(hb).or_else(|| {
+            // #s830: read where an Agent result has it; no hand-back carrying it was met.
+            let line = hb.get("toolsUsedLine").and_then(Value::as_str);
+            handback_from_text(&txt, receipt_end, frame, text_counts(hb), line)
+        }) else {
             return txt;
         };
         return format!("{}\n{}", &txt[..receipt_end], with_extras(report, extras));
@@ -878,8 +885,9 @@ fn unframe_agent_report(txt: String, tur: &Value) -> String {
     if !framed_agent {
         return txt;
     }
+    let line = tur.get("toolsUsedLine").and_then(Value::as_str);
     match handback_from_content(tur)
-        .or_else(|| handback_from_text(&txt, 0, frame, text_counts(tur)))
+        .or_else(|| handback_from_text(&txt, 0, frame, text_counts(tur), line))
     {
         Some((report, extras)) => with_extras(report, extras),
         None => txt,
@@ -974,12 +982,17 @@ fn handback_from_content(src: &Value) -> Option<(String, Vec<String>)> {
 /// while the counts are right the first `notes` places are notes: a tail, or a tail's paragraph,
 /// that is the element is kept, and a note of several paragraphs may leave a tools-used note
 /// after it shown. Counts that do not read or that a copy refutes (`None`), or more parts than
-/// the text has places, drop nothing.
+/// the text has places, drop no note. From client 2.1.335 the tools-used element is no counted
+/// note but the result's `toolsUsedLine` (#s830), still a place above the frame: a place equal to
+/// it is left out too, wherever it stands and whatever the counts, when it is exactly such an
+/// element; a tail that were that element word for word would go with it here and stay on the
+/// copy's path (never met).
 fn handback_from_text(
     txt: &str,
     start: usize,
     frame: usize,
     counts: Option<(usize, usize)>,
+    tools_line: Option<&str>,
 ) -> Option<(String, Vec<String>)> {
     let follows = frame + txt[frame..].find(HANDBACK_FOLLOWS)?;
     let mut lines: Vec<&str> = Vec::new();
@@ -1007,10 +1020,13 @@ fn handback_from_text(
     let notes = counts
         .filter(|&(n, t)| n.checked_add(t).is_some_and(|parts| parts <= places.len()))
         .map_or(0, |(n, _)| n);
+    let tools_line = tools_line.map(str::trim).filter(|l| is_tools_used_note(l));
     let extras = places
         .into_iter()
         .enumerate()
-        .filter(|&(i, p)| !p.is_empty() && !(i < notes && is_tools_used_note(p)))
+        .filter(|&(i, p)| {
+            !p.is_empty() && !(i < notes && is_tools_used_note(p)) && Some(p) != tools_line
+        })
         .map(|(_, p)| p.to_string())
         .collect();
     Some((report, extras))
@@ -2675,6 +2691,22 @@ const TOOL_RESULT_READ: &[&str] = &[
     // owner's choice on #s804. No other tool's `success` is read. The family's Qwenwork adapters
     // share `apply_result`, so a tool of theirs named `SendMessage` would read it the same way.
     "success",
+    // #s830 (client 2.1.335; one Agent result on denali, measured 2026-12-03: a `web-fetch`
+    // sub-agent's, completed, `harnessNoteCount` 0 and `harnessTailCount` 1): the tools-used line
+    // the client puts above a sub-agent's report for the model, which until 2.1.322 was a counted
+    // NOTE in `content` (#s456) and is now out of it, `content` being what clients draw. Its value
+    // is one closed `<tools-used-before-summary>` element naming the tools the sub-agent called
+    // that the conversation had not yet named (in the one met, one of `toolsUsed`'s two). The model's
+    // text still holds it, indented, as the first part above the frame. Read only to leave that
+    // part out when the report is cut from the text (`handback_from_text`), as a counted note is:
+    // it repeats `toolsUsed` and what the sub-agent's transcript draws, and the card never showed
+    // it. A value that is not exactly one such element drops nothing. REVISIT: (1) the forked
+    // Skill result the client's code also sets it on (status `forked`, its text opening with the
+    // line), never met: read how that card reads before assuming; (2) a 2.1.335 or later Agent
+    // result with no usable copy in `content`, never met (the one read had its copy), which is the
+    // only path that reads this key; (3) a tail that is that element word for word, never met,
+    // which the text path would drop and the copy's path keep.
+    "toolsUsedLine",
     // #306: moved OFF the ignored list, deliberately — an Artifact result's `url` is the artifact's
     // own address, preferred over the first link in the prose (which a create from a type opens
     // with the TYPE's URL).
@@ -2951,6 +2983,7 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // transcript never called (it would then count something the page does not show). #s456
     // (clients 2.1.317 to 2.1.322): the same list also arrives inside the result, as a
     // `<tools-used-before-summary>` note beside the report, which the card drops for this reason.
+    // #s830 (client 2.1.335): that element is out of `content` now, in `toolsUsedLine` (read).
     "toolsUsed",
     "totalDurationMs",
     // #285, Grep: how many lines a limited search had in all; the text says it was limited.
@@ -11629,6 +11662,57 @@ mod tests {
         );
         let note_only = s456_agent_session(&[S456_TOOLS_NOTE], &[], serde_json::json!({}));
         assert_eq!(agent_result_of(&note_only), S5_REPORT);
+    }
+
+    /// #s830: an Agent result as client 2.1.335 writes it (one met, measured on denali): no counted
+    /// note, one tail, `content` the report and the tail, and the tools-used element only in
+    /// `toolsUsedLine` (one of `toolsUsed`'s tools), while the model's text still holds it as the
+    /// first part above the frame. With its copy and without (the report cut from the text), the
+    /// card keeps the report and the tail and holds no element; without the key the cut keeps the
+    /// element, which is what the key is read for; a line that is not exactly one element drops
+    /// nothing; and no key is reported as new.
+    #[test]
+    fn a_tools_used_line_out_of_content_is_left_out_on_either_path() {
+        let text = s456_framed_text(&[S456_TOOLS_NOTE], S5_REPORT, &[S456_TAIL], true);
+        let shape = |tur: Value| {
+            s456_agent_session_text(&[], &[S456_TAIL], tur, &text)
+                .replace("\"s-s456\"", "\"s-s830\"")
+                .replace("\"2.1.322\"", "\"2.1.335\"")
+        };
+        let want = format!("{S5_REPORT}\n\n---\n\n{S456_TAIL}");
+        let line = serde_json::json!({"toolsUsed": ["WebFetch", "Read"], "toolsUsedLine": S456_TOOLS_NOTE});
+        let with_copy = shape(line.clone());
+        assert_eq!(agent_result_of(&with_copy), want, "with its copy");
+        assert_eq!(tool_result_via_messages(&with_copy), want, "with its copy");
+
+        let mut cut = line.clone();
+        cut["content"] = Value::Null;
+        let no_copy = shape(cut.clone());
+        assert_eq!(agent_result_of(&no_copy), want, "cut from the text");
+        assert_eq!(
+            tool_result_via_messages(&no_copy),
+            want,
+            "cut from the text"
+        );
+
+        let mut keyless = cut.clone();
+        keyless["toolsUsedLine"] = Value::Null;
+        assert!(
+            agent_result_of(&shape(keyless)).contains(S456_TOOLS_NOTE),
+            "no count and no line: the element is a part like any other"
+        );
+        let mut odd = cut;
+        odd["toolsUsedLine"] = serde_json::json!(format!("{S456_TOOLS_NOTE} and more"));
+        assert!(
+            agent_result_of(&shape(odd)).contains(S456_TOOLS_NOTE),
+            "a line that is not exactly one element drops nothing"
+        );
+
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s830"))
+            .collect();
+        assert!(seen.is_empty(), "the result's keys are known: {seen:?}");
     }
 
     /// #s801: a web-fetch Agent result as client 2.1.333 writes it when the run saved no file:
