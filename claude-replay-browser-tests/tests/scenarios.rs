@@ -21739,9 +21739,69 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
         v["shown"] == 3
     });
     check_calls(&opened);
-    // At a phone's width the badge column stays while the state pill goes, and the test run's
-    // head holds both of its badges whole.
+    // The two heads that wear both badges, the run's and the test call's, hold each badge whole
+    // inside the head at every width: in one row where a row holds them, one above the other
+    // where it does not; and at a phone's width the badge column stays while the state pill goes.
     if surface == Surface::AppShell {
+        let both_js = "(function(){ var out = []; \
+               document.querySelectorAll('.renderer > .renderer-head').forEach(function (h) { \
+                 var c = h.querySelector(':scope > .renderer-change'); if (!c) return; \
+                 var f = c.querySelector(':scope > .hiddenfail'), s = c.querySelector(':scope > .sandbox'); \
+                 var hr = h.getBoundingClientRect(); if (!f || !s || !hr.width) return; \
+                 var marks = [f, s].map(function (m) { var r = m.getBoundingClientRect(); \
+                   return { text: m.textContent.trim(), w: Math.round(r.width), top: Math.round(r.top), \
+                            clipped: m.scrollWidth > m.clientWidth + 1, \
+                            inside: r.left >= hr.left - 1 && r.right <= hr.right + 1 && r.top >= hr.top - 1 && r.bottom <= hr.bottom + 1 }; }); \
+                 var t = h.querySelector(':scope > .renderer-target'); \
+                 out.push({ call: !!(t && t.textContent.indexOf('cargo test') >= 0), \
+                            full: h.parentElement.getAttribute('data-target') === 'full', \
+                            oneRow: marks[0].top === marks[1].top, marks: marks }); }); \
+               return JSON.stringify({ w: innerWidth, \
+                 phone: document.getElementById('sessionView').classList.contains('pl-phone'), heads: out }); })()";
+        let both = |what: &str, ready: &dyn Fn(&serde_json::Value) -> bool| -> serde_json::Value {
+            let mut last = serde_json::Value::Null;
+            for _ in 0..40 {
+                last = serde_json::from_str(eval(tab, both_js).as_str().unwrap_or("null"))
+                    .unwrap_or(serde_json::Value::Null);
+                let heads = last["heads"].as_array().cloned().unwrap_or_default();
+                let whole = heads.len() == 2
+                    && heads.iter().all(|h| {
+                        h["marks"].as_array().is_some_and(|m| {
+                            m.iter().all(|m| {
+                                m["w"].as_i64().unwrap_or(0) > 0
+                                    && m["clipped"] == false
+                                    && m["inside"] == true
+                            })
+                        })
+                    });
+                if whole && ready(&last) {
+                    return last;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            panic!("{surface:?}: {what}: {last}");
+        };
+        let rows = |v: &serde_json::Value| -> Vec<bool> {
+            v["heads"]
+                .as_array()
+                .map(|h| h.iter().map(|h| h["oneRow"] == true).collect())
+                .unwrap_or_default()
+        };
+        let wide = both(
+            "at a desktop's width each head holds both badges whole",
+            &|v| v["phone"] == false,
+        );
+        assert_eq!(
+            rows(&wide),
+            [true, true],
+            "{surface:?}: at a desktop's width the two badges share a row: {wide}"
+        );
+        // A narrow desktop window, which is not the phone reader: whole all the same.
+        harness::resize(tab, 600.0, 900.0);
+        both(
+            "in a 600px desktop window each head holds both badges whole",
+            &|v| v["w"].as_i64().is_some_and(|w| w <= 600) && v["phone"] == false,
+        );
         harness::phone(tab, 390, 844);
         poll("the marks still shown at a phone's width", &|v| {
             v["w"] == 390 && v["shown"] == 3
@@ -21776,28 +21836,49 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
                 "{surface:?}: at a phone's width each mark is whole, inside its head: {phone}"
             );
         }
-        let both = eval(
-            tab,
-            "(function(){ var out = []; document.querySelectorAll('.renderer-change').forEach(function (c) { \
-               var s = c.querySelector(':scope > .sandbox'), h = c.querySelector(':scope > .hiddenfail'); \
-               if (!s || !h) return; var head = c.closest('.renderer-head').getBoundingClientRect(); \
-               [s, h].forEach(function (m) { var r = m.getBoundingClientRect(); \
-                 out.push({ text: m.textContent.trim(), w: Math.round(r.width), clipped: m.scrollWidth > m.clientWidth + 1, \
-                            inside: r.left >= head.left - 1 && r.right <= head.right + 1 }); }); }); \
-               return JSON.stringify(out); })()",
+        let upright = both(
+            "at a phone's 390px each head holds both badges whole",
+            &|v| v["w"] == 390 && v["phone"] == true,
         );
-        let both: serde_json::Value =
-            serde_json::from_str(both.as_str().unwrap_or("null")).unwrap_or_default();
-        let both = both.as_array().cloned().unwrap_or_default();
-        assert!(
-            both.len() == 2
-                && both.iter().all(|m| m["w"].as_i64().unwrap_or(0) > 0
-                    && m["clipped"] == false
-                    && m["inside"] == true),
-            "{surface:?}: the test run's head holds both badges whole at a phone's width: {both:?}"
+        assert_eq!(
+            rows(&upright),
+            [false, false],
+            "{surface:?}: at a phone's 390px a row cannot hold both, so they stack: {upright}"
         );
-        // Held sideways the state pill is back, beside the badges, and keeps its own width.
+        // The test call's command shown whole (the head's click cycle, #129): the badges go under
+        // it, and still whole.
+        let call = "[...document.querySelectorAll('.renderer')].find(function (r) { \
+               var t = r.querySelector(':scope > .renderer-head > .renderer-target'); \
+               return t && t.textContent.indexOf('cargo test') >= 0; })";
+        let call_full = format!(
+            "(function(){{ var r = {call}; return r ? r.getAttribute('data-target') === 'full' : null; }})()"
+        );
+        let click_call = format!(
+            "(function(){{ var r = {call}; if (!r) return false; r.querySelector(':scope > .renderer-head').click(); return true; }})()"
+        );
+        for _ in 0..3 {
+            if eval(tab, &call_full) == serde_json::json!(true) {
+                break;
+            }
+            eval(tab, &click_call);
+            settle();
+        }
+        both(
+            "with its command shown whole the test call's head holds both badges whole",
+            &|v| {
+                v["heads"]
+                    .as_array()
+                    .is_some_and(|h| h.iter().any(|h| h["call"] == true && h["full"] == true))
+            },
+        );
+        // Folded again (the cycle's next step), then held sideways: the state pill is back,
+        // beside the badges, and keeps its own width.
+        eval(tab, &click_call);
+        settle();
         harness::phone(tab, 874, 402);
+        both("held sideways each head holds both badges whole", &|v| {
+            v["w"] == 874
+        });
         let heads = "(function(){ \
                var out = []; \
                document.querySelectorAll('.renderer > .renderer-head').forEach(function (h) { \
