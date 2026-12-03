@@ -1334,6 +1334,13 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    its column as it was. */
 .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail)){grid-template-columns:11px max-content minmax(0,max-content) minmax(min-content,max-content) minmax(max-content,1fr)}
 .renderer-change:has(>.hiddenfail){flex-wrap:wrap;row-gap:2px}
+/* In the phone reader such a head stacks its badges always, its badge column exactly as wide as
+   its widest badge. Between that and one row the grid shares the room left over equally with the
+   command, and the stacked badges cannot use their share: at an iPhone's 390px the test call's
+   column was 166px around a 143px badge while its command read two characters (the iOS Simulator
+   walk). Upright a phone's head never holds the two in one row, and held sideways stacking leaves
+   the command more room than one row would. */
+#sessionView.pl-phone .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.hiddenfail):has(>.renderer-change>span:not(.hiddenfail)){grid-template-columns:11px max-content minmax(0,max-content) min-content minmax(max-content,1fr)}
 /* `direction:rtl` ALONE. The classic page's own path line pairs it with `text-align:left`, but
    that element clips without an ellipsis; here the two fight — rtl puts the ellipsis at the
    visual left, and then left-alignment pushes the overflow back out to the right, losing the
