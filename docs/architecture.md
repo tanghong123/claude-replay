@@ -93,11 +93,12 @@ stage; the return edge into discover is what makes sub-agent trees work — a pa
     claude-replay-html               │              wrapped lines (the     a virtualized
                                      │              hot window)            DOM window
                                      │                ↓ terminal cells       ↓ browser DOM
- 4 APP SHELL                         │              agent-replay           agent-monitor ·
-    claude-replay (root crate)       │              (CLI in front of       agent-monitor-fleet
-    claude-monitor · -fleet          │              all of the above)      (loopback services
-                                     │                                     embedding the HTML
-                                     │                                     session view)
+ 4 APP SHELL                         │              agent-replay           agent-monitor
+    claude-replay (root crate)       │              (CLI in front of       (loopback service
+    claude-monitor · -fleet          │              all of the above)      embedding the HTML
+                                     │                                     session view);
+                                     │                                     agent-monitor-fleet
+                                     │                                     (SSH tunnels, JSON)
 ```
 
 ### The boundaries are compiler-enforced

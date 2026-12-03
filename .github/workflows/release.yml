@@ -84,8 +84,8 @@ jobs:
           checksum: sha256
           dry-run: ${{ !startsWith(github.ref, 'refs/tags/') }}
           token: ${{ secrets.GITHUB_TOKEN }}
-      # agent-monitor-fleet (#17): several machines' monitors behind one loopback
-      # page, its own crate and binary, released beside the monitor it aggregates.
+      # agent-monitor-fleet (#17): SSH tunnels to several machines' monitors, for the
+      # Mac app (its page of tabs retired, #s824), its own crate and binary.
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: agent-monitor-fleet

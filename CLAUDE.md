@@ -1746,8 +1746,9 @@ others may write, or not 32 bytes, is refused with one stderr line), and with no
 verifies. The verdict is part of the cached fold, which nothing ties to the key: replacing the key
 leaves cards already folded as they were until the cache is cleared or `FOLD_VERSION` moves. Both pages draw his card with the relay's chips (via, kind, issues, a
 relay's agent and task, when sent; `shared/inbox.js`), the words he answers quoted above his, and
-the instructions folded until asked; `--json` keeps `kind: "user"` and adds `inbox`. The fleet
-needs nothing: its tabs are each Mac's own monitor, which holds that Mac's key. Cases:
+the instructions folded until asked; `--json` keeps `kind: "user"` and adds `inbox`. The apps
+need nothing: each machine they list is read from that Mac's own monitor, which holds that Mac's
+key. Cases:
 `agents::claude::inbox::tests` (samples checked by `aries-inbox verify`, good and bad),
 `a_relayed_message_is_the_persons_turn_once_and_only_where_it_opens_the_turn` (both parse paths),
 `tests/relayed_messages.rs` (every resume point, a later poll) and

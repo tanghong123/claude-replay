@@ -213,13 +213,7 @@ fn up(args: &[String]) -> Result<()> {
     let handler = {
         let live = live.clone();
         Arc::new(move |req: &claude_replay_html::Request| -> HttpResponse {
-            match req.name {
-                "" | "index.html" => HttpResponse::html(page.clone()),
-                // Health is probed HERE: the Mac app reaches each machine through its tunnel and
-                // asks this process where each one is and whether it answers.
-                "api/fleet" => HttpResponse::json(health_json(&live)),
-                _ => HttpResponse::not_found("the fleet serves /api/fleet"),
-            }
+            route(req.name, &page, &live)
         })
     };
     let bound = spawn_listener(port, handler).with_context(|| format!("bind 127.0.0.1:{port}"))?;
@@ -328,8 +322,9 @@ fn probe_authority(local: u16, spec: Option<&Reopen>) -> u16 {
 /// The answer to `GET /api/fleet`: `{"envs": [{"name", "url", "up", "code", "why"}, …]}`, one
 /// entry per environment, in the order they were brought up.
 ///
-/// Its reader is the Agent Monitor Mac app, which runs `agent-monitor-fleet up --port N` as its
-/// tunnel helper and reads this answer every few seconds (design/monitor-hub.md D10); the fleet's
+/// Its reader is the Agent Monitor Mac app: the reader runs `agent-monitor-fleet up --port N` as the
+/// app's tunnel helper, tells the app the port, and the app reads this answer every few seconds
+/// (design/monitor-hub.md D10); the fleet's
 /// own page, which followed `url` too, is retired (#s824). The app makes the shape a contract:
 /// - It keeps an entry only when `name` is a non-empty string and `url` is exactly
 ///   `http://127.0.0.1:<port>/`. It sets anything else aside.
@@ -483,6 +478,18 @@ fn supervise(live: &Mutex<Vec<Live>>) {
 /// What `/` answers: the retirement notice, naming this build.
 fn retired_page() -> String {
     RETIRED_PAGE.replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The fleet's routes, by the request's path less its leading slash: the notice at `/`, the
+/// machines at `/api/fleet`, and nothing else.
+fn route(name: &str, page: &str, live: &Mutex<Vec<Live>>) -> HttpResponse {
+    match name {
+        "" | "index.html" => HttpResponse::html(page.to_owned()),
+        // Health is probed HERE: the Mac app reaches each machine through its tunnel and asks this
+        // process where each one is and whether it answers.
+        "api/fleet" => HttpResponse::json(health_json(live)),
+        _ => HttpResponse::not_found("the fleet serves /api/fleet"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -792,6 +799,28 @@ mod tests {
         assert!(page.contains("href=\"/api/fleet\""));
         for gone in ["<iframe", "<script", "ENVS"] {
             assert!(!page.contains(gone), "the retired page carries no {gone}");
+        }
+    }
+
+    /// `/` (and `/index.html`, where a bookmark of the old page may point) answers the notice,
+    /// `/api/fleet` the machines as JSON, and any other path 404.
+    #[test]
+    fn the_routes_are_the_notice_and_api_fleet_alone() {
+        let page = retired_page();
+        let live = Mutex::new(Vec::new());
+        for name in ["", "index.html"] {
+            let r = route(name, &page, &live);
+            assert_eq!(r.code, "200 OK", "/{name}");
+            assert!(r.content_type.starts_with("text/html"), "/{name}");
+            assert_eq!(r.body, page.as_bytes(), "/{name} is the notice");
+        }
+        let r = route("api/fleet", &page, &live);
+        assert_eq!(r.code, "200 OK");
+        assert!(r.content_type.starts_with("application/json"));
+        let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(json["envs"], serde_json::json!([]));
+        for name in ["fleet.html", "api/fleet/x", "h/0/"] {
+            assert_eq!(route(name, &page, &live).code, "404 Not Found", "/{name}");
         }
     }
 

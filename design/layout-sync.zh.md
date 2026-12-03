@@ -394,8 +394,8 @@ herdr 按读取线程自己的节奏去问，和 monitor 的 `HerdrReader` 一�
 - **窗口布局**：app 并排显示哪些 session、窗口大小、Herdr pane 的几何形状。monitor 一次只显示一个
   session。
 - **在 monitor 里编辑排列**（重命名 group、在那里置顶 session）。
-- **其他机器。** fleet 视图（`agent-monitor-fleet`）显示每台机器自己的 monitor，每个 monitor 按它自己
-  机器上的 app 来排列。
+- **其他机器。** Mac 和 iOS 应用显示每台机器自己的 monitor（最早这样做的 fleet 标签页已退役，#s824），
+  每个 monitor 按它自己机器上的 app 来排列。
 
 **语言。** Agent Monitor 的界面只有英文，并保持这样：新的文字（"Arrange"、"Like the Claude app"、
 "Not in the Claude app"、退回提示）都是英文，不新增本地化。group、section、workspace 和 tab 的名字按

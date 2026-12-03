@@ -194,7 +194,7 @@ ul.facts strong{font-weight:600}
 
 <section class="slide" id="s2" data-where="02 · 它是什么">
   <div><div class="eyebrow">02 · 它是什么</div><h2>全机范围的会话索引，查看器内置其中</h2><p class="lede">它扫描本机上每个智能体的转录存储——Claude Code、Codex、Qoder、QoderWork——并只提供一个页面：左侧是会话列表，右侧是你选中那个会话的实时视图。</p><p class="note">一个二进制 <code>agent-monitor</code>，建在公开的库的一半之上。它的第二个前端 <code>agent-monitor-v2</code> 已在 v1.417.0 随经典视图一起退役。</p></div>
-  <div class="col"><ul class="facts"><li><strong>只读，且只走环回地址。</strong>它按智能体写入的原样读取转录，只监听 127.0.0.1；默认启动时在 2727 端口打开应用壳。</li><li><strong>刻意的惰性。</strong>会话在监视器自己缓存根目录下的持久条目，只在<em>访问</em>它时写入，从不靠全盘扫描——机器上有几千个会话，索引依然便宜。</li><li><strong>一个页面。</strong>应用壳：一个文档直接消费结构化索引与记录流。经典的“侧栏 + iframe”页面已在 v1.417.0 退役，<code>?ui=classic</code> 也打开应用壳。</li><li><strong>有意只管一台机器。</strong>一个文件系统、一张进程表。多机由 <code>agent-monitor-fleet</code> 负责：每台机器一条 SSH 隧道，加一个切换页，各标签页就是那些监视器自己的页面，原样嵌在 iframe 里——每个监视器的端口从它自己的锁文件读出，从不猜测。</li></ul></div>
+  <div class="col"><ul class="facts"><li><strong>只读，且只走环回地址。</strong>它按智能体写入的原样读取转录，只监听 127.0.0.1；默认启动时在 2727 端口打开应用壳。</li><li><strong>刻意的惰性。</strong>会话在监视器自己缓存根目录下的持久条目，只在<em>访问</em>它时写入，从不靠全盘扫描——机器上有几千个会话，索引依然便宜。</li><li><strong>一个页面。</strong>应用壳：一个文档直接消费结构化索引与记录流。经典的“侧栏 + iframe”页面已在 v1.417.0 退役，<code>?ui=classic</code> 也打开应用壳。</li><li><strong>有意只管一台机器。</strong>一个文件系统、一张进程表。多机中走 SSH 的那部分由 <code>agent-monitor-fleet</code> 负责：每台机器一条 SSH 隧道，在 <code>/api/fleet</code> 上告诉 Mac 应用每台机器在哪里，由应用列出所有机器（它原来那页标签页已退役）——每个监视器的端口从它自己的锁文件读出，从不猜测。</li></ul></div>
 </section>
 
 <section class="slide" id="s3" data-where="03 · 页面">
@@ -368,7 +368,7 @@ agent-replay &lt;path&gt; --dump - --json</div>
     <div class="tbl x"><table class="tbl" style="border:0;box-shadow:none"><thead><tr><th>路径</th><th>内容</th></tr></thead><tbody>
       <tr><td class="k">claude-monitor/src/{index,consent,control,cost,state,routes,ui}.rs</td><td>库的一半：索引、控制面、路由表、页面</td></tr>
       <tr><td class="k">claude-monitor/src/codex-ui/</td><td>应用壳（视口、记录存储、组件）</td></tr>
-      <tr><td class="k">claude-monitor-fleet/</td><td>多台机器共一页</td></tr>
+      <tr><td class="k">claude-monitor-fleet/</td><td>到几台机器的 SSH 隧道，供 Mac 应用使用</td></tr>
       <tr><td class="k">claude-replay-html/src/html/shared/*.js</td><td>九个共享前端模块</td></tr>
       <tr><td class="k">claude-replay-html/src/html_export/{serve,record_store,sig}.rs</td><td>实时服务器 · 线上投影存储 · 能力戳</td></tr>
       <tr><td class="k">claude-replay-present/src/{cache/,pull.rs}</td><td>SessionCache 与条目提供者 · 拉取协议的两个半边</td></tr>

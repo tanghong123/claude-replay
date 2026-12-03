@@ -515,7 +515,7 @@ app reaches each tunnelled monitor at the loopback port the helper opened:
   machine (#s818, section 5): only a paired monitor needs it, since an unpaired gate asks only that
   `Host` be a loopback name and serves no files or writes, and pairing hands the app the link, which
   names the monitor's own port. Until it is paired the relay sends the tunnel's own loopback address.
-- **Admission**, as the fleet's tabs are admitted today: an unpaired Linux monitor admits the tunnel
+- **Admission**, as the fleet's tabs were admitted (they retired on #s824): an unpaired Linux monitor admits the tunnel
   as its own user, with no token: its list and its transcripts, but not `/file` (files, images by
   path, mdrev on a file, the HTML preview) and no writes, as D8 says of an unpaired This Mac. A
   paired one takes a code that `agent-monitor --pair-phone --url http://127.0.0.1:<its port>` shows
@@ -559,7 +559,8 @@ Decided on #s821 (2026-12-03, the owner: retire the page, and let the Mac app ad
 iOS app does, agent-monitor-app #s157). Done on #s824: `up` serves no page and opens no browser
 (`--no-open` is still accepted and does nothing); `/` answers a short notice that the page is
 retired and where machines are read now; `/api/fleet`, the tunnels and their re-opening, the
-config, `discover`, `status`, the binary and its formula are unchanged.
+config, `discover`, `status` and the binary are unchanged, and so is the formula but for its
+description, which now says what the binary is for.
 
 ## 4. Security
 
@@ -586,7 +587,7 @@ config, `discover`, `status`, the binary and its formula are unchanged.
 - **Masking is each monitor's**, and off unless its mask policy turns it on (#365). The app reaches
   a tailnet monitor by its tailnet name, so a policy that masks for clients across a network masks
   for the app. This Mac's monitor and a tunnelled one are reached on the loopback, so they mask only
-  under the `always` policy, as for the fleet's tabs today. The app adds no masking of its own.
+  under the `always` policy, as they did for the fleet's retired tabs. The app adds no masking of its own.
 - **What crosses the network**: the reader's device to each machine, over the tailnet (WireGuard),
   and, if the owner chooses pushes, a content-free notice through Apple's push service. Nothing else
   leaves the tailnet.

@@ -516,7 +516,9 @@ needs no fleet: the app pairs with its monitor directly, as the iOS app does.
 **The fleet's page of tabs is retired.** It showed each machine's monitor
 page in an iframe; the Mac app lists every machine now. `up` no longer opens a browser
 (`--no-open` is still accepted and does nothing), and its address answers a short notice
-saying so. Each machine's own monitor page is unchanged at its own address.
+saying so. Each machine's own monitor page is unchanged at its own address: without the Mac app,
+open a far machine's page through an SSH forward of your own (`ssh -L <port>:127.0.0.1:<its
+port> <host>`, its port read from `agent-monitor-fleet status`).
 
 ```bash
 cargo install --path claude-monitor   # → ~/.cargo/bin/agent-monitor
