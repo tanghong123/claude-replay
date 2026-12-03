@@ -80,6 +80,8 @@ USAGE:
   agent-monitor --pair-code
   agent-monitor --version
   agent-monitor --codex-server-url URL --codex-allowed-root PATH [--no-open]
+  agent-monitor relay --to NAME --from-name NAME --from-box BOX --id ID
+                --task TASK --note TIME --reply TEXT [--wait SECONDS] < body
 
   --pair            Require a token to reach the monitor — a 0600 secret, minted
                     once. Run it on a SHARED machine; in a terminal it prints
@@ -117,6 +119,18 @@ USAGE:
                     unattended machine. Terminal-only on purpose, so an open
                     browser cannot lift the gate meant to stop it.
 
+RELAY:
+  `relay` types one message, the body on stdin (at most 2,000 characters),
+  into the live Claude session on THIS Mac whose name (--name, /rename) is
+  NAME, as an envelope the agent reads as another session's message. Only
+  while the agent is idle, its input empty and no dialog open, and only into
+  a pane this Mac's monitor page granted. --wait S tries again every 5 s for
+  up to S seconds. A repeat of an --id types nothing and says what the first
+  came to. Prints ONE line: delivered (exit 0), waiting: (75), failed: (1),
+  unknown: (4, typed but not seen to start); a usage error exits 2.
+  Over ssh, run it through a login shell (`zsh -lc '…'`) or with
+  /opt/homebrew/bin on PATH, where herdr and tmux are.
+
 Serves http://127.0.0.1:{DEFAULT_PORT} — loopback only.
 Codex native is optional and starts only after an explicit browser action.
 
@@ -152,6 +166,13 @@ fn parse_agent_name(name: &str) -> Result<Agent> {
 }
 
 fn main() -> Result<()> {
+    // #s819: `relay` is a command of its own, run before anything the monitor does at start (the
+    // root claim, the scratch wipe, the hide list's migration): it prints one line and exits
+    // with its own status.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("relay") {
+        std::process::exit(claude_monitor::relay::main(&argv[1..]));
+    }
     let mut port = DEFAULT_PORT;
     let mut only: Vec<Agent> = Vec::new();
     let mut open_browser = true;
@@ -556,6 +577,9 @@ mod tests {
             "--no-open",
             "--set-passcode",
             "--version",
+            "relay --to",
+            "--from-name",
+            "--wait",
         ] {
             assert!(help.contains(flag), "{flag} is undocumented");
         }

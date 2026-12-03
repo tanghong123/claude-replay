@@ -22,6 +22,7 @@ pub mod kit;
 pub mod layout;
 pub mod pair_dialog;
 pub mod pair_phone;
+pub mod relay;
 pub mod root_claim;
 pub mod routes;
 pub mod state;

@@ -1,0 +1,1082 @@
+//! `agent-monitor relay` (#s819): type an approved message into one of THIS Mac's live Claude
+//! sessions, found by the name the person gave it, so the agent weighs it as a message from
+//! another session. Aries and the box stewards reach an agent that runs on another Claude account
+//! by ssh to its Mac and running this there: agent-monitor never writes across hosts.
+//!
+//! The message is one envelope, typed as ONE bracketed paste through the pane send the page uses
+//! (`control::herdr_send_with`, `control::tmux_send_checked`), behind every pane rule that send
+//! obeys, and only while the agent is idle: its own record says `idle` or `shell`, and in a herdr
+//! pane herdr says `idle` or `done`. Nothing clears a draft, answers a dialog or presses Esc.
+//!
+//! stdout carries ONE line, its first word `delivered`, `waiting:`, `failed:` or `unknown:`,
+//! and the exit status says the same (0, 75, 1, 4; 2 for a usage error). Each delivery is kept in
+//! `<state dir>/relayed.jsonl`, written before the first byte is typed, so a repeat of an id types
+//! nothing and answers from the record.
+
+use crate::control::{self, HerdrSendError, TypeHooks};
+use crate::index::{self, NamedRefusal, NamedTarget, PaneAddr, SendRefusal};
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The relay types only into a pane the page's grant covers, for that pane and process, exactly
+/// as the page's send asks it (`control::granted`), until the owner rules on decision s822
+/// (whether a relay, which the caller's own approval already gates, needs the page's grant too).
+/// Flipping this to `false` is the whole change: nothing else reads the grant for a relay.
+pub const RELAY_REQUIRES_PANE_GRANT: bool = true;
+
+/// The most a body may hold, in characters, once its control characters are gone.
+pub const BODY_MAX_CHARS: usize = 2000;
+
+/// How often `--wait` tries again: each try is a full scan of the machine's processes.
+const RETRY_EVERY: Duration = Duration::from_secs(5);
+
+/// How long the transcript is read for the message after the Enter.
+const PROOF_WINDOW: Duration = Duration::from_secs(15);
+
+/// The most stdin is read for a body: far past the limit, so an over-long body is told as one.
+const STDIN_LIMIT: u64 = 64 * 1024;
+
+/// The waiting line for a pane no grant covers.
+pub const NO_GRANT: &str = "no pane grant: grant this pane on this Mac's monitor page";
+
+/// The usage, as a usage error quotes it.
+pub const USAGE: &str = "agent-monitor relay --to NAME --from-name NAME --from-box BOX --id ID --task TASK --note TIME --reply TEXT [--wait SECONDS] < body";
+
+/// What a relay came to: the one line it prints, and its exit status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Typed, submitted, and seen to start a turn (or, for a repeat, said so before).
+    Delivered(String),
+    /// Nothing typed: the session is not ready (busy, a draft, a dialog, no grant). Try again.
+    Waiting(String),
+    /// Nothing typed for a reason that will not pass by waiting, or typed and left unsent.
+    Failed(String),
+    /// Typed and submitted, but not seen in the transcript.
+    Unknown(String),
+    /// The command line or the body is not a relay's.
+    Usage(String),
+}
+
+impl Outcome {
+    /// The one stdout line: its first word, then the reason on the same line.
+    pub fn line(&self) -> String {
+        let (word, why) = match self {
+            Outcome::Delivered(why) => ("delivered", why.as_str()),
+            Outcome::Waiting(why) => ("waiting", why.as_str()),
+            Outcome::Failed(why) => ("failed", why.as_str()),
+            Outcome::Unknown(why) => ("unknown", why.as_str()),
+            Outcome::Usage(why) => return format!("failed: usage: {}", one_line(why)),
+        };
+        let why = one_line(why);
+        if why.is_empty() {
+            word.to_string()
+        } else {
+            format!("{word}: {why}")
+        }
+    }
+
+    /// The exit status: 0 delivered, 75 waiting, 1 failed, 4 unknown, 2 a usage error.
+    pub fn code(&self) -> i32 {
+        match self {
+            Outcome::Delivered(_) => 0,
+            Outcome::Waiting(_) => 75,
+            Outcome::Failed(_) => 1,
+            Outcome::Unknown(_) => 4,
+            Outcome::Usage(_) => 2,
+        }
+    }
+}
+
+/// A reason on one line: every run of whitespace (a newline in herdr's stderr included) is one
+/// space, and no control character is left.
+fn one_line(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The command line of one relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayArgs {
+    pub to: String,
+    pub from_name: String,
+    pub from_box: String,
+    pub id: String,
+    pub task: String,
+    pub note: String,
+    pub reply: String,
+    pub wait: u64,
+}
+
+/// Is `id` one a relay takes: 1 to 64 of `A-Z a-z 0-9 . _ : -`.
+pub fn id_ok(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+/// Parse the words after `relay`. Every flag but `--wait` is required, each given once.
+pub fn parse_args(args: &[String]) -> Result<RelayArgs, String> {
+    let mut seen: std::collections::BTreeMap<&str, String> = Default::default();
+    let mut words = args.iter();
+    while let Some(flag) = words.next() {
+        let name = match flag.as_str() {
+            "--to" | "--from-name" | "--from-box" | "--id" | "--task" | "--note" | "--reply"
+            | "--wait" => flag.as_str(),
+            other => return Err(format!("unknown argument {other:?}")),
+        };
+        let value = words
+            .next()
+            .ok_or_else(|| format!("{name} needs a value"))?;
+        if seen.insert(name, value.clone()).is_some() {
+            return Err(format!("{name} is given twice"));
+        }
+    }
+    let mut take = |name: &str| -> Result<String, String> {
+        seen.remove(name)
+            .map(|v| clean_attr(&v))
+            .ok_or_else(|| format!("{name} is required"))
+    };
+    let parsed = RelayArgs {
+        to: take("--to")?,
+        from_name: take("--from-name")?,
+        from_box: take("--from-box")?,
+        id: take("--id")?,
+        task: take("--task")?,
+        note: take("--note")?,
+        reply: take("--reply")?,
+        wait: match seen.remove("--wait") {
+            None => 0,
+            Some(w) => w
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|w| *w <= 24 * 3600)
+                .ok_or("--wait takes whole seconds, at most 86400")?,
+        },
+    };
+    for (name, value) in [
+        ("--to", &parsed.to),
+        ("--from-name", &parsed.from_name),
+        ("--from-box", &parsed.from_box),
+    ] {
+        if value.trim().is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+    }
+    if !id_ok(&parsed.id) {
+        return Err("--id takes 1 to 64 of A-Z a-z 0-9 . _ : -".into());
+    }
+    Ok(parsed)
+}
+
+/// An attribute value as the envelope carries it, before escaping: control characters dropped,
+/// a newline a space.
+pub fn clean_attr(value: &str) -> String {
+    value
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// `& < > "` written as entities, for a value inside the envelope's double quotes.
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The body as the envelope carries it: a tab a space, every other control character but a
+/// newline gone (an ESC with it, so nothing in it can end a bracketed paste or act as a key),
+/// blank lines at its ends trimmed. Over [`BODY_MAX_CHARS`] is refused, as is an empty body.
+pub fn clean_body(raw: &str) -> Result<String, Outcome> {
+    let body: String = raw
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let body = body.trim_matches('\n').to_string();
+    if body.trim().is_empty() {
+        return Err(Outcome::Usage(format!(
+            "the body on stdin is empty; {USAGE}"
+        )));
+    }
+    if body.chars().count() > BODY_MAX_CHARS {
+        return Err(Outcome::Failed(
+            "the body is over 2,000 characters; send a summary and point at the note".into(),
+        ));
+    }
+    Ok(body)
+}
+
+/// The closing tag, which a body may not carry as it is.
+const CLOSE: &str = "</relayed-session-message";
+
+/// The envelope, exactly: the attributes in this order, escaped; the body with any closing tag
+/// written `&lt;/relayed-session-message`, so it cannot end the envelope. `via` is the transport
+/// that types it, `herdr` or `tmux`. `body` is [`clean_body`]'s.
+pub fn envelope(a: &RelayArgs, via: &str, body: &str) -> String {
+    let attr = |v: &str| escape_attr(&clean_attr(v));
+    format!(
+        "<relayed-session-message from-name=\"{}\" from-box=\"{}\" to=\"{}\" via=\"{}\" id=\"{}\" task=\"{}\" note=\"{}\" reply=\"{}\">\n{}\n</relayed-session-message>",
+        attr(&a.from_name),
+        attr(&a.from_box),
+        attr(&a.to),
+        attr(via),
+        attr(&a.id),
+        attr(&a.task),
+        attr(&a.note),
+        attr(&a.reply),
+        body.replace(CLOSE, "&lt;/relayed-session-message"),
+    )
+}
+
+/// Is the agent idle enough to be typed to, at the transport's last look? Its own record's
+/// status must be `idle` or `shell` (measured 2026-12-03 over 18 sessions: `shell` is a turn that
+/// ended with background shells still running, and herdr read each such pane `done` or `idle`;
+/// `busy` read `working`); in a herdr pane, herdr's status must be `idle` or `done` too. `record`
+/// is `None` where the record could not be read; `herdr` is `None` in a tmux pane.
+pub fn idle_verdict(record: Option<&str>, herdr: Option<&str>) -> Result<(), String> {
+    match record {
+        Some("idle" | "shell") => {}
+        Some(other) => return Err(format!("the agent is {other}")),
+        None => return Err("the agent is unknown (its record could not be read)".into()),
+    }
+    match herdr {
+        None | Some("idle" | "done") => Ok(()),
+        Some(other) => Err(format!("the agent is {other} (herdr)")),
+    }
+}
+
+/// The grant the relay asks (`requires` is [`RELAY_REQUIRES_PANE_GRANT`]); `granted` is asked
+/// only where it is required.
+pub fn grant_verdict(requires: bool, granted: impl FnOnce() -> bool) -> Result<(), Outcome> {
+    if requires && !granted() {
+        return Err(Outcome::Waiting(NO_GRANT.into()));
+    }
+    Ok(())
+}
+
+/// What a pane refusal comes to. Waiting where the refusal passes as the session goes on (the
+/// agent back in the foreground, another session in the project ending, another agent leaving
+/// the pane, the link proven at a later write); failed where it lasts as long as the process.
+pub fn refusal_outcome(r: SendRefusal) -> Outcome {
+    let why = r.as_str().to_string();
+    match r {
+        SendRefusal::PaneNotForeground
+        | SendRefusal::ProjectHasActiveSession
+        | SendRefusal::PaneShared
+        | SendRefusal::UnprovenLink => Outcome::Waiting(why),
+        SendRefusal::NoSuchSession
+        | SendRefusal::SessionIsLive
+        | SendRefusal::UnsupportedAgent
+        | SendRefusal::SessionNotLive
+        | SendRefusal::NotInTmux
+        | SendRefusal::NoConsent
+        | SendRefusal::HerdrClaudeOnly
+        | SendRefusal::PaneOtherTerminal
+        | SendRefusal::ContinuedElsewhere
+        | SendRefusal::PaneParked => Outcome::Failed(why),
+    }
+}
+
+/// Where a relay keeps what it typed: `<state dir>/relayed.jsonl`, one JSON line per change,
+/// the last line for a key the one that speaks, under a file lock beside it. The body is never
+/// kept.
+pub struct Ledger {
+    path: PathBuf,
+}
+
+/// Who sent a message, and its id: what makes two relays the same one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    pub from_box: String,
+    pub from_name: String,
+    pub id: String,
+}
+
+impl Key {
+    pub fn of(a: &RelayArgs) -> Key {
+        Key {
+            from_box: a.from_box.clone(),
+            from_name: a.from_name.clone(),
+            id: a.id.clone(),
+        }
+    }
+    fn matches(&self, v: &Value) -> bool {
+        v.get("fromBox").and_then(Value::as_str) == Some(self.from_box.as_str())
+            && v.get("fromName").and_then(Value::as_str) == Some(self.from_name.as_str())
+            && v.get("id").and_then(Value::as_str) == Some(self.id.as_str())
+    }
+}
+
+impl Ledger {
+    pub fn at(path: PathBuf) -> Ledger {
+        Ledger { path }
+    }
+
+    pub fn in_state(state: &Path) -> Ledger {
+        Ledger::at(state.join("relayed.jsonl"))
+    }
+
+    /// The ledger's lock, taken: `relayed.jsonl.lock`, 0600.
+    pub fn lock(&self) -> std::io::Result<std::fs::File> {
+        let mut lock_path = self.path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        take_lock(Path::new(&lock_path))
+    }
+
+    /// The last record for `key`, read under the lock the caller holds.
+    pub fn find(&self, key: &Key) -> Option<Value> {
+        let text = std::fs::read_to_string(&self.path).ok()?;
+        text.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| key.matches(v))
+    }
+
+    /// Add one record, under the lock the caller holds.
+    pub fn append(&self, record: &Value) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&self.path)?;
+        f.write_all(format!("{record}\n").as_bytes())
+    }
+
+    /// [`Ledger::append`] under its own lock.
+    fn append_locked(&self, record: &Value) -> std::io::Result<()> {
+        let _lock = self.lock()?;
+        self.append(record)
+    }
+}
+
+/// A lock file taken: created 0600 where it is missing, locked until the file is dropped.
+fn take_lock(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    f.lock()?;
+    Ok(f)
+}
+
+/// What a repeat of an id answers, from the record of the first.
+pub fn answer_from(record: &Value) -> Outcome {
+    let at = record.get("at").and_then(Value::as_str).unwrap_or("?");
+    match record.get("status").and_then(Value::as_str) {
+        Some("delivered") => Outcome::Delivered(format!("already, at {at}")),
+        Some("failed") => Outcome::Failed(format!(
+            "typed before at {at} and left in the input, not sent"
+        )),
+        _ => Outcome::Unknown(format!("typed before at {at}, not seen to start")),
+    }
+}
+
+/// The record of one relay, as it changes: `typing` before the first byte, then `delivered`,
+/// `unknown` or `failed`.
+fn record(a: &RelayArgs, at: &str, status: &str, target: &NamedTarget, via: &str) -> Value {
+    json!({
+        "fromBox": a.from_box,
+        "fromName": a.from_name,
+        "id": a.id,
+        "to": a.to,
+        "task": a.task,
+        "sid": target.pane.sid,
+        "pid": target.pane.pid,
+        "via": via,
+        "at": at,
+        "status": status,
+        "updated": crate::state::rfc3339_now(),
+    })
+}
+
+/// The lock that keeps two relays into one pane from interleaving, from the last look through
+/// the Enter: `<state dir>/relay-pane-<hash>.lock`, the hash of the pane and its server.
+fn pane_lock(state: &Path, addr: &PaneAddr) -> std::io::Result<std::fs::File> {
+    let key = format!(
+        "{}|{}",
+        addr.consent_sock().unwrap_or_default(),
+        addr.pane()
+    );
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    take_lock(&state.join(format!("relay-pane-{h:016x}.lock")))
+}
+
+/// Whether `name` runs from PATH (or, with a `/`, is a file there).
+fn runnable(name: &std::ffi::OsStr) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let is_exe = |p: &Path| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if name.as_encoded_bytes().contains(&b'/') {
+        return is_exe(Path::new(name));
+    }
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).any(|dir| is_exe(&dir.join(name))))
+        .unwrap_or(false)
+}
+
+/// The transport's program must be there: over ssh PATH is often `/usr/bin:/bin`, where a
+/// Homebrew herdr or tmux is not, and a send then could not read the pane.
+fn transport_found(addr: &PaneAddr) -> Result<(), Outcome> {
+    let (program, name) = match addr {
+        PaneAddr::Herdr { .. } => (control::herdr_program(), "herdr"),
+        PaneAddr::Tmux { .. } => ("tmux".into(), "tmux"),
+    };
+    if runnable(&program) {
+        return Ok(());
+    }
+    Err(Outcome::Failed(format!(
+        "{name} not found on PATH ({}): run the relay through a login shell, or with /opt/homebrew/bin on PATH",
+        std::env::var("PATH").unwrap_or_default()
+    )))
+}
+
+/// Read what was appended to the transcript since `from`, for up to `window`, for the envelope's
+/// id as the JSONL carries it (`id=\"ID\"`, inside a JSON string).
+fn seen_in_transcript(transcript: &Path, from: u64, id: &str, window: Duration) -> bool {
+    use std::io::Seek;
+    let needle = format!(" id=\\\"{id}\\\"");
+    let deadline = Instant::now() + window;
+    loop {
+        let mut appended = Vec::new();
+        if let Ok(mut f) = std::fs::File::open(transcript) {
+            if f.seek(std::io::SeekFrom::Start(from)).is_ok() {
+                let _ = f.read_to_end(&mut appended);
+            }
+        }
+        if String::from_utf8_lossy(&appended).contains(&needle) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The world a relay works in: where its state is, how it finds the session, and how long it
+/// reads for proof. The binary's comes from the environment; a test may make its own.
+pub struct World {
+    pub state: PathBuf,
+    pub cache_root: PathBuf,
+    pub requires_grant: bool,
+    pub proof_window: Duration,
+}
+
+impl World {
+    /// This Mac's: the monitor's state directory and cache root, as the monitor resolves them.
+    pub fn of_this_mac() -> anyhow::Result<World> {
+        Ok(World {
+            state: index::state_dir(),
+            cache_root: index::default_root()?,
+            requires_grant: RELAY_REQUIRES_PANE_GRANT,
+            proof_window: PROOF_WINDOW,
+        })
+    }
+}
+
+/// One relay, start to end: the body read from `stdin`, then tried every [`RETRY_EVERY`] while
+/// it waits, until `--wait` runs out.
+pub fn run(args: &[String], stdin: impl Read, world: &World) -> Outcome {
+    let a = match parse_args(args) {
+        Ok(a) => a,
+        Err(why) => return Outcome::Usage(format!("{why}; {USAGE}")),
+    };
+    let mut raw = Vec::new();
+    if let Err(e) = stdin.take(STDIN_LIMIT).read_to_end(&mut raw) {
+        return Outcome::Failed(format!("the body could not be read from stdin: {e}"));
+    }
+    let body = match clean_body(&String::from_utf8_lossy(&raw)) {
+        Ok(body) => body,
+        Err(outcome) => return outcome,
+    };
+    let ledger = Ledger::in_state(&world.state);
+    let key = Key::of(&a);
+    // A repeat types nothing and answers from the record, before any scan.
+    {
+        let _lock = match ledger.lock() {
+            Ok(lock) => lock,
+            Err(e) => return Outcome::Failed(format!("the relay ledger could not be locked: {e}")),
+        };
+        if let Some(r) = ledger.find(&key) {
+            return answer_from(&r);
+        }
+    }
+    // A second scanner beside the monitor: Claude only, and nothing written under its root.
+    let idx = index::Index::new(
+        world.cache_root.clone(),
+        world.state.clone(),
+        vec![claude_replay_core::Agent::CLAUDE],
+    )
+    .without_writes();
+    let started = Instant::now();
+    let budget = Duration::from_secs(a.wait);
+    loop {
+        let outcome = attempt(&idx, &a, &body, &ledger, &key, world);
+        match outcome {
+            Outcome::Waiting(ref why) if started.elapsed() + RETRY_EVERY <= budget => {
+                eprintln!("agent-monitor relay: waiting ({why}); trying again in 5 s");
+                std::thread::sleep(RETRY_EVERY);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// One try: find the session, ask the grant, and type through the pane's transport.
+fn attempt(
+    idx: &index::Index,
+    a: &RelayArgs,
+    body: &str,
+    ledger: &Ledger,
+    key: &Key,
+    world: &World,
+) -> Outcome {
+    let target = match idx.resolve_named_pane(&a.to) {
+        Ok(t) => t,
+        Err(NamedRefusal::NoneNamed) => {
+            return Outcome::Failed(format!("no live session named {} on this Mac", a.to))
+        }
+        Err(NamedRefusal::Several(pids)) => {
+            let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+            return Outcome::Failed(format!(
+                "{} live sessions are named {} on this Mac (pids {}): rename one",
+                pids.len(),
+                a.to,
+                pids.join(" and ")
+            ));
+        }
+        Err(NamedRefusal::Pane(r)) => return refusal_outcome(r),
+    };
+    if let Err(outcome) =
+        grant_verdict(world.requires_grant, || control::granted(idx, &target.pane))
+    {
+        eprintln!(
+            "agent-monitor relay: no grant covers pane {} on {} for session {} (pid {})",
+            target.pane.addr.pane(),
+            target.pane.addr.consent_sock().unwrap_or_default(),
+            target.pane.sid,
+            target.pane.pid
+        );
+        return outcome;
+    }
+    if let Err(outcome) = transport_found(&target.pane.addr) {
+        return outcome;
+    }
+    let via = match target.pane.addr {
+        PaneAddr::Herdr { .. } => "herdr",
+        PaneAddr::Tmux { .. } => "tmux",
+    };
+    let text = envelope(a, via, body);
+    // One relay into a pane at a time, from the last look through the Enter.
+    let pane_lock = match pane_lock(&world.state, &target.pane.addr) {
+        Ok(lock) => lock,
+        Err(e) => return Outcome::Failed(format!("the pane's relay lock could not be taken: {e}")),
+    };
+    let typed = Cell::new(false);
+    let typed_at = RefCell::new(String::new());
+    let answered: RefCell<Option<Outcome>> = RefCell::new(None);
+    let from_len = Cell::new(0u64);
+    let gate = |herdr: Option<&str>| {
+        let status = crate::claude_registry::status_now(
+            &target.sessions_dir,
+            target.record_pid,
+            &target.pane.sid,
+        );
+        idle_verdict(status.as_deref(), herdr)
+    };
+    // The record goes in before the first byte; a relay of the same id that got here first
+    // stops this one, which then answers from its record.
+    let before_first_byte = || -> Result<(), String> {
+        let refuse = |outcome: Outcome| {
+            let line = outcome.line();
+            *answered.borrow_mut() = Some(outcome);
+            Err(line)
+        };
+        let _lock = match ledger.lock() {
+            Ok(lock) => lock,
+            Err(e) => {
+                return refuse(Outcome::Failed(format!(
+                    "the relay ledger could not be locked, so nothing was typed: {e}"
+                )))
+            }
+        };
+        if let Some(r) = ledger.find(key) {
+            return refuse(answer_from(&r));
+        }
+        from_len.set(
+            std::fs::metadata(&target.transcript)
+                .map(|m| m.len())
+                .unwrap_or(0),
+        );
+        let at = crate::state::rfc3339_now();
+        if let Err(e) = ledger.append(&record(a, &at, "typing", &target, via)) {
+            return refuse(Outcome::Failed(format!(
+                "the relay ledger could not be written, so nothing was typed: {e}"
+            )));
+        }
+        *typed_at.borrow_mut() = at;
+        typed.set(true);
+        Ok(())
+    };
+    let hooks = TypeHooks {
+        gate: &gate,
+        before_first_byte: &before_first_byte,
+        bracketed: true,
+    };
+    let sent = match &target.pane.addr {
+        PaneAddr::Herdr { socket, pane } => control::herdr_send_with(
+            &control::herdr_program(),
+            socket.as_deref(),
+            pane,
+            &target.pane.sid,
+            target.pane.client_wait,
+            &text,
+            &control::SentImages {
+                items: Vec::new(),
+                dir: PathBuf::new(),
+            },
+            &hooks,
+        ),
+        PaneAddr::Tmux { .. } => control::tmux_send_checked(&target.pane, &text, &hooks),
+    };
+    drop(pane_lock);
+    if let Some(outcome) = answered.borrow_mut().take() {
+        return outcome;
+    }
+    let at = typed_at.borrow().clone();
+    let settle = |status: &str| {
+        if let Err(e) = ledger.append_locked(&record(a, &at, status, &target, via)) {
+            eprintln!("agent-monitor relay: the ledger could not be updated to {status}: {e}");
+        }
+    };
+    match (sent, typed.get()) {
+        (Ok(()), true) => {
+            if seen_in_transcript(
+                &target.transcript,
+                from_len.get(),
+                &a.id,
+                world.proof_window,
+            ) {
+                settle("delivered");
+                Outcome::Delivered(String::new())
+            } else {
+                settle("unknown");
+                Outcome::Unknown("typed and submitted, not seen in the transcript".into())
+            }
+        }
+        (Ok(()), false) => {
+            Outcome::Failed("the send said it went, but nothing was about to be typed".into())
+        }
+        (Err(HerdrSendError::Held(why)), false) => Outcome::Waiting(why),
+        (Err(HerdrSendError::Failed(e)), false) => Outcome::Failed(format!("{e:#}")),
+        (Err(e), true) => {
+            settle("failed");
+            let why = match e {
+                HerdrSendError::Held(why) => why,
+                HerdrSendError::Failed(e) => format!("{e:#}"),
+            };
+            Outcome::Failed(format!("typed and left in the input, not sent: {why}"))
+        }
+    }
+}
+
+/// `agent-monitor relay …`: run it, print its one line, and give its exit status. A panic is a
+/// relay that may have typed: `unknown`, still one line.
+pub fn main(args: &[String]) -> i32 {
+    let outcome = match World::of_this_mac() {
+        Err(e) => Outcome::Failed(format!("{e:#}")),
+        Ok(world) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(args, std::io::stdin().lock(), &world)
+        }))
+        .unwrap_or_else(|_| Outcome::Unknown("the relay stopped unexpectedly".into())),
+    };
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", outcome.line());
+    let _ = out.flush();
+    outcome.code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(extra: &[&str]) -> Vec<String> {
+        let mut a: Vec<String> = [
+            "--to",
+            "hd-replay",
+            "--from-name",
+            "Aries",
+            "--from-box",
+            "hong-devserver",
+            "--id",
+            "A1835.n3",
+            "--task",
+            "s819",
+            "--note",
+            "2026-12-03T10:00:00Z",
+            "--reply",
+            "aries-tell Aries",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        a.extend(extra.iter().map(|s| s.to_string()));
+        a
+    }
+
+    #[test]
+    fn every_flag_but_wait_is_required_and_given_once() {
+        let a = parse_args(&args(&[])).unwrap();
+        assert_eq!(a.to, "hd-replay");
+        assert_eq!(a.wait, 0);
+        assert_eq!(parse_args(&args(&["--wait", "30"])).unwrap().wait, 30);
+        let full = args(&[]);
+        for i in (0..full.len()).step_by(2) {
+            let mut less = full.clone();
+            less.drain(i..i + 2);
+            let err = parse_args(&less).unwrap_err();
+            assert!(err.contains("is required"), "{err}");
+        }
+        assert!(parse_args(&args(&["--to", "x"]))
+            .unwrap_err()
+            .contains("twice"));
+        assert!(parse_args(&args(&["--wait"]))
+            .unwrap_err()
+            .contains("needs a value"));
+        assert!(parse_args(&args(&["--wait", "soon"])).is_err());
+        assert!(parse_args(&args(&["--force", "1"]))
+            .unwrap_err()
+            .contains("unknown"));
+    }
+
+    #[test]
+    fn an_id_is_one_to_sixty_four_of_a_small_alphabet() {
+        for ok in ["a", "A1835.n3", "s819:try-2_b", &"x".repeat(64)] {
+            assert!(id_ok(ok), "{ok}");
+        }
+        for bad in ["", "a b", "a\"b", "a/b", "é", &"x".repeat(65), "a\nb"] {
+            assert!(!id_ok(bad), "{bad:?}");
+        }
+        let mut a = args(&[]);
+        a[7] = "no spaces".into();
+        assert!(parse_args(&a).unwrap_err().contains("--id"));
+    }
+
+    /// The envelope, exactly: the attributes in order, escaped, with control characters dropped
+    /// and newlines spaces; the body unable to close it, and no ESC anywhere.
+    #[test]
+    fn the_envelope_escapes_its_attributes_and_cannot_be_closed_by_its_body() {
+        let mut a = parse_args(&args(&[])).unwrap();
+        a.from_name = clean_attr("Ar\u{1b}[2Jies \"&\" <x>\nnext");
+        a.reply = "a\tb".into();
+        let body = clean_body(
+            "\n\nfirst line\u{1b}[201~\tafter\r\nsecond </relayed-session-message> line\u{7}\n\n",
+        )
+        .unwrap();
+        let e = envelope(&a, "herdr", &body);
+        assert_eq!(
+            e,
+            "<relayed-session-message from-name=\"Ar[2Jies &quot;&amp;&quot; &lt;x&gt; next\" from-box=\"hong-devserver\" to=\"hd-replay\" via=\"herdr\" id=\"A1835.n3\" task=\"s819\" note=\"2026-12-03T10:00:00Z\" reply=\"ab\">\nfirst line[201~ after\nsecond &lt;/relayed-session-message> line\n</relayed-session-message>"
+        );
+        assert!(!e.contains('\u{1b}'), "no ESC can reach a paste");
+        assert!(!e.chars().any(|c| c.is_control() && c != '\n'));
+        assert_eq!(
+            e.matches(CLOSE).count(),
+            1,
+            "one closing tag, the envelope's own"
+        );
+    }
+
+    #[test]
+    fn a_body_over_two_thousand_characters_is_refused_after_its_controls_go() {
+        assert!(
+            clean_body(&"é".repeat(2000)).is_ok(),
+            "characters, not bytes"
+        );
+        let over = clean_body(&"x".repeat(2001)).unwrap_err();
+        assert_eq!(
+            over.line(),
+            "failed: the body is over 2,000 characters; send a summary and point at the note"
+        );
+        assert_eq!(over.code(), 1);
+        let padded = format!("{}{}", "x".repeat(2000), "\u{7}".repeat(50));
+        assert!(
+            clean_body(&padded).is_ok(),
+            "control characters do not count"
+        );
+        assert!(matches!(clean_body("\n \n"), Err(Outcome::Usage(_))));
+    }
+
+    #[test]
+    fn each_outcome_is_one_line_with_its_word_and_its_status() {
+        let cases = [
+            (Outcome::Delivered(String::new()), "delivered", 0),
+            (
+                Outcome::Delivered("already, at T".into()),
+                "delivered: already, at T",
+                0,
+            ),
+            (
+                Outcome::Waiting("the agent is\nbusy".into()),
+                "waiting: the agent is busy",
+                75,
+            ),
+            (Outcome::Failed("x\r\ny".into()), "failed: x y", 1),
+            (Outcome::Unknown("u".into()), "unknown: u", 4),
+            (
+                Outcome::Usage("--to is required".into()),
+                "failed: usage: --to is required",
+                2,
+            ),
+        ];
+        for (o, line, code) in cases {
+            assert_eq!(o.line(), line);
+            assert_eq!(o.code(), code);
+            assert!(!o.line().contains('\n'));
+        }
+    }
+
+    /// Every status a record and herdr can say: only an idle record, and an idle or done herdr
+    /// where herdr looks, is typed to.
+    #[test]
+    fn the_agent_is_typed_to_only_while_idle() {
+        let records = [
+            Some("idle"),
+            Some("shell"),
+            Some("busy"),
+            Some("waiting"),
+            Some("unknown"),
+            Some(""),
+            None,
+        ];
+        let herdrs = [
+            None,
+            Some("idle"),
+            Some("done"),
+            Some("working"),
+            Some("blocked"),
+            Some("unknown"),
+        ];
+        for record in records {
+            for herdr in herdrs {
+                let ok = matches!(record, Some("idle" | "shell"))
+                    && matches!(herdr, None | Some("idle" | "done"));
+                let verdict = idle_verdict(record, herdr);
+                assert_eq!(verdict.is_ok(), ok, "{record:?} {herdr:?}: {verdict:?}");
+                if let Err(why) = verdict {
+                    assert!(why.starts_with("the agent is "), "{why}");
+                }
+            }
+        }
+        assert_eq!(
+            idle_verdict(Some("busy"), Some("idle")).unwrap_err(),
+            "the agent is busy"
+        );
+        assert_eq!(
+            idle_verdict(Some("idle"), Some("working")).unwrap_err(),
+            "the agent is working (herdr)"
+        );
+    }
+
+    /// The switch in both positions: on, a pane with no grant waits and the grant is asked; off,
+    /// the grant is never asked.
+    #[test]
+    fn the_grant_switch_asks_the_grant_only_while_on() {
+        assert!(
+            RELAY_REQUIRES_PANE_GRANT,
+            "on until the owner rules on s822"
+        );
+        assert_eq!(
+            grant_verdict(true, || false),
+            Err(Outcome::Waiting(NO_GRANT.into()))
+        );
+        assert_eq!(
+            grant_verdict(true, || false).unwrap_err().line(),
+            "waiting: no pane grant: grant this pane on this Mac's monitor page"
+        );
+        assert!(grant_verdict(true, || true).is_ok());
+        let asked = Cell::new(false);
+        assert!(grant_verdict(false, || {
+            asked.set(true);
+            false
+        })
+        .is_ok());
+        assert!(!asked.get(), "off, the grant is not asked");
+    }
+
+    #[test]
+    fn a_refusal_that_passes_waits_and_one_that_lasts_fails() {
+        assert_eq!(
+            refusal_outcome(SendRefusal::PaneNotForeground).code(),
+            75,
+            "the agent not in the foreground waits"
+        );
+        assert_eq!(refusal_outcome(SendRefusal::PaneParked).code(), 1);
+        assert_eq!(refusal_outcome(SendRefusal::NotInTmux).code(), 1);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cm-relay-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The ledger: the last record for a key speaks, another sender's id is another key, a repeat
+    /// answers from what the first came to, and the body is never kept.
+    #[test]
+    fn the_ledger_answers_a_repeat_from_the_last_record_of_its_key() {
+        let dir = scratch("ledger");
+        let ledger = Ledger::in_state(&dir);
+        let a = parse_args(&args(&[])).unwrap();
+        let key = Key::of(&a);
+        {
+            let _lock = ledger.lock().unwrap();
+            assert!(ledger.find(&key).is_none());
+            let mut r = json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
+                "at": "2026-12-03T10:00:01Z", "status": "typing"});
+            ledger.append(&r).unwrap();
+            assert_eq!(
+                answer_from(&ledger.find(&key).unwrap()).line(),
+                "unknown: typed before at 2026-12-03T10:00:01Z, not seen to start",
+                "a relay that stopped while typing is not known to have started"
+            );
+            r["status"] = json!("delivered");
+            ledger.append(&r).unwrap();
+            let mut other = r.clone();
+            other["fromBox"] = json!("denali");
+            other["status"] = json!("failed");
+            ledger.append(&other).unwrap();
+        }
+        assert_eq!(
+            answer_from(&ledger.find(&key).unwrap()).line(),
+            "delivered: already, at 2026-12-03T10:00:01Z"
+        );
+        let mut theirs = key.clone();
+        theirs.from_box = "denali".into();
+        let failed = answer_from(&ledger.find(&theirs).unwrap());
+        assert_eq!(
+            failed.line(),
+            "failed: typed before at 2026-12-03T10:00:01Z and left in the input, not sent"
+        );
+        assert_eq!(failed.code(), 1);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("relayed.jsonl"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ledger's lock holds a second taker until the first lets go.
+    #[test]
+    fn the_ledger_lock_holds_a_second_relay_until_the_first_is_done() {
+        let dir = scratch("lock");
+        let ledger = Ledger::in_state(&dir);
+        let first = ledger.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = dir.clone();
+        let second = std::thread::spawn(move || {
+            let _lock = Ledger::in_state(&path).lock().unwrap();
+            tx.send(()).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the second waits"
+        );
+        drop(first);
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the second takes it once the first lets go");
+        second.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A repeat types nothing and scans nothing: it answers from the record before anything else.
+    #[test]
+    fn a_repeat_answers_from_the_record_before_any_scan() {
+        let dir = scratch("repeat");
+        let world = World {
+            state: dir.join("state"),
+            // A cache root that is a file: any scan that tried to use it would say so.
+            cache_root: dir.join("not-a-root"),
+            requires_grant: true,
+            proof_window: Duration::from_millis(10),
+        };
+        let a = parse_args(&args(&[])).unwrap();
+        Ledger::in_state(&world.state)
+            .append_locked(
+                &json!({"fromBox": a.from_box, "fromName": a.from_name, "id": a.id,
+                "at": "2026-12-03T10:00:01Z", "status": "delivered"}),
+            )
+            .unwrap();
+        let outcome = run(&args(&[]), "hello".as_bytes(), &world);
+        assert_eq!(
+            outcome.line(),
+            "delivered: already, at 2026-12-03T10:00:01Z"
+        );
+        assert!(!dir.join("not-a-root").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_usage_error_says_usage_and_exits_two() {
+        let world = World {
+            state: scratch("usage"),
+            cache_root: PathBuf::from("/nonexistent"),
+            requires_grant: true,
+            proof_window: Duration::from_millis(10),
+        };
+        let o = run(&["--to".into(), "x".into()], "hi".as_bytes(), &world);
+        assert_eq!(o.code(), 2);
+        assert!(
+            o.line()
+                .starts_with("failed: usage: --from-name is required"),
+            "{}",
+            o.line()
+        );
+        let o = run(&args(&[]), "".as_bytes(), &world);
+        assert_eq!(o.code(), 2, "{}", o.line());
+        std::fs::remove_dir_all(&world.state).unwrap();
+    }
+}
