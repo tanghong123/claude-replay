@@ -21755,7 +21755,9 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
                  var t = h.querySelector(':scope > .renderer-target'); \
                  out.push({ call: !!(t && t.textContent.indexOf('cargo test') >= 0), \
                             full: h.parentElement.getAttribute('data-target') === 'full', \
-                            oneRow: marks[0].top === marks[1].top, marks: marks }); }); \
+                            oneRow: marks[0].top === marks[1].top, marks: marks, \
+                            column: Math.round(c.getBoundingClientRect().width), \
+                            widest: Math.max(marks[0].w, marks[1].w) }); }); \
                return JSON.stringify({ w: innerWidth, \
                  phone: document.getElementById('sessionView').classList.contains('pl-phone'), heads: out }); })()";
         let both = |what: &str, ready: &dyn Fn(&serde_json::Value) -> bool| -> serde_json::Value {
@@ -21845,6 +21847,16 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
             [false, false],
             "{surface:?}: at a phone's 390px a row cannot hold both, so they stack: {upright}"
         );
+        // Stacked, the badge column is its widest badge and no wider, so the command beside it
+        // gets the rest: an equal share of the room left over once sat empty beside the stack
+        // while the test call's command read two characters (the iOS Simulator walk, #s827).
+        for head in upright["heads"].as_array().unwrap() {
+            assert!(
+                head["column"].as_i64().unwrap_or(i64::MAX)
+                    <= head["widest"].as_i64().unwrap_or(0) + 1,
+                "{surface:?}: at a phone's 390px the stacked badges' column holds nothing beside them: {upright}"
+            );
+        }
         // The test call's command shown whole (the head's click cycle, #129): the badges go under
         // it, and still whole.
         let call = "[...document.querySelectorAll('.renderer')].find(function (r) { \
