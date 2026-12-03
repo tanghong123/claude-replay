@@ -198,7 +198,7 @@ ul.facts strong{font-weight:600}
 </section>
 
 <section class="slide" id="s3" data-where="03 · 页面">
-  <div><div class="eyebrow">03 · 页面</div><h2>读者看到什么，这些词又是什么意思</h2><p class="lede">会话栏把根会话和它的子智能体聚成一族，并用同一套小词汇表给每个会话贴标签——应用壳与 fleet 页共用这套词汇。视图就是实时转录：轮次、工具、思考，以及你阅读期间新到的内容。</p></div>
+  <div><div class="eyebrow">03 · 页面</div><h2>读者看到什么，这些词又是什么意思</h2><p class="lede">会话栏把根会话和它的子智能体聚成一族，并用同一套小词汇表给每个会话贴标签——应用壳与各个应用共用这套词汇。视图就是实时转录：轮次、工具、思考，以及你阅读期间新到的内容。</p></div>
   <div class="col">
     <div class="mock" aria-label="a sketch of the page">
       <div class="rail">
@@ -224,7 +224,7 @@ ul.facts strong{font-weight:600}
 <section class="slide" id="s4" data-where="04 · 对会话采取行动">
   <div><div class="eyebrow">04 · 对会话采取行动</div><h2>回应那个正在等你的会话</h2><p class="lede">在页面里输入的提示会被注入到智能体自己的终端窗格。这是对一个运行中进程的写入，所以监视器把它当作安全面来对待——而且只有一份实现。</p></div>
   <div class="col">
-    <ul class="facts"><li><strong>配对。</strong>写路由需要配对令牌；它设置的 <code>cmauth</code> cookie 以主机为作用域而非端口，所以它以令牌命名；一个状态目录存放令牌、口令和授权。</li><li><strong>同意。</strong>按窗格授权，再加一道口令；“这条提示可以注入到那个窗格吗”这个判断——会话到窗格的归属，以及两种发送通道——只存在一处，在库的那一半里，由监视器调用。</li><li><strong>只走环回。</strong>页面从不离开本机；fleet 页面只能通过你自己打开的 SSH 隧道触达远端监视器。</li></ul>
+    <ul class="facts"><li><strong>配对。</strong>写路由需要配对令牌；它设置的 <code>cmauth</code> cookie 以主机为作用域而非端口，所以它以令牌命名；一个状态目录存放令牌、口令和授权。</li><li><strong>同意。</strong>按窗格授权，再加一道口令；“这条提示可以注入到那个窗格吗”这个判断——会话到窗格的归属，以及两种发送通道——只存在一处，在库的那一半里，由监视器调用。</li><li><strong>只走环回。</strong>页面从不离开本机；fleet 只能通过它用你自己的密钥打开的 SSH 隧道触达远端监视器。</li></ul>
     <div class="card"><h3>库的这一半回答什么</h3>
       <table class="tbl"><tbody>
         <tr><td class="k">index</td><td>扫描，以及发送判断：哪个会话住在哪个窗格里</td></tr>
