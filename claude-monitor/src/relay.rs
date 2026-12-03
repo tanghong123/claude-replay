@@ -919,13 +919,9 @@ mod tests {
     }
 
     /// The switch in both positions: on, a pane with no grant waits and the grant is asked; off,
-    /// the grant is never asked.
+    /// the grant is never asked. The binary's own setting (on) is `tests/relay.rs`'s no-grant case.
     #[test]
     fn the_grant_switch_asks_the_grant_only_while_on() {
-        assert!(
-            RELAY_REQUIRES_PANE_GRANT,
-            "on until the owner rules on s822"
-        );
         assert_eq!(
             grant_verdict(true, || false),
             Err(Outcome::Waiting(NO_GRANT.into()))
