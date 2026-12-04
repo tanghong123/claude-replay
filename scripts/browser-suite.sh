@@ -4,15 +4,18 @@
 # Each case takes its binary's one lock (`harness::serial`), so a binary runs its cases one at a
 # time and the suite's wall time is its binaries' sum when they run in turn. On a box with cores
 # to spare (the owner's Linux build box) they run at once, each with its own Chrome and ports, and
-# the suite takes as long as its longest binary. Every binary runs whatever the others do, and the
-# script exits 1 when any failed.
+# the suite takes as long as its longest binary. Every binary runs whatever the others do; the
+# script prints each one's result, names the failing cases, and exits 1 when any failed.
 #
 # Usage: scripts/browser-suite.sh [--jobs N] [binary…] [-- filter…]
-#   binary  a file of claude-replay-browser-tests/tests (default: every one)
+#   binary  a file of claude-replay-browser-tests/tests, without .rs (default: every one)
 #   --jobs  how many run at once (default: all of them)
-#   filter  what follows `--` goes to each binary as cargo test's filters (a case's name)
-# Chrome is $CLAUDE_REPLAY_CHROME, else $CHROME, else $MDREV_CHROME (where the owner's build box
-# names its Chrome for Testing), else what headless_chrome finds. Logs: target/browser-suite/<binary>.log.
+#   filter  what follows `--` goes to each binary as cargo test's filters (a case's name); a
+#           binary with no case that matches runs nothing and passes
+# Chrome is the one the harness picks (`harness::browser_path`). On Linux, where nothing names one,
+# the script names $MDREV_CHROME, where the owner's build box keeps its Chrome for Testing.
+# Logs: target/browser-suite/<binary>.log, and the scratch of a failed case, where the run moved
+# it (below), target/browser-suite/kept/. An interrupt ends every binary's processes.
 set -uo pipefail
 
 jobs=0
@@ -20,9 +23,15 @@ bins=()
 filters=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --jobs) jobs=${2:?--jobs takes a number}; shift 2 ;;
+    --jobs)
+      case "${2:-}" in
+        '' | *[!0-9]*) echo "browser-suite: --jobs takes a number" >&2; exit 2 ;;
+      esac
+      jobs=$2
+      shift 2
+      ;;
     --) shift; filters=("$@"); break ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h | --help) sed -n '/^set -uo/q;2,$p' "$0"; exit 0 ;;
     -*) echo "browser-suite: unknown option $1" >&2; exit 2 ;;
     *) bins+=("$1"); shift ;;
   esac
@@ -30,20 +39,26 @@ done
 
 cd "$(dirname "$0")/.." || exit 2
 
-if [ -z "${CLAUDE_REPLAY_CHROME:-}${CHROME:-}" ] && [ -n "${MDREV_CHROME:-}" ]; then
-  export CHROME="$MDREV_CHROME"
+if [ "$(uname -s)" = Linux ] && [ -z "${CLAUDE_REPLAY_CHROME:-}${CHROME:-}" ] \
+  && [ -n "${MDREV_CHROME:-}" ]; then
+  # The harness's own variable: it asserts the path exists, so a wrong one fails loudly.
+  export CLAUDE_REPLAY_CHROME="$MDREV_CHROME"
 fi
 
 # On Linux Chrome keeps its singleton socket in TMPDIR, at
 # `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket`, which must fit in 107 bytes, and
-# .cargo/config.toml points TMPDIR at the workspace's target/: in a deep checkout (a build box's
-# mirror of one) every Chrome aborts with "Socket path too long" before it says anything. There the
-# cases' scratch goes in the temporary folder this run was given instead.
+# .cargo/config.toml points TMPDIR at the workspace's target/ (as cargo resolves it: symlinks
+# followed): in a deep checkout (a build box's mirror of one) every Chrome aborts with "Socket path
+# too long" before it says anything. There the cases' scratch goes in the temporary folder this run
+# was given instead, and the scratch of a failed case is moved to kept/ at the end, since that
+# folder may go with the run.
+bytes() { printf %s "$1" | LC_ALL=C wc -c | tr -d ' '; }
 scratch=()
-target="$PWD/target"
-if [ "$(uname -s)" = Linux ] && [ "${#target}" -gt 61 ]; then
+run_tmp=""
+target="$(pwd -P)/target"
+if [ "$(uname -s)" = Linux ] && [ "$(bytes "$target")" -gt 61 ]; then
   run_tmp="${TMPDIR:-}"
-  if [ -z "$run_tmp" ] || [ ! -d "$run_tmp" ] || [ "${#run_tmp}" -gt 61 ]; then
+  if [ -z "$run_tmp" ] || [ ! -d "$run_tmp" ] || [ "$(bytes "$run_tmp")" -gt 61 ]; then
     echo "browser-suite: $target is too long a path for Chrome's socket, and TMPDIR names no short folder to use instead" >&2
     exit 2
   fi
@@ -60,6 +75,9 @@ fi
 [ "$jobs" -gt 0 ] || jobs=${#bins[@]}
 logs=target/browser-suite
 mkdir -p "$logs"
+# A run reads only what it wrote: a binary whose status is missing failed.
+rm -rf "$logs/kept"
+for b in "${bins[@]}"; do rm -f "$logs/$b.status" "$logs/$b.log"; done
 
 echo "browser-suite: building the monitor and ${#bins[@]} test binaries at $(date -u +%H:%M:%SZ)"
 cargo build --release -p claude-monitor --features claude-monitor/codex-native || exit 1
@@ -67,6 +85,18 @@ targets=()
 for b in "${bins[@]}"; do targets+=(--test "$b"); done
 # `${a[@]+"${a[@]}"}`: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targets[@]}" --no-run || exit 1
+
+# Each binary runs in a process group of its own (job control), so an interrupt or a SIGTERM to
+# the script ends every binary's cargo, test process, monitors and Chromes: a non-interactive
+# shell's background jobs ignore SIGINT, and the harness reaps a browser only once its owner is gone.
+set -m
+stop() {
+  trap - INT TERM HUP
+  for p in $(jobs -p); do kill -TERM -- "-$p" 2>/dev/null; done
+  echo "browser-suite: stopped; every binary's processes were sent SIGTERM" >&2
+  exit 130
+}
+trap stop INT TERM HUP
 
 echo "browser-suite: running ${#bins[@]} binaries, $jobs at once, from $(date -u +%H:%M:%SZ)"
 for b in "${bins[@]}"; do
@@ -76,21 +106,47 @@ for b in "${bins[@]}"; do
     start=$(date +%s)
     cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests --test "$b" --no-fail-fast \
       -- --ignored --skip known_red ${filters[@]+"${filters[@]}"} > "$logs/$b.log" 2>&1
-    echo "$? $(( $(date +%s) - start ))" > "$logs/$b.status"
+    echo "$? $(($(date +%s) - start))" > "$logs/$b.status"
   ) &
 done
 wait
+trap - INT TERM HUP
+
+if [ -n "$run_tmp" ]; then
+  # A case that passed removed its root; what is left is a failed case's, kept for diagnosis.
+  for d in "$run_tmp"/cr-browser-follow-*; do
+    [ -d "$d" ] || continue
+    mkdir -p "$logs/kept"
+    mv "$d" "$logs/kept/"
+  done
+fi
 
 failed=0
 for b in "${bins[@]}"; do
-  read -r status secs < "$logs/$b.status" || { status=1; secs='?'; }
-  result=$(grep -E '^test result' "$logs/$b.log" | tail -1)
+  if ! read -r status secs 2>/dev/null < "$logs/$b.status"; then
+    status=1
+    secs='?'
+  fi
+  result=$(grep -E '^test result' "$logs/$b.log" 2>/dev/null | tail -1)
   printf '%-22s exit %s in %4ss  %s\n' "$b" "$status" "$secs" "$result"
   if [ "$status" -ne 0 ]; then
     failed=1
-    # The failing cases' names and their panics, as cargo prints them under "failures:".
-    sed -n '/^failures:$/,/^test result/p' "$logs/$b.log" | head -120
+    # libtest prints "failures:" twice: each failing case's output, then their names.
+    names=$(awk '/^failures:$/ { n++; next } n == 2 && /^test result/ { exit } n == 2 && NF' \
+      "$logs/$b.log" 2>/dev/null)
+    if [ -n "$names" ]; then
+      echo "  failed:"
+      printf '%s\n' "$names" | sed 's/^ */    /'
+      echo "  their output, from the top:"
+      sed -n '/^failures:$/,/^failures:$/p' "$logs/$b.log" | sed '1d;$d' | head -80 | sed 's/^/    /'
+    else
+      echo "  no list of failures; the log ends:"
+      tail -30 "$logs/$b.log" 2>/dev/null | sed 's/^/    /'
+    fi
   fi
 done
+if [ -d "$logs/kept" ]; then
+  echo "browser-suite: the failed cases' scratch is in $logs/kept/"
+fi
 echo "browser-suite: done at $(date -u +%H:%M:%SZ)"
 exit "$failed"

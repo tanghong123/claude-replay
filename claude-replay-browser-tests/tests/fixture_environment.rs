@@ -405,6 +405,10 @@ fn no_case_writes_a_monitor_port_into_an_address() {
 /// there, once a day and for a change to macOS-specific code. The scan reads every test file for a
 /// case that names a target OS and holds the script's list to them both ways: a new such case is
 /// listed (or named here as one that does nothing on macOS), and a listed case still branches.
+/// A plain test, not `#[ignore]`d: CI's `cargo test --all` runs it, the `--ignored` runs do not.
+/// It reads a case as a `fn` at the start of a line with `#[test]` among the attribute and doc
+/// lines right above it, and its body down to the first line that is `}` alone, as rustfmt writes
+/// every case today.
 #[test]
 fn every_case_with_a_macos_half_is_listed_for_the_mac() {
     // A case that returns at once on macOS: Linux runs all of it.
@@ -454,7 +458,8 @@ fn every_case_with_a_macos_half_is_listed_for_the_mac() {
         .and_then(|rest| rest.split('\'').next())
         .expect("the script's CASES list")
         .lines()
-        .filter(|l| !l.trim().is_empty())
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect();
     let quiet: std::collections::BTreeSet<String> =

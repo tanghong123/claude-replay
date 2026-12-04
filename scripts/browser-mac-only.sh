@@ -2,8 +2,9 @@
 # The browser cases with a macOS half that no Linux run checks (#s833).
 #
 # The browser suite runs on Linux (CI's browser legs, and the owner's build box); these cases
-# branch on the platform, and only a Mac runs their macOS half: once a day on main, and for a
-# change to macOS-specific code. Each line of CASES is `<test binary> <case>`, and
+# branch on the platform, and only a Mac runs their macOS half: once a day on main, in the owner's
+# own process (as the daily review of transcript formats is), and for a change to macOS-specific
+# code. Each line of CASES is `<test binary> <case>`, and
 # fixture_environment's `every_case_with_a_macos_half_is_listed_for_the_mac` holds the list to
 # the cases that name a target_os.
 #
@@ -20,13 +21,13 @@ fixture_environment a_reaped_browser_takes_its_singleton_folder_with_it
 layout_sync arranged_like_the_codex_app_shows_the_threads_it_lists
 '
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --list ]; }; then
+  echo "usage: scripts/browser-mac-only.sh [--list]" >&2
+  exit 2
+fi
 if [ "${1:-}" = --list ]; then
   printf '%s\n' "$CASES" | awk 'NF'
   exit 0
-fi
-if [ "$#" -ne 0 ]; then
-  echo "usage: scripts/browser-mac-only.sh [--list]" >&2
-  exit 2
 fi
 if [ "$(uname -s)" != Darwin ]; then
   echo "browser-mac-only: these cases are the ones only a Mac checks; run them on macOS" >&2
