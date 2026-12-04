@@ -21671,6 +21671,18 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
            return JSON.stringify({{ all: marks.length, shown: shown.length, rows: rows, inPill: pill, w: innerWidth }}); \
          }})()"
     );
+    // What a failure reports beside its reading: where the transcript is scrolled and which
+    // records the window holds, so a mark not yet drawn reads apart from one scrolled out of it.
+    let drawn = format!(
+        "(function(){{ var s = {scroller}; \
+           var d = s ? s.querySelectorAll('[data-record-id]') : []; \
+           return JSON.stringify({{ view: (document.getElementById('sessionView') || {{}}).className, \
+             w: innerWidth, marks: {read}, \
+             scroll: s ? [Math.round(s.scrollTop), s.scrollHeight, s.clientHeight] : null, \
+             records: [d.length, d.length ? d[0].getAttribute('data-record-id') : null, \
+                       d.length ? d[d.length - 1].getAttribute('data-record-id') : null] }}); }})()",
+        scroller = surface.scroller()
+    );
     let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
         let mut last = serde_json::Value::Null;
         for _ in 0..40 {
@@ -21681,7 +21693,9 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
             }
             std::thread::sleep(Duration::from_millis(250));
         }
-        panic!("{surface:?}: {what}: {last}");
+        let seen = eval(tab, &drawn);
+        let renderer = harness::renderer_verdict(tab);
+        panic!("{surface:?}: {what}: {last}; seen: {seen}; {renderer}");
     };
     let closed = poll("one mark shown, on the closed run's line", &|v| {
         v["shown"] == 1
@@ -21804,10 +21818,10 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
             "in a 600px desktop window each head holds both badges whole",
             &|v| v["w"].as_i64().is_some_and(|w| w <= 600) && v["phone"] == false,
         );
+        // Read the marks only once the view has read its phone's box: the width change redraws
+        // the transcript, and on a CI runner a poll taken before that found none drawn for its
+        // whole 10 s (#s827, PR 178). The wait says what was drawn if it times out.
         harness::phone(tab, 390, 844);
-        poll("the marks still shown at a phone's width", &|v| {
-            v["w"] == 390 && v["shown"] == 3
-        });
         harness::until(
             tab,
             &format!(
@@ -21816,7 +21830,7 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
             ),
             "the view to read its phone's box",
             Duration::from_secs(10),
-            "document.getElementById('sessionView').className",
+            &drawn,
         );
         let phone = poll(
             "the marks still shown once the view reads its phone's box",
