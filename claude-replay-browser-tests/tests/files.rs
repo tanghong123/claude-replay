@@ -1404,19 +1404,20 @@ fn a_phone_opens_a_carried_file_in_mdrev_and_is_offered_no_reveal() {
     );
     // The FILE, as a Read target opens it (the owner's choice): mdrev mounted over the file's own
     // directory or checkout — not over the monitor's `held` store, which is where the text the
-    // transcript carried goes, shown in the bare reader. `repo` is no checkout, so the root is
-    // `memory/` itself, or a checkout the scratch happens to sit in (the workspace's, on a Mac and
-    // on CI; none under /tmp on the build box, #s833).
+    // transcript carried goes, shown in the bare reader. `repo` is no checkout, so the root is the
+    // nearest folder above the file that holds `.git` (the workspace's, where the scratch sits in
+    // it, on a Mac and on CI), else `memory/` itself (under /tmp on the build box, #s833).
     let root = eval(&tab, "(function(){ var h = document.querySelector('#previewBody .mdrev-host'); return h ? h.dataset.root : null; })()");
     let root = root.as_str().unwrap_or("").to_string();
-    assert!(
-        !root.is_empty()
-            && root != "held"
-            && path
-                .display()
-                .to_string()
-                .starts_with(&format!("{}/", root.trim_end_matches('/'))),
-        "the file itself, over its own directory: root {root:?}"
+    let want = path
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join(".git").exists())
+        .unwrap_or_else(|| path.parent().unwrap());
+    assert_eq!(
+        root,
+        want.display().to_string(),
+        "the file itself, over its own directory or checkout"
     );
     // The pane is a sheet over the transcript on a phone: shut it before the next card.
     eval(&tab, "(function(){ var c = document.querySelector('[data-close-preview], #previewClose, .preview-close'); if (c) c.click(); return 'ok'; })()");
