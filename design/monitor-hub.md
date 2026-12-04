@@ -7,8 +7,8 @@
 > machine (#s561,
 > v1.533.0; one head per project, #s738, v1.575.0); 3 writes, which came with the web-app mount
 > (#s551, v1.535.0; app #s13). Phase 4's first Mac slice is app #s24, and slices 2 to 4 are app
-> #s118 to #s120. Phase 5, notifications: the owner is asked D11 once those slices land (app
-> #s121).
+> #s118 to #s120. Phase 5, notifications: the owner chose none for now (D11, app #s172,
+> 2026-12-04), so nothing is built for it.
 >
 > Draft 1 proposed a hub, one server that relays
 > to every monitor. The owner chose a native app instead (#s411, 2026-11-07): "I have devices spread
@@ -547,6 +547,15 @@ connections (`design/fleet-pairing.md`, D1), so it could not send one. Pushes wo
 change, a new network path and a signing key spread over every machine, so they are in section 5.
 Recommended for the first release: none.
 
+Decided on agent-monitor-app #s172 (2026-12-04, the owner: "None for now"): no notifications; the
+app shows who is waiting only while it is open. The card also offered a third way, not above: the
+Mac app, while it runs, reading each machine's list and posting a macOS notification (app work
+only, no monitor change, but a Mac alone). Why none holds: the owner hears of each session's
+dialog already, from Aries, which pushes it to him at once on the Macs it watches, and nobody using
+the app through TestFlight has asked. Raise it again when someone does, a TestFlight user who wants
+to hear of a wait with the app closed. The fact that reader needs first: only pushes sent by each
+monitor reach an iPhone or an iPad with the app closed.
+
 ### D12 — The fleet's tabs retire
 
 Once the Mac app covers what the tabs did, the fleet's page could be retired, with a migration
@@ -643,7 +652,8 @@ recommendation:
 - **Notifications** (D11): pushes sent by each monitor would be a monitor change, a path through
   Apple's push service, a signing key on every machine, and none from a machine reached only by
   ssh. The alternative with no change is none, the
-  app showing attention only while it is open. Recommended: none in the first release.
+  app showing attention only while it is open. Recommended: none in the first release. Decided
+  2026-12-04 on agent-monitor-app #s172: none for now (D11).
 - **Codex native mode in the app** (D9): its page modules joining the kit, an addition; the
   alternative with no change is the app without native mode, which the monitor's own page keeps.
   Recommended: without it at first, since nothing in the app's first phases needs it.
@@ -675,7 +685,7 @@ is built in its own repository, and starts with what it can learn before the kit
 | 2 | claude-replay | "By device" in the session list | The list arranged by machine, each arranged as the reader chose, on a phone and side by side on an iPad |
 | 3 | both | Writes across machines (or in 1, by the owner's choice) | The compose box, a dialog and a pane grant on another machine's session, each refused where today's rules refuse it; a frame's write refused by the relay |
 | 4 | both | The Mac app: the two components side by side, This Mac on the loopback, detached windows (embedding's step 8, in a later kit); the fleet's answer and its tunnels as the helper; the fleet's page retired | A machine reached only by ssh appears in the Mac app's list; a session opens in a window of its own; reveal works on This Mac only |
-| 5 | both | Notifications, if the owner chooses them (D11) | — |
+| 5 | — | Nothing: the owner chose no notifications for now (D11, app #s172) | — |
 
 **Revised on 2026-11-17** (#s551, agent-monitor-app #s14): the app mounts the web app whole
 (`design/app-mount.md`), so phase 1's list and view, and phase 4's on a Mac, are the web app's own
@@ -734,5 +744,5 @@ D7's By device, so the per-machine layouts come with D7.
    Mac app's tunnel helper (agent-monitor-app #s15). The `Host` a tunnelled monitor wants:
    decided 2026-12-03 on #s818, the monitor's port from the pairing link (no contract change).
    Whether the fleet's page retires (D12): decided 2026-12-03 on #s821, it retires (#s824).
-4. **Notifications** (D11, phase 5): none in the first release (recommended), or pushes sent by each
-   monitor.
+4. ~~**Notifications** (D11, phase 5)~~: decided 2026-12-04, none for now (agent-monitor-app
+   #s172, D11); asked again when a TestFlight user wants to hear of a wait with the app closed.
