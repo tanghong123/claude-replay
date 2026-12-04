@@ -42,7 +42,9 @@ for bin in $(printf '%s\n' "$CASES" | awk 'NF {print $1}' | sort -u); do
   # A case renamed or gone stops the run, rather than leaving its half unchecked in silence.
   listed=$(cargo test -q -p claude-replay-browser-tests --test "$bin" -- --list --ignored | sed -n 's/: test$//p')
   for name in $names; do
-    if ! printf '%s\n' "$listed" | grep -qx "$name"; then
+    # Not `printf | grep -q`: under pipefail grep's early exit can fail printf, and a case would
+    # read as gone.
+    if ! grep -qx "$name" <<< "$listed"; then
       echo "browser-mac-only: $bin has no case $name" >&2
       exit 1
     fi
