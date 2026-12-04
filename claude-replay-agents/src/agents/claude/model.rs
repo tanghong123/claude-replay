@@ -2834,6 +2834,21 @@ const TOOL_RESULT_READ: &[&str] = &[
 /// pass. `an_unrecognised_tool_result_key_is_reported_and_a_known_one_is_not` and
 /// `every_category_reports_what_is_new_and_nothing_that_is_known` are the tests that notice.
 const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
+    // #s845 (client 2.1.336; 2 Agent results on hong-devserver, measured 2026-12-04, one each in
+    // two main sessions): on a framed sub-agent result, beside `harnessNoteCount` 0,
+    // `harnessTailCount` 1, `savedFilesNote` (#s801) and `harnessSectionHash`. Both values are an
+    // EMPTY array. As read in the 2.1.336 bundle's schema, not measured: the leading harness blocks
+    // of `content` that are advice for the model; a client that tells of `turnLimit` and
+    // `noReportNote` itself may leave them out, and shows the other leading blocks, which can be
+    // warnings; it also rides in an `inlineHandback` (#s456). So it is a copy of some of the
+    // counted notes, which `handback_from_content` already splits off and the card keeps after the
+    // report behind a rule. Unread: both met are empty. REVISIT: (1) the first non-empty one:
+    // whether the card should leave those advice notes out, as the client does, would change
+    // #s456's rule that every note is kept, a RENDER question for the owner, queued with counts and
+    // client version, never decided here; (2) the key with blocks that are not among the counted
+    // notes. Its siblings in the same writer, `turnLimit` and `noReportNote`, are in no transcript
+    // yet, so left out of this list to report each as its own row.
+    "adviceNotes",
     "agentType",
     // #285, Grep: the head_limit that cut its output, which its text states
     // ("[Showing results with pagination = limit: N]").
@@ -2932,6 +2947,21 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // #285, Grep, and Glob (#349): the files it matched, which its result text lists.
     "filenames",
     "firstPage",
+    // #s845 (client 2.1.336; 1 Bash result on hong-devserver, measured 2026-12-04, in a main
+    // session): a string on the result of a Bash call whose `gh` command hit the GitHub API rate
+    // limit, one closed system-reminder element of fixed client text telling the model that the
+    // hourly limit is shared and to wait for the reset rather than retry. The 2.1.336 bundle's
+    // schema calls it the model-facing reminder appended when a gh command reports a rate-limit
+    // error, and the client appends it to the tool_result content the model is sent (measured: the
+    // content ends with it). The Bash card draws stdout and stderr (`tool_output`), not that
+    // content, and here stdout already carries gh's own rate-limit error, so the card shows the
+    // error and not the reminder. Unread, like its sibling `staleReadFileStateHint`. REVISIT:
+    // (1) a Bash result carrying it whose stdout and stderr are both empty: `tool_output` then
+    // falls back to the result text, and the card would draw the raw reminder the client wrote for
+    // the model, so strip it there; (2) the key on a tool other than Bash. Its siblings in the same
+    // writer, `memoryLimitNote` and `triggeredNote`, are in no transcript yet, so left out of this
+    // list to report each as its own row.
+    "ghRateLimitHint",
     "gitOperation",
     // #s5 (client 2.1.289): 16 hex digits identifying a framed sub-agent result's frame section.
     // Bookkeeping for the client; the card shows the report, never the frame.
@@ -12317,6 +12347,44 @@ mod tests {
         let want = format!("{S5_REPORT}\n\n---\n\n{NOTE}");
         assert_eq!(agent_result_of(&jsonl), want);
         assert_eq!(tool_result_via_messages(&jsonl), want);
+    }
+
+    /// #s845: client 2.1.336's `adviceNotes` on a framed Agent result (empty, as both met) and
+    /// `ghRateLimitHint` on a Bash result whose gh command hit the rate limit are known, while
+    /// their siblings in the same writers that no transcript holds yet (`turnLimit`,
+    /// `noReportNote`, `memoryLimitNote`, `triggeredNote`) still report, each as its own row.
+    #[test]
+    fn client_2_1_336_advice_notes_and_gh_rate_limit_hint_are_known() {
+        let agent = |extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"status":"completed","agentType":"web-fetch","harnessNoteCount":0,"harnessTailCount":1,"harnessSectionHash":"0123456789abcdef","savedFilesNote":"[Harness note, not part of the agent's report: WebFetch saved no files during this run.]","adviceNotes":[]{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            unknown_tool_result_keys(&agent("")),
+            Vec::<&str>::new(),
+            "adviceNotes is known"
+        );
+        let siblings = agent(r#","turnLimit":30,"noReportNote":"x""#);
+        let mut seen = unknown_tool_result_keys(&siblings);
+        seen.sort_unstable();
+        assert_eq!(seen, ["noReportNote", "turnLimit"]);
+        let bash = |extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"stdout":"gh: API rate limit exceeded for the skua colony","stderr":"","interrupted":false,"isImage":false,"ghRateLimitHint":"<system-reminder>The hourly GitHub API limit is shared; wait for the reset.</system-reminder>"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            unknown_tool_result_keys(&bash("")),
+            Vec::<&str>::new(),
+            "ghRateLimitHint is known"
+        );
+        let siblings = bash(r#","memoryLimitNote":"x","triggeredNote":"y""#);
+        let mut seen = unknown_tool_result_keys(&siblings);
+        seen.sort_unstable();
+        assert_eq!(seen, ["memoryLimitNote", "triggeredNote"]);
     }
 
     /// #s456: a note of a kind not met — anything but exactly the tools-used element — is kept
