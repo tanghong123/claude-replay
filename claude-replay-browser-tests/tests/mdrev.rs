@@ -4463,6 +4463,13 @@ fn a_phone_prints_the_document_alone_and_keeps_mdrevs_menu_on_screen() {
 }
 
 /// #s57 probe: the PDF the pane's print makes, written to the scratch for a look.
+///
+/// Its own scratch, never a fixed path in the system's temp folder (#s839): it wrote
+/// `/tmp/pane-print.pdf`, which on a box several agents share is another user's file, and the
+/// whole-suite run on linux-build read its `PermissionDenied` as a red case.
+///
+/// A passing case's scratch is removed as it ends, so to KEEP the PDF run it with
+/// `CR_KEEP_SCRATCH=1`, or name a path of your own in `PROBE_OUT`.
 #[test]
 #[ignore = "probe"]
 fn probe_pane_print_pdf() {
@@ -4531,9 +4538,9 @@ fn probe_pane_print_pdf() {
             ..Default::default()
         }))
         .unwrap();
-    let out = std::path::PathBuf::from(
-        std::env::var("PROBE_OUT").unwrap_or_else(|_| "/tmp/pane-print.pdf".into()),
-    );
+    let out = std::env::var("PROBE_OUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| base.join("pane-print.pdf"));
     std::fs::write(&out, pdf).unwrap();
     println!("PDF: {}", out.display());
 }
