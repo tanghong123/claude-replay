@@ -3434,11 +3434,59 @@ fn pid_is_alive(pid: u32) -> bool {
 
 /// A JS expression's PRIMITIVE result (string, number, bool) — objects come back Null; use
 /// [`probe`] for those. A promise is awaited.
+///
+/// Null is also what a CALL THAT FAILED reads as, and saying nothing about it cost a day and a
+/// half (#s839): on linux-build three cases failed with three symptoms — a Null reading here, a
+/// renderer verdict of `(-1, -1)`, a wait whose event never came — and only reasoning about
+/// `typeof window.__settle` being Null rather than `"undefined"` got as far as "the page could
+/// not be asked". So a failure now SAYS so on stderr, with the reason and the expression
+/// ([`eval_trouble`]). That is the whole change: the answer is still Null, because about 2,700
+/// call sites read Null as "not there yet", and a panic here would turn a page's own null into a
+/// red case.
+///
+/// It paid for itself at once. The reason it printed named headless_chrome's own transport, and
+/// #s842 is what that turned out to be: ONE call quiet for longer than `idle_browser_timeout`
+/// (30 s by default, which the suite never set) closes the connection for good, so every later
+/// call in the case fails too. All three symptoms were that, on a browser that never died.
+///
+/// What it does NOT report is a JS exception, deliberately: `Tab::evaluate` drops
+/// `exceptionDetails` and answers `Ok` with no value, so a throw is indistinguishable here from a
+/// null — and many [`until`] predicates dereference a `querySelector` that is legitimately absent
+/// while a page loads, so reporting throws would print on every poll.
 pub fn eval(tab: &headless_chrome::Tab, js: &str) -> serde_json::Value {
-    tab.evaluate(js, true)
-        .ok()
-        .and_then(|r| r.value)
-        .unwrap_or(serde_json::Value::Null)
+    match tab.evaluate(js, true) {
+        Ok(r) => r.value.unwrap_or(serde_json::Value::Null),
+        Err(e) => {
+            eval_trouble(&e.to_string(), js);
+            serde_json::Value::Null
+        }
+    }
+}
+
+/// Say on stderr that a call failed, and why (#s839). Once per CASE for each distinct reason: a
+/// case may call [`eval`] thousands of times and a flood would bury its own failure, while a set
+/// kept per process would spend the one line on the first case to hit it — `browser_follow` runs
+/// 282 cases in one process, and #s842 means more than one of them can. Written with
+/// `write_all`, as [`report_loop_notices`] is, since libtest discards a passing case's
+/// `eprintln!` and the case that needs the line may not be the one that earned it.
+fn eval_trouble(why: &str, js: &str) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let case = std::thread::current().name().unwrap_or("?").to_string();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    // A reason is one of CDP's fixed sentences, so the set is bounded in practice; the cap is for
+    // the day one of them carries an id.
+    if said.len() > 256 || !said.insert((case.clone(), why.to_string())) {
+        return;
+    }
+    drop(said);
+    let first = js.lines().next().unwrap_or("").trim();
+    let shown: String = first.chars().take(80).collect();
+    let line = format!(
+        "harness::eval: the page could not be asked in {case}, so the reading is Null: {why} (asking: {shown}{})\n",
+        if first.chars().count() > 80 { "…" } else { "" }
+    );
+    let _ = std::io::stderr().write_all(line.as_bytes());
 }
 
 /// A JS expression's result as JSON — the way an OBJECT crosses the CDP boundary by value.
@@ -3479,10 +3527,19 @@ pub fn renderer_activity(tab: &headless_chrome::Tab, ms: u64) -> (i64, i64) {
 /// verbatim — none in either sample is the #204 signature (nothing painted or dispatched while
 /// the main thread still answers layout), and a reader who sees it reads the renderer before
 /// reading the engine. Not a verdict: a fresh headless tab ticks lazily on its own.
+///
+/// `(-1, -1)` is not a stall at all: it is what [`renderer_activity`] answers when the page
+/// could not be asked, and the line used to read it out as the #204 signature, which is how one
+/// closed connection (#s842) was diagnosed as a renderer stall for a day (#s839). So it says
+/// that instead, and [`eval`] has already said why on stderr.
 pub fn renderer_verdict(tab: &headless_chrome::Tab) -> String {
     let first = renderer_activity(tab, 300);
     std::thread::sleep(Duration::from_millis(300));
     let second = renderer_activity(tab, 300);
+    let unasked = (-1, -1);
+    if first == unasked && second == unasked {
+        return format!("renderer (frames, scroll events) in two 300 ms samples of scroll activity: {first:?}, {second:?} — the page could not be asked at all, which is NOT the #204 signature: read the harness::eval line above for why (#s842)");
+    }
     format!("renderer (frames, scroll events) in two 300 ms samples of scroll activity: {first:?}, {second:?} — none in either is the #204 signature: a renderer stall, not an engine bug")
 }
 
