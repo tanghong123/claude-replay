@@ -86,17 +86,30 @@ for b in "${bins[@]}"; do targets+=(--test "$b"); done
 # `${a[@]+"${a[@]}"}`: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targets[@]}" --no-run || exit 1
 
-# Each binary runs in a process group of its own (job control), so an interrupt or a SIGTERM to
-# the script ends every binary's cargo, test process, monitors and Chromes: a non-interactive
-# shell's background jobs ignore SIGINT, and the harness reaps a browser only once its owner is gone.
-set -m
-stop() {
-  trap - INT TERM HUP
-  for p in $(jobs -p); do kill -TERM -- "-$p" 2>/dev/null; done
-  echo "browser-suite: stopped; every binary's processes were sent SIGTERM" >&2
-  exit 130
+# The binaries stay in the script's own process group, which remote-run and box-run signal as a
+# whole when they end or withdraw a run. The script's own interrupt passes on as SIGTERM to that
+# group: a non-interactive shell's background jobs ignore SIGINT, and the harness reaps a browser
+# only once its owner is gone. What failed cases left is kept first.
+keep_failed() {
+  [ -n "$run_tmp" ] || return 0
+  # A case that passed removed its root; what is left is a failed case's, kept for diagnosis.
+  for d in "$run_tmp"/cr-browser-follow-*; do
+    [ -d "$d" ] || continue
+    mkdir -p "$logs/kept"
+    mv "$d" "$logs/kept/"
+  done
 }
-trap stop INT TERM HUP
+stop() {
+  trap '' INT TERM HUP
+  kill -TERM 0
+  wait
+  keep_failed
+  echo "browser-suite: stopped; every binary's processes were sent SIGTERM" >&2
+  exit "$1"
+}
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'stop 129' HUP
 
 echo "browser-suite: running ${#bins[@]} binaries, $jobs at once, from $(date -u +%H:%M:%SZ)"
 for b in "${bins[@]}"; do
@@ -105,21 +118,13 @@ for b in "${bins[@]}"; do
   (
     start=$(date +%s)
     cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests --test "$b" --no-fail-fast \
-      -- --ignored --skip known_red ${filters[@]+"${filters[@]}"} > "$logs/$b.log" 2>&1
+      -- --ignored --skip known_red ${filters[@]+"${filters[@]}"} < /dev/null > "$logs/$b.log" 2>&1
     echo "$? $(($(date +%s) - start))" > "$logs/$b.status"
   ) &
 done
 wait
 trap - INT TERM HUP
-
-if [ -n "$run_tmp" ]; then
-  # A case that passed removed its root; what is left is a failed case's, kept for diagnosis.
-  for d in "$run_tmp"/cr-browser-follow-*; do
-    [ -d "$d" ] || continue
-    mkdir -p "$logs/kept"
-    mv "$d" "$logs/kept/"
-  done
-fi
+keep_failed
 
 failed=0
 for b in "${bins[@]}"; do

@@ -1384,7 +1384,7 @@ delivered is offered (`ToolUse::delivered` → `head.files`), not only the first
   `scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
   them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
   --all` runs, holds that list to the cases that name a `target_os`, both ways); they run once a
-  day on main in the owner's own process, and for a change to macOS-specific code.
+  day on main (the recurring task #s837), and for a change to macOS-specific code.
   `tests/harness/mod.rs` is the kit
   every case uses: `Stores` (a hermetic world of agent stores under the case's scratch root —
   nothing a case measures comes from this machine's sessions), record builders and
@@ -1914,7 +1914,7 @@ risk, approves and lands it under the owner's account without asking, once all t
    before that runs the cases the change touches there, or leans on CI's browser legs on the change
    (the owner, 2026-11-18, then 2026-12-04, #s833). The cases with a macOS half
    (`scripts/browser-mac-only.sh`) run on a Mac only for a change to macOS-specific code; the
-   owner's own process runs them on main once a day.
+   recurring task #s837 runs them on main once a day.
 2. **Green.** CI passed on that exact head: `fmt · clippy · test`, `secrets · blocked emails`,
    `version guard` and `browser (real Chrome)`.
 3. **Current.** main is merged in (or the branch rebased onto it), and the result is still green.

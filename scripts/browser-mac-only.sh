@@ -2,9 +2,9 @@
 # The browser cases with a macOS half that no Linux run checks (#s833).
 #
 # The browser suite runs on Linux (CI's browser legs, and the owner's build box); these cases
-# branch on the platform, and only a Mac runs their macOS half: once a day on main, in the owner's
-# own process (as the daily review of transcript formats is), and for a change to macOS-specific
-# code. Each line of CASES is `<test binary> <case>`, and
+# branch on the platform, and only a Mac runs their macOS half: once a day on main (the recurring
+# task #s837 in the repository's queue), and for a change to macOS-specific code. Each line of
+# CASES is `<test binary> <case>`, and
 # fixture_environment's `every_case_with_a_macos_half_is_listed_for_the_mac` holds the list to
 # the cases that name a target_os.
 #
