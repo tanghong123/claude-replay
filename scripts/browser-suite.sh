@@ -86,10 +86,18 @@ for b in "${bins[@]}"; do targets+=(--test "$b"); done
 # `${a[@]+"${a[@]}"}`: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 cargo test ${scratch[@]+"${scratch[@]}"} -p claude-replay-browser-tests "${targets[@]}" --no-run || exit 1
 
-# The binaries stay in the script's own process group, which remote-run and box-run signal as a
-# whole when they end or withdraw a run. The script's own interrupt passes on as SIGTERM to that
-# group: a non-interactive shell's background jobs ignore SIGINT, and the harness reaps a browser
-# only once its owner is gone. What failed cases left is kept first.
+# The binaries stay in the script's process group, which remote-run signals as a whole when it
+# ends or stops a run. The script's own interrupt passes on as SIGTERM to every process below it,
+# and to nothing else: under box-run the group is box-run's, and its starter's, so `kill 0` would
+# end them and any suite beside this one. (A non-interactive shell's background jobs ignore SIGINT,
+# and the harness reaps a browser only once its owner is gone.) What failed cases left is kept.
+below() {
+  local kid
+  for kid in $(pgrep -P "$1" 2>/dev/null); do
+    echo "$kid"
+    below "$kid"
+  done
+}
 keep_failed() {
   [ -n "$run_tmp" ] || return 0
   # A case that passed removed its root; what is left is a failed case's, kept for diagnosis.
@@ -101,7 +109,10 @@ keep_failed() {
 }
 stop() {
   trap '' INT TERM HUP
-  kill -TERM 0
+  local pids
+  pids=$(below $$)
+  # shellcheck disable=SC2086 # one word per pid
+  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
   wait
   keep_failed
   echo "browser-suite: stopped; every binary's processes were sent SIGTERM" >&2
