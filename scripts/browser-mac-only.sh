@@ -7,10 +7,8 @@
 # fixture_environment's `every_case_with_a_macos_half_is_listed_for_the_mac` holds the list to
 # the cases that name a target_os.
 #
-# Usage: scripts/browser-mac-only.sh            run them (macOS only)
+# Usage: scripts/browser-mac-only.sh            build the monitor, then run them (macOS only)
 #        scripts/browser-mac-only.sh --list     print the list
-# Build the monitor first, as for any browser case:
-#   cargo build --release -p claude-monitor --features claude-monitor/codex-native
 set -euo pipefail
 
 CASES='
@@ -36,6 +34,8 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 
 cd "$(dirname "$0")/.."
+# The cases drive the release monitor, built with Codex native mode as for any browser case.
+cargo build --release -p claude-monitor --features claude-monitor/codex-native
 status=0
 for bin in $(printf '%s\n' "$CASES" | awk 'NF {print $1}' | sort -u); do
   names=$(printf '%s\n' "$CASES" | awk -v b="$bin" '$1 == b {print $2}')
