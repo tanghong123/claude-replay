@@ -400,6 +400,81 @@ fn no_case_writes_a_monitor_port_into_an_address() {
     );
 }
 
+/// #s833: the suite runs on Linux (CI's legs and the owner's build box), so a case that branches on
+/// the platform has a macOS half only a Mac checks, and `scripts/browser-mac-only.sh` runs those
+/// there, once a day and for a change to macOS-specific code. The scan reads every test file for a
+/// case that names a target OS and holds the script's list to them both ways: a new such case is
+/// listed (or named here as one that does nothing on macOS), and a listed case still branches.
+#[test]
+fn every_case_with_a_macos_half_is_listed_for_the_mac() {
+    // A case that returns at once on macOS: Linux runs all of it.
+    const NOTHING_ON_MACOS: &[&str] =
+        &["browser_follow a_slow_reload_for_the_pairing_cookie_happens_once"];
+    let needle = concat!("target", "_os");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut branching = std::collections::BTreeSet::new();
+    let mut files: Vec<_> = std::fs::read_dir(root.join("tests"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    for file in &files {
+        let bin = file.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some(name) = line.strip_prefix("fn ").and_then(|l| l.split('(').next()) else {
+                continue;
+            };
+            // The attributes and doc comment above the case, and its body down to the closing brace.
+            let head = lines[..at]
+                .iter()
+                .rev()
+                .take_while(|l| l.starts_with("#[") || l.starts_with("///"))
+                .copied()
+                .collect::<Vec<_>>();
+            if !head.iter().any(|l| l.trim() == "#[test]") {
+                continue;
+            }
+            let mut body = lines[at..].iter().take_while(|l| **l != "}");
+            if head
+                .iter()
+                .any(|l| l.starts_with("#[") && l.contains(needle))
+                || body.any(|l| l.contains(needle))
+            {
+                branching.insert(format!("{bin} {name}"));
+            }
+        }
+    }
+    let script = std::fs::read_to_string(root.join("../scripts/browser-mac-only.sh")).unwrap();
+    let listed: std::collections::BTreeSet<String> = script
+        .split("CASES='")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .expect("the script's CASES list")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    let quiet: std::collections::BTreeSet<String> =
+        NOTHING_ON_MACOS.iter().map(|s| s.to_string()).collect();
+    let unlisted: Vec<_> = branching
+        .difference(&listed)
+        .filter(|c| !quiet.contains(*c))
+        .collect();
+    let stale: Vec<_> = listed.difference(&branching).collect();
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "scripts/browser-mac-only.sh lists the cases with a macOS half: add {unlisted:?}, drop {stale:?}"
+    );
+    assert!(
+        quiet.is_subset(&branching),
+        "a case named as doing nothing on macOS no longer names a target OS: {:?}",
+        quiet.difference(&branching).collect::<Vec<_>>()
+    );
+}
+
 /// #s495: where there is no `lsof` (a Linux runner may lack it), a held port's holder is read off
 /// `ss -Hltnp`, in the same `command (pid N)` form the spawn's panic names.
 #[test]
