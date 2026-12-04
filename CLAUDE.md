@@ -1378,8 +1378,9 @@ delivered is offered (`ToolUse::delivered` → `head.files`), not only the first
   2026-12-04: headless Chrome on Linux, the Mac's cases once a day). `scripts/browser-suite.sh`
   runs every binary at once, each a lock of its own (`harness::serial`), so the suite takes as long
   as its longest binary; on Linux, where `target/` is too deep a path for Chrome's singleton socket
-  (`TMPDIR` holds it there, 107 bytes at most), the cases' scratch goes in the run's own `TMPDIR`
-  and a failed case's root is moved to `target/browser-suite/kept/` at the end. It prints each
+  (`TMPDIR` holds it there, 107 bytes at most), the cases' scratch goes in a folder of its own
+  under `/tmp` (root's and sticky, as Codex native mode requires of a socket's every ancestor),
+  removed at the end once a failed case's root is moved to `target/browser-suite/kept/`. It prints each
   binary's result and the failing cases' names, and an interrupt ends every binary's processes.
   `scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
   them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
@@ -1853,8 +1854,8 @@ harness's roots (`cr-browser-follow-<pid>-<case>`, `cr-browser-state-<pid>`,
 `chrome.noindex/cr-browser-chrome-<pid>-<n>`), one per case per run and ~0.3 GB for a walk over a long
 session. A case that PASSES removes its own as its `serial()` guard goes (#s142: a day's suites
 had left 741 of them, 13.6 GB); a failed case keeps its root for diagnosis, as `CR_KEEP_SCRATCH=1`
-keeps every root (where `scripts/browser-suite.sh` moved the scratch to a run's own `TMPDIR`, it
-moves a failed case's root to `target/browser-suite/kept/` before that folder can go). The root holds each monitor's stderr (`monitor-<port>.stderr`, #s410): its
+keeps every root (where `scripts/browser-suite.sh` moved the scratch under `/tmp`, it moves a
+failed case's root to `target/browser-suite/kept/` before it removes that folder). The root holds each monitor's stderr (`monitor-<port>.stderr`, #s410): its
 refusal lines, and every owner wait of Codex native mode that refused or took over a second (the
 harness sets `AGENT_MONITOR_TRACE_OWNER`), which a native-mode case failing under load needs. What is left the sweep prunes by the LIVENESS of the pid in the name, not by
 age (#205: the age rule had kept 43 GB of them after one day's runs); a running suite's roots are

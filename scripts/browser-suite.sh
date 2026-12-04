@@ -49,20 +49,22 @@ fi
 # `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket`, which must fit in 107 bytes, and
 # .cargo/config.toml points TMPDIR at the workspace's target/ (as cargo resolves it: symlinks
 # followed): in a deep checkout (a build box's mirror of one) every Chrome aborts with "Socket path
-# too long" before it says anything. There the cases' scratch goes in the temporary folder this run
-# was given instead, and the scratch of a failed case is moved to kept/ at the end, since that
-# folder may go with the run.
+# too long" before it says anything. There the cases' scratch goes in a folder of the script's own
+# under /tmp instead, removed at the end once a failed case's scratch is moved to kept/. Under /tmp,
+# not the folder a run was given (the build box's is under /apsara/rr): Codex native mode refuses a
+# socket below a folder another user could replace, and /apsara belongs to another account; /tmp
+# is root's and sticky, which it accepts.
 bytes() { printf %s "$1" | LC_ALL=C wc -c | tr -d ' '; }
 scratch=()
 run_tmp=""
 target="$(pwd -P)/target"
 if [ "$(uname -s)" = Linux ] && [ "$(bytes "$target")" -gt 61 ]; then
-  run_tmp="${TMPDIR:-}"
-  if [ -z "$run_tmp" ] || [ ! -d "$run_tmp" ] || [ "$(bytes "$run_tmp")" -gt 61 ]; then
-    echo "browser-suite: $target is too long a path for Chrome's socket, and TMPDIR names no short folder to use instead" >&2
+  if ! run_tmp=$(mktemp -d /tmp/crbs-XXXXXX); then
+    echo "browser-suite: $target is too long a path for Chrome's socket, and no folder could be made under /tmp" >&2
     exit 2
   fi
   echo "browser-suite: the cases' scratch goes in $run_tmp ($target is too long a path for Chrome's socket)"
+  trap 'rm -rf "${run_tmp:?}"' EXIT
   # One key per --config: cargo refuses an inline table there.
   scratch=(--config "env.TMPDIR.value=\"$run_tmp\"" --config env.TMPDIR.force=true
     --config env.TMPDIR.relative=false)
