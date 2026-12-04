@@ -527,7 +527,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v114: #s838 — only a prompt the person typed gives a file: not an agent's prompt to a
 /// sub-agent or a one-shot, a record of another origin, an element another tool typed into the
 /// pane, or the passage a reply quotes. A v113 stream may hold a file one of those named as given.
-pub const FOLD_VERSION: u16 = 114;
+///
+/// v115: #s843 — a safety-stop note saying the client kept nothing of the stopped reply
+/// (`isVirtual`, Claude Code 2.1.335+) is that reply's `Block::SafetyStop` mark with no category,
+/// though no record of the reply exists. A v114 stream holds such a note as a plain result line.
+pub const FOLD_VERSION: u16 = 115;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

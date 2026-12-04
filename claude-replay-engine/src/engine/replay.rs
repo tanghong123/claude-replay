@@ -645,16 +645,30 @@ impl<'a> Replayer<'a> {
                         }
                     }
                 }
-                // #s470: the API-error form of the same stop folds the same way.
-                Message::RefusedNote { id, text } | Message::RefusedError { id, text } => {
-                    match self.refused.remove(id) {
-                        Some(category) => self.out.push(Block::SafetyStop {
+                // #s843: a note saying the client kept nothing of the reply is the mark with no
+                // reply met, and no category to read.
+                Message::RefusedNote {
+                    id,
+                    text,
+                    kept_nothing,
+                } => {
+                    let stop = self.refused.remove(id).or(kept_nothing.then_some(None));
+                    self.out.push(match stop {
+                        Some(category) => Block::SafetyStop {
                             category,
                             note: text.clone(),
-                        }),
-                        None => self.out.push(Block::ToolResult(text.clone())),
-                    }
+                        },
+                        None => Block::ToolResult(text.clone()),
+                    });
                 }
+                // #s470: the API-error form of the same stop folds the same way.
+                Message::RefusedError { id, text } => match self.refused.remove(id) {
+                    Some(category) => self.out.push(Block::SafetyStop {
+                        category,
+                        note: text.clone(),
+                    }),
+                    None => self.out.push(Block::ToolResult(text.clone())),
+                },
                 Message::ReplyRecord { uuid } => {
                     self.replies
                         .push((uuid.clone(), self.base + self.out.len()));

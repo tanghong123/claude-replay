@@ -186,9 +186,17 @@ fn refused_note(v: &Value, injected: Injected, m: Message) -> Message {
         ) => Message::RefusedNote {
             id: id.to_string(),
             text,
+            kept_nothing: kept_nothing_of_reply(v),
         },
         (_, m) => m,
     }
+}
+
+/// Whether a stopped reply's note says the client kept nothing of that reply (#s843): `isVirtual`
+/// `true`, which Claude Code 2.1.335+ sets on the note when the stopped reply left no message and
+/// nothing streamed, so the transcript holds no record of it. Both parse paths ask this one rule.
+fn kept_nothing_of_reply(v: &Value) -> bool {
+    v.get("isVirtual").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// The client's note to the model after it withdrew a reply whose tool call it could not use
@@ -1708,6 +1716,26 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // for the owner; (2) a value other than `true`; (3) the key on another record type, or
             // on a note whose `refusedMessageId` names no stopped reply.
             "refusalRetry",
+            // #s843 (client 2.1.335, from about 2026-12-03T20:00Z, then 2.1.336): a boolean `true`
+            // on the continuation note above (`isMeta`, `turnCompanion`, `ownNote`,
+            // `refusedMessageId`, `refusalRetry`). As read in the 2.1.336 bundle, not measured: the
+            // client sets it only when the stopped reply produced nothing it kept (no message,
+            // nothing streamed). Measured 2026-12-04: 17 such notes in 7 transcripts on
+            // hong-devserver (10 in main sessions, 7 in sub-agents) and 10 in 3 on denali, every
+            // `isVirtual` record a note of this kind; on the 5 checked, the reply the note names
+            // has NO assistant record, its id only in the client's `data-flow-records` lines two
+            // before and two after the note. 1.609.0 then folded the note to a plain result line.
+            // READ since #s843, by the owner's choice on #s371: such a note is the reply's
+            // `Block::SafetyStop` mark with no reply met and no category (only the reply's own
+            // record carries one); a note without the key naming an unmet reply stays the result
+            // line. REVISIT: (1) the key on any other record: the 2.1.336 bundle also marks a
+            // PROMPT virtual when a resume left it unsent, which the page would draw as the
+            // person's words though it was never sent, a RENDER question for the owner, queued
+            // with counts and client version; (2) the key on an assistant record, which the client
+            // counts as zero tokens and never as a real reply: check the metrics fold before
+            // pricing one; (3) a virtual note whose stopped reply does have a record (it then
+            // folds with the reply's category, as any met note does).
+            "isVirtual",
             // #s500 (client 2.1.325): on the note the client writes to the model after it withdrew
             // a reply whose tool call it could not use (`isMeta`, `turnCompanion`, a string content
             // "The previous response failed to produce a valid tool call. Please retry the tool
@@ -7401,7 +7429,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     } else if injected {
                         let before = out.len();
                         push_injected(s, &mut out);
-                        // #s378 mirror: the note naming a stopped reply this parse met is its mark.
+                        // #s378 mirror: the note naming a stopped reply this parse met is its mark,
+                        // and so is one saying the client kept nothing of it (#s843).
                         let named = (injection == Injected::Meta)
                             .then(|| v.get("refusedMessageId").and_then(Value::as_str))
                             .flatten();
@@ -7409,7 +7438,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             if out.len() == before + 1
                                 && matches!(out.last(), Some(Block::ToolResult(_)))
                             {
-                                if let Some(category) = refused.remove(id) {
+                                let stop = refused
+                                    .remove(id)
+                                    .or(kept_nothing_of_reply(&v).then_some(None));
+                                if let Some(category) = stop {
                                     if let Some(Block::ToolResult(note)) = out.pop() {
                                         out.push(Block::SafetyStop { category, note });
                                     }
@@ -14518,6 +14550,97 @@ mod tests {
             parse_main(jsonl.lines(), &mut Vec::new()),
             "both parse paths agree"
         );
+    }
+
+    /// #s843: Claude Code 2.1.335+ marks the continuation note `isVirtual: true` when it kept
+    /// nothing of the stopped reply, and then the transcript holds NO record of that reply: its
+    /// id is only in the client's `data-flow-records` lines two before and two after the note
+    /// (measured 2026-12-04). By the owner's choice on #s371 the note is still the reply's mark,
+    /// ONE `SafetyStop` with no category (only the reply's record carries one), on both parse
+    /// paths; the key is known, so the sweep reports nothing. Without the key, a note naming a
+    /// reply the fold never met stays the result line it was. The fixture's `data-flow-records`
+    /// lines are empty stand-ins (the real ones carry the reply's id, and an `api-request` sits
+    /// between the note and the second): the fold reads none of them.
+    #[test]
+    fn a_stop_whose_reply_kept_nothing_is_still_its_mark() {
+        unknown_watch_keys(true);
+        const NOTE: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded.";
+        let jsonl = r##"
+{"type":"user","version":"2.1.336","sessionId":"s-s843","uuid":"u1","timestamp":"2026-12-04T01:00:00.000Z","message":{"role":"user","content":"chart the shearwater burrows"}}
+{"type":"data-flow-records","sessionId":"s-s843","v":1,"records":[]}
+{"type":"system","subtype":"informational","level":"notice","isMeta":false,"version":"2.1.336","sessionId":"s-s843","uuid":"y1","timestamp":"2026-12-04T01:00:01.500Z","content":"The safeguards stopped the response above · continuing once with that noted"}
+{"type":"user","version":"2.1.336","sessionId":"s-s843","uuid":"u2","timestamp":"2026-12-04T01:00:02.000Z","isMeta":true,"turnCompanion":true,"isVirtual":true,"ownNote":true,"refusalRetry":true,"refusedMessageId":"msg_s843a","message":{"role":"user","content":"NOTE"}}
+{"type":"data-flow-records","sessionId":"s-s843","v":1,"records":[]}
+{"type":"assistant","version":"2.1.336","sessionId":"s-s843","uuid":"a2","timestamp":"2026-12-04T01:00:03.000Z","message":{"id":"msg_s843b","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"The burrow chart is in shearwater-notes.md."}]}}
+"##
+        .replace("NOTE", NOTE);
+        let blocks = parse(&jsonl);
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s843"))
+            .collect();
+        assert!(seen.is_empty(), "nothing reported: {seen:?}");
+        let marks: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::SafetyStop { .. }))
+            .collect();
+        assert_eq!(
+            marks,
+            [&Block::SafetyStop {
+                category: None,
+                note: NOTE.into()
+            }],
+            "one mark, no category, the note whole: {blocks:#?}"
+        );
+        assert!(
+            !blocks.iter().any(|b| matches!(b, Block::ToolResult(t) if t.contains("stopped by a safety classifier"))),
+            "the note does not draw as its own result line: {blocks:#?}"
+        );
+        assert!(
+            matches!(
+                blocks.last(),
+                Some(Block::AssistantText(_) | Block::AssistantMessage { .. })
+            ),
+            "the agent goes on as before: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(jsonl.lines(), &mut Vec::new()),
+            "both parse paths agree"
+        );
+        // Without the key the same note names a reply the fold never met: the result line.
+        let plain = jsonl.replace(r#""isVirtual":true,"#, "");
+        let blocks = parse(&plain);
+        assert!(
+            !blocks.iter().any(|b| matches!(b, Block::SafetyStop { .. })),
+            "{blocks:#?}"
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| matches!(b, Block::ToolResult(t) if t == NOTE)),
+            "{blocks:#?}"
+        );
+        assert_eq!(blocks, parse_main(plain.lines(), &mut Vec::new()));
+        // A virtual note whose reply the fold did meet folds with that reply's category.
+        let met = jsonl.replacen(
+            r#"{"type":"data-flow-records","sessionId":"s-s843","v":1,"records":[]}"#,
+            r#"{"type":"assistant","version":"2.1.336","sessionId":"s-s843","uuid":"a1","timestamp":"2026-12-04T01:00:01.000Z","message":{"id":"msg_s843a","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"This request was flagged."},"content":[{"type":"thinking","thinking":"The burrows face the sea.","signature":"x"}]}}"#,
+            1,
+        );
+        let blocks = parse(&met);
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|b| matches!(b, Block::SafetyStop { .. }))
+                .collect::<Vec<_>>(),
+            [&Block::SafetyStop {
+                category: Some("cyber".into()),
+                note: NOTE.into()
+            }],
+            "{blocks:#?}"
+        );
+        assert_eq!(blocks, parse_main(met.lines(), &mut Vec::new()));
     }
 
     /// #s470: Claude Code 2.1.322 records the same stop another way — no note, but its synthetic

@@ -302,3 +302,72 @@ fn an_api_error_naming_a_stopped_reply_is_its_mark_across_every_resume_point() {
         "the test must resume between the third reply and the record naming it: {resumed:?}"
     );
 }
+
+/// #s843: the note Claude Code 2.1.335+ marks `isVirtual` when it kept nothing of the stopped
+/// reply, which then has no record, as 2.1.336 writes it (the bookkeeping lines around it carry
+/// nothing the fold reads).
+fn virtual_note(id: &str, at: u32) -> Vec<String> {
+    let flow = json!({"type": "data-flow-records", "sessionId": "s-s843", "v": 1, "records": []})
+        .to_string();
+    let note = json!({
+        "type": "user",
+        "version": "2.1.336",
+        "timestamp": format!("2026-11-06T01:00:{at:02}.300Z"),
+        "isMeta": true,
+        "turnCompanion": true,
+        "isVirtual": true,
+        "ownNote": true,
+        "refusalRetry": true,
+        "refusedMessageId": id,
+        "message": {"role": "user", "content": NOTE},
+    })
+    .to_string();
+    vec![flow.clone(), notice(at), note, flow]
+}
+
+fn bare_marks(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .filter(|b| matches!(b, Block::SafetyStop { category: None, note } if note == NOTE))
+        .count()
+}
+
+#[test]
+fn a_stop_whose_reply_kept_nothing_is_marked_across_every_resume_point() {
+    let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
+    let mut lines = vec![prompt("chart the shearwater burrows", 1)];
+    lines.extend(virtual_note("msg_v1", 1));
+    lines.push(reply(1));
+    lines.push(prompt("and the petrel nests", 2));
+    lines.push(reply(2));
+    lines.push(prompt("count them again", 3));
+    lines.push(stopped("msg_b", 3));
+    lines.push(note("msg_b", 3));
+    lines.push(reply(3));
+    lines.push(prompt("and the gannets", 4));
+    lines.extend(virtual_note("msg_v2", 4));
+    lines.push(reply(4));
+    let mut cold = SessionAccumulator::new(adapter);
+    let mut offset = 0;
+    for line in &lines {
+        cold.advance_at(offset, line);
+        offset += line.len() as u64 + 1;
+    }
+    let expected = cold.fold().0;
+    assert_eq!(bare_marks(&expected), 2, "{expected:#?}");
+    assert_eq!(marks(&expected), 1, "{expected:#?}");
+    assert!(
+        !expected
+            .iter()
+            .any(|b| matches!(b, Block::ToolResult(t) if t == NOTE)),
+        "{expected:#?}"
+    );
+    let resumed = resume_everywhere(&lines, &expected);
+    let head = |committed: usize| &expected[..committed.min(expected.len())];
+    assert!(
+        resumed
+            .iter()
+            .any(|&(_, committed)| bare_marks(head(committed)) == 1),
+        "the test must resume between the two notes that kept nothing: {resumed:?}"
+    );
+}

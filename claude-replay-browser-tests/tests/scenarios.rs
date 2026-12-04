@@ -22203,13 +22203,15 @@ fn scenario_a_reply_the_safety_classifier_stopped_is_marked(
              'cyber': {{ prompt: 'Chart the skua burrows', answer: 'The burrow map is in skua-notes.md', \
                          note: 'Do not produce that content again' }}, \
              'reasoning_extraction': {{ prompt: 'Count the petrel nests', answer: 'Forty nests on the north cliff', \
-                         note: 'API Error: the petrel count reply' }} \
+                         note: 'API Error: the petrel count reply' }}, \
+             'none': {{ prompt: 'Name the gannet ledges', answer: 'The ledges are named in gannet-notes.md', \
+                         note: 'Do not produce that content again' }} \
            }}; \
            var marks = names.map(function(n){{ \
              var head = n.closest('.fold-h, .renderer-head') || n.parentElement; \
              var target = head.querySelector('.tool-target, .renderer-target'); \
-             var category = target ? target.textContent.trim() : null; \
-             var stop = stops[category] || {{}}; \
+             var category = (target && target.textContent.trim()) || null; \
+             var stop = stops[category || 'none'] || {{}}; \
              var prompt = stop.prompt ? find('p, .uturn, .user', stop.prompt) : null; \
              var answer = stop.answer ? find('p', stop.answer) : null; \
              var box = n.closest('.fold, .renderer'); \
@@ -22243,10 +22245,10 @@ fn scenario_a_reply_the_safety_classifier_stopped_is_marked(
         }
         panic!("{surface:?}: {what}: {last}");
     };
-    let last = poll("two marks, drawn", &|v| {
+    let last = poll("three marks, drawn", &|v| {
         v["marks"]
             .as_array()
-            .is_some_and(|m| m.len() == 2 && m.iter().all(|m| m["shown"] == true))
+            .is_some_and(|m| m.len() == 3 && m.iter().all(|m| m["shown"] == true))
     });
     let marks = last["marks"].as_array().unwrap();
     assert_eq!(
@@ -22254,9 +22256,14 @@ fn scenario_a_reply_the_safety_classifier_stopped_is_marked(
             .iter()
             .map(|m| m["target"].clone())
             .collect::<Vec<_>>(),
-        ["cyber", "reasoning_extraction"],
+        [
+            serde_json::json!("cyber"),
+            serde_json::json!("reasoning_extraction"),
+            serde_json::Value::Null
+        ],
         "{surface:?}: each with its category beside it, the note form then the API-error form \
-         (#s470): {last}"
+         (#s470), then the note of a reply the client kept nothing of, with no category (#s843): \
+         {last}"
     );
     for mark in marks {
         assert_eq!(
@@ -22278,7 +22285,11 @@ fn scenario_a_reply_the_safety_classifier_stopped_is_marked(
     );
     // Opening a mark shows its note, as opening any fold does: the note under the first, the
     // client's API-error text under the second.
-    for (i, which) in [(0, "the note"), (1, "the API error's text")] {
+    for (i, which) in [
+        (0, "the note"),
+        (1, "the API error's text"),
+        (2, "the note of a reply that kept nothing"),
+    ] {
         let open = format!(
             "(function(){{ \
                var n = [...document.querySelectorAll('.tool-name, .renderer-title')] \
@@ -22350,11 +22361,30 @@ fn safety_stop_fixture(name: &str) -> Fixture {
         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_s470", "content": "the call did not run"}]}
     }));
     transcript += &assistant_at("Forty nests on the north cliff.", &now_minus(30));
+    // #s843: a third prompt whose stopped reply the client kept nothing of, as Claude Code 2.1.336
+    // writes it: no record of the reply, its note marked `isVirtual`, the client's bookkeeping
+    // lines around it.
+    transcript += &user_at("Name the gannet ledges.", &now_minus(25));
+    let flow =
+        serde_json::json!({"type": "data-flow-records", "sessionId": SID, "v": 1, "records": []});
+    transcript += &line(flow.clone());
+    transcript += &line(serde_json::json!({
+        "type": "system", "subtype": "informational", "level": "notice", "isMeta": false, "cwd": "/r",
+        "timestamp": now_minus(22), "content": "The safeguards stopped the response above · continuing once with that noted"
+    }));
+    transcript += &line(serde_json::json!({
+        "type": "user", "cwd": "/r", "timestamp": now_minus(22), "version": "2.1.336", "isMeta": true,
+        "turnCompanion": true, "isVirtual": true, "ownNote": true, "refusalRetry": true,
+        "refusedMessageId": "msg_s843",
+        "message": {"role": "user", "content": "Your response above was stopped by a safety classifier — this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded."}
+    }));
+    transcript += &line(flow);
+    transcript += &assistant_at("The ledges are named in gannet-notes.md.", &now_minus(15));
     let path = stores.claude_session(SID, &transcript);
     Fixture {
         base,
         path,
-        turns: 14,
+        turns: 15,
     }
 }
 

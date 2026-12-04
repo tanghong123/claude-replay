@@ -204,8 +204,15 @@ pub enum Message {
     /// The client's note to the model that a reply was stopped (#s378), naming that reply's
     /// message id. Folds to `Block::SafetyStop` when the fold met the reply it names, and
     /// otherwise to the result line any other note is (`text` is exactly what that note's
-    /// `SystemNote` would have carried).
-    RefusedNote { id: String, text: String },
+    /// `SystemNote` would have carried). `kept_nothing` is the client's word that it kept nothing
+    /// of the stopped reply, so no record of it exists to be met (`isVirtual`, Claude Code 2.1.335+,
+    /// #s843): such a note is the mark all the same, with no category, since only the reply's own
+    /// record carries one.
+    RefusedNote {
+        id: String,
+        text: String,
+        kept_nothing: bool,
+    },
     /// The client's API-error record after a stopped reply, naming that reply (#s470, Claude Code
     /// 2.1.322): the same event as [`Message::RefusedNote`] recorded another way, and folded the
     /// same way, to the reply's `Block::SafetyStop` mark when the fold met the reply and otherwise
