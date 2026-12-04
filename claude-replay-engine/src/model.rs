@@ -815,6 +815,19 @@ pub struct Attachment {
     /// `FOLD_VERSION` bumped, or a cached session is resumed from records that predate it.
     #[serde(default)]
     pub lines: Option<u32>,
+    /// The person gave this file with their prompt (#s836), as the adapter's shaping found it:
+    /// Claude sets it on a `file` attachment that comes right after the person's prompt, with
+    /// nothing between, when that prompt names the file after an `@`. Claude Code writes the
+    /// same `file` record for a file it puts back into context after a compaction (measured,
+    /// 2.1.336: the same keys), so the record alone cannot say whose it is.
+    ///
+    /// It is what lets an adapter hand the file over ([`TranscriptAdapter::hands_over`]), which
+    /// serves it past the render allowlist, so it defaults to false: a cache written before the
+    /// field loads with nothing handed.
+    ///
+    /// [`TranscriptAdapter::hands_over`]: crate::adapter::TranscriptAdapter::hands_over
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub given: bool,
 }
 
 /// A **locator** for an attachment's content — never the bytes. A resident
@@ -1380,6 +1393,7 @@ mod tests {
         };
         let img = || {
             Block::Attachment(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Image,
                 name: "shot.png".into(),
@@ -1640,6 +1654,7 @@ mod tests {
         };
         let img = || {
             Block::Attachment(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Image,
                 name: "shot.png".into(),

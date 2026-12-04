@@ -1633,6 +1633,7 @@ mod tests {
     #[test]
     fn a_changed_on_disk_notice_says_so_and_other_kinds_keep_their_word() {
         let att = |kind| Attachment {
+            given: false,
             lines: None,
             kind,
             name: "CLAUDE.md".into(),

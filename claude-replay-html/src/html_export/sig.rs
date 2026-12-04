@@ -386,7 +386,12 @@ impl Cap {
             Cap::File => "file",
             Cap::Reveal => "reveal",
             Cap::Held => "held",
-            Cap::Handed => "handed",
+            // #s836: "handed2". A Claude file read back into context after a compaction was
+            // stamped as handed, and a handed stamp is served past the render allowlist with
+            // no ceiling to ask again. A page or phone that loaded one keeps it, so the domain
+            // moves: every stamp minted under the old rule stops verifying, and a page loaded
+            // again gets new ones for what is still handed.
+            Cap::Handed => "handed2",
         }
     }
 }
@@ -394,8 +399,19 @@ impl Cap {
 /// Stamp a path the renderer is about to offer, for ONE capability. `None` when there is no
 /// key — an unsigned path is inert, which is the safe direction to fail.
 pub(crate) fn sign(cap: Cap, path: &str) -> Option<String> {
-    let msg = format!("{}:{path}", cap.as_str());
+    sign_in(cap.as_str(), path)
+}
+
+fn sign_in(domain: &str, path: &str) -> Option<String> {
+    let msg = format!("{domain}:{path}");
     Some(to_hex(&hmac_sha256(key()?, msg.as_bytes())))
+}
+
+/// A handed stamp as it was minted before #s836 moved the domain: what a page or a phone that
+/// loaded one still holds.
+#[cfg(test)]
+pub(crate) fn handed_before_s836(path: &str) -> Option<String> {
+    sign_in("handed", path)
 }
 
 /// Whether `sig` is this server's stamp for `path` AND for this capability. Constant-time,
@@ -568,6 +584,12 @@ mod tests {
         ));
         assert!(!hands(&Policy::Never), "never means never, handed or not");
         assert!(hands(&Policy::Offered));
+        // #s836: a stamp minted in the old domain (a Claude file read back after a compaction
+        // was one) verifies as nothing now, handed or file.
+        let old = handed_before_s836(p).expect("a key");
+        assert_ne!(old, handed);
+        assert!(!verify(Cap::Handed, p, Some(&old)));
+        assert!(!verify(Cap::File, p, Some(&old)));
         assert!(
             hands(&Policy::Allow(vec![])),
             "an allowlist, even an empty one, does not withhold a handed file"

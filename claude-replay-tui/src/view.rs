@@ -4292,6 +4292,7 @@ mod tests {
         let blocks = vec![
             Block::UserText("go".into()),
             Block::Attachment(Attachment {
+                given: false,
                 lines: None,
                 kind: crate::model::AttachmentKind::Ref,
                 name: "src/lib.rs".into(),
@@ -4656,6 +4657,7 @@ mod tests {
 
         let off_img = (l0.len() + 1) as u64;
         let text = Attachment {
+            given: false,
             lines: None,
             kind: crate::model::AttachmentKind::File,
             name: "notes.md".into(),
@@ -4675,6 +4677,7 @@ mod tests {
 
         // A base64 image decodes to bytes; the extension comes from the loaded MIME type.
         let img = Attachment {
+            given: false,
             lines: None,
             kind: crate::model::AttachmentKind::Image,
             name: "shot".into(),

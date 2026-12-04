@@ -519,7 +519,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v112: #s831 — a compaction's summary leaves out the client's reminder naming the tools used
 /// before it (clients 2.1.331 on), as #s726 left out its notice. A v111 stream holds that reminder
 /// as text in the divider's summary.
-pub const FOLD_VERSION: u16 = 112;
+///
+/// v113: #s836 — a Claude `file` attachment carries `Attachment::given` where the person's
+/// prompt named it after an `@`, and only then is it handed over. A v112 stream holds every such
+/// attachment as not given.
+pub const FOLD_VERSION: u16 = 113;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

@@ -162,7 +162,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // file its output is written into (`file: {path, sig, fsig?, name}`).
     // v33: #s814 — an Artifact read of one file opens its body with a note offering the copy the
     // client saved of it, the same way.
-    const RECORD_SCHEMA: u16 = 33;
+    // v34: #s836 — a Claude file read back into context after a compaction is no longer stamped
+    // as handed (only a file the prompt named after an `@` is), and handed stamps are signed in
+    // a new domain, so every record carrying one is rendered again.
+    const RECORD_SCHEMA: u16 = 34;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -9696,6 +9699,7 @@ mod tests {
         .unwrap();
         let image = || {
             Block::Attachment(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Image,
                 name: "image.png".into(),
@@ -10330,6 +10334,18 @@ mod tests {
         );
         let r = handed(&video);
         assert!(r.stream.is_some(), "and a big one streams like any other");
+        // #s836: a handed stamp minted before the domain moved is what a page or a phone that
+        // loaded a compaction's re-read still holds; it opens nothing now.
+        let s = outside.join("secret").display().to_string();
+        let old = format!(
+            "path={s}&sig={}",
+            crate::html_export::sig::handed_before_s836(&s).unwrap()
+        );
+        assert_eq!(
+            service_routes(Some(&live), &dir, &get_request("file", &old, true)).code,
+            "404 Not Found",
+            "a handed stamp from before the domain moved reads as never offered"
+        );
 
         // Unpaired, the route is ABSENT, not merely narrowed (owner, 2026-08-27): reading the
         // local filesystem over HTTP is a capability the owner opts into with `--pair`, and an

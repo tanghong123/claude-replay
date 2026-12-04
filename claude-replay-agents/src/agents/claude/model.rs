@@ -5952,8 +5952,120 @@ fn compose_api_error_note(
 fn claude_keep_orphan(t: &str) -> bool {
     !is_boilerplate(t)
 }
-fn claude_finish(blocks: Vec<Block>) -> Vec<Block> {
+fn claude_finish(mut blocks: Vec<Block>) -> Vec<Block> {
+    mark_given(&mut blocks);
     claude_replay_engine::seam::coalesce_spans(blocks)
+}
+
+/// Marks each `file` attachment the person gave with their prompt (#s836). Claude Code writes a
+/// `file` record for each file a prompt names after an `@`, right after the prompt and before
+/// anything of the agent's, and the SAME record (the same keys, measured on 2.1.336) for each
+/// file it reads back into context after a compaction, `/compact`'s included. So a file is the
+/// person's only where it follows their prompt with nothing between but that prompt's other
+/// attachments, and the prompt names it as the client reads a mention ([`mentions`]). Anything
+/// else stays not given, and only a given file is handed over (`ClaudeAdapter::hands_over`).
+///
+/// It runs on each turn window `finish_turns` gets. A window starts at a turn head, so a
+/// prompt and the attachments after it are never split, and the marks are the same for a cold
+/// fold, a resumed one and the whole-file reference parser.
+pub(crate) fn mark_given(blocks: &mut [Block]) {
+    let mut open: Option<Vec<String>> = None;
+    for b in blocks.iter_mut() {
+        match b {
+            Block::UserText(text)
+            | Block::UserReply { text, .. }
+            | Block::UserInbox { text, .. } => open = Some(mentions(text)),
+            Block::Attachment(a) => {
+                if let (Some(tokens), AttachmentKind::File) = (&open, a.kind) {
+                    a.given = tokens
+                        .iter()
+                        .any(|t| names_file(t, &a.name, a.path.as_deref()));
+                }
+            }
+            _ => open = None,
+        }
+    }
+}
+
+/// The files a prompt names after an `@`, read as Claude Code reads them (2.1.336): an `@` at
+/// the start or after a space (or the CJK stops it also takes), then either a quoted `"…"` or
+/// everything up to the next space, a backslash-escaped space included; a line range (`#L1-2`)
+/// and trailing punctuation are not part of the name, nor is a leading `./`. An `@` inside a
+/// word (`x@notes.md`) names nothing, as for the client.
+fn mentions(text: &str) -> Vec<String> {
+    const BEFORE: &[char] = &['。', '、', '？', '！', '，', '（', '('];
+    const TRAILING: &[char] = &[
+        ',', '.', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '。', '、', '？', '！', '，', '：',
+        '；', '）',
+    ];
+    let mut out = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if c != '@' || (i > 0 && !chars[i - 1].is_whitespace() && !BEFORE.contains(&chars[i - 1])) {
+            continue;
+        }
+        let rest = &chars[i + 1..];
+        let raw: String = if rest.first() == Some(&'"') {
+            match rest[1..].iter().position(|&q| q == '"') {
+                Some(end) => rest[1..=end].iter().collect(),
+                None => continue,
+            }
+        } else {
+            let mut token = String::new();
+            let mut j = 0;
+            while j < rest.len() {
+                match rest[j] {
+                    '\\' if rest.get(j + 1) == Some(&' ') => {
+                        token.push(' ');
+                        j += 2;
+                    }
+                    ch if ch.is_whitespace() => break,
+                    ch => {
+                        token.push(ch);
+                        j += 1;
+                    }
+                }
+            }
+            token
+        };
+        let name = raw.split('#').next().unwrap_or("");
+        for t in [name, name.trim_end_matches(TRAILING)] {
+            let mut t = t;
+            while let Some(r) = t.strip_prefix("./") {
+                t = r;
+            }
+            if !t.is_empty() && !out.iter().any(|o: &String| o == t) {
+                out.push(t.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Whether a mention names this attachment: its path as the client displays it (relative to
+/// the session's folder), its absolute path, or a `~/` path that lands on that absolute path
+/// under a home folder (`/Users/<name>`, `/home/<name>`, `/root`).
+fn names_file(token: &str, display: &str, path: Option<&str>) -> bool {
+    if token == display {
+        return true;
+    }
+    let Some(path) = path else {
+        return false;
+    };
+    if token == path {
+        return true;
+    }
+    let Some(rest) = token.strip_prefix("~/").filter(|r| !r.is_empty()) else {
+        return false;
+    };
+    let Some(home) = path.strip_suffix(rest).and_then(|h| h.strip_suffix('/')) else {
+        return false;
+    };
+    home == "/root"
+        || ["/Users/", "/home/"].iter().any(|top| {
+            home.strip_prefix(top)
+                .is_some_and(|user| !user.is_empty() && !user.contains('/'))
+        })
 }
 
 /// Claude's `build_tool`: an `Agent`/`Task` spawn becomes a launched `SubAgent` block;
@@ -7649,6 +7761,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
             keep
         });
     }
+    mark_given(&mut out);
     claude_replay_engine::seam::coalesce_spans(out)
 }
 
@@ -7920,6 +8033,7 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
                 .and_then(|n| n.as_u64())
                 .and_then(|n| u32::try_from(n).ok());
             Some(Attachment {
+                given: false,
                 lines,
                 kind: AttachmentKind::File,
                 name,
@@ -7943,6 +8057,7 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
                 mime: None,
             });
             Some(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Plan,
                 name: path.map(basename).unwrap_or_else(|| "plan.md".to_string()),
@@ -7958,6 +8073,7 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
         "edited_text_file" => {
             let path = s("filename")?;
             Some(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Edited,
                 name: basename(path),
@@ -7972,6 +8088,7 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
                 .map(str::to_string)
                 .unwrap_or_else(|| basename(path));
             Some(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Ref,
                 name,
@@ -8105,6 +8222,7 @@ fn image_attachment(blk: &Value) -> Option<Attachment> {
             mime: Some(mime.clone()),
         });
     Some(Attachment {
+        given: false,
         lines: None,
         kind: AttachmentKind::Image,
         name: format!("image.{ext}"),
@@ -8258,6 +8376,7 @@ fn exit_plan_attachment(blk: &Value) -> Option<Attachment> {
         return None;
     }
     Some(Attachment {
+        given: false,
         lines: None,
         kind: AttachmentKind::Plan,
         name: "plan.md".to_string(),
@@ -9666,6 +9785,75 @@ mod tests {
             other => panic!("the one image loads its own bytes: {other:?}"),
         }
         assert!(nth_loaded_attachment(jsonl, 1).is_none());
+    }
+
+    /// #s836: a prompt's mentions, read as Claude Code 2.1.336 reads them: after a space, the
+    /// text's start or a CJK stop; a quoted name whole; a backslash-escaped space kept; the line
+    /// range, trailing punctuation and a leading `./` dropped; never an `@` inside a word.
+    #[test]
+    fn a_prompt_s_mentions_are_read_as_the_client_reads_them() {
+        let m = |t: &str| mentions(t);
+        assert_eq!(m("@notes.md"), ["notes.md"]);
+        assert_eq!(m("see @./notes.md#L3-9, then"), ["notes.md"]);
+        assert_eq!(m("both: @a.md and @b.md."), ["a.md", "b.md.", "b.md"]);
+        assert_eq!(m("@\"with space.md\" ok"), ["with space.md"]);
+        assert_eq!(m("@with\\ space.md ok"), ["with space.md"]);
+        assert_eq!(m("看看。@文件.md！"), ["文件.md！", "文件.md"]);
+        assert!(m("mail x@notes.md").is_empty());
+        assert!(m("@ alone, and @\"unclosed").is_empty());
+        assert!(names_file("notes.md", "notes.md", Some("/w/notes.md")));
+        assert!(names_file("/w/notes.md", "notes.md", Some("/w/notes.md")));
+        assert!(names_file(
+            "~/w/notes.md",
+            "notes.md",
+            Some("/Users/u/w/notes.md")
+        ));
+        assert!(!names_file(
+            "~/notes.md",
+            "notes.md",
+            Some("/Users/u/w/notes.md")
+        ));
+        assert!(!names_file(
+            "~/w/notes.md",
+            "notes.md",
+            Some("/srv/w/notes.md")
+        ));
+        assert!(!names_file("otes.md", "notes.md", Some("/w/notes.md")));
+    }
+
+    /// #s836: the same `file` record is the person's after their prompt names it and the
+    /// session's own after a compaction, and both parse paths mark them alike.
+    #[test]
+    fn a_file_is_given_only_after_the_prompt_that_names_it_on_both_parse_paths() {
+        let file = |name: &str| {
+            serde_json::json!({"type": "attachment", "attachment": {"type": "file",
+                "filename": format!("/w/{name}"), "displayPath": name,
+                "content": {"type": "text", "file": {"filePath": format!("/w/{name}"), "content": "x"}}}})
+            .to_string()
+        };
+        let jsonl = [
+            serde_json::json!({"type": "user", "message": {"content": "read @a.md"}}).to_string(),
+            file("a.md"),
+            file("b.md"),
+            serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "auto", "preTokens": 9, "postTokens": 1}})
+            .to_string(),
+            serde_json::json!({"type": "user", "isCompactSummary": true, "message": {"content": "summary"}})
+                .to_string(),
+            file("a.md"),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        let given: Vec<(&str, bool)> = streamed
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((a.name.as_str(), a.given)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(given, [("a.md", true), ("b.md", false), ("a.md", false)]);
     }
 
     /// #s608: a mid-turn prompt of a shape `queued_prompt` does not read is reported for

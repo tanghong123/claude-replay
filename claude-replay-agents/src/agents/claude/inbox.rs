@@ -341,6 +341,7 @@ fn pictures(words: &str, uploads: &Path) -> (String, Vec<Attachment>) {
             });
         match saved {
             Some(path) => images.push(Attachment {
+                given: false,
                 kind: AttachmentKind::Image,
                 name: path.rsplit('/').next().unwrap_or(path).to_string(),
                 path: Some(path.to_string()),

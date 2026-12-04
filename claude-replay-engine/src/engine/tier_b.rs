@@ -324,6 +324,7 @@ mod tests {
                 result: Some("two gaps".into()),
             },
             Block::Attachment(Attachment {
+                given: false,
                 lines: None,
                 kind: AttachmentKind::Image,
                 name: "shot.png".into(),

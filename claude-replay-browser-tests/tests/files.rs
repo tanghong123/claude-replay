@@ -22,8 +22,8 @@ use std::time::Duration;
 
 mod harness;
 use harness::{
-    at, base, chrome_tab, eval, read_tool_at, restored_file_at, serial, tool_result_at, until,
-    user_at, Kind, Monitor, Stores,
+    assistant_at, at, base, chrome_tab, compaction_at, eval, read_tool_at, restored_file_at,
+    serial, tool_result_at, until, user_at, Kind, Monitor, Stores,
 };
 
 const SID: &str = "5e5510a1-0000-4000-8000-000000000272";
@@ -920,8 +920,10 @@ fn a_phone_s_pane_controls_take_a_finger_s_44_points() {
 /// transcript merely mentions.
 ///
 /// The world: the owner's allowlist (the session's repo alone); a 9 MB film outside every root, so
-/// over the viewer's cap as well, which streams it as a download; and a pasted image whose original
-/// the client saved under `<home>/uploads/<session>/`, which the allowlist does not reach either.
+/// over the viewer's cap as well, which streams it as a download; a pasted image whose original
+/// the client saved under `<home>/uploads/<session>/`, which the allowlist does not reach either;
+/// and, outside it too, a file the prompt names after an `@` and one the client read back after a
+/// compaction, the same record, of which only the first is handed over (#s836).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_downloads_what_the_session_handed_over_wherever_it_lives() {
@@ -961,6 +963,33 @@ fn a_phone_downloads_what_the_session_handed_over_wherever_it_lives() {
         at("00:11")
     );
     jsonl += &tool_result_at("s1", &at("00:12"));
+    // #s836: Claude Code writes the same `file` record for a file the prompt names after an `@`
+    // and for one it reads back into context after a compaction. Both lie outside the allowlist
+    // here: the named one is the person's and handed over, the re-read is the session's own.
+    let named = elsewhere.join("named.md");
+    let reread = elsewhere.join("reread.md");
+    std::fs::write(&named, "named by the person\n").unwrap();
+    std::fs::write(&reread, "read back by the client\n").unwrap();
+    let file_record = |p: &std::path::Path, ts: &str| {
+        let p = p.display().to_string();
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "attachment", "timestamp": ts, "attachment": {"type": "file",
+                "filename": p, "displayPath": p, "savedCopyFraming": "x",
+                "content": {"type": "text", "file": {"filePath": p, "content": "x\n", "numLines": 1}}}})
+        )
+    };
+    jsonl += &user_at(&format!("read @{}", named.display()), &at("00:20"));
+    jsonl += &file_record(&named, &at("00:20"));
+    jsonl += &assistant_at("read it", &at("00:21"));
+    jsonl += &compaction_at(&at("00:30"));
+    jsonl += &format!(
+        "{}\n",
+        serde_json::json!({"type": "user", "isCompactSummary": true, "timestamp": at("00:30"),
+            "message": {"role": "user", "content": "This session is being continued from a previous conversation."}})
+    );
+    jsonl += &file_record(&reread, &at("00:30"));
+    jsonl += &user_at("thanks", &at("00:40"));
     let jsonl = jsonl.replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
     stores.claude_session(HANDED, &jsonl);
 
@@ -1052,6 +1081,44 @@ fn a_phone_downloads_what_the_session_handed_over_wherever_it_lives() {
         fetched.as_str().unwrap_or(""),
         "200 image/png",
         "a pasted image's original under uploads is served whatever the allowlist says"
+    );
+
+    // #s836: the file the person named after an `@` is served wherever it lives…
+    let named_sel = format!(
+        "[data-attachment][data-path={:?}]",
+        named.display().to_string()
+    );
+    until(
+        &tab,
+        &format!("!!document.querySelector({named_sel:?})"),
+        "the file the prompt named, under the person's bubble",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(-300) : 'no transcript'",
+    );
+    let named_fetch = eval(
+        &tab,
+        &format!("(async function(){{ var a = document.querySelector({named_sel:?}); var r = await fetch('/file?path=' + encodeURIComponent(a.dataset.path) + '&sig=' + encodeURIComponent(a.dataset.fsig || ''), {{ cache: 'no-store' }}); return r.status + ' ' + await r.text(); }})()"),
+    );
+    assert_eq!(
+        named_fetch.as_str().unwrap_or(""),
+        "200 named by the person\n",
+        "a file the prompt named is handed over outside the allowlist"
+    );
+    // …and the same record read back after a compaction is offered for nothing: no stamp in the
+    // records the page receives, and `/file` refuses it. Before #s836 it was stamped as handed and
+    // served past the allowlist. Read from the records, not the drawn page, so a folded divider
+    // cannot hide it.
+    let reread_seen = eval(
+        &tab,
+        &format!(
+            "(async function(){{ var sid = {HANDED:?}, want = {:?}; var p = await (await fetch('/pull?session=' + sid + '&cursor=0.0.0.0', {{ cache: 'no-store' }})).json(); var recs = (p.provisional || []).map(function(r){{ return typeof r === 'string' ? JSON.parse(r) : r; }}); if (p.committed_ext) {{ var t = await (await fetch('/records?session=' + sid + '&from=' + p.committed_ext.offset + '&len=' + p.committed_ext.len + '&epoch=' + p.epoch, {{ cache: 'no-store' }})).text(); t.split('\\n').filter(Boolean).forEach(function(l){{ recs.push(JSON.parse(l)); }}); }} var hits = []; (function walk(v){{ if (v && typeof v === 'object') {{ if (v.att_path === want) hits.push(v); Object.keys(v).forEach(function(k){{ walk(v[k]); }}); }} }})(recs); if (!hits.length) return 'not in ' + recs.length + ' records'; var s = hits[0].att_fsig || ''; var r = await fetch('/file?path=' + encodeURIComponent(want) + '&sig=' + encodeURIComponent(s), {{ cache: 'no-store' }}); return (s ? 'stamped ' : 'unstamped ') + r.status; }})()",
+            reread.display().to_string()
+        ),
+    );
+    assert_eq!(
+        reread_seen.as_str().unwrap_or(""),
+        "unstamped 404",
+        "a file read back after a compaction is not the person's to hand over"
     );
 }
 

@@ -3523,6 +3523,7 @@ mod tests {
     fn a_prompt_of_pictures_alone_is_named_by_its_pictures() {
         let img = || {
             Block::Attachment(crate::model::Attachment {
+                given: false,
                 lines: None,
                 kind: crate::model::AttachmentKind::Image,
                 name: "image.png".into(),
@@ -3535,6 +3536,7 @@ mod tests {
             })
         };
         let file = Block::Attachment(crate::model::Attachment {
+            given: false,
             lines: None,
             kind: crate::model::AttachmentKind::File,
             name: "notes.md".into(),
@@ -5763,8 +5765,9 @@ mod tests {
     #[test]
     fn an_attachment_the_user_handed_over_is_stamped_as_handed() {
         use crate::model::{Attachment, AttachmentKind};
-        let att = |kind, path: &str| {
+        let att_given = |kind, path: &str, given| {
             Block::Attachment(Attachment {
+                given,
                 lines: None,
                 kind,
                 name: "x".into(),
@@ -5772,6 +5775,7 @@ mod tests {
                 content: AttachmentContent::None,
             })
         };
+        let att = |kind, path: &str| att_given(kind, path, false);
         let fsig = |agent, b: Block| -> String {
             let line = r#"{"type":"user","message":{"content":"hi"}}"#;
             let src = Transcript::open(agent, att_transcript(line));
@@ -5794,10 +5798,20 @@ mod tests {
             handed(Agent::CLAUDE, AttachmentKind::Image, pasted),
             (true, false)
         );
+        // #s836: a Claude `file` attachment is the person's only where the fold found their
+        // prompt naming it after an `@` (`given`); the same record for a file read back after a
+        // compaction keeps the `File` stamp the allowlist narrows.
         assert_eq!(
             handed(Agent::CLAUDE, AttachmentKind::File, "/d/notes.md"),
-            (true, false)
+            (false, true),
+            "a file the person did not give is only mentioned"
         );
+        let given = fsig(
+            Agent::CLAUDE,
+            att_given(AttachmentKind::File, "/d/notes.md", true),
+        );
+        assert!(sig::verify(sig::Cap::Handed, "/d/notes.md", Some(&given)));
+        assert!(!sig::verify(sig::Cap::File, "/d/notes.md", Some(&given)));
         assert_eq!(
             handed(Agent::CLAUDE, AttachmentKind::Ref, "/d/notes.md"),
             (false, true)
@@ -5829,6 +5843,7 @@ mod tests {
         let tpath = att_transcript(line);
         let src = Transcript::open(crate::Agent::CLAUDE, &tpath);
         let file = Block::Attachment(crate::model::Attachment {
+            given: false,
             lines: None,
             kind: crate::model::AttachmentKind::File,
             name: "notes.md".into(),
@@ -7090,6 +7105,7 @@ mod tests {
         let tpath = att_transcript(line);
         let src = Transcript::open(crate::Agent::CLAUDE, &tpath);
         let img = Block::Attachment(crate::model::Attachment {
+            given: false,
             lines: None,
             kind: crate::model::AttachmentKind::Image,
             name: "image.png".into(),
