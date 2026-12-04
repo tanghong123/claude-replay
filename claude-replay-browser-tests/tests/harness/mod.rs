@@ -3488,7 +3488,8 @@ pub fn pid_is_alive(pid: u32) -> bool {
 ///
 /// It paid for itself at once. The reason it printed named headless_chrome's own transport, and
 /// #s842 is what that turned out to be: ONE call quiet for longer than `idle_browser_timeout`
-/// (30 s by default, which the suite never set) closes the connection for good, so every later
+/// ([`IDLE_BROWSER_TIMEOUT`] since #s842; headless_chrome's own default of 30 s before it) closes
+/// the connection for good, so every later
 /// call in the case fails too. All three symptoms were that, on a browser that never died.
 ///
 /// What it does NOT report is a JS exception, deliberately: `Tab::evaluate` drops
@@ -3504,6 +3505,38 @@ pub fn eval(tab: &headless_chrome::Tab, js: &str) -> serde_json::Value {
         }
     }
 }
+
+/// How long ONE frame is waited for before a wall clock answers in its place.
+///
+/// Long enough that a real frame is the one that wins (a frame at 60 Hz is 16 ms, and the laziest
+/// sample measured in #204 was one frame in 300 ms), short enough that a page which will never
+/// paint is not waited on. [`frame_then`] waits this long; two frames wait
+/// [`TWO_FRAME_PATIENCE`], which is not the same number and says why.
+pub const FRAME_PATIENCE: u64 = 1_000;
+
+/// How long TWO frames are waited for — five times [`FRAME_PATIENCE`], and not for symmetry.
+///
+/// A lazy stretch that still yields one frame yields NO second one, and this crate has measured
+/// such a stretch: `TRACK_IDLE_JS` records "0–1 frames in 900 ms early in a case, and 32 per
+/// 500 ms later" (#204). Early in a case is exactly when these waits run. So `FRAME_PATIENCE`
+/// would leave a two-frame wait about 100 ms of room over a measured stretch, and the clock,
+/// rather than the frames, could answer: a call site would quietly become "wait a second, then
+/// measure", which is what they were written NOT to do (#321 — the second frame matters most
+/// exactly when frames are laziest).
+///
+/// Five seconds is not a measured duration; nothing here knows how long the laziest stretch can
+/// run. What picks it is a CEILING, not that argument, because a wider clock is otherwise nearly
+/// free (it runs only on a page that is not painting): a loop inside ONE `eval` awaits this wait
+/// n times over, so `n` × this must stay well under [`IDLE_BROWSER_TIMEOUT`] or the wait that
+/// guards against losing the connection becomes the thing that loses it. The largest `n` in the
+/// crate is 10 (`scroll` in the tree-move case, whose helper is defined once; the rest are 1, 3,
+/// 5, 6 and 8), so the worst case is 50 s against 180 — 3.6 times over. At 20 s, argued for the
+/// same soft way, that one call would pass the transport deadline and reproduce #s842's failure
+/// exactly.
+///
+/// Because a JS string constant cannot interpolate a Rust number, [`TWO_FRAMES`] writes it out,
+/// and `the_two_frame_wait_is_bounded_by_the_frame_patience` holds the two together.
+pub const TWO_FRAME_PATIENCE: u64 = 5_000;
 
 /// Wait for ONE painted frame and then `ms` more — and ALWAYS answer, whether or not a frame ever
 /// comes (#s842).
@@ -3526,14 +3559,9 @@ pub fn eval(tab: &headless_chrome::Tab, js: &str) -> serde_json::Value {
 /// which the first frame commits, and its own `until` has already seen the transition end. Where a
 /// case needs TWO frames for what only the second can see — a page that schedules its work from a
 /// frame's observer deliveries, which the second frame's callbacks then see (#321) — this is not
-/// that wait, and `walk_the_whole_session`'s own `frames()` is the bounded shape for it. The
-/// `TWO_FRAMES` expression that most cases use is still an unbounded bet on a frame; converting it
-/// is #s846.
+/// that wait: [`TWO_FRAMES`] is, bounded since #s846 — by [`TWO_FRAME_PATIENCE`], which is not
+/// this number and says why.
 pub fn frame_then(tab: &headless_chrome::Tab, ms: u64) {
-    // Long enough that a real frame is the one that wins (a frame at 60 Hz is 16 ms, and the
-    // laziest sample measured in #204 was one frame in 300 ms), short enough that a page which
-    // will never paint is not waited on.
-    const FRAME_PATIENCE: u64 = 1_000;
     eval(
         tab,
         &format!(
@@ -3543,6 +3571,44 @@ pub fn frame_then(tab: &headless_chrome::Tab, ms: u64) {
         ),
     );
 }
+
+/// Wait for TWO painted frames — and ALWAYS answer, whether or not they come (#s846).
+///
+/// Some cases need what only the SECOND frame can see: a page that schedules its work from a
+/// frame's observer deliveries, which the second frame's callbacks then see (#321, measured at one
+/// run in 13 under machine load). [`frame_then`] waits for one frame and cannot stand in for it.
+///
+/// Unbounded, this was the same hazard #s842 took off the one-frame sites, for the same reason: a
+/// headless tab paints lazily (#204), so a second frame that never comes is silence on the
+/// connection, into both of [`IDLE_BROWSER_TIMEOUT`]'s deadlines, and the case then dies somewhere
+/// else with a symptom that names neither the wait nor the frame.
+///
+/// A page in this suite HAS been measured in a state where this wait does not finish:
+/// `TRACK_IDLE_JS` records 0–1 frames in 900 ms early in a case, and a stretch that yields one
+/// frame yields no second one. That is why the clock here is [`TWO_FRAME_PATIENCE`] and not
+/// [`FRAME_PATIENCE`] — see that constant for the argument. (What that range says about the
+/// ONE-frame sites is a separate question, since it includes samples of zero; it is #s842's
+/// number and is not touched here.)
+///
+/// The winner clears the loser's timer, so a wait the frames answered leaves nothing pending:
+/// [`track_idle`]'s `pending` counts a timer due inside a settle's deadline, and a live one
+/// would cost a `settle()` its early return for as long as it had left to run.
+///
+/// So the two frames race that clock and whichever comes first answers. What the clock winning
+/// costs is a case that measures before its page is ready and then fails on its OWN assertion,
+/// naming the measurement; what no clock costs is a browser that stops answering three minutes
+/// later ([`IDLE_BROWSER_TIMEOUT`]), in another call, for reasons the failure cannot name. The
+/// first is a better failure.
+///
+/// This is the one definition. The unbounded expression had been written out by hand seven times
+/// — a `const` each in `browser_follow.rs`, `scenarios.rs` and `rendering_audit.rs`, three inline
+/// in `mdrev.rs` and one in `records_by_turn.rs` — and the ~66 call sites read this instead,
+/// unchanged, since each is a bare `eval(tab, TWO_FRAMES)`. `walk_the_whole_session`'s own
+/// `frames()` was already bounded this way, by `Promise.race` against a 1 s sleep, and is left as
+/// it is: it is a helper inside a larger script, not this expression.
+pub const TWO_FRAMES: &str = "new Promise(function (done) { var went = false, t = 0; \
+     var go = function () { if (went) return; went = true; clearTimeout(t); done(true); }; \
+     requestAnimationFrame(function () { requestAnimationFrame(go); }); t = setTimeout(go, 5000); })";
 
 /// Say on stderr that a call failed, and why (#s839). Once per CASE for each distinct reason: a
 /// case may call [`eval`] thousands of times and a flood would bury its own failure, while a set

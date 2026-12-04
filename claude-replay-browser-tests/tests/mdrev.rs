@@ -2987,10 +2987,7 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
     let left_alone = |step: &str, script: &str| {
         assert_eq!(eval(&tab, script), true, "{step}: its script ran");
         // The fit answers the event as it is dispatched; two frames let anything it queued land.
-        eval(
-            &tab,
-            "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })",
-        );
+        eval(&tab, harness::TWO_FRAMES);
         let at = eval(&tab, &format!("Math.round({scroller}.scrollTop)"))
             .as_i64()
             .unwrap();
@@ -3050,10 +3047,7 @@ fn an_ipad_app_whose_page_shrinks_for_the_keyboard_brings_the_note_into_view() {
         true,
         "the page's event at the same height, after the pinch"
     );
-    eval(
-        &tab,
-        "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })",
-    );
+    eval(&tab, harness::TWO_FRAMES);
     assert_eq!(
         eval(&tab, &format!("Math.round({scroller}.scrollTop)"))
             .as_i64()
@@ -3109,7 +3103,7 @@ fn a_phone_review_sheet_brings_a_note_at_the_documents_end_back_above_the_keyboa
         "(document.querySelector('.review-sheet') || {innerText: 'no sheet'}).innerText.slice(0, 200)",
     );
     // The sheet scrolled to the guide's end, and the note started on its last line.
-    let two_frames = "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })";
+    let two_frames = harness::TWO_FRAMES;
     assert_eq!(
         eval(
             &tab,

@@ -9675,8 +9675,9 @@ fn grow_above(tab: &headless_chrome::Tab, surface: Surface, px: i64) -> bool {
     grown
 }
 
-/// Resolves once the page has rendered two frames — after the first frame's observer deliveries.
-const TWO_FRAMES: &str = "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })";
+// Resolves once the page has rendered two frames — after the first frame's observer deliveries —
+// or once TWO_FRAME_PATIENCE says they are not coming (#s846).
+use crate::harness::TWO_FRAMES;
 
 /// Every mounted record root's top (px from the viewport's top), by identity.
 fn roots_map(

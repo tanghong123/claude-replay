@@ -176,9 +176,10 @@ fn settle() {
     std::thread::sleep(Duration::from_millis(700));
 }
 
-/// Resolves once the page has rendered two frames — what a change that reaches the page only in
-/// a frame needs before the next step (#321's `TWO_FRAMES` in `scenarios.rs`).
-const TWO_FRAMES: &str = "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })";
+// Resolves once the page has rendered two frames — what a change that reaches the page only in a
+// frame needs before the next step (#321) — or once TWO_FRAME_PATIENCE says they are not coming
+// (#s846).
+use crate::harness::TWO_FRAMES;
 
 /// The measuring instrument, installed in the page: `capture` / `arm` / `report`.
 ///

@@ -325,10 +325,7 @@ fn a_reader_whose_scroll_event_is_late_keeps_their_turn_when_the_index_lands() {
         &tab,
         "(function(){ var s = document.querySelector('.transcript'); window.removeEventListener('scroll', window.__hold, true); window.__heldEvents.forEach(function (e) { s.dispatchEvent(e); }); return 'ok'; })()",
     );
-    harness::eval(
-        &tab,
-        "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })",
-    );
+    harness::eval(&tab, harness::TWO_FRAMES);
     std::thread::sleep(Duration::from_millis(600));
     let heard = harness::probe(&tab, read);
     let heard_top = top_of(&tab, &key);

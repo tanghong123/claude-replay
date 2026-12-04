@@ -883,3 +883,284 @@ fn a_frame_wait_answers_on_a_page_that_never_paints() {
          enough to lose the connection"
     );
 }
+
+/// #s846: [`harness::TWO_FRAMES`] answers on a page that never paints, as `frame_then` does.
+///
+/// The twin of the case above, for the wait that about 66 call sites use. Same page at the same limit:
+/// `requestAnimationFrame` takes the callback and never calls it.
+#[test]
+#[ignore]
+fn a_two_frame_wait_answers_on_a_page_that_never_paints() {
+    let _serial = harness::serial();
+    let (_browser, tab) = harness::chrome_tab();
+    harness::eval(
+        &tab,
+        "(function () { window.requestAnimationFrame = function () {}; return 1; })()",
+    );
+
+    let started = std::time::Instant::now();
+    let answered = harness::eval(&tab, harness::TWO_FRAMES);
+    let took = started.elapsed();
+    assert_eq!(
+        answered.as_bool(),
+        Some(true),
+        "the wait answers, and answers the same `true` it answers with a frame"
+    );
+    // Both ends, and both read FROM the constant rather than written out, so a change to the
+    // patience cannot leave this case asserting an old number: answering well before the clock
+    // means it never waited, and not answering well after it means it is still betting on a
+    // frame.
+    let patience = std::time::Duration::from_millis(harness::TWO_FRAME_PATIENCE);
+    assert!(
+        took >= patience.mul_f64(0.9) && took < patience * 3,
+        "it answers on its wall clock ({patience:?}) rather than on the frames or at once: it \
+         took {took:?}"
+    );
+    assert_eq!(
+        harness::eval(&tab, "1 + 1").as_i64(),
+        Some(2),
+        "and it left the connection open, since the page spoke while it still could"
+    );
+
+    // The shape the seven copies wrote, raced against 2 s on this same page.
+    let old = harness::eval(
+        &tab,
+        "Promise.race([\
+           new Promise(function (done) { requestAnimationFrame(function () { \
+             requestAnimationFrame(function () { done('answered'); }); }); }), \
+           new Promise(function (done) { setTimeout(function () { done('still waiting'); }, 2000); })])",
+    );
+    assert_eq!(
+        old.as_str(),
+        Some("still waiting"),
+        "the old two-frame shape waits for frames that never come, which is what made the call \
+         quiet long enough to lose the connection"
+    );
+}
+
+/// #s846: bounding the two-frame wait did not turn it into a one-frame wait.
+///
+/// This is the half the bound could silently break, and the reason #s842 left `TWO_FRAMES` alone
+/// rather than pointing it at `frame_then`: some cases need what only the SECOND frame can see, a
+/// page that schedules its work from the first frame's observer deliveries (#321).
+///
+/// Measured without depending on how lazily the tab paints, which is what made #204 hard to see:
+/// `requestAnimationFrame` is replaced by a queue this case flushes by hand, one frame at a time.
+/// After the first frame the wait must still be pending; the second must settle it.
+#[test]
+#[ignore]
+fn a_two_frame_wait_still_waits_for_the_second_frame() {
+    let _serial = harness::serial();
+    let (_browser, tab) = harness::chrome_tab();
+    harness::eval(
+        &tab,
+        "(function () { window.__q = []; window.__frame = function () { var q = window.__q; \
+           window.__q = []; q.forEach(function (fn) { fn(performance.now()); }); return q.length; }; \
+           window.requestAnimationFrame = function (fn) { window.__q.push(fn); return window.__q.length; }; \
+           return 1; })()",
+    );
+    harness::eval(
+        &tab,
+        &format!("(function () {{ window.__settled = false; window.__t0 = performance.now(); ({}).then(function () {{ window.__settled = true; }}); return 1; }})()", harness::TWO_FRAMES),
+    );
+
+    // One frame: it fires the outer callback, which asks for the second. Not settled.
+    assert_eq!(
+        harness::eval(&tab, "window.__frame()").as_i64(),
+        Some(1),
+        "the wait asked for its first frame"
+    );
+    // Only the frames are shimmed, not the clock, so this case is itself racing
+    // `TWO_FRAME_PATIENCE` across two round-trips. It answers how long it took, so a box slow
+    // enough to let the clock in says SO rather than blaming the wait: -1 is "not settled".
+    let answered = harness::eval(
+        &tab,
+        "new Promise(function (r) { setTimeout(function () { \
+           r(window.__settled ? Math.round(performance.now() - window.__t0) : -1); }, 0); })",
+    )
+    .as_i64()
+    .unwrap_or(-2);
+    let patience = harness::TWO_FRAME_PATIENCE as i64;
+    assert_ne!(
+        answered, -2,
+        "the page did not answer whether it had settled"
+    );
+    // Settled, with one frame delivered by hand, has two possible causes a long way apart, and
+    // the case must not report one as the other. The regression it exists to catch — a wait that
+    // resolves from the FIRST frame — settles within this round-trip, in milliseconds. The clock
+    // cannot answer before its own patience. So the elapsed time names the cause, with half the
+    // patience as the divide; nothing legitimate lands in between.
+    if answered >= 0 {
+        assert!(
+            answered >= patience / 2,
+            "one frame is not enough: this wait settled after only {answered} ms with a single \
+             frame delivered, so it resolves from the FIRST frame — a case needing what only the \
+             second frame sees (#321) would read its page too early"
+        );
+        panic!(
+            "inconclusive, and not a finding about the wait: it settled after {answered} ms, at \
+             or past half the clock's {patience} ms, so the clock answered before a second frame \
+             could be delivered by hand. The box was too loaded for this case to say anything."
+        );
+    }
+
+    // The second frame settles it.
+    assert_eq!(
+        harness::eval(&tab, "window.__frame()").as_i64(),
+        Some(1),
+        "the first frame's callback asked for the second"
+    );
+    assert_eq!(
+        harness::eval(
+            &tab,
+            "new Promise(function (r) { setTimeout(function () { r(window.__settled); }, 0); })"
+        )
+        .as_bool(),
+        Some(true),
+        "two frames answer it, so the bound did not cost the second frame"
+    );
+}
+
+/// #s846: no wait in the crate resolves only from a frame, and every mention of the call is
+/// accounted for.
+///
+/// Two assertions, because neither alone holds the claim.
+///
+/// The first counts every line of code that names the call, so ADDING one fails until whoever
+/// added it has read this list and said which kind it is. As of #s846:
+///
+/// - waits, each racing a wall clock: `harness::frame_then` and [`harness::TWO_FRAMES`]; the
+///   `frames()` helpers in `walk_the_whole_session`, the iOS-ride case and the held-scroll case;
+///   the `still` reading; and the settle in the code-block-foot case. (The two-frame step in the
+///   tree-move helper is a wait too, but it interpolates `TWO_FRAMES` and so names the call
+///   nowhere — it is not one of the lines counted below. Nor is `walk_the_whole_session`'s clock
+///   the same number: it keeps its own second, both because its wait sits inside a per-step loop
+///   of hundreds of steps where a wider one multiplies, and because the `await sleep(160)` right
+///   after its `await frames()` absorbs an early resolution — the thin margin that makes one
+///   second wrong elsewhere costs nothing there.)
+///
+/// The value itself is written out five times — [`harness::TWO_FRAMES`] and the four inline
+/// waits — because a JS string cannot interpolate a Rust number. Only `TWO_FRAMES` is held to
+/// [`harness::TWO_FRAME_PATIENCE`] by a test; the four are not, and a change to the constant
+/// has to find them by hand.
+/// - not waits, and none of them a call that can hang: `__record` (six frames, polled by
+///   [`harness::until`], which has its own deadline), the `__s489` sampler (self-bounded, at
+///   `20000`), `renderer_activity`'s `__cr_renderer` probe (Rust sleeps, then reads — and its
+///   whole purpose is to see frames MISSING, so a clock in it would defeat it), `track_idle`'s
+///   shim and `scenarios`' `__inFrame` shim, and `echo_shim`'s own `scrollTop` hook — the
+///   case's, not the page's — whose installing `eval` returns at once and whose result is
+///   polled through [`harness::until`];
+/// - this file's own: the two pages that take the callback and never call it, the queue the
+///   second-frame case flushes by hand, and the old shapes it races.
+///
+/// The second refuses the shape this task removed — two nested frames — wherever no bound sits
+/// beside it. It is deliberately shape-specific, because a token scan cannot judge boundedness in
+/// general: `still` in `browser_follow.rs` wrote a `setTimeout` on the same line as its frames and
+/// was NOT bounded by it, since that timeout ran 250 ms BEFORE them and the resolution still came
+/// only from the second frame. That was found measuring this guard's premise, and fixed with it.
+///
+/// What it does NOT catch, stated so nobody reads it for more than it is: the shapes are the two
+/// `function` forms and the arrow form, so REWRITING an existing wait in a fourth spelling — or
+/// putting a statement between the two calls — passes. Widening the needle to "two mentions of
+/// the call nearby" was tried and rejected: it matches `__record`, which is not a wait, and a
+/// guard with false positives gets edited away. The count is what covers the gap, since any
+/// wait ADDED trips it whatever its spelling.
+#[test]
+fn no_wait_in_the_crate_resolves_only_from_a_frame() {
+    // Every line of code naming the call, waits and non-waits alike (the doc above says which).
+    const RAF_SITES: usize = 20;
+    // Built from pieces: spelt out, these needles would match this very function, and a guard
+    // that finds itself is a guard that passes for the wrong reason.
+    let raf = concat!("request", "AnimationFrame");
+    // Both brace forms: a script written inside `format!` doubles every JS brace, and a needle
+    // that knew only one form would skip those sites in silence — `walk_the_whole_session`'s
+    // among them.
+    //
+    // Whitespace-free, and compared against whitespace-free text, because the sites do not agree
+    // on spacing: `function () {` in most, `function(){` in `still`. A needle that spelt one of
+    // them passed `still` unbounded, which is how this was found — mutation-tested both ways.
+    // The arrow form too: `rAF(() => rAF(r))` is the same wait, and the review of this guard got
+    // that spelling past an earlier version of it.
+    let nested = [
+        format!("{raf}(function(){{{raf}("),
+        format!("{raf}(function(){{{{{raf}("),
+        format!("{raf}(()=>{raf}("),
+    ];
+    let crate_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> = ["tests", "tests/harness", "src", "examples"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(crate_root.join(d)).ok())
+        .flatten()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    assert!(
+        files.len() > 10,
+        "the scan found the crate's sources: {files:?}"
+    );
+
+    let mut sites = 0;
+    let mut amiss = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap();
+        sites += text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && l.contains(raf))
+            .count();
+        // The shape can straddle two source lines (a long JS string wrapped), so this reads the
+        // file as one run of text with every space and continuation backslash taken out — the
+        // backslash too, or a shape split across a `\`-continued string literal is not seen.
+        let flat: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\\')
+            .collect();
+        for shape in &nested {
+            for (at, _) in flat.match_indices(shape.as_str()) {
+                let from = at.saturating_sub(300);
+                let to = (at + shape.len() + 300).min(flat.len());
+                let near = &flat[from..to];
+                if !near.contains("Promise.race") && !near.contains("setTimeout(go,") {
+                    amiss.push(format!(
+                        "{}: two nested frames with no clock beside them: …{}…",
+                        file.display(),
+                        &flat[at..(at + 120).min(flat.len())]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(amiss.is_empty(), "{}", amiss.join("\n"));
+    assert_eq!(
+        sites, RAF_SITES,
+        "the crate names the call where this guard's doc says it does, and nowhere else"
+    );
+}
+
+// #s846: that two frames wait LONGER than one is the actual claim, so an inversion must fail as
+// well as a collapse. The two differ on purpose, measured (#204's 0–1 frames in 900 ms), and a
+// change that set them equal would pass the test below whenever it set both to the same number
+// consistently. Both sides are constants, so this half is asserted at compile time rather than
+// inside the test: as a const ITEM it is evaluated when the crate is CHECKED, so `cargo check`
+// and `cargo clippy` refuse the collapse too, and not only a build that reaches codegen. The
+// test below holds the other half, the number written into the JS string, which no const reads.
+const _: () = assert!(
+    harness::TWO_FRAME_PATIENCE > harness::FRAME_PATIENCE,
+    "two frames wait longer than one; see TWO_FRAME_PATIENCE for why"
+);
+
+/// #s846: the wall clock written into [`harness::TWO_FRAMES`] is [`harness::TWO_FRAME_PATIENCE`],
+/// which is deliberately NOT [`harness::FRAME_PATIENCE`].
+///
+/// A JS string constant cannot interpolate a Rust number, so the value is written out there. This
+/// is what stops the two drifting apart silently. That the two-frame clock is the LONGER one is
+/// the const assertion above, which no run is needed to fail.
+#[test]
+fn the_two_frame_wait_is_bounded_by_the_frame_patience() {
+    let patience = harness::TWO_FRAME_PATIENCE.to_string();
+    assert!(
+        harness::TWO_FRAMES.contains(&format!("setTimeout(go, {patience})")),
+        "TWO_FRAMES races TWO_FRAME_PATIENCE ({patience} ms), and writes that number out: {}",
+        harness::TWO_FRAMES
+    );
+}

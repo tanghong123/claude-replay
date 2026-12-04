@@ -5890,8 +5890,10 @@ fn a_wide_phone_s_task_card_dims_the_handle_by_the_title_and_keeps_it_drawn() {
     }
 }
 
-/// Two animation frames, which a style change needs before what it started is heard (#321).
-const TWO_FRAMES: &str = "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(true); }); }); })";
+// Two animation frames, which a style change needs before what it started is heard (#321). One
+// definition now, bounded against a second frame that never comes (#s846); every call site below
+// is unchanged.
+use crate::harness::TWO_FRAMES;
 
 /// Every transition that starts inside the session view from now on, as `<class> <property>`: a
 /// `transitionrun` bubbles from the part that glides to the view's element.
@@ -6745,7 +6747,7 @@ fn a_phone_app_page_cannot_scroll_so_its_keyboard_ride_rests_at_its_top() {
         let left: serde_json::Value = serde_json::from_str(
             harness::eval(
                 &tab,
-                "(async function(){ var app = document.getElementById('app'), put = window.scrollTo, asked = []; window.scrollTo = function (x, y) { asked.push(typeof x === 'object' && x ? x.top : y); return put.apply(this, arguments); }; var frames = function () { return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }); }; Object.defineProperty(visualViewport, 'pageTop', { configurable: true, get: function () { return 120; } }); visualViewport.dispatchEvent(new Event('scroll')); await frames(); var during = app.style.transform; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('scroll')); await frames(); window.scrollTo = put; return JSON.stringify({ asked: asked, during: during, after: app.style.transform, focused: (document.activeElement || {}).id || '' }); })()",
+                "(async function(){ var app = document.getElementById('app'), put = window.scrollTo, asked = []; window.scrollTo = function (x, y) { asked.push(typeof x === 'object' && x ? x.top : y); return put.apply(this, arguments); }; var frames = function () { return Promise.race([new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }), new Promise(function (r) { setTimeout(r, 5000); })]); }; Object.defineProperty(visualViewport, 'pageTop', { configurable: true, get: function () { return 120; } }); visualViewport.dispatchEvent(new Event('scroll')); await frames(); var during = app.style.transform; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('scroll')); await frames(); window.scrollTo = put; return JSON.stringify({ asked: asked, during: during, after: app.style.transform, focused: (document.activeElement || {}).id || '' }); })()",
             )
             .as_str()
             .unwrap_or("{}"),
@@ -9235,7 +9237,7 @@ fn a_smooth_move_the_hide_stopped_is_over_once_the_view_is_shown() {
     let moved: serde_json::Value = serde_json::from_str(
         harness::eval(
             &tab,
-            "(async function(){ var s = document.querySelector('.transcript'); var frames = function () { return new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(); }); }); }); }; window.__heldEvents = []; window.__hold = function (e) { if (e.target === s) { e.stopImmediatePropagation(); window.__heldEvents.push(e); } }; window.addEventListener('scroll', window.__hold, true); var units = [...s.querySelectorAll('.virtual-window > [data-unit-index]')]; var top = s.scrollTop; s.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true })); s.scrollTop = top - 600; units[0].style.paddingBottom = '7px'; await frames(); var now = s.scrollTop; window.removeEventListener('scroll', window.__hold, true); window.__heldEvents.forEach(function (e) { s.dispatchEvent(e); }); return JSON.stringify({ top: Math.round(top), moved: Math.round(now) }); })()",
+            "(async function(){ var s = document.querySelector('.transcript'); var frames = function () { return Promise.race([new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(); }); }); }), new Promise(function (done) { setTimeout(done, 5000); })]); }; window.__heldEvents = []; window.__hold = function (e) { if (e.target === s) { e.stopImmediatePropagation(); window.__heldEvents.push(e); } }; window.addEventListener('scroll', window.__hold, true); var units = [...s.querySelectorAll('.virtual-window > [data-unit-index]')]; var top = s.scrollTop; s.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true })); s.scrollTop = top - 600; units[0].style.paddingBottom = '7px'; await frames(); var now = s.scrollTop; window.removeEventListener('scroll', window.__hold, true); window.__heldEvents.forEach(function (e) { s.dispatchEvent(e); }); return JSON.stringify({ top: Math.round(top), moved: Math.round(now) }); })()",
         )
         .as_str()
         .unwrap_or("null"),
@@ -25525,7 +25527,9 @@ fn a_phone_search_step_shows_a_match_far_along_a_long_line() {
     .unwrap_or(0);
     assert!(hits >= 6, "the fixture's hits: {hits}");
     let seen = "(function(){ var m = document.querySelector('.transcript mark.search-mark.current'); if (!m) return JSON.stringify({ none: true }); var r = m.getBoundingClientRect(), t = document.querySelector('.transcript').getBoundingClientRect(); var top = Math.max(t.top, document.querySelector('.topbar').getBoundingClientRect().bottom); var bar = document.getElementById('turnStickyBar'); if (bar && bar.getAttribute('aria-hidden') !== 'true') { var b = bar.getBoundingClientRect(); if (b.height > 0) top = Math.max(top, b.bottom); } var x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1); var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); var dock = document.getElementById('phoneDock'), floor = t.bottom; if (dock && getComputedStyle(dock).display !== 'none') floor = Math.min(floor, dock.getBoundingClientRect().top); return JSON.stringify({ inBand: r.top >= top - 0.5 && r.bottom <= floor + 0.5, inWidth: r.left >= t.left - 0.5 && r.right <= t.right + 0.5, hit: !!h && (h === m || m.contains(h)), left: Math.round(r.left), top: Math.round(r.top) }); })()";
-    let still = "(function(){ var s = document.querySelector('.transcript'); return new Promise(function(res){ var a = s.scrollTop; setTimeout(function(){ requestAnimationFrame(function(){ requestAnimationFrame(function(){ res(Math.abs(s.scrollTop - a) < 1); }); }); }, 250); }); })()";
+    // The 250 ms is a settle before the reading; the two frames after it are bounded (#s846),
+    // since here the `setTimeout` runs BEFORE them and so never answers in their place.
+    let still = "(function(){ var s = document.querySelector('.transcript'); return new Promise(function(res){ var a = s.scrollTop; var go = function(){ res(Math.abs(s.scrollTop - a) < 1); }; setTimeout(function(){ Promise.race([new Promise(function(r){ requestAnimationFrame(function(){ requestAnimationFrame(r); }); }), new Promise(function(r){ setTimeout(r, 5000); })]).then(go); }, 250); }); })()";
     let mut misses = Vec::new();
     for (dir, button) in [("down", "#findNext"), ("up", "#findPrev")] {
         for step in 0..hits {
@@ -25572,7 +25576,7 @@ fn a_code_block_foot_is_one_row_of_glyphs_on_a_phone_and_a_desktop() {
     let m = harness::Monitor::spawn(harness::Kind::V1, 2941, &base, Some(&stores), true);
     let measure = r#"(async function(){
         document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); });
-        await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
+        await Promise.race([new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }), new Promise(function (r) { setTimeout(r, 5000); })]);
         var box = [...document.querySelectorAll('.codebox')].pop();
         if (!box) return JSON.stringify({ err: 'no code box' });
         var foot = box.querySelector('.codefoot');
@@ -26200,7 +26204,7 @@ fn a_phone_list_folds_its_nav_rows_on_the_way_down_and_brings_them_back_on_the_w
     // changed height (the rows folding or coming back) is not the reader's, so a step after one is
     // taken by its second event.
     let move_list = |tab: &headless_chrome::Tab, write: &str, n: u32| -> i64 {
-        harness::eval(tab, &format!("(async function(){{ var s = document.getElementById('tree'); for (var i = 0; i < {n}; i++) {{ {write}; await new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }}); }} return Math.round(s.scrollTop); }})()"))
+        harness::eval(tab, &format!("(async function(){{ var s = document.getElementById('tree'); for (var i = 0; i < {n}; i++) {{ {write}; await {TWO_FRAMES}; }} return Math.round(s.scrollTop); }})()"))
             .as_i64()
             .unwrap_or(-1)
     };
