@@ -2733,12 +2733,18 @@ pub fn chrome_tab() -> (Chrome, std::sync::Arc<headless_chrome::Tab>) {
 
 /// A new browser and its first tab, paired with `monitor`, for the part of a case that navigates
 /// after a long stretch on one page. headless_chrome 1.0.22's browser-level loop stops once its
-/// idle timeout (30 s) passes with no TARGET event (a navigation, a title changing, a tab opening),
+/// idle timeout ([`IDLE_BROWSER_TIMEOUT`], which `browser/mod.rs:406` reads as well) passes with
+/// no TARGET event (a navigation, a title changing, a tab opening),
 /// and the transport then closes the whole connection at the next one, which the case's next
 /// navigation sends: it reads as a page that never loaded ("The event waited for never came", then
-/// every call refused as a closed connection). The app shell sets no title, so a minute of resizing
-/// and measuring it is such a stretch (train2's top-bar case, #s433). Calls and the tab's own events
-/// go on through the stretch, and so does a case that never navigates again.
+/// every call refused as a closed connection). The app shell sets no title, so resizing and
+/// measuring it is such a stretch (train2's top-bar case, #s433, a minute of it). Calls and the
+/// tab's own events go on through the stretch, and so does a case that never navigates again.
+///
+/// A minute no longer passes the timeout, now that this suite sets it (#s842), so that case is
+/// inside it today — on an idle box. The stretch is not bounded, though: it is as long as a loaded
+/// box makes its resizes, and the case cannot tell. So a case that navigates after one still takes
+/// a fresh browser, which costs it a launch and nothing else.
 pub fn fresh_tab(monitor: &Monitor) -> (Chrome, std::sync::Arc<headless_chrome::Tab>) {
     let (browser, tab) = chrome_tab();
     monitor.pair(&tab);
@@ -2898,6 +2904,41 @@ pub fn ignored_defaults() -> Vec<&'static std::ffi::OsStr> {
     IGNORED_DEFAULTS.iter().map(std::ffi::OsStr::new).collect()
 }
 
+/// How long a call of this suite may wait, and a browser of it may go quiet, before
+/// headless_chrome gives up (#s842). The crate's own default is 30 s.
+///
+/// The one value buys two deadlines, and both bit:
+/// - **per call** (`transport/mod.rs:179`): `util::Wait::new(idle_browser_timeout, 5 ms)` around
+///   the reply, so a call that takes longer fails with `util::Timeout`'s "The event waited for
+///   never came" — measured here at 30.006 s, the 30 s and one 5 ms sleep. This one waits for
+///   THIS call's reply alone: other traffic from the page does not save it;
+/// - **per connection** (`transport/mod.rs:252`): one `messages_rx.recv_timeout(
+///   idle_browser_timeout)`, and on the timeout it BREAKS the loop (`:266`), stores the
+///   connection closed (`:348`) and cancels every outstanding call (`:349`). Nothing reopens it,
+///   so that one goes on failing every later call in the case with `ConnectionClosed`, which is
+///   the error the suite's own reds carried.
+///
+/// What took that long was ordinary work, not a fault: this suite asks pages to measure
+/// themselves, and a case that reads every longhand computed property under a record root, or 148
+/// record heights at a new width, neither answers nor says anything else while it does. On a
+/// build box shared by eight jobs that passes 30 s. How long such a call really takes has never
+/// been timed, but it is BRACKETED: over 30 s, where every one of them was cut off, and under this
+/// value, since with it the whole suite ran green and so every one of them finished.
+///
+/// So the number is not a margin over a measured duration. It is chosen because this is the
+/// SUITE'S ONLY BOUND on a call that never answers — [`until`] checks its deadline between calls,
+/// not during one, and neither the suite script nor the browser legs set a timeout of their own —
+/// which leaves one trade: too low and honest slow work dies, too high and a hung call holds a
+/// case, and its [`serial`] lock, that long before anything says so. Three minutes is long enough
+/// for work that was already past 30 s and short enough to lose little to a hang. A hang usually
+/// costs it once, since the calls after the connection closes fail at once; where the page keeps
+/// sending events, though, `:252`'s clock keeps resetting and a second hung call can cost it
+/// again.
+///
+/// Every browser this crate launches sets it: [`launch_within`], and the seven cases that build
+/// their own `LaunchOptions`.
+pub const IDLE_BROWSER_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// `extra`, then [`CASE_FLAGS`]: the arguments of a Chrome a case launches itself.
 pub fn chrome_args<'a>(extra: &[&'a str]) -> Vec<&'a std::ffi::OsStr> {
     extra
@@ -2940,6 +2981,7 @@ pub fn launch_within(
             headless_chrome::LaunchOptions::default_builder()
                 .path(path)
                 .headless(true)
+                .idle_browser_timeout(IDLE_BROWSER_TIMEOUT)
                 .window_size(Some((1400, 900)))
                 .user_data_dir(Some(dir.clone()))
                 .port(Some(port))
@@ -3423,7 +3465,7 @@ pub fn names_port(command: &str, port: u16) -> bool {
 
 /// Whether a pid is a live process. `kill -0` fails for a pid that is gone; anything else (a
 /// permission error, no `kill` at all) reads as ALIVE, so an unknown never gets something killed.
-fn pid_is_alive(pid: u32) -> bool {
+pub fn pid_is_alive(pid: u32) -> bool {
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stderr(std::process::Stdio::null()) // "No such process" is the ANSWER here, not an error
@@ -3463,27 +3505,93 @@ pub fn eval(tab: &headless_chrome::Tab, js: &str) -> serde_json::Value {
     }
 }
 
+/// Wait for ONE painted frame and then `ms` more — and ALWAYS answer, whether or not a frame ever
+/// comes (#s842).
+///
+/// A headless tab's frame production is lazy (#204: most 300 ms samples of a healthy page read one
+/// frame), so `new Promise(function (done) { requestAnimationFrame(function () { setTimeout(done,
+/// ms); }); })` — written inline at five sites, and at a sixth as two frames with no `setTimeout`
+/// (`pane_full_screen`) — can wait for a frame that never arrives. That is
+/// not merely a slow case: the call neither answers nor lets the page say anything else, so it
+/// runs into both of [`IDLE_BROWSER_TIMEOUT`]'s deadlines, and the case then fails somewhere else
+/// entirely with a symptom that names neither the wait nor the frame. No page in this suite was
+/// measured withholding frames that long; the shape could, which is enough.
+///
+/// So a wall clock runs beside the frame and whichever comes first wins: with a frame this is the
+/// old wait exactly at the five, and without one it is `FRAME_PATIENCE` and then `ms`. Either way
+/// the browser hears from the page while there is still a connection to hear it on.
+///
+/// ONE frame. The sixth site gets `ms` of 0, which is a task queued from the frame's callback and
+/// so runs after that frame's rendering update: its probe reads boxes and `elementFromPoint`,
+/// which the first frame commits, and its own `until` has already seen the transition end. Where a
+/// case needs TWO frames for what only the second can see — a page that schedules its work from a
+/// frame's observer deliveries, which the second frame's callbacks then see (#321) — this is not
+/// that wait, and `walk_the_whole_session`'s own `frames()` is the bounded shape for it. The
+/// `TWO_FRAMES` expression that most cases use is still an unbounded bet on a frame; converting it
+/// is #s846.
+pub fn frame_then(tab: &headless_chrome::Tab, ms: u64) {
+    // Long enough that a real frame is the one that wins (a frame at 60 Hz is 16 ms, and the
+    // laziest sample measured in #204 was one frame in 300 ms), short enough that a page which
+    // will never paint is not waited on.
+    const FRAME_PATIENCE: u64 = 1_000;
+    eval(
+        tab,
+        &format!(
+            "new Promise(function (done) {{ var went = false; \
+             var go = function () {{ if (went) return; went = true; setTimeout(done, {ms}); }}; \
+             requestAnimationFrame(go); setTimeout(go, {FRAME_PATIENCE}); }})"
+        ),
+    );
+}
+
 /// Say on stderr that a call failed, and why (#s839). Once per CASE for each distinct reason: a
 /// case may call [`eval`] thousands of times and a flood would bury its own failure, while a set
 /// kept per process would spend the one line on the first case to hit it — `browser_follow` runs
 /// 282 cases in one process, and #s842 means more than one of them can. Written with
 /// `write_all`, as [`report_loop_notices`] is, since libtest discards a passing case's
 /// `eprintln!` and the case that needs the line may not be the one that earned it.
+///
+/// The set holds only the CURRENT case's reasons, cleared when the case changes (#s842 review):
+/// cases are serialised by [`serial`], and a set that kept every case's would reach its cap in a
+/// run where many of them fail and then go quiet again — a smaller copy of the silence the
+/// per-case keying was for.
 fn eval_trouble(why: &str, js: &str) {
-    static SAID: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
-        std::sync::Mutex::new(std::collections::BTreeSet::new());
-    let case = std::thread::current().name().unwrap_or("?").to_string();
+    static SAID: std::sync::Mutex<(String, std::collections::BTreeSet<(String, String)>)> =
+        std::sync::Mutex::new((String::new(), std::collections::BTreeSet::new()));
+    // libtest names a case's own thread after the case, and a thread the case SPAWNED has no name
+    // (`sandbox`'s filler thread calls [`eval`] in a loop beside its case): an unnamed thread
+    // shares the case's set rather than taking it over, since alternating with the case thread
+    // would otherwise clear and reprint on every turn — the flood this set is for.
+    let thread = std::thread::current().name().map(str::to_string);
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    // A reason is one of CDP's fixed sentences, so the set is bounded in practice; the cap is for
-    // the day one of them carries an id.
-    if said.len() > 256 || !said.insert((case.clone(), why.to_string())) {
+    let (whose, reasons) = &mut *said;
+    if let Some(case) = &thread {
+        if whose != case {
+            *whose = case.clone();
+            reasons.clear();
+        }
+    }
+    let who = thread
+        .clone()
+        .unwrap_or_else(|| "a thread of its own".to_string());
+    // A reason is one of CDP's fixed sentences, so a case holds one or two; the cap is for the day
+    // one of them carries an id.
+    if reasons.len() >= 64 || !reasons.insert((who.clone(), why.to_string())) {
         return;
     }
+    // Name the case, and the thread as well when it is not the case's own, so a case and a thread
+    // it spawned (which share the set, and so may each say the same reason once) do not print two
+    // lines that read alike.
+    let said_by = match (whose.is_empty(), &thread) {
+        (_, Some(case)) => case.clone(),
+        (false, None) => format!("{whose} (on {who})"),
+        (true, None) => who,
+    };
     drop(said);
     let first = js.lines().next().unwrap_or("").trim();
     let shown: String = first.chars().take(80).collect();
     let line = format!(
-        "harness::eval: the page could not be asked in {case}, so the reading is Null: {why} (asking: {shown}{})\n",
+        "harness::eval: the page could not be asked in {said_by}, so the reading is Null: {why} (asking: {shown}{})\n",
         if first.chars().count() > 80 { "…" } else { "" }
     );
     let _ = std::io::stderr().write_all(line.as_bytes());
@@ -3538,7 +3646,7 @@ pub fn renderer_verdict(tab: &headless_chrome::Tab) -> String {
     let second = renderer_activity(tab, 300);
     let unasked = (-1, -1);
     if first == unasked && second == unasked {
-        return format!("renderer (frames, scroll events) in two 300 ms samples of scroll activity: {first:?}, {second:?} — the page could not be asked at all, which is NOT the #204 signature: read the harness::eval line above for why (#s842)");
+        return format!("renderer (frames, scroll events) in two 300 ms samples of scroll activity: {first:?}, {second:?} — no reading came back at all, which is NOT the #204 signature: most often the page could not be asked, and the harness::eval line above says why if one was said (#s842)");
     }
     format!("renderer (frames, scroll events) in two 300 ms samples of scroll activity: {first:?}, {second:?} — none in either is the #204 signature: a renderer stall, not an engine bug")
 }

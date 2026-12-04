@@ -355,6 +355,97 @@ fn a_case_that_ends_takes_its_runners_leftover_browser_helpers_with_it() {
     assert!(survived, "…and another run's is left alone");
 }
 
+/// #s842: `harness::IDLE_BROWSER_TIMEOUT` is what bounds a call that never answers, and the
+/// crate's default of 30 s is short enough that honest heavy measuring runs past it — so a browser
+/// launched without it reads as a dead connection mid-case, somewhere else entirely. The seven
+/// cases that build their own `LaunchOptions` had the default for exactly that reason, so the
+/// claim "every browser this crate launches sets it" is scanned for rather than remembered. The
+/// scan reads every source file for a `Browser::new(` whose builder, up to its `.build()`, does
+/// not set the timeout. A `Browser::connect` is refused outright: neither it nor
+/// `connect_with_timeout` takes `LaunchOptions`, so a browser reached that way is outside what
+/// this guard can check, and the crate uses neither.
+///
+/// It also counts what it found, because a scan that reads the wrong files passes in silence:
+/// `read_dir` is not recursive, so a launch in a subdirectory nobody scans would simply not be
+/// seen. The count moves when a case gains or loses a browser of its own, and a reader who moves
+/// it is the reader who has checked the new site.
+#[test]
+fn every_browser_the_crate_launches_sets_the_idle_timeout() {
+    // The seven cases with their own `LaunchOptions`, and `harness::launch_within`.
+    const LAUNCHES: usize = 8;
+    let crate_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> = ["tests", "tests/harness", "src", "examples"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(crate_root.join(d)).ok())
+        .flatten()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    assert!(
+        files.len() > 10,
+        "the scan found the crate's sources: {files:?}"
+    );
+    let mut launches = 0;
+    // This file is one of the sources, and it names both calls in its own prose and as the
+    // literals it scans for, so a mention is only a launch where the code itself writes it: not
+    // in a comment, and not inside a string.
+    let writes = |line: &str, call: &str| {
+        !line.trim_start().starts_with("//")
+            && line
+                .match_indices(call)
+                .any(|(at, _)| at == 0 || !line[..at].ends_with('"'))
+    };
+    let mut amiss = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            if writes(line, "Browser::connect") {
+                amiss.push(format!(
+                    "{}:{} connects instead of launching, so no timeout can be set",
+                    file.display(),
+                    n + 1
+                ));
+            }
+            if !writes(line, "Browser::new(") {
+                continue;
+            }
+            launches += 1;
+            // To the builder's own `.build()`, never past it: running to the end of the file would
+            // find the NEXT launch's timeout and pass a launch that has none, and a `Browser::new`
+            // handed options built elsewhere has no builder here to read.
+            let Some(ends) = lines[n..]
+                .iter()
+                .position(|l| l.contains(".build()"))
+                .filter(|ends| *ends <= 40)
+            else {
+                amiss.push(format!(
+                    "{}:{} launches a browser whose builder this scan cannot read to its .build()",
+                    file.display(),
+                    n + 1
+                ));
+                continue;
+            };
+            if !lines[n..=n + ends]
+                .iter()
+                .any(|l| l.contains(".idle_browser_timeout("))
+            {
+                amiss.push(format!(
+                    "{}:{} launches a browser without IDLE_BROWSER_TIMEOUT",
+                    file.display(),
+                    n + 1
+                ));
+            }
+        }
+    }
+    assert!(amiss.is_empty(), "{}", amiss.join("\n"));
+    assert_eq!(
+        launches, LAUNCHES,
+        "the scan found every browser the crate launches, so none sits where it does not read"
+    );
+}
+
 /// #s495: a case's monitor serves on the case's port only while nothing else holds it, so an
 /// address a case writes itself must come from the handle (`Monitor::url`, `remote_url`, `port`),
 /// never from the number it asked for: one literal left in an address hands that case to whatever
@@ -681,5 +772,114 @@ fn a_case_s_chrome_runs_without_the_automation_flag() {
     assert!(
         !flags.contains(&"--enable-automation"),
         "a case's Chrome runs without --enable-automation, whose bar takes 56px of the page: {argv}"
+    );
+}
+
+/// #s842: a browser outlives a call that says nothing for longer than headless_chrome's own
+/// `idle_browser_timeout`.
+///
+/// That timeout defaulted to 30 s (`process.rs:187`) and the suite never set it, and the one
+/// value is TWO deadlines. The call itself is waited for under it (`transport/mod.rs:179`), so a
+/// call that takes longer fails with `util::Timeout`'s "The event waited for never came" — which
+/// is what this case sees without the fix, at 30.006 s. And the connection is held under it as
+/// well: the transport loop does one `messages_rx.recv_timeout(idle_browser_timeout)` (`:252`)
+/// and on the timeout BREAKS the loop, marks the connection closed and cancels every outstanding
+/// call, with nothing to reopen it, so every call after that one answers "Unable to make method
+/// calls because underlying connection is closed" — the error the suite's own reds carried. Both
+/// with Chrome alive and well the whole time, which is why this case asserts the pid first.
+///
+/// What counts for either is silence FROM Chrome, so one slow call is enough: it neither answers
+/// nor lets the page say anything else. That is how three cases failed on the Linux build box
+/// (#s839), each with a symptom of its own — a Null reading, a renderer verdict of `(-1, -1)`
+/// that reads as a #204 stall, a wait whose event never came — and the heaviest
+/// measuring cases were the ones that went quiet long enough. A slow box makes it likelier, which
+/// is why the Mac never showed it.
+///
+/// The case pins both halves: the long call answers, and the browser still answers afterwards.
+#[test]
+#[ignore]
+fn a_browser_outlives_a_call_that_says_nothing_for_longer_than_the_crates_idle_timeout() {
+    let _serial = harness::serial();
+    let (browser, tab) = harness::chrome_tab();
+    let pid = browser
+        .get_process_id()
+        .expect("the harness launched this Chrome, so it has a pid");
+
+    // Quiet for comfortably longer than the 30 s default, and nothing else to say meanwhile.
+    let started = std::time::Instant::now();
+    let answer = harness::eval(
+        &tab,
+        "new Promise(function(done){ setTimeout(function(){ done(42); }, 35000); })",
+    );
+    let took = started.elapsed();
+
+    assert!(
+        harness::pid_is_alive(pid),
+        "Chrome #{pid} is still running: the connection is what breaks, never the browser"
+    );
+    assert_eq!(
+        answer.as_i64(),
+        Some(42),
+        "the call answers its own value after {took:?}, rather than being cut off by the \
+         transport's idle timeout (a Null here is the harness saying the page could not be asked)"
+    );
+    assert_eq!(
+        harness::eval(&tab, "1 + 1").as_i64(),
+        Some(2),
+        "and the browser answers the next call too: a connection the crate closed stays closed, \
+         so every later reading in the case would be Null"
+    );
+}
+
+/// #s842: [`harness::frame_then`] answers on a page that never paints a frame, where the shape
+/// six cases used to write inline waits for ever.
+///
+/// Headless Chrome's frame production is lazy (#204), and a wait that bets on a frame is quiet
+/// while it waits — long enough, and the crate closes the connection
+/// ([`harness::IDLE_BROWSER_TIMEOUT`]) and the case fails somewhere else entirely. The page here
+/// is that at its limit: `requestAnimationFrame` takes the callback and never calls it.
+///
+/// Both halves are in one case on purpose. The second shows the old shape still waiting after
+/// 2 s on this very page, so the first is not merely asserting that something fast is fast.
+#[test]
+#[ignore]
+fn a_frame_wait_answers_on_a_page_that_never_paints() {
+    let _serial = harness::serial();
+    let (_browser, tab) = harness::chrome_tab();
+    harness::eval(
+        &tab,
+        "(function () { window.requestAnimationFrame = function () {}; return 1; })()",
+    );
+
+    let started = std::time::Instant::now();
+    harness::frame_then(&tab, 50);
+    let took = started.elapsed();
+    assert!(
+        // Both ends, because either alone passes for the wrong reason: under 3 s fails a helper
+        // that waits on the frame (which never comes here) or on the crate's timeout, and the
+        // wall clock's own second fails one that waited for neither — a helper that answered at
+        // once would pass the upper bound while asserting nothing about the clock.
+        took >= std::time::Duration::from_millis(900) && took < std::time::Duration::from_secs(3),
+        "the wait answers on its wall clock rather than on the frame or at once: it took {took:?}"
+    );
+    assert_eq!(
+        harness::eval(&tab, "1 + 1").as_i64(),
+        Some(2),
+        "and it left the connection open, since the page spoke while it still could"
+    );
+
+    // The shape that was written inline, raced against 2 s on this same page.
+    let old = harness::eval(
+        &tab,
+        "new Promise(function (done) { \
+           new Promise(function (d) { requestAnimationFrame(function () { setTimeout(d, 50); }); }) \
+             .then(function () { done('answered'); }); \
+           setTimeout(function () { done('still waiting'); }, 2000); })",
+    );
+    assert_eq!(
+        old.as_str(),
+        Some("still waiting"),
+        "the old shape waits for a frame that never comes — which is what made it quiet long \
+         enough to lose the connection"
     );
 }

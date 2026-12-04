@@ -167,6 +167,7 @@ fn live_viewport_follows_pinned_and_holds_unpinned() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 // Never let tab-backgrounding heuristics starve timers or rendering — the
                 // page's poll loop and the renderer's scroll events are the test subject.
                 .ignore_default_args(harness::ignored_defaults())
@@ -445,6 +446,7 @@ fn jump_to_bottom_lands_after_a_viewport_resize() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 .window_size(Some((1400, 900)))
                 .ignore_default_args(harness::ignored_defaults())
                 .args(harness::chrome_args(&[
@@ -726,8 +728,9 @@ fn nearly_all_measured(m: &serde_json::Value) -> bool {
 /// `target` around the move, or a page that follows its tail heals the scroll back. Each waits for
 /// two frames (at most a second) and then 160 ms: under load the scroll events of steps sent faster
 /// than frames come together, and the engine never mounts what lay between them (s513c, at a load of
-/// 43, measured 130 of 148). Each step is a call of its own, since a call has 30 s to answer and a
-/// whole walk at a second a step would not. And the whole walk goes again, up to three passes,
+/// 43, measured 130 of 148). Each step is a call of its own, since a call has
+/// `harness::IDLE_BROWSER_TIMEOUT` to answer and a whole walk, hundreds of steps at a second each
+/// and slower under the load that makes the step slow, would not. And the whole walk goes again, up to three passes,
 /// until nearly every record has a height, since one measured stays measured.
 fn walk_the_whole_session(
     tab: &headless_chrome::Tab,
@@ -1049,6 +1052,7 @@ fn a_turn_landing_holds_through_late_reflow() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 .ignore_default_args(harness::ignored_defaults())
                 .args(harness::chrome_args(&[
                     "--disable-background-timer-throttling",
@@ -1154,6 +1158,7 @@ fn stepping_search_hits_keeps_the_viewport_when_the_match_is_visible() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 // A real reading viewport: with a short window the "previous" match lands under
                 // the top chrome, where scrolling to it is the CORRECT behaviour and the test
                 // would be measuring the wrong thing.
@@ -1321,6 +1326,7 @@ fn a_workflow_fleet_renders_under_its_launching_block() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 .ignore_default_args(harness::ignored_defaults())
                 .args(harness::chrome_args(&[]))
                 .build()
@@ -5333,7 +5339,7 @@ fn layers_amiss_by_steps(
     let mut amiss = Vec::new();
     for (name, open, target, close) in steps {
         harness::eval(tab, &format!("(function(){{ {open}; return true; }})()"));
-        harness::eval(tab, "new Promise(function(done){ requestAnimationFrame(function(){ setTimeout(done, 400); }); })");
+        harness::frame_then(tab, 400);
         let found = harness::probe(tab, &format!("{LAYERS_AMISS}('{target}')"));
         if found["opened"] != serde_json::json!(true)
             || found["outside"] != serde_json::json!([])
@@ -5342,7 +5348,7 @@ fn layers_amiss_by_steps(
             amiss.push((name.to_string(), found));
         }
         harness::eval(tab, &format!("(function(){{ {close}; return true; }})()"));
-        harness::eval(tab, "new Promise(function(done){ requestAnimationFrame(function(){ setTimeout(done, 300); }); })");
+        harness::frame_then(tab, 300);
     }
     amiss
 }
@@ -5564,12 +5570,12 @@ fn the_app_shell_contains_its_view_and_draws_everything_else_as_before() {
                     if !opener.is_empty() {
                         harness::eval(&tab, &format!("(function(){{ {opener}; return true; }})()"));
                     }
-                    harness::eval(&tab, "new Promise(function(done){ requestAnimationFrame(function(){ setTimeout(done, 400); }); })");
+                    harness::frame_then(&tab, 400);
                     drawn.push(harness::probe(&tab, APP_DRAWN));
                     if !close.is_empty() {
                         harness::eval(&tab, &format!("(function(){{ {close}; return true; }})()"));
                     }
-                    harness::eval(&tab, "new Promise(function(done){ requestAnimationFrame(function(){ setTimeout(done, 300); }); })");
+                    harness::frame_then(&tab, 300);
                 }
                 app_view_contained(&tab, true);
                 // The task card is the view's own layer, placed from the view's box (its own case
@@ -7066,7 +7072,7 @@ fn phone_layers_amiss(
             );
             harness::eval(tab, "document.getElementById('dockCompose').click()");
         }
-        harness::eval(tab, "new Promise(function(done){ requestAnimationFrame(function(){ setTimeout(done, 400); }); })");
+        harness::frame_then(tab, 400);
         let t = if target.is_empty() {
             "null".to_string()
         } else {
@@ -7239,7 +7245,10 @@ fn pane_full_screen(tab: &headless_chrome::Tab) -> serde_json::Value {
         Duration::from_secs(10),
         "document.getElementById('sessionView').className",
     );
-    harness::eval(tab, "new Promise(function(done){ requestAnimationFrame(function(){ requestAnimationFrame(done); }); })");
+    // This wait was two frames before #s842 bounded it, and is one frame then a task queued from
+    // its callback: the probe below reads boxes and `elementFromPoint`, which the first frame
+    // commits, and the `until` above has already seen ⤢'s transition end.
+    harness::frame_then(tab, 0);
     let mut full = harness::probe(
         tab,
         "(function(){ var p = document.getElementById('preview'), r = p.getBoundingClientRect(); var h = document.elementFromPoint(80, innerHeight / 2); return { left: Math.round(r.left), right: Math.round(r.right), window: innerWidth, atLeft: p.contains(h) ? 'the pane' : (h ? (h.id ? '#' + h.id : h.tagName.toLowerCase() + '.' + h.className) : 'nothing') }; })()",
@@ -9680,6 +9689,7 @@ fn the_artifact_roster_groups_republishes_by_url() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 .ignore_default_args(harness::ignored_defaults())
                 .args(harness::chrome_args(&[]))
                 .build()
@@ -9861,6 +9871,7 @@ fn the_classic_page_keys_resolve_through_the_shared_table() {
             headless_chrome::LaunchOptions::default_builder()
                 .path(harness::browser_path())
                 .headless(true)
+                .idle_browser_timeout(harness::IDLE_BROWSER_TIMEOUT)
                 .window_size(Some((1200, 800)))
                 .ignore_default_args(harness::ignored_defaults())
                 .args(harness::chrome_args(&[]))
@@ -14813,7 +14824,8 @@ fn the_tight_session_top_bar_reads_glyphs_search_aa_info_and_pane() {
     );
 
     // A host's pane, the view the whole page, in a browser of its own: headless_chrome's browser
-    // loop stops after 30 s without a target event, which the app (it sets no title) never gives,
+    // loop stops after `harness::IDLE_BROWSER_TIMEOUT` without a target event, which the app (it
+    // sets no title) never gives,
     // and the next one, the host page's navigation, then closes the whole connection
     // (`harness::fresh_tab`).
     drop(tab);
