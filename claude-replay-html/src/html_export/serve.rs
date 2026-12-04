@@ -165,7 +165,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // v34: #s836 — a Claude file read back into context after a compaction is no longer stamped
     // as handed (only a file the prompt named after an `@` is), and handed stamps are signed in
     // a new domain, so every record carrying one is rendered again.
-    const RECORD_SCHEMA: u16 = 34;
+    // v35: #s838 — only a prompt the person typed gives a file, and handed stamps are signed in a
+    // new domain again, so every record carrying one is rendered again.
+    const RECORD_SCHEMA: u16 = 35;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -10345,6 +10347,16 @@ mod tests {
             service_routes(Some(&live), &dir, &get_request("file", &old, true)).code,
             "404 Not Found",
             "a handed stamp from before the domain moved reads as never offered"
+        );
+        // #s838: and one #s836 minted, before it moved again.
+        let between = format!(
+            "path={s}&sig={}",
+            crate::html_export::sig::handed_before_s838(&s).unwrap()
+        );
+        assert_eq!(
+            service_routes(Some(&live), &dir, &get_request("file", &between, true)).code,
+            "404 Not Found",
+            "a handed stamp #s836 minted reads as never offered"
         );
 
         // Unpaired, the route is ABSENT, not merely narrowed (owner, 2026-08-27): reading the

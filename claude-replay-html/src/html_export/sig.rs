@@ -391,7 +391,11 @@ impl Cap {
             // no ceiling to ask again. A page or phone that loaded one keeps it, so the domain
             // moves: every stamp minted under the old rule stops verifying, and a page loaded
             // again gets new ones for what is still handed.
-            Cap::Handed => "handed2",
+            // #s838: "handed3". A file named by a prompt the person did not write (a sub-agent's,
+            // another origin's, a relayed message's, a reply's quote, a one-shot's) could be
+            // stamped as handed between the two releases; none was ever seen, but the domain
+            // moves again so that no release has to have been skipped for that to hold.
+            Cap::Handed => "handed3",
         }
     }
 }
@@ -412,6 +416,12 @@ fn sign_in(domain: &str, path: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn handed_before_s836(path: &str) -> Option<String> {
     sign_in("handed", path)
+}
+
+/// A handed stamp as #s836 minted it, before #s838 moved the domain again.
+#[cfg(test)]
+pub(crate) fn handed_before_s838(path: &str) -> Option<String> {
+    sign_in("handed2", path)
 }
 
 /// Whether `sig` is this server's stamp for `path` AND for this capability. Constant-time,
@@ -590,6 +600,11 @@ mod tests {
         assert_ne!(old, handed);
         assert!(!verify(Cap::Handed, p, Some(&old)));
         assert!(!verify(Cap::File, p, Some(&old)));
+        // #s838: and so does one #s836 minted.
+        let between = handed_before_s838(p).expect("a key");
+        assert_ne!(between, handed);
+        assert!(!verify(Cap::Handed, p, Some(&between)));
+        assert!(!verify(Cap::File, p, Some(&between)));
         assert!(
             hands(&Policy::Allow(vec![])),
             "an allowlist, even an empty one, does not withhold a handed file"

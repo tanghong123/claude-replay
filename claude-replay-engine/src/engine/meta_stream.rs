@@ -523,7 +523,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v113: #s836 — a Claude `file` attachment carries `Attachment::given` where the person's
 /// prompt named it after an `@`, and only then is it handed over. A v112 stream holds every such
 /// attachment as not given.
-pub const FOLD_VERSION: u16 = 113;
+///
+/// v114: #s838 — only a prompt the person typed gives a file: not an agent's prompt to a
+/// sub-agent or a one-shot, a record of another origin, an element another tool typed into the
+/// pane, or the passage a reply quotes. A v113 stream may hold a file one of those named as given.
+pub const FOLD_VERSION: u16 = 114;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

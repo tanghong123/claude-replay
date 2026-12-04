@@ -180,6 +180,12 @@ pub struct Replayer<'a> {
     /// `SandboxOn` head or any run inside it, never unset. Carried through the meta stream (a
     /// gauge, like the cwd), since the head sits far above most calls and below many resume points.
     sandbox_on: bool,
+    /// The person's prompt the attachments now coming may belong to (#s836, #s838): its block's
+    /// logical index and the names it gave after an `@` ([`Message::Mentions`]). A `File`
+    /// attachment is given only while every block after that one is an attachment. Never carried
+    /// through the meta stream: a resume begins at a line that opens a turn, so the prompt's own
+    /// line is folded again, its names with it.
+    named: Option<(BlockIndex, Vec<String>)>,
 }
 
 /// #s355: a sub-agent a message went to, as the reader should read it: `sub-agent a29193b9`, with
@@ -335,6 +341,7 @@ impl<'a> Replayer<'a> {
             refused: BTreeMap::new(),
             replies: Vec::new(),
             sandbox_on: false,
+            named: None,
         }
     }
 
@@ -834,7 +841,28 @@ impl<'a> Replayer<'a> {
                     self.out.push(Block::UserText(text.clone()));
                 }
                 Message::Attachment(att) => {
-                    self.out.push(Block::Attachment(att.clone()));
+                    let mut att = att.clone();
+                    if att.kind == AttachmentKind::File && self.gives(&att) {
+                        att.given = true;
+                    }
+                    self.out.push(Block::Attachment(att));
+                }
+                // #s836, #s838: the prompt is the last block that is not one of its attachments,
+                // and only the person's own prompt block can be given to.
+                Message::Mentions(names) => {
+                    self.named = self
+                        .out
+                        .iter()
+                        .rposition(|b| !matches!(b, Block::Attachment(_)))
+                        .filter(|&i| {
+                            matches!(
+                                self.out[i],
+                                Block::UserText(_)
+                                    | Block::UserReply { .. }
+                                    | Block::UserInbox { .. }
+                            )
+                        })
+                        .map(|i| (self.base + i, names.clone()));
                 }
                 Message::ImagePaths { paths } => self.patch_image_paths(paths),
                 Message::Completion {
@@ -1226,6 +1254,8 @@ impl<'a> Replayer<'a> {
         pending_ts: Option<EpochSeconds>,
     ) {
         self.agent_ids = mm.agent_ids.clone();
+        // #s838: a resume folds the prompt's line again, with its names.
+        self.named = None;
         self.inbox_ids = mm.inbox_ids.iter().cloned().collect();
         self.notice_ids = mm.notice_ids.iter().cloned().collect();
         self.peer_names = mm
@@ -1250,6 +1280,22 @@ impl<'a> Replayer<'a> {
     /// the builder captures at each resume point.
     pub(crate) fn sandbox_on(&self) -> bool {
         self.sandbox_on
+    }
+
+    /// Whether the person gave this file with their prompt (#s836, #s838): it comes right after
+    /// the prompt [`Message::Mentions`] named, with nothing between but attachments, and one of
+    /// those names names it.
+    fn gives(&self, att: &Attachment) -> bool {
+        let Some((at, names)) = &self.named else {
+            return false;
+        };
+        let Some(after) = at.checked_sub(self.base).map(|i| i + 1) else {
+            return false;
+        };
+        self.out
+            .get(after..)
+            .is_some_and(|run| run.iter().all(|b| matches!(b, Block::Attachment(_))))
+            && names.iter().any(|n| att.named_by(n))
     }
 
     /// The stopped replies nothing has named yet (#s378, #s470) — the gauge the builder captures

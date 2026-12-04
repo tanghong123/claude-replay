@@ -815,19 +815,50 @@ pub struct Attachment {
     /// `FOLD_VERSION` bumped, or a cached session is resumed from records that predate it.
     #[serde(default)]
     pub lines: Option<u32>,
-    /// The person gave this file with their prompt (#s836), as the adapter's shaping found it:
-    /// Claude sets it on a `file` attachment that comes right after the person's prompt, with
-    /// nothing between, when that prompt names the file after an `@`. Claude Code writes the
-    /// same `file` record for a file it puts back into context after a compaction (measured,
-    /// 2.1.336: the same keys), so the record alone cannot say whose it is.
+    /// The person gave this file with their prompt (#s836), as the fold found it: a `file`
+    /// attachment that comes right after the person's prompt, with nothing between but that
+    /// prompt's other attachments, and that the prompt names ([`Message::Mentions`], which an
+    /// adapter emits only for a record the person wrote, #s838). Claude Code writes the same
+    /// `file` record for a file it puts back into context after a compaction (measured, 2.1.336:
+    /// the same keys), so the record alone cannot say whose it is.
     ///
     /// It is what lets an adapter hand the file over ([`TranscriptAdapter::hands_over`]), which
     /// serves it past the render allowlist, so it defaults to false: a cache written before the
     /// field loads with nothing handed.
     ///
     /// [`TranscriptAdapter::hands_over`]: crate::adapter::TranscriptAdapter::hands_over
+    /// [`Message::Mentions`]: crate::engine::message::Message::Mentions
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub given: bool,
+}
+
+impl Attachment {
+    /// Whether a name the person wrote after an `@` names this file (#s836): its path as the
+    /// client displays it (relative to the session's folder), its absolute path, or a `~/` path
+    /// that lands on that absolute path under a home folder (`/Users/<name>`, `/home/<name>`,
+    /// `/root`).
+    pub fn named_by(&self, token: &str) -> bool {
+        if token == self.name {
+            return true;
+        }
+        let Some(path) = self.path.as_deref() else {
+            return false;
+        };
+        if token == path {
+            return true;
+        }
+        let Some(rest) = token.strip_prefix("~/").filter(|r| !r.is_empty()) else {
+            return false;
+        };
+        let Some(home) = path.strip_suffix(rest).and_then(|h| h.strip_suffix('/')) else {
+            return false;
+        };
+        home == "/root"
+            || ["/Users/", "/home/"].iter().any(|top| {
+                home.strip_prefix(top)
+                    .is_some_and(|user| !user.is_empty() && !user.contains('/'))
+            })
+    }
 }
 
 /// A **locator** for an attachment's content — never the bytes. A resident

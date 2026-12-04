@@ -5100,10 +5100,35 @@ pub(crate) fn decode_line_known(
     let Ok(v) = serde_json::from_str::<Value>(line) else {
         return;
     };
+    let from = msgs.len();
+    decode_record(
+        &v,
+        cwd,
+        msgs,
+        also_known,
+        also_known_keys,
+        also_read_subtypes,
+    );
+    // #s836, #s838: the names the person gave after an `@`, at the end of their own record.
+    if let Some(names) = persons_mentions(&v, &msgs[from..]) {
+        msgs.push(Message::Mentions(names));
+    }
+}
+
+/// [`decode_line_known`] for one parsed record: every message the record makes but the person's
+/// `Mentions`, which ends the record and so is added after this returns.
+fn decode_record(
+    v: &Value,
+    cwd: &mut String,
+    msgs: &mut Vec<Message>,
+    also_known: &[&str],
+    also_known_keys: &[&str],
+    also_read_subtypes: &[&str],
+) {
     // A new top-level key on a record we read (#361) — only while the `--unknown` sweep asks.
     if unknown_watching_keys() {
         if let Some(ty) = v.get("type").and_then(|t| t.as_str()) {
-            note_unknown_record_keys(&v, ty, also_known_keys);
+            note_unknown_record_keys(v, ty, also_known_keys);
         }
     }
     // Running-current (#173): each line that records a non-empty cwd moves the anchor
@@ -5141,7 +5166,7 @@ pub(crate) fn decode_line_known(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             {
-                let mut texts = api_error_texts(&v, content).into_iter();
+                let mut texts = api_error_texts(v, content).into_iter();
                 // #s470: the record naming a reply the safety classifier stopped is that reply's
                 // mark when the fold met it (its first text the note under it), and still the
                 // failure that ended the request.
@@ -5165,7 +5190,7 @@ pub(crate) fn decode_line_known(
             }
             // #s499: a reply the client wrote in the agent's place is its note, not the agent's
             // prose; still the turn's last word to the state signals (`NoteKind::ClientReply`).
-            if let Some(texts) = client_reply(&v, content) {
+            if let Some(texts) = client_reply(v, content) {
                 for text in texts {
                     msgs.push(Message::SystemNote {
                         text,
@@ -5174,8 +5199,8 @@ pub(crate) fn decode_line_known(
                 }
                 return;
             }
-            let phase = assistant_phase(&v, content);
-            let cut = cut_off_text(&v, content, phase);
+            let phase = assistant_phase(v, content);
+            let cut = cut_off_text(v, content, phase);
             for (i, blk) in content.iter().enumerate() {
                 match blk.get("type").and_then(|t| t.as_str()) {
                     Some("text") => {
@@ -5339,18 +5364,18 @@ pub(crate) fn decode_line_known(
                     // has the same guard — a new message part can arrive on either side, and
                     // the one that is never watched is the one it arrives on.
                     other => {
-                        note_unknown_shape(&v, UnknownAt::ContentType, other, CONTENT_TYPES_KNOWN)
+                        note_unknown_shape(v, UnknownAt::ContentType, other, CONTENT_TYPES_KNOWN)
                     }
                 }
             }
             // #s378: after what the stopped reply kept, the fold learns it was stopped.
-            if let Some(r) = refused_reply(&v) {
+            if let Some(r) = refused_reply(v) {
                 msgs.push(r);
             }
         }
         // A context-compaction boundary (#108).
         Some("system") if v.get("subtype").and_then(|s| s.as_str()) == Some("compact_boundary") => {
-            if let Some(m) = compact_boundary(&v) {
+            if let Some(m) = compact_boundary(v) {
                 msgs.push(m);
             }
         }
@@ -5365,7 +5390,7 @@ pub(crate) fn decode_line_known(
         // `/loop` and `/remote-control` were invisible.
         Some("system") if v.get("subtype").and_then(|s| s.as_str()) == Some("local_command") => {
             if let Some(text) = v.get("content").and_then(Value::as_str) {
-                if let Some(m) = classify_user_string(text, injection_of(&v)) {
+                if let Some(m) = classify_user_string(text, injection_of(v)) {
                     msgs.push(m);
                 }
             }
@@ -5382,7 +5407,7 @@ pub(crate) fn decode_line_known(
             }
         }
         Some("system") if v.get("subtype").and_then(|s| s.as_str()) == Some("api_error") => {
-            if let Some(text) = api_error_note(&v) {
+            if let Some(text) = api_error_note(v) {
                 // Same as the flagged-record arm above: this turn failed, it did not finish.
                 msgs.push(Message::SystemNote {
                     text,
@@ -5397,7 +5422,7 @@ pub(crate) fn decode_line_known(
             if v.get("subtype").and_then(|s| s.as_str()) == Some("api_retry")
                 && also_read_subtypes.contains(&"api_retry") =>
         {
-            if let Some(text) = api_retry_note(&v) {
+            if let Some(text) = api_retry_note(v) {
                 msgs.push(Message::SystemNote {
                     text,
                     kind: NoteKind::Failure,
@@ -5411,7 +5436,7 @@ pub(crate) fn decode_line_known(
             if v.get("subtype").and_then(|s| s.as_str()) == Some("files_changed")
                 && also_read_subtypes.contains(&"files_changed") =>
         {
-            if let Some(text) = files_changed_note(&v, cwd) {
+            if let Some(text) = files_changed_note(v, cwd) {
                 msgs.push(Message::SystemNote {
                     text,
                     kind: NoteKind::Plain,
@@ -5424,9 +5449,9 @@ pub(crate) fn decode_line_known(
         // itself draws nothing, as a notice-level record never did.
         Some("system")
             if v.get("subtype").and_then(|s| s.as_str()) == Some("informational")
-                && compact_cause(&v).is_some() =>
+                && compact_cause(v).is_some() =>
         {
-            if let Some(cause) = compact_cause(&v) {
+            if let Some(cause) = compact_cause(v) {
                 msgs.push(Message::CompactCause { cause });
             }
         }
@@ -5479,7 +5504,7 @@ pub(crate) fn decode_line_known(
                 v.get("version").and_then(|x| x.as_str()),
                 v.get("sessionId").and_then(|x| x.as_str()),
             );
-            let injected = injection_of(&v);
+            let injected = injection_of(v);
             let Some(content) = v.pointer("/message/content") else {
                 return;
             };
@@ -5505,7 +5530,7 @@ pub(crate) fn decode_line_known(
                         .map(|s| fence_pasted(&strip_caveat(s)).into_owned())
                         .unwrap_or_default()
                 };
-                if let Some(m) = peer_inbox(&v, v.get("origin"), &p, as_text) {
+                if let Some(m) = peer_inbox(v, v.get("origin"), &p, as_text) {
                     msgs.push(m);
                     return;
                 }
@@ -5520,7 +5545,7 @@ pub(crate) fn decode_line_known(
             }
             // #s272: a relayed message from the person, verified, is the whole prompt; and so is a
             // notice from agent-accounts, verified (#s754).
-            if let Some(m) = (injected == Injected::No && relayable(&v))
+            if let Some(m) = (injected == Injected::No && relayable(v))
                 .then(|| {
                     let s = content.as_str()?;
                     let text = || fence_pasted(&strip_caveat(s)).into_owned();
@@ -5531,10 +5556,10 @@ pub(crate) fn decode_line_known(
                 msgs.push(m);
                 return;
             }
-            note_reply_drift(&v);
+            note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
-                    msgs.push(retry_note(&v, injected, s, refused_note(&v, injected, m)));
+                    msgs.push(retry_note(v, injected, s, refused_note(v, injected, m)));
                 }
             } else if let Some(arr) = content.as_array() {
                 let fallback = (injected == Injected::No)
@@ -5547,7 +5572,7 @@ pub(crate) fn decode_line_known(
                 // person's own record only (`relayable`: no sub-agent's, no other origin's).
                 if fallback.is_none()
                     && injected == Injected::No
-                    && relayable(&v)
+                    && relayable(v)
                     && images_alone(arr)
                 {
                     msgs.push(Message::UserText {
@@ -5588,8 +5613,8 @@ pub(crate) fn decode_line_known(
                                 msgs.push(Message::TaskOp(op));
                             }
                             // #s594: read before the text moves into the result.
-                            let declined = declined_before_run(&v, &txt, tool_results(arr));
-                            let blocked = blocked_before_run(&v, &txt, &tur, tool_results(arr));
+                            let declined = declined_before_run(v, &txt, tool_results(arr));
+                            let blocked = blocked_before_run(v, &txt, &tur, tool_results(arr));
                             msgs.push(Message::ToolResult {
                                 tool_use_id: tid.to_string(),
                                 text: txt,
@@ -5644,7 +5669,7 @@ pub(crate) fn decode_line_known(
                         // #264: a content block of a kind no arm above handles. Reported, not
                         // dropped in silence — this is where a new message part would arrive.
                         other => note_unknown_shape(
-                            &v,
+                            v,
                             UnknownAt::ContentType,
                             other,
                             CONTENT_TYPES_KNOWN,
@@ -5718,7 +5743,7 @@ pub(crate) fn decode_line_known(
             .flatten();
             if is_prompt {
                 if let Some(prompt) = a.and_then(|a| a.get("prompt")) {
-                    note_queued_prompt_shape(&v, prompt);
+                    note_queued_prompt_shape(v, prompt);
                 }
                 // #s691: a delivery notice picked up mid-turn is the model's copy too, never the
                 // person's prompt.
@@ -5745,7 +5770,7 @@ pub(crate) fn decode_line_known(
                         // #s617: a mid-turn message of pictures alone is the person's turn too.
                         if !meta
                             && a.is_some_and(relayable)
-                            && relayable(&v)
+                            && relayable(v)
                             && images_alone(images.iter().copied())
                         {
                             msgs.push(Message::AttachmentPrompt {
@@ -5758,7 +5783,7 @@ pub(crate) fn decode_line_known(
                         let origin = a.and_then(|a| a.get("origin"));
                         // #s655: picked up mid-turn, as most of them arrive.
                         msgs.push(
-                            peer_inbox(&v, origin, &peer, || fence_pasted(p).into_owned())
+                            peer_inbox(v, origin, &peer, || fence_pasted(p).into_owned())
                                 .unwrap_or_else(|| Message::PeerText {
                                     from: peer.from,
                                     mode: peer.mode,
@@ -5767,7 +5792,7 @@ pub(crate) fn decode_line_known(
                                     addr: peer.addr,
                                 }),
                         );
-                    } else if let Some(m) = (!meta && relayable(&v) && a.is_some_and(relayable))
+                    } else if let Some(m) = (!meta && relayable(v) && a.is_some_and(relayable))
                         .then(|| {
                             let text = || fence_pasted(p).into_owned();
                             inbox_message(p, text).or_else(|| notice_message(p, text, true))
@@ -5825,7 +5850,7 @@ pub(crate) fn decode_line_known(
                 // ARE bookkeeping and say nothing here; this is one the vocabulary has never
                 // seen.
                 note_unknown_shape(
-                    &v,
+                    v,
                     UnknownAt::AttachmentType,
                     a.and_then(|a| a.get("type")).and_then(|t| t.as_str()),
                     ATTACHMENT_TYPES_KNOWN,
@@ -5836,8 +5861,8 @@ pub(crate) fn decode_line_known(
         // parent and a worker's starter from the head (`discover.rs`). An entry outside what was
         // measured is reported by its type and via, so a new kind of derivation shows in the sweep.
         Some("derived-from") => {
-            for name in derived_from_unknown(&v) {
-                note_unknown_shape(&v, UnknownAt::RecordType, Some(&name), &[]);
+            for name in derived_from_unknown(v) {
+                note_unknown_shape(v, UnknownAt::RecordType, Some(&name), &[]);
             }
         }
         // #264: a top-level record type no arm matched — Claude Code writing a row it did not
@@ -5846,13 +5871,13 @@ pub(crate) fn decode_line_known(
         other => {
             if other == Some("system") {
                 note_unknown_shape(
-                    &v,
+                    v,
                     UnknownAt::SystemSubtype,
                     v.get("subtype").and_then(|x| x.as_str()),
                     SYSTEM_SUBTYPES_KNOWN,
                 );
             } else if !other.is_some_and(|t| also_known.contains(&t)) {
-                note_unknown_shape(&v, UnknownAt::RecordType, other, RECORD_TYPES_KNOWN);
+                note_unknown_shape(v, UnknownAt::RecordType, other, RECORD_TYPES_KNOWN);
             }
         }
     }
@@ -5952,39 +5977,90 @@ fn compose_api_error_note(
 fn claude_keep_orphan(t: &str) -> bool {
     !is_boilerplate(t)
 }
-fn claude_finish(mut blocks: Vec<Block>) -> Vec<Block> {
-    mark_given(&mut blocks);
+fn claude_finish(blocks: Vec<Block>) -> Vec<Block> {
     claude_replay_engine::seam::coalesce_spans(blocks)
 }
 
-/// Marks each `file` attachment the person gave with their prompt (#s836). Claude Code writes a
-/// `file` record for each file a prompt names after an `@`, right after the prompt and before
-/// anything of the agent's, and the SAME record (the same keys, measured on 2.1.336) for each
-/// file it reads back into context after a compaction, `/compact`'s included. So a file is the
-/// person's only where it follows their prompt with nothing between but that prompt's other
-/// attachments, and the prompt names it as the client reads a mention ([`mentions`]). Anything
-/// else stays not given, and only a given file is handed over (`ClaudeAdapter::hands_over`).
+/// The names the person gave after an `@` with the prompt this record made (#s836, #s838), for
+/// the fold to mark the files they name as given ([`Message::Mentions`]). Claude Code writes a
+/// `file` record for each file a prompt names, right after the prompt, and the SAME record (the
+/// same keys, measured on 2.1.336) for each file it reads back into context after a compaction,
+/// so the fold gives only what follows the person's prompt and the prompt names.
 ///
-/// It runs on each turn window `finish_turns` gets. A window starts at a turn head, so a
-/// prompt and the attachments after it are never split, and the marks are the same for a cold
-/// fold, a resumed one and the whole-file reference parser.
-pub(crate) fn mark_given(blocks: &mut [Block]) {
-    let mut open: Option<Vec<String>> = None;
-    for b in blocks.iter_mut() {
-        match b {
-            Block::UserText(text)
-            | Block::UserReply { text, .. }
-            | Block::UserInbox { text, .. } => open = Some(mentions(text)),
-            Block::Attachment(a) => {
-                if let (Some(tokens), AttachmentKind::File) = (&open, a.kind) {
-                    a.given = tokens
-                        .iter()
-                        .any(|t| names_file(t, &a.name, a.path.as_deref()));
-                }
+/// Only a record the person typed has any: a `user` record or a queued prompt's pickup that no
+/// sub-agent wrote, of no origin but a person's (`relayable`), not meta, not a turn the client
+/// says came another way (`turnOrigin` other than `human`) and not the prompt of a one-shot
+/// (`entrypoint` `sdk-cli`, `claude -p`, which an agent's Bash starts as often as a person
+/// does). Nor does a prompt holding an element another tool typed into the pane give any: a
+/// message relayed from another session (`agent-monitor relay`'s envelope), or a relayed message
+/// or a notice whose signature did not verify, whose lines are not all the person's. A reply's
+/// names come from the person's own words alone, never from what they quoted, and a prompt laid
+/// out as a reply that the reply parser did not take gives none, since its quotes cannot be told
+/// from its words; a relayed message from the person (#s272) gives his words, not the relay's
+/// instructions to itself. Measured on one Mac (#s838): of 9,890 records of another origin, 76
+/// held an `@` and none was followed by a file, and no sub-agent or one-shot prompt was either.
+/// Every rule here costs at most a file the person did give, which then falls back to the
+/// render allowlist.
+fn persons_mentions(v: &Value, made: &[Message]) -> Option<Vec<String>> {
+    let typed = |r: &Value| {
+        r.get("isMeta").and_then(Value::as_bool) != Some(true)
+            && r.get("turnOrigin")
+                .and_then(Value::as_str)
+                .is_none_or(|o| o == "human")
+            && r.get("entrypoint")
+                .and_then(Value::as_str)
+                .is_none_or(|e| !e.starts_with("sdk"))
+    };
+    let persons = match v.get("type").and_then(Value::as_str) {
+        Some("user") => relayable(v) && typed(v),
+        Some("attachment") => v.get("attachment").is_some_and(|a| {
+            a.get("type").and_then(Value::as_str) == Some("queued_command")
+                && relayable(a)
+                && typed(a)
+                && relayable(v)
+                && typed(v)
+        }),
+        _ => false,
+    };
+    if !persons {
+        return None;
+    }
+    let words = made.iter().rev().find_map(|m| match m {
+        Message::UserText { text } | Message::AttachmentPrompt { text } => Some(
+            (!TYPED_BY_A_TOOL.iter().any(|tag| text.contains(tag))
+                && !super::reply::candidate(text))
+            .then(|| text.clone()),
+        ),
+        Message::UserReply { context, .. } => Some(Some(persons_words(context))),
+        Message::UserInbox { words, .. } => Some(Some(words.clone())),
+        _ => None,
+    })??;
+    Some(mentions(&words)).filter(|names| !names.is_empty())
+}
+
+/// How an element another tool types into the pane opens (#s838): a message another session sent
+/// through `agent-monitor relay` (#s819), and a relayed message (#s272) or a notice (#s754) that
+/// reached the fold as plain text because its signature did not verify. Its record reads as the
+/// person's prompt, but its lines are not all the person's, so it gives no names.
+const TYPED_BY_A_TOOL: &[&str] = &[
+    "<relayed-session-message",
+    "<aries-inbox",
+    "<agent-accounts",
+];
+
+/// What the person wrote in a reply (#s838): the request and the response to each passage, never
+/// the passages they quoted, which are the agent's words.
+fn persons_words(context: &ReplyContext) -> String {
+    let mut words: Vec<&str> = context.request.iter().map(String::as_str).collect();
+    for item in &context.items {
+        match &item.response {
+            Some(ReplyResponse::Comment { text } | ReplyResponse::FollowingText { text }) => {
+                words.push(text)
             }
-            _ => open = None,
+            None => {}
         }
     }
+    words.join("\n")
 }
 
 /// The files a prompt names after an `@`, read as Claude Code reads them (2.1.336): an `@` at
@@ -6040,32 +6116,6 @@ fn mentions(text: &str) -> Vec<String> {
         }
     }
     out
-}
-
-/// Whether a mention names this attachment: its path as the client displays it (relative to
-/// the session's folder), its absolute path, or a `~/` path that lands on that absolute path
-/// under a home folder (`/Users/<name>`, `/home/<name>`, `/root`).
-fn names_file(token: &str, display: &str, path: Option<&str>) -> bool {
-    if token == display {
-        return true;
-    }
-    let Some(path) = path else {
-        return false;
-    };
-    if token == path {
-        return true;
-    }
-    let Some(rest) = token.strip_prefix("~/").filter(|r| !r.is_empty()) else {
-        return false;
-    };
-    let Some(home) = path.strip_suffix(rest).and_then(|h| h.strip_suffix('/')) else {
-        return false;
-    };
-    home == "/root"
-        || ["/Users/", "/home/"].iter().any(|top| {
-            home.strip_prefix(top)
-                .is_some_and(|user| !user.is_empty() && !user.contains('/'))
-        })
 }
 
 /// Claude's `build_tool`: an `Agent`/`Task` spawn becomes a launched `SubAgent` block;
@@ -6896,6 +6946,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut refused: HashMap<String, Option<String>> = HashMap::new();
     // #s381 mirror: whether this transcript ran with the Bash sandbox on.
     let mut sandbox_on = false;
+    // #s836, #s838 mirror: the person's prompt the attachments now coming may belong to, and the
+    // names the record before gave, which apply after its own blocks as the fold's `Mentions`.
+    let mut named: Option<(BlockIndex, Vec<String>)> = None;
+    let mut names_before: Option<Vec<String>> = None;
 
     for line in lines {
         let line = line.as_ref().trim();
@@ -6904,6 +6958,25 @@ pub(crate) fn parse_main<S: AsRef<str>>(
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
+        };
+        if let Some(names) = names_before.take() {
+            named = out
+                .iter()
+                .rposition(|b| !matches!(b, Block::Attachment(_)))
+                .filter(|&i| {
+                    matches!(
+                        out[i],
+                        Block::UserText(_) | Block::UserReply { .. } | Block::UserInbox { .. }
+                    )
+                })
+                .map(|i| (i, names));
+        }
+        // Whose record this is, and the prompt it makes, are the decoder's (L1) reading: the
+        // reference takes them from it and checks the fold's use of them.
+        names_before = {
+            let mut made = Vec::new();
+            decode_record(&v, &mut cwd.clone(), &mut made, &[], &[], &[]);
+            persons_mentions(&v, &made)
         };
         // Running-current (#173) — see `decode_line`; the golden reference mirrors it.
         if let Some(c) = v.get("cwd").and_then(|c| c.as_str()) {
@@ -7701,11 +7774,20 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 } else if let Some(note) = a.and_then(attachment_note) {
                     // #236 mirror: a hook that failed, or one killed for running long.
                     out.push(Block::ToolResult(note));
-                } else if let Some(att) = a.and_then(attachment_from_event) {
+                } else if let Some(mut att) = a.and_then(attachment_from_event) {
                     // A file/plan/edited/compact attachment — surface it so the reader
                     // can download the embedded content or reveal the path (see
                     // `attachment_from_event`). Other attachment types (listings,
                     // reminders, deltas) are harness bookkeeping and stay dropped.
+                    // #s836, #s838 mirror: given right after the person's prompt that names it.
+                    if att.kind == AttachmentKind::File {
+                        att.given = named.as_ref().is_some_and(|(at, names)| {
+                            out[at + 1..]
+                                .iter()
+                                .all(|b| matches!(b, Block::Attachment(_)))
+                                && names.iter().any(|n| att.named_by(n))
+                        });
+                    }
                     out.push(Block::Attachment(att));
                 }
             }
@@ -7761,7 +7843,6 @@ pub(crate) fn parse_main<S: AsRef<str>>(
             keep
         });
     }
-    mark_given(&mut out);
     claude_replay_engine::seam::coalesce_spans(out)
 }
 
@@ -9801,24 +9882,20 @@ mod tests {
         assert_eq!(m("看看。@文件.md！"), ["文件.md！", "文件.md"]);
         assert!(m("mail x@notes.md").is_empty());
         assert!(m("@ alone, and @\"unclosed").is_empty());
-        assert!(names_file("notes.md", "notes.md", Some("/w/notes.md")));
-        assert!(names_file("/w/notes.md", "notes.md", Some("/w/notes.md")));
-        assert!(names_file(
-            "~/w/notes.md",
-            "notes.md",
-            Some("/Users/u/w/notes.md")
-        ));
-        assert!(!names_file(
-            "~/notes.md",
-            "notes.md",
-            Some("/Users/u/w/notes.md")
-        ));
-        assert!(!names_file(
-            "~/w/notes.md",
-            "notes.md",
-            Some("/srv/w/notes.md")
-        ));
-        assert!(!names_file("otes.md", "notes.md", Some("/w/notes.md")));
+        let file = |path: &str| Attachment {
+            kind: AttachmentKind::File,
+            name: "notes.md".into(),
+            path: Some(path.into()),
+            content: AttachmentContent::None,
+            lines: None,
+            given: false,
+        };
+        assert!(file("/w/notes.md").named_by("notes.md"));
+        assert!(file("/w/notes.md").named_by("/w/notes.md"));
+        assert!(file("/Users/u/w/notes.md").named_by("~/w/notes.md"));
+        assert!(!file("/Users/u/w/notes.md").named_by("~/notes.md"));
+        assert!(!file("/srv/w/notes.md").named_by("~/w/notes.md"));
+        assert!(!file("/w/notes.md").named_by("otes.md"));
     }
 
     /// #s836: the same `file` record is the person's after their prompt names it and the
@@ -9854,6 +9931,145 @@ mod tests {
             })
             .collect();
         assert_eq!(given, [("a.md", true), ("b.md", false), ("a.md", false)]);
+    }
+
+    /// #s838: only a prompt the person typed gives a file. These name files the person did not
+    /// give: a prompt the agent wrote to a sub-agent or to a one-shot (`entrypoint` `sdk-cli`, or
+    /// a `turnOrigin` the client says is not a person's), one of another origin, an element
+    /// another tool typed into the pane (a relayed session message, an unverified relayed one), a
+    /// meta record, the passage a reply quotes, and a prompt laid out as a reply that the reply
+    /// parser did not take. A reply's own words, a prompt the person typed while the agent worked
+    /// and one from the desktop app do give. Both parse paths agree.
+    #[test]
+    fn only_a_prompt_the_person_wrote_gives_a_file_on_both_parse_paths() {
+        let file = |name: &str| {
+            serde_json::json!({"type": "attachment", "attachment": {"type": "file",
+                "filename": format!("/w/{name}"), "displayPath": name,
+                "content": {"type": "text", "file": {"filePath": format!("/w/{name}"), "content": "x"}}}})
+            .to_string()
+        };
+        let user = |extra: serde_json::Value, text: &str| {
+            let mut r = serde_json::json!({"type": "user", "message": {"content": text}});
+            if let (Some(r), Some(extra)) = (r.as_object_mut(), extra.as_object()) {
+                r.extend(extra.clone());
+            }
+            r.to_string()
+        };
+        let reply = |at: u32| {
+            serde_json::json!({"type": "assistant", "message": {"id": format!("m{at}"),
+                "content": [{"type": "text", "text": "ok"}]}})
+            .to_string()
+        };
+        let none = serde_json::json!({});
+        let jsonl = [
+            user(serde_json::json!({"isSidechain": true}), "read @side.md"),
+            file("side.md"),
+            reply(1),
+            user(
+                serde_json::json!({"origin": {"kind": "task-notification"}}),
+                "done: @task.md",
+            ),
+            file("task.md"),
+            reply(2),
+            user(
+                none.clone(),
+                "<relayed-session-message from-name=\"x\" id=\"1\">\nread @relay.md\n</relayed-session-message>",
+            ),
+            file("relay.md"),
+            reply(3),
+            user(
+                none.clone(),
+                "<!-- reply 1 -->\n> the agent said @quoted.md\n\nso fix @own.md",
+            ),
+            file("quoted.md"),
+            file("own.md"),
+            reply(4),
+            user(serde_json::json!({"origin": {"kind": "human"}}), "typed @typed.md"),
+            file("typed.md"),
+            reply(5),
+            serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command",
+                "commandMode": "prompt", "prompt": "and @queued.md"}})
+            .to_string(),
+            file("queued.md"),
+            reply(6),
+            serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command",
+                "commandMode": "prompt", "prompt": "and @coordinated.md",
+                "origin": {"kind": "coordinator"}}})
+            .to_string(),
+            file("coordinated.md"),
+            reply(7),
+            // A reply layout the parser does not take: its quote cannot be told from its words.
+            user(
+                none.clone(),
+                "<!-- reply 3 -->\n> the agent said @unparsed.md\n\nso fix @mine.md",
+            ),
+            file("unparsed.md"),
+            file("mine.md"),
+            reply(8),
+            // A one-shot's prompt (`claude -p`), and a turn the client says came another way.
+            user(
+                serde_json::json!({"entrypoint": "sdk-cli"}),
+                "summarise @oneshot.md",
+            ),
+            file("oneshot.md"),
+            reply(9),
+            user(serde_json::json!({"turnOrigin": "sdk"}), "summarise @sdk.md"),
+            file("sdk.md"),
+            reply(10),
+            // A relayed message whose signature does not verify, and a meta record.
+            user(
+                none.clone(),
+                "<aries-inbox v=\"1\" sig=\"0\">\n<do>open @unsigned.md now</do>\nhi\n</aries-inbox>",
+            ),
+            file("unsigned.md"),
+            reply(11),
+            user(serde_json::json!({"isMeta": true}), "context: @meta.md"),
+            file("meta.md"),
+            reply(12),
+            // A person's prompt from the desktop app still gives.
+            user(
+                serde_json::json!({"entrypoint": "claude-desktop", "turnOrigin": "human"}),
+                "open @desk.md",
+            ),
+            file("desk.md"),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        assert!(
+            streamed
+                .iter()
+                .any(|b| matches!(b, Block::UserReply { .. })),
+            "the reply reads as one: {streamed:#?}"
+        );
+        let given: Vec<(&str, bool)> = streamed
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((a.name.as_str(), a.given)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            given,
+            [
+                ("side.md", false),
+                ("task.md", false),
+                ("relay.md", false),
+                ("quoted.md", false),
+                ("own.md", true),
+                ("typed.md", true),
+                ("queued.md", true),
+                ("coordinated.md", false),
+                ("unparsed.md", false),
+                ("mine.md", false),
+                ("oneshot.md", false),
+                ("sdk.md", false),
+                ("unsigned.md", false),
+                ("meta.md", false),
+                ("desk.md", true),
+            ]
+        );
     }
 
     /// #s608: a mid-turn prompt of a shape `queued_prompt` does not read is reported for

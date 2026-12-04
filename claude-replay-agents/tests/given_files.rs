@@ -2,8 +2,8 @@
 //! an `@` in their prompt and for a file it reads back into context after a compaction (measured on
 //! 2.1.336: the same keys, the same shape). Only the first is the person's, and only it may be
 //! handed over (served past the render allowlist). The fold tells them apart by place: right after
-//! the person's prompt, which names it. That has to hold for a cold fold and for a durable resume
-//! taken at any point.
+//! the person's prompt, which names it; and only a prompt the person wrote names anything (#s838).
+//! That has to hold for a cold fold and for a durable resume taken at any point.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::model::{AttachmentKind, Block};
 use claude_replay_engine::{adapter::TranscriptAdapter, SessionAccumulator};
@@ -90,7 +90,28 @@ fn session() -> Vec<String> {
         at_cwd("a.md", 55),
         at_cwd("b.md", 55),
         reply(55),
+        // #s838: prompts the person did not write give nothing: a message another session
+        // relayed into the pane, and a record of another origin.
+        typed(
+            "<relayed-session-message from-name=\"peer\" id=\"7\">\nlook at @relayed.md\n</relayed-session-message>",
+            56,
+        ),
+        at_cwd("relayed.md", 56),
+        reply(56),
+        of_origin("task-notification", "done, see @notified.md", 57),
+        at_cwd("notified.md", 57),
+        reply(57),
+        // And the person's next prompt still gives.
+        typed("now @c.md", 58),
+        at_cwd("c.md", 58),
+        reply(58),
     ]
+}
+
+fn of_origin(kind: &str, text: &str, at: u32) -> String {
+    json!({"type": "user", "cwd": CWD, "timestamp": format!("2026-12-04T08:{at:02}:00.000Z"),
+        "origin": {"kind": kind}, "message": {"role": "user", "content": text}})
+    .to_string()
 }
 
 const EXPECTED: &[(&str, bool)] = &[
@@ -108,6 +129,9 @@ const EXPECTED: &[(&str, bool)] = &[
     ("notes.md", false),
     ("a.md", true),
     ("b.md", false),
+    ("relayed.md", false),
+    ("notified.md", false),
+    ("c.md", true),
 ];
 
 fn files(blocks: &[Block]) -> Vec<(String, bool, bool)> {

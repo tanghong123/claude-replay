@@ -253,8 +253,8 @@ impl TranscriptAdapter for ClaudeAdapter {
     fn scratch_owner(&self, cwd: &Path) -> Option<String> {
         agents::claude::discover::scratch_owner(cwd)
     }
-    /// A file the person named after an `@` in their prompt (a `File` the shaping marked
-    /// `given`, #s836) and a pasted image's saved original (an `Image` with a path, #324). Not a
+    /// A file the person named after an `@` in a prompt they typed (a `File` the fold marked
+    /// `given`, #s836, #s838) and a pasted image's saved original (an `Image` with a path, #324). Not a
     /// file Claude Code read back into context after a compaction (the same `file` record,
     /// never `given`), a compaction's `Ref`, an editor's open file or a plan: those are the
     /// session's context, not something the person gave it.

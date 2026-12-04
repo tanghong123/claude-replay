@@ -269,8 +269,17 @@ pub enum Message {
     /// A consumed mid-turn prompt (`queued_command` with `commandMode == "prompt"`) —
     /// rendered as a user turn at the point it took effect.
     AttachmentPrompt { text: String },
-    /// A file / plan / image attachment to surface as-is.
+    /// A file / plan / image attachment to surface as-is. A `File` one the person's prompt
+    /// named ([`Message::Mentions`]) is marked given as it is folded.
     Attachment(Attachment),
+    /// The names the person wrote after an `@` in the prompt just before (#s836, #s838), as the
+    /// agent's client reads a mention. An adapter emits it at the end of a record that THE PERSON
+    /// wrote, and only there: not an agent's prompt to a sub-agent, not a record of another
+    /// origin, not a message relayed from another session, and for a reply only the person's own
+    /// words, never what they quoted. It draws nothing. The fold marks each `File` attachment that
+    /// follows the prompt block, with nothing but attachments between, and that one of the names
+    /// names ([`Attachment::named_by`]), as given: the person gave it with the prompt.
+    Mentions(Vec<String>),
     /// Where the images of the latest user prompt were saved on disk, in the order the prompt
     /// carried them (#324: Claude's `inlined_image_paths`, written a record or two after a prompt
     /// with pasted images). The fold back-patches each onto its image's `Attachment::path`, as it
