@@ -1300,6 +1300,32 @@ And `/file` no longer refuses a file over its 8 MB viewer cap: it STREAMS it fro
 (`HttpResponse::stream`), never shown — except that a client the mask policy covers is refused one
 that reads as text (its first 64 KB decode as UTF-8), since a stream cannot be masked.
 
+**Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
+Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file
+a prompt names after an `@` and for each file it reads back into context after a compaction,
+`/compact`'s included — and `hands_over` took every one for the person's, so a re-read was served
+past the allowlist. On two Macs, 0 of 10,975 file attachments were named with an `@`: every one was
+a re-read. So the Claude decoder ends a record THE PERSON TYPED with the names they gave
+(`Message::Mentions`, which draws nothing), and the fold marks `Attachment::given` on a `File` that
+follows that prompt's block with nothing but attachments between and that one of the names names
+(`Attachment::named_by`); `hands_over` requires `given`, which is false in a cache from before it.
+A record the person typed is a `user` record or a queued prompt's pickup that no sub-agent wrote
+(`isSidechain`), of no origin but a person's, not meta, with no `turnOrigin` but a person's and no
+`sdk` entrypoint (a one-shot's prompt is as often an agent's), and whose prompt holds no element
+another tool typed into the pane (`agent-monitor relay`'s envelope, a relayed message or a notice
+whose signature did not verify). A reply gives the person's own words alone, never the passages it
+quotes, and a prompt laid out as a reply that the reply parser did not take gives nothing, since
+its quotes cannot be told from its words. Every rule costs at most a file the person did give,
+which falls back to the allowlist. The `Cap::Handed` signing domain moved twice (`handed2`, then
+`handed3`), so every stamp minted under an older rule verifies as nothing and the route reads it as
+never offered; `FOLD_VERSION` and `RECORD_SCHEMA` moved with each, so folds and rendered records
+are made again. The cases are
+`agents::claude::model::tests::only_a_prompt_the_person_wrote_gives_a_file_on_both_parse_paths`
+(every record class, both parse paths), `tests/given_files.rs` (cold and resumed at every point, and
+a cache from before the field), the stamp and route tests refusing either older domain, and the
+phone case `a_phone_downloads_what_the_session_handed_over_wherever_it_lives`, which serves a named
+file outside the allowlist and refuses a compaction's re-read.
+
 **What leaves the machine can have its secrets masked** (#365, opt-in, `html_export/mask.rs`):
 `<state>/mask-policy.json` beside `render-policy.json` — `{"mode": "remote"}` masks every JSON and
 plain-text response to a client whose `Host` is not the loopback (the phone over the tailnet, the
