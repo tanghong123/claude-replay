@@ -1918,13 +1918,17 @@ without sweeping is what grew `target/` to 64 GB (241 hash-variants of the engin
 345 of the root test binary) against ~200 MB of live artifacts. The script asks cargo which
 units the real gates need (`--message-format=json`, dev `--all-targets`, release, and `clippy
 --all-targets -D warnings` with and without `--all`) and deletes only what none of them names:
-files in `deps/` and `examples/`, and
-each unit's folder under `build/` (#s840: cargo 1.100 keeps a unit's whole output in
-`build/<package>/<hash>/`, which on denali was 54 GB of a 59 GB `target/` the old sweep never
-saw). A binary is named through the hard link behind its copy in `target/<profile>/`, a profile
-whose build failed is left whole, and each profile is pruned under cargo's own lock files. So it
-costs no rebuild — run it right after the build and the next one is still warm. `--dry-run`
-first if in doubt.
+files in `deps/` and `examples/`, each unit's folder under `build/` (#s840: cargo 1.100 keeps a
+unit's whole output in `build/<package>/<hash>/`, which on denali was 54 GB of a 59 GB `target/`
+the old sweep never saw), and each `.fingerprint/` folder whose hash no kept unit carries (never
+by age: cargo dates the folder when it makes it). cargo names a binary, an example and a
+workspace library's rlib only by its copy in `target/<profile>/`, a hard link on Linux and a COPY
+on macOS, so its hashed file is found by inode or by its bytes (the sweep before dropped every
+workspace rlib, and the next build compiled the workspace again). A profile whose build failed is left whole, and each profile is
+pruned under cargo's own lock files. So those gates cost no rebuild after it — run it right after
+the build and the next one is still warm. What they do not build is not kept: the browser
+suite's `codex-native` monitor and its test binaries, `cargo doc` and CI's `cargo test --all`.
+`--dry-run` first if in doubt.
 
 `origin` (GitHub) is where the code is developed, where releases are cut, and where issues are
 filed. Steps specific to the owner's environment are not in this repository: `release.sh` runs
