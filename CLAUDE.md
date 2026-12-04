@@ -1924,11 +1924,11 @@ the old sweep never saw), and each `.fingerprint/` folder whose hash no kept uni
 by age: cargo dates the folder when it makes it). cargo names a binary, an example and a
 workspace library's rlib only by its copy in `target/<profile>/`, a hard link on Linux and a COPY
 on macOS, so its hashed file is found by inode or by its bytes (the sweep before dropped every
-workspace rlib, and the next build compiled the workspace again). A profile whose build failed is left whole, and each profile is
-pruned under cargo's own lock files. So those gates cost no rebuild after it — run it right after
-the build and the next one is still warm. What they do not build is not kept: the browser
-suite's `codex-native` monitor and its test binaries, `cargo doc` and CI's `cargo test --all`.
-`--dry-run` first if in doubt.
+workspace rlib, and the next build compiled the workspace again). A profile whose build failed
+is left whole, and each profile is pruned under cargo's own lock files. So those gates cost no
+rebuild after it — run it right after the build and the next one is still warm. What they do not
+build is not kept: the browser suite's `codex-native` monitor and its test binaries, `cargo doc`
+and CI's `cargo test --all`. `--dry-run` first if in doubt.
 
 `origin` (GitHub) is where the code is developed, where releases are cut, and where issues are
 filed. Steps specific to the owner's environment are not in this repository: `release.sh` runs

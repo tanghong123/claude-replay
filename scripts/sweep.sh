@@ -31,10 +31,9 @@
 # hard link on Linux, a COPY on macOS, so a file of the same name less its hash whose inode, or
 # failing that whose bytes, match that copy is the unit's own and is kept (the sweep before #s840
 # dropped every workspace rlib this way, and the next build compiled the workspace again). A
-# profile whose build failed keeps everything, since a failed
-# build names too few units and the rest would be built again. A profile is pruned under cargo's
-# own lock files, so no build is cut short; one that finished a unit after the sweep asked cargo
-# may build it again.
+# profile whose build failed keeps everything, since a failed build names too few units and the
+# rest would be built again. A profile is pruned under cargo's own lock files, so no build is cut
+# short; one that finished a unit after the sweep asked cargo may build it again.
 #
 # Also removed: `incremental/` (the global cargo config sets `incremental = false` for sccache's
 # sake, so anything there is legacy), the headless-Chrome profiles the browser harness leaves
