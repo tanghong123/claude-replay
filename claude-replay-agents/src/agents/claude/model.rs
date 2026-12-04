@@ -1878,6 +1878,25 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // other than Edit and Read, or on another record type; (3) a refusal whose text does
             // not state it.
             "toolResultFileRefusal",
+            // #s844 (client 2.1.336): a boolean `true` on a user record carrying an `is_error`
+            // result the client wrote itself when a call's input failed validation, so the call
+            // never ran (`toolUseResult` a string opening "InputValidationError"), beside
+            // `toolResultRemedy` `{kind: "advice_to_claude"}` and `sourceToolAssistantUUID`.
+            // Measured 2026-12-04 on hong-devserver: 3 records, each in a sub-agent (of three
+            // sessions): an agentdev-toolbox Bash call with a parameter the tool does not take, an
+            // aries Bash call refused on its schema (its issue class not read), and a Read whose
+            // input JSON did not parse (the text names a byte count). As read in the 2.1.336
+            // bundle, not measured: written on a parse failure of the input, and on a schema
+            // failure only when every issue is of one class, so it marks some invalid-input
+            // results, not all (a second such Read in one of those sub-agents carries neither
+            // key). The card already draws the call as Failed with the result's text, which names
+            // the invalid input, as such results have read for months. Unread. REVISIT: (1) the
+            // key on a result not marked `is_error`, or whose text does not open with
+            // "InputValidationError"; (2) whether a call refused for its input should read as
+            // never run rather than Failed, as #s600 reads a call a rule stopped Blocked: a
+            // RENDER question for the owner, queued with counts and client version, never decided
+            // here; (3) the key on another record type.
+            "toolInputInvalid",
             "interruptedMessageId",
             "sourceToolUseID",
             "classifierBoundary",
@@ -2183,12 +2202,35 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // the record is already read by its flag and folds to ONE Failure note whose text
             // names the cause, as for `apiErrorCode` above. Expected beside it and NOT yet met in
             // any transcript, so not in this census, to be judged each as its own row when one
-            // first carries it: `apiErrorParams` (an object naming effort and provider),
-            // `sessionFailureNotice`, `cutInUnfinishedBlock` and `toolCallCutAtOutputLimit`,
-            // written by the same 2.1.325 code. REVISIT: (1) the key on an assistant record NOT
-            // flagged `isApiErrorMessage`, which the page would draw as prose; (2) a record whose
-            // text no longer names the cause, where the Failure note should read the typed keys.
+            // first carries it: `sessionFailureNotice`, `cutInUnfinishedBlock` and
+            // `toolCallCutAtOutputLimit`, written by the same 2.1.325 code (`apiErrorParams`, also
+            // expected here, was met on 2026-12-04: below). REVISIT: (1) the key on an assistant
+            // record NOT flagged `isApiErrorMessage`, which the page would draw as prose; (2) a
+            // record whose text no longer names the cause, where the Failure note should read the
+            // typed keys.
             "apiErrorType",
+            // #s844 (clients 2.1.335 and 2.1.336): an object on the client's synthetic API-error
+            // record (`isApiErrorMessage`, model "<synthetic>", zero usage), the parameters of its
+            // error message by `apiError` kind. Measured 2026-12-04: on hong-devserver 1 record
+            // (mdviewer, 2.1.336: `error` "server_error", `apiError` "connection_failed",
+            // `streamCutCause` "stale_connection"), and on denali 2 (2.1.335 and 2.1.336, `apiError`
+            // "stream_idle_timeout", `streamCutCause` "watchdog"), each holding ONE key,
+            // `stream_cut_line`, a string; on the hong-devserver record it is exactly the record's
+            // text, the sentence the Failure note already shows (not compared on denali). Not on
+            // every API-error record: the same denali session holds 2.1.336 `connection_failed`
+            // records without it. As read in the 2.1.336 bundle, not measured, its other kinds
+            // carry `media` and `media_reason` (media_removed), `rate_limit_info` and
+            // `plan_limit_line` (usage_limit_reached, model_requires_usage_credits), `effort`
+            // (effort_requires_thinking), `provider` and `remedy` (provider_credentials),
+            // `refusal` (stored_login_refused) and the verification parameters. Unread: the record
+            // folds to ONE Failure note by its flag (#s470, #s484), whose text names the cause.
+            // REVISIT: (1) the key on an assistant record NOT flagged `isApiErrorMessage`, which
+            // the page would draw as prose; (2) a record whose text no longer states what the
+            // params carry, where the Failure note should read them (nested keys never report, so
+            // a new param kind is found by a look like this one, not by the sweep);
+            // (3) `rate_limit_info` on a usage-limit record, if the note ever stops naming the
+            // reset time.
+            "apiErrorParams",
             "supersedesUuids",
             "errorDetails",
             // #s60 (client 2.1.295): a string beside `message` naming the model the client asked
@@ -17022,6 +17064,43 @@ mod tests {
         assert_eq!(
             unknown_record_keys(&beside, "user", &[]),
             vec!["aKeyFromTheFuture"]
+        );
+    }
+
+    /// #s844: client 2.1.336's `toolInputInvalid` on a result the client wrote for a call whose
+    /// input failed validation, and `apiErrorParams` on its synthetic API-error record, are known
+    /// (nothing reads them), while a key beside each that nobody has met is still reported.
+    #[test]
+    fn client_2_1_336_tool_input_invalid_and_api_error_params_are_known() {
+        let user = |extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"type":"user","version":"2.1.336","sessionId":"s-s844","uuid":"u1","sourceToolAssistantUUID":"a1","toolUseResult":"InputValidationError: Bash failed due to the following issue:\nAn unexpected parameter `nests` was provided","toolInputInvalid":true,"toolResultRemedy":{{"kind":"advice_to_claude"}},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"<tool_use_error>InputValidationError: Bash failed due to the following issue:\nAn unexpected parameter `nests` was provided</tool_use_error>"}}]}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            unknown_record_keys(&user(""), "user", &[]),
+            Vec::<&str>::new(),
+            "toolInputInvalid is known"
+        );
+        assert_eq!(
+            unknown_record_keys(&user(r#","toolInputRepaired":true"#), "user", &[]),
+            vec!["toolInputRepaired"]
+        );
+        let assistant = |extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"type":"assistant","version":"2.1.336","sessionId":"s-s844","uuid":"a2","isApiErrorMessage":true,"error":"server_error","apiError":"connection_failed","streamCutCause":"stale_connection","apiErrorParams":{{"stream_cut_line":"API Error: the connection to the skua colony was lost."}},"message":{{"role":"assistant","model":"<synthetic>","usage":{{"input_tokens":0,"output_tokens":0}},"content":[{{"type":"text","text":"API Error: the connection to the skua colony was lost."}}]}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            unknown_record_keys(&assistant(""), "assistant", &[]),
+            Vec::<&str>::new(),
+            "apiErrorParams is known"
+        );
+        assert_eq!(
+            unknown_record_keys(&assistant(r#","apiErrorHint":"x""#), "assistant", &[]),
+            vec!["apiErrorHint"]
         );
     }
 
