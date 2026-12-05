@@ -623,10 +623,11 @@ macro_rules! qwork_family_adapter {
             fn turn_aside(&self, raw_lines: &[&str]) -> Vec<bool> {
                 agents::claude::model::turn_aside(raw_lines)
             }
-            /// One list for both members (#s851). Qwenwork is the live member and what was
-            /// measured; QoderWork rides it rather than earning a tuned list of its own. The
-            /// cost of that: QoderWork bills in credits and those are watched on the Qoder leg
-            /// only. The reasoning is on the task.
+            /// One list for both members (#s851), which share this adapter and one `Home`.
+            /// Qwenwork is the member with live data on both boxes measured — `qoderwork` reads
+            /// 0 transcripts on each — so the list is tuned to the member that can be checked.
+            /// The cost of that: QoderWork bills in credits and those are watched on the Qoder
+            /// leg only.
             fn coverage_fields(&self) -> &'static [claude_replay_engine::seam::CoverageField] {
                 agents::claude::model::QWORK_FAMILY_COVERAGE_FIELDS
             }
