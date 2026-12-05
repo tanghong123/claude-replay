@@ -2734,8 +2734,9 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 ///
 /// What this row is FOR, then, since a standing 0% cannot flag — `usual` is the best rate among
 /// EARLIER versions, so 0 against 0 never trips the threshold: it is a line a reader meets and a
-/// pointer to the two questions it raised (#s859, the dedup key; #s860, a family that credits
-/// nothing from an answer, so its cost is a lower bound), never an alarm to wait for. What it
+/// pointer to the two questions it raised (#s859, the dedup key; #s860, where the NATIVE clients
+/// credit nothing from an answer, so a native chat's cost is a lower bound, while a mirrored chat
+/// credits tokens that read `unpriced`), never an alarm to wait for. What it
 /// WOULD catch is the transition: a version that starts writing the top-level key moves the rate
 /// off zero, which no flag reports and a reader of the table sees at once.
 ///

@@ -132,14 +132,14 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // #s468 (same session): a uuid string on every assistant record (28), constant over the
     // records of one API answer and paired one to one with `requestTokenAnchor.requestId`, which
     // already groups an answer. The NESTED id is the one meant here, and saying so matters: this
-    // client writes no TOP-LEVEL `requestId` at all — 0 of the 28 answers HERE, and 0 of 3,602
-    // across both stores, though all but 28 of those are the other agent's and partly our own
-    // projector's output, so the count that speaks for this client is the 28 (#s851) — which is
-    // the key the fold's usage dedup reads, so a reader who takes the pairing for the top-level
-    // key concludes the opposite of the truth, as #s851 did. REVISIT if one
-    // `responseGroupId` spans several ids: a retried or continued answer the page might want to
-    // join. (`responseGroupId` is this agent's alone: 0% on the qwork mirrors, so it is no key
-    // for the family.)
+    // client writes no TOP-LEVEL `requestId` at all — the key the fold's usage dedup reads, so a
+    // reader who takes the pairing for THAT key concludes the opposite of the truth, as #s851
+    // did. 0 of the 28 answers HERE carry it, and 0 of 3,602 across both stores, every one of
+    // those a client's own record: the 3,574 beyond these 28 are the other agent's, measured on
+    // hong-devserver, which has a native store and no mirror of ours. So the count that speaks
+    // for THIS client is still the 28. REVISIT if one `responseGroupId` spans several ids: a
+    // retried or continued answer the page might want to join. (`responseGroupId` is this
+    // agent's alone: 0% on the qwork mirrors, so it is no key for the family.)
     "responseGroupId",
     // #s662: the opencode mirror's `files_changed` record, the absolute paths one of the
     // engine's steps changed (measured 2026-11-23 on aries-black: 53 patch parts, 1 to 17 paths
