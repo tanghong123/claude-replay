@@ -1848,7 +1848,17 @@ asked only of the records that already carry what it watches has nothing left to
 field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
 Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then
 falls to 0, and asks only a step that reports usage which model spent it and which part was
-cached. **An agent whose records state no version gets fill rates and no flag**: an agy step names
+cached. **The rule applies to Claude's own list, and the measurement decides which way** (#s857):
+the 1-hour/5-minute cache split was asked only of the answers that WROTE to the cache, a sibling
+inside the same `usage` object, and is asked of every answer that reports usage now — because the
+split turned out not to depend on the write at all (measured over 1,312,997 answers, client
+2.1.218 to 2.1.337: present on every one, the 1,058 that a sweep minutes earlier saw reporting
+usage and writing nothing included), so widening costs no precision, where widening Antigravity's
+`model` would have read a rate below one with nothing changed in the client. The share the narrow
+population kept is the test: 0.99919 here, moving 0.01000 across the versions carrying
+`MIN_RECORDS` answers or more, against the 0.2 a drop fires on, so the rate stays a client
+property rather than becoming a workload ratio. **An agent whose records state no version gets
+fill rates and no flag**: an agy step names
 no client version, so its rows all key under `?` and the newest-against-the-best comparison has
 nothing to compare — of six conversations measured on two boxes, the five up to 2026-11-13 carry
 no `model` and the one after it does, exactly the move this report cannot flag and `--unknown`

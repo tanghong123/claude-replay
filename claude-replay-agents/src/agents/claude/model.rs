@@ -2562,12 +2562,38 @@ fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
 }
 
 /// What the cost and the cards depend on (#363), for `--field-coverage`: the assistant record's
-/// `model` (the price), `usage` (the tokens), a cache write's `usage.cache_creation` (how much of it
-/// cost the 1-hour rate, #s359: without it a write prices at the 5-minute rate and the cost reads
-/// low), `message.id` and `requestId` (one API call's usage is counted once across the records that
+/// `model` (the price), `usage` (the tokens), `usage.cache_creation` (how much of a write cost the
+/// 1-hour rate, #s359: without it a write prices at the 5-minute rate and the cost reads low),
+/// `message.id` and `requestId` (one API call's usage is counted once across the records that
 /// repeat it); every record's `timestamp`; a user record's `cwd` (the session's directory, #173);
 /// and the structured result on a tool result, which the cards read (#263 was a field in it). An
 /// API failure (#236) carries no usage by nature.
+///
+/// **`usage.cache_creation` is asked of every answer that REPORTS USAGE**, not of the answers that
+/// wrote to the cache (#s857). A row exists only where it has records, so a row whose population is
+/// a sibling of the field it watches empties instead of dropping when that sibling stops arriving,
+/// and an absent row reads exactly like an adapter that declares nothing.
+///
+/// Measured on 2026-12-05 over every Claude transcript on this machine written in the previous 14
+/// days, swept twice minutes apart: once with the shipped binary, whose split row still carried the
+/// old population, and once with this one. Each figure here comes from ONE of those sweeps, because
+/// the store grows between them — 77 answers at the newest version, in this pair — and a figure
+/// taken across both would read a fresh record as a non-writer, which is this row's own defect in
+/// miniature. This branch's sweep: the split is present on all 1,312,997 answers reporting usage,
+/// client 2.1.218 to 2.1.337, every version's rate exactly 1.000000. The shipped sweep: 1,311,862
+/// of its 1,312,920 wrote to the cache, so 1,058 reported usage with the write at 0 or absent — and
+/// a transcript only grows and no version's count fell between the sweeps, so those answers are in
+/// the later sweep too, where every one carries the split. The write was never what the split
+/// depended on.
+///
+/// Which is why widening is right here and was wrong for the Antigravity adapter's own
+/// `PLANNER_RESPONSE.model` (#s850), which is asked of a step that reports usage rather than of
+/// every step: there the field is genuinely absent on part of any wider population, so which
+/// population the row takes moves the rate, while here it is present on all of one, so the choice
+/// cannot. The test is the share of the population the narrow one kept:
+/// 0.99919 of the shipped sweep's answers wrote to the cache, and that share moves 0.01000 across
+/// the 36 versions carrying `MIN_RECORDS` answers or more (lowest 0.99000 at 2.1.225), against the
+/// 0.2 a drop fires on. So the rate is a client property here and not a workload ratio.
 pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
     CoverageField {
         name: "assistant.message.model",
@@ -2581,7 +2607,7 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
     },
     CoverageField {
         name: "assistant.message.usage.cache_creation",
-        applies: wrote_to_the_cache,
+        applies: answer_reports_usage,
         present: has_cache_split,
     },
     CoverageField {
@@ -2956,11 +2982,10 @@ fn has_model(v: &Value) -> bool {
 fn has_usage(v: &Value) -> bool {
     v.pointer("/message/usage").is_some_and(Value::is_object)
 }
-fn wrote_to_the_cache(v: &Value) -> bool {
-    is_answer(v)
-        && v.pointer("/message/usage/cache_creation_input_tokens")
-            .and_then(Value::as_u64)
-            .is_some_and(|n| n > 0)
+/// An answer that reports what it spent: the population of every row that watches a part of
+/// `usage`, so none of them reads its own denominator out of the thing it is watching (#s857).
+fn answer_reports_usage(v: &Value) -> bool {
+    is_answer(v) && has_usage(v)
 }
 fn has_cache_split(v: &Value) -> bool {
     v.pointer("/message/usage/cache_creation")
@@ -16029,10 +16054,14 @@ mod tests {
         assert_eq!(calls, 1, "the call still folds: {messages:?}");
     }
 
-    /// #s359: the split is asked of an answer that wrote to the cache and of no other, so a client
-    /// that stops writing it reads as a drop, and a call that wrote nothing is no evidence.
+    /// #s857, amending #s359: the split is asked of every answer that reports usage, so a client
+    /// that stops writing it moves the rate instead of emptying the row. #s359 asked only the
+    /// answers that wrote to the cache, on the reasoning that a call which wrote nothing is no
+    /// evidence; measured, that reasoning is wrong — the split is on every answer carrying usage,
+    /// including the 1,058 of 1,312,920 that one sweep saw reporting usage and writing nothing, so
+    /// the write was never what the split depended on.
     #[test]
-    fn coverage_asks_the_cache_split_only_of_a_cache_write() {
+    fn coverage_asks_the_cache_split_of_every_answer_that_reports_usage() {
         let split = COVERAGE_FIELDS
             .iter()
             .find(|f| f.name == "assistant.message.usage.cache_creation")
@@ -16043,8 +16072,41 @@ mod tests {
         let told = answer(serde_json::json!({"cache_creation_input_tokens": 5,
             "cache_creation": {"ephemeral_1h_input_tokens": 5}}));
         assert!((split.applies)(&told) && (split.present)(&told));
-        let none = answer(serde_json::json!({"cache_creation_input_tokens": 0}));
-        assert!(!(split.applies)(&none));
+        // The record #s359 dropped from the row: it reports usage and wrote nothing, so it is
+        // asked and answers no. Under the old population a window of these emptied the row.
+        let quiet = answer(serde_json::json!({"cache_creation_input_tokens": 0}));
+        assert!(
+            (split.applies)(&quiet) && !(split.present)(&quiet),
+            "an answer that wrote no cache is still asked"
+        );
+        // And the non-writers measured the other way round: no write, split present.
+        let quiet_split = answer(serde_json::json!({"cache_creation_input_tokens": 0,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0}}));
+        assert!((split.applies)(&quiet_split) && (split.present)(&quiet_split));
+        // A usage object naming no cache AT ALL is still asked. Without this case a population of
+        // `is_answer` plus the mere PRESENCE of `cache_creation_input_tokens` passes every other
+        // fixture here, and that population is still this row's defect: a denominator read out of
+        // a sibling key of the watched field.
+        let bare = answer(serde_json::json!({"input_tokens": 3, "output_tokens": 4}));
+        assert!(
+            (split.applies)(&bare) && !(split.present)(&bare),
+            "a usage object that names no cache at all is still asked"
+        );
+        // The denominator stops at usage: when usage itself goes, its OWN row is the alarm, and
+        // an API failure carries none by nature.
+        let silent = serde_json::json!({"type": "assistant", "message": {"id": "m"}});
+        assert!(!(split.applies)(&silent), "no usage, no question");
+        let usage = COVERAGE_FIELDS
+            .iter()
+            .find(|f| f.name == "assistant.message.usage")
+            .unwrap();
+        assert!(
+            (usage.applies)(&silent) && !(usage.present)(&silent),
+            "the wider row is the alarm: it asks that record and reads absent"
+        );
+        let failed = serde_json::json!({"type": "assistant", "isApiErrorMessage": true,
+            "message": {"id": "m", "usage": {"cache_creation_input_tokens": 5}}});
+        assert!(!(split.applies)(&failed), "an API failure is not an answer");
     }
 
     /// #s361: an inference type the cost does not know is a `record.key` row, while the two it
