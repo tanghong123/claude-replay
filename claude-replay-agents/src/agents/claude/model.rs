@@ -1605,6 +1605,26 @@ const RECORD_KEYS_COMMON: &[&str] = &[
     "session_id",
     "slug",
     "timestamp",
+    // #s852 (client 2.1.337): the tool allowance of a SUB-AGENT, stamped on every record of its
+    // transcript with the same value throughout. Measured 2026-12-05, each box its own store, and
+    // the value is the store's, not the client's: on hong-devserver's main Claude home, 35,579
+    // records in 106 sub-agent files, EVERY one the all-tools list, with the one `system` record
+    // among them; in an agent-accounts home on that box, the 8 sub-agents of one review run, all
+    // of agent type `web-fetch`, carry the NARROWER `{"tools":["WebFetch"]}` on 168 of 168
+    // records and the all-tools list on none. On denali, where every agent-accounts home links to
+    // the one store, 3,979 records in 34 sub-agent files of 8 sessions — assistant 1,853, user
+    // 1,104, attachment 1,022, no `system` one — of which 248 read the WebFetch list and 3,731
+    // all tools. So all four read types are met across the boxes, both values on three of them,
+    // and no object carried a key other than `tools` (0 of the 3,979 parsed for it). Never on a
+    // main-session record: 0 of the 34 files here is one, and on hong-devserver the same. As read
+    // in the 2.1.337 bundle, not measured: the client keeps each sub-agent's limits by its agent
+    // id and writes them on that agent's records. Nothing drawn: the Agents pane already names
+    // each sub-agent and its type, and whether a row whose allowance is NARROWER than everything
+    // should also say which tools it may use is #s862, the owner's to decide. REVISIT: (1) a key
+    // inside the object beyond `tools`, such as a deny list; (2) the key on a main-session
+    // record; (3) the key on a record type other than these four (being common, it is known on
+    // every record read).
+    "toolLimits",
     "type",
     "userType",
     "uuid",
@@ -1917,6 +1937,19 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // here; (3) the key on another record type.
             "toolInputInvalid",
             "interruptedMessageId",
+            // #s852 (client 2.1.337): a boolean, written only as `true`, on the user record the
+            // client writes itself to mark an interrupted turn. It stands IN PLACE of
+            // `interruptedMessageId` beside it — the id of the cancelled API message where the
+            // client knows it, this flag where it does not (as read in the 2.1.337 bundle).
+            // Measured 2026-12-05: 5 records in 5 main sessions on hong-devserver, within 27
+            // seconds of each other (example alibrew 04f247fd), and 6 on denali, one in each of 6
+            // main sessions, while four other 2.1.337 interrupt markers in the same window carry
+            // the id instead. Nothing drawn: the page draws the interrupt from the marker itself,
+            // and the flag adds only that no message id was recorded. REVISIT: (1) a value other
+            // than true; (2) the key on a record that is not an interrupt marker; (3) its sibling
+            // `interruptedByShutdown`, named in the `toolDenialBeforeRun` comment above and left
+            // out of this list on purpose, so it keeps reporting as its own row.
+            "interruptedByCancel",
             "sourceToolUseID",
             "classifierBoundary",
             "mcpMeta",
@@ -17594,6 +17627,61 @@ mod tests {
         assert_eq!(
             unknown_record_keys(&assistant(r#","apiErrorHint":"x""#), "assistant", &[]),
             vec!["apiErrorHint"]
+        );
+    }
+
+    /// #s852: client 2.1.337 stamps `toolLimits` on every record of a sub-agent's transcript, on
+    /// all four read types, and writes `interruptedByCancel` on an interrupt marker in place of
+    /// `interruptedMessageId`. Both are known (nothing reads either), while a key nobody has met
+    /// beside them is still reported. Removing either from its list turns this red.
+    #[test]
+    fn client_2_1_337_tool_limits_and_interrupted_by_cancel_are_known() {
+        let limited = |ty: &str, extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"type":"{ty}","version":"2.1.337","sessionId":"s-s852","uuid":"r1","agentId":"ag1","isSidechain":true,"timestamp":"2026-12-05T01:00:00.000Z","toolLimits":{{"tools":["*"]}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        for ty in ["user", "assistant", "attachment", "system"] {
+            assert_eq!(
+                unknown_record_keys(&limited(ty, ""), ty, &[]),
+                Vec::<&str>::new(),
+                "toolLimits is known on a {ty} record"
+            );
+            assert_eq!(
+                unknown_record_keys(&limited(ty, r#","toolBudgets":1"#), ty, &[]),
+                vec!["toolBudgets"],
+                "a key nobody has met is still reported on a {ty} record"
+            );
+        }
+        // The narrower allowance a restricted agent type writes is the same key and the same row.
+        assert_eq!(
+            unknown_record_keys(
+                &serde_json::from_str::<Value>(
+                    r#"{"type":"assistant","version":"2.1.337","sessionId":"s-s852","uuid":"r2","agentId":"ag2","isSidechain":true,"toolLimits":{"tools":["WebFetch"]}}"#
+                )
+                .unwrap(),
+                "assistant",
+                &[]
+            ),
+            Vec::<&str>::new(),
+            "a named-tool allowance is known too"
+        );
+        let marker = |extra: &str| -> Value {
+            serde_json::from_str(&format!(
+                r#"{{"type":"user","version":"2.1.337","sessionId":"s-s852","uuid":"u2","timestamp":"2026-12-05T01:00:01.000Z","isMeta":true,"interruptedByCancel":true,"message":{{"role":"user","content":"[Request interrupted by user]"}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            unknown_record_keys(&marker(""), "user", &[]),
+            Vec::<&str>::new(),
+            "interruptedByCancel is known"
+        );
+        assert_eq!(
+            unknown_record_keys(&marker(r#","interruptedByShutdown":true"#), "user", &[]),
+            vec!["interruptedByShutdown"],
+            "its sibling is left out on purpose and still reports"
         );
     }
 
