@@ -214,6 +214,12 @@ mod tests {
         use claude_replay_engine::seam::{unknown_shapes, unknown_watch_keys};
         let f = std::env::temp_dir().join(format!("qd-s468-{}.jsonl", std::process::id()));
         // Hand-written from the shapes' keys and value types: made-up ids, digests and words.
+        // Each key is here because a MEASUREMENT put it there, and the measurement is named, so a
+        // later reader need not reconstruct it: the #s468 shape reading for the record types and
+        // their keys, and #s851 for `requestTokenAnchor.requestId` on 100% of this store's 28
+        // answers with no top-level `requestId` on any. Writing a key this file cannot cite is
+        // what put Claude Code's top-level `requestId` here by assumption, where it stood until
+        // #s851 measured the store and three review rounds argued from it.
         let lines = [
             r#"{"type":"runtime-config","sessionId":"s-s468","model":"auto","reasoningEffort":null,"contextWindow":null,"generation":1,"timestamp":1794470400000}"#,
             r#"{"type":"workspace-directories","sessionId":"s-s468","directories":["/w/skua"],"timestamp":"2026-11-12T08:00:00.000Z"}"#,

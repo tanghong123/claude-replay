@@ -132,9 +132,11 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // #s468 (same session): a uuid string on every assistant record (28), constant over the
     // records of one API answer and paired one to one with `requestTokenAnchor.requestId`, which
     // already groups an answer. The NESTED id is the one meant here, and saying so matters: this
-    // client writes no TOP-LEVEL `requestId` at all (0 of 3,602 answers over both stores, #s851),
-    // which is the key the fold's usage dedup reads, so a reader who takes the pairing for the
-    // top-level key concludes the opposite of the truth — as #s851 did. REVISIT if one
+    // client writes no TOP-LEVEL `requestId` at all — 0 of the 28 answers HERE, and 0 of 3,602
+    // across both stores, though all but 28 of those are the other agent's and partly our own
+    // projector's output, so the count that speaks for this client is the 28 (#s851) — which is
+    // the key the fold's usage dedup reads, so a reader who takes the pairing for the top-level
+    // key concludes the opposite of the truth, as #s851 did. REVISIT if one
     // `responseGroupId` spans several ids: a retried or continued answer the page might want to
     // join. (`responseGroupId` is this agent's alone: 0% on the qwork mirrors, so it is no key
     // for the family.)
