@@ -342,8 +342,9 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
             // sits at `requestTokenAnchor.requestId`, which is where the ONE store measured puts
             // it on all 28 of its answers, with no top-level key at all — so this record is not
             // counted as present, and that is the point: the row watches the path the fold reads,
-            // never the nested id, since watching the nested one would read 100% while the fold's
-            // dedup key gets nothing.
+            // never the nested id, since watching the nested one would read 100% while telling a
+            // reader the dedup key is satisfied on a client where the fold never builds one (the
+            // key is built only inside the `message.usage` branch, which this client never writes).
             r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestTokenAnchor":{"requestId":"req_1"},"timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
             "\n",
             // No usage at all — the shape the measured client actually writes, and the one that

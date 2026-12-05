@@ -2643,16 +2643,23 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// most are not compactions, so the rate would drift with unrelated volume.
 ///
 /// `assistant.requestId` IS declared here though the qwork list below leaves it out, and what it
-/// watches is the path the COST reads: the fold builds its usage dedup key as `message.id` +
-/// a TOP-LEVEL `requestId`, so that key is what decides how one call's repeated lines collapse.
-/// On the one store measured it reads 0 of 28 — the client writes no top-level key at all and puts
-/// its id at `requestTokenAnchor.requestId`, 28 of 28 — so this row is expected to sit at 0%, and
-/// that 0% is the finding rather than a fault of the row: the dedup key the fold reaches for is
-/// not there, and the id it would need is one level down. The row is NOT moved to the nested path,
-/// which would read 100% while the fold still got nothing — the same lie the compaction row above
-/// avoids by naming the fold's gate. Whether the fold should read the nested id is a question
-/// about the fold, not about this list, and is filed as its own task. The qwork list leaves the
-/// row out because its projector writes neither key (0 references).
+/// watches is the path the COST reads: the fold builds its usage dedup key as `message.id` + a
+/// TOP-LEVEL `requestId`. The top-level key is absent on this client — 0 of 3,602 answers across
+/// both stores, measured 2026-12-05 over every transcript in both project trees, sub-agents
+/// included — and the id sits at `requestTokenAnchor.requestId`. That 0% is the finding and not a
+/// wrong key path, and it has no consequence TODAY for two measured reasons: the key is built only
+/// inside the `message.usage` branch, which this client never writes, so no usage is credited and
+/// nothing can be collapsed; and no `message.id` spans two calls (2,664 distinct ids, each mapping
+/// to exactly one nested id), so `message.id` alone is a sufficient key here and reading the
+/// nested one would change no total. The `None` arm that drops to `message.id` is the fold's own
+/// deliberate fallback, not a defect it fell into.
+///
+/// So the row stays on the top-level path. Moving it to the nested id would read 100% while
+/// telling a reader the dedup key is satisfied when the fold never built one — the same lie the
+/// compaction row above avoids by naming the fold's gate, met from the other side. A fallback
+/// would not even be uniform: the nested id is on 100% of qoder answers but 86.7% of qwenwork,
+/// and `responseGroupId`, 100% here, is 0% there, so it is no key at all. The qwork list leaves
+/// the row out because its projector writes neither key (0 references).
 ///
 /// `usage.cache_creation` is left out for a reason of THIS agent's own: Qoder's money is credits
 /// and its aliases are unpriced, so the one-hour cache split moves nothing that its cost reads.
