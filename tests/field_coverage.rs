@@ -320,9 +320,12 @@ fn an_antigravity_transcript_is_read_and_its_fields_counted() {
 /// #s851: the Qoder leg. Its money is `usage.credits` — the model aliases are opaque and cannot be
 /// priced from token counts — and the fold reads those credits in TWO places, so both are rows:
 /// an answer's own usage, and a compaction's `compactUsage`, where on CLI >= 1.1.86 the credits
-/// live ONLY there. The counts are the claim: `usage` is asked of EVERY answer, so a client that
-/// stops writing it moves the rate instead of emptying the row, while the credits rows are asked
-/// of what already reports usage.
+/// live ONLY there. The counts are the claim, and what each row is ASKED of is the whole of it:
+/// `usage` and `usage.credits` are asked of every answer, and the compaction's credits of every
+/// `compact_boundary` — never of a record that already carries the thing being watched, which is
+/// how all three came to hold no records at all on the store that was measured, and so were never
+/// reported. A row with no records is invisible, and invisible is indistinguishable from an
+/// adapter that declares nothing.
 #[test]
 fn a_qoder_transcript_is_read_and_its_credits_counted() {
     let root = scratch("qoder");
@@ -356,7 +359,7 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
             // would have deleted the row instead of moving its rate.
             r#"{"type":"system","subtype":"compact_boundary","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:05Z","compactMetadata":{"trigger":"auto","preTokens":3000,"postTokens":300}}"#,
             "\n",
-            r#"{"type":"user","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t0","content":"done"}]},"toolUseResult":{"stdout":"done"}}"#,
+            r#"{"type":"user","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:06Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t0","content":"done"}]},"toolUseResult":{"stdout":"done"}}"#,
             "\n",
         ),
     )
