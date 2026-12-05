@@ -138,7 +138,7 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // engine's steps changed (measured 2026-11-23 on aries-black: 53 patch parts, 1 to 17 paths
     // each, every one under its chat's folder). Read by the family's decoder (the note).
     "files",
-    // !111 (Qoder CLI 1.1.86-hotfix.5, measured 2026-11-30 on luyao-laptop-1: 278 records,
+    // !111 (Qoder CLI 1.1.86-hotfix.5, measured 2026-11-30 on a colleague's Mac: 278 records,
     // every one on a `compact_boundary` system line; QoderWork: 0 on that box): the
     // summarization call's own usage — `input_tokens`/`output_tokens`/`cache_*`, `credits`,
     // `billable` — where the boundary line itself carries no `message.usage`. Since CLI
