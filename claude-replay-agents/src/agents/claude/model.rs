@@ -2643,11 +2643,14 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// most are not compactions, so the rate would drift with unrelated volume.
 ///
 /// `assistant.requestId` IS declared here though the qwork list below leaves it out, and the
-/// difference is evidence rather than taste: the family's own census records it on every one of
-/// this store's 28 assistant records (`qoderwork/discover.rs`, #s468), while the qwork projector
-/// never writes it at all. The fold builds its usage dedup key as `message.id` + `requestId`, so
-/// losing it changes how one call's repeated lines collapse. The qwork justification — 0 of 1,100
-/// records — is mirror evidence and cannot speak for this agent, which was the mistake.
+/// difference is evidence rather than taste: the family's own census records `responseGroupId` on
+/// every one of this store's 28 assistant records and paired ONE TO ONE with `requestId`
+/// (`qoderwork/discover.rs`, #s468), so the key is on all 28 by that pairing rather than by a
+/// census of its own — while the qwork projector never writes it at all (0 references). The fold
+/// builds its usage dedup key as `message.id` + `requestId`, so losing it changes how one call's
+/// repeated lines collapse. The qwork justification — 0 of 1,100 records — is mirror evidence and
+/// cannot speak for this agent, which was the mistake. If the pairing is looser than the census
+/// says, the cost is a 0% row, not a vanished one.
 ///
 /// `usage.cache_creation` is left out for a reason of THIS agent's own: Qoder's money is credits
 /// and its aliases are unpriced, so the one-hour cache split moves nothing that its cost reads.
@@ -2657,15 +2660,31 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// default reads the top-level `version` a Claude-Code-format client writes. That is the opposite
 /// of the Antigravity case (#s850), where every row keys under `?` and the flag can never fire.
 ///
-/// **Measured** on a box that has the store, CLI 1.1.86-hotfix.2, one transcript of 28 answers:
+/// **What was measured, and on which list.** One run on a box that has the store, CLI
+/// 1.1.86-hotfix.2, one transcript of 28 answers, against the EARLIER version of this list:
 /// `message.id`, `message.model`, `record.timestamp`, `user.cwd` and `user.toolUseResult` all
-/// complete, and `usage` 0 of 28 — so both credits rows now read 0% where before they vanished,
-/// which is the whole reason for widening them. An answer on this client carries no usage at all,
-/// so the answer-side credits row reads 0% by the client's own construction and the money is on
-/// the compaction row; that 0% is a reading about the client, and the transition it would catch
-/// is the one the fold documents. Nothing is being skipped: the format sweep reports nothing
-/// unrecognised there and discovery lists exactly one candidate. `qoderwork` has no store on
-/// either box measured, so that leg of the shared list below is UNMEASURED, not passing.
+/// complete, and `usage` 0 of 28 — and under the narrow predicates of that run both credits rows
+/// held zero records and were never reported, which is what sent them wide. Nothing is being
+/// skipped there: the format sweep reports nothing unrecognised and discovery lists exactly one
+/// candidate.
+///
+/// **What follows from that, and what does not.** `usage.credits` is now asked of every answer,
+/// so on that store it reads 0 of 28 rather than vanishing; an answer on this client carries no
+/// usage at all, so that 0% is a reading about the client, and the transition it would catch is
+/// the one the fold documents. `assistant.requestId` was not in the list when that run happened,
+/// so its rate there is unmeasured. And `system.compactUsage.credits` is asked of every
+/// COMPACTION, which nothing has counted on that store: a session that never compacted leaves
+/// that row with no records, and no claim here says otherwise.
+///
+/// **The residual, named rather than left to a reader.** Making the population the fold's gate
+/// closes the vanish-when-`compactUsage`-stops route, not every route: the row still holds no
+/// records in a window where nothing compacted, or if the subtype marker is ever renamed. That is
+/// the conditional population `user.toolUseResult` has too, not the sibling-of-the-watched-field
+/// defect the three rows were widened out of, and widening this one to every `system` record
+/// would be worse — most are not compactions, so the rate would drift with unrelated volume.
+///
+/// `qoderwork` has no store on either box measured, so that leg of the shared list below is
+/// UNMEASURED, not passing.
 pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
     CoverageField {
         name: "assistant.message.model",
@@ -2867,12 +2886,16 @@ fn has_usage_cost_usd(v: &Value) -> bool {
 }
 /// A COMPACTION, named by the fold's own gate rather than by the field being watched: `metrics.rs`
 /// reads `compactUsage` only inside `subtype == "compact_boundary"`, so this is the whole
-/// population whose credits the fold COULD read, object present or not. Asking instead for a
+/// population whose credits the fold could read, object present or not. Asking instead for a
 /// record that already carries `compactUsage` empties the row the moment a client stops writing
 /// it, and would read ~100% for an object arriving on a record the fold never looks at.
+///
+/// It tests the subtype ALONE because the fold's gate does, with no `type` check of its own: a
+/// `type` test here would be narrower than the thing it claims to mirror, and would miss credits
+/// the fold would still read off a record of some other type. Every one measured sits on a
+/// `system` line (the family's census), so today the two agree.
 fn is_compact_boundary(v: &Value) -> bool {
-    v.get("type").and_then(Value::as_str) == Some("system")
-        && v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+    v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
 }
 fn has_compact_credits(v: &Value) -> bool {
     v.pointer("/compactUsage/credits")
