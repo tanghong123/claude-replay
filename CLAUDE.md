@@ -1839,7 +1839,8 @@ key. Cases: `agents::claude::notice::tests`, `tests/account_notices.rs` (every r
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read
-(`COVERAGE_FIELDS`; Claude Code, Codex and the Antigravity CLI), and the report gives each field's
+(`COVERAGE_FIELDS`; Claude Code, Codex, the Antigravity CLI, Qoder and the QoderWork family), and
+the report gives each field's
 fill rate per client version, flagging the newest version that writes one clearly
 (`coverage::DROP`, 20 points) less often than the best version before it. Run over a window
 (`--since 14d`), a drop is the news: a client update stopped writing something the cost or a card
@@ -1854,8 +1855,13 @@ newest-against-the-best comparison has nothing to compare — of six conversatio
 boxes, the five up to 2026-11-13 carry no `model` and the one after it does, exactly the move this
 report cannot flag and `--unknown` does report, per session, as `model.unpriced`. An adapter that
 declares nothing is not read at all: before #s850, `--field-coverage` over an agy transcript
-answered `read 0 transcript(s)`, which is the Qoder, QoderWork and Qwenwork families' state still
-(#s851). The declaration is held by `tests/field_coverage.rs`, whose agy case counts the records
+answered `read 0 transcript(s)`, which was the Qoder, QoderWork and Qwenwork families' state until
+#s851 declared theirs. Those three share one list per family, so what each leg rests on differs:
+Qoder and Qwenwork were each measured on a real store, and QoderWork is DECLARED but unmeasured —
+neither box has such a store, so its rows are a reading of the fold, not of a client. A row there
+watches the path the COST reads, never a nearer one that would read full while the fold got
+nothing: Qoder's `assistant.requestId` sits at 0 of 28 because the client writes its id at
+`requestTokenAnchor.requestId` instead, and that 0% is the finding. The declaration is held by `tests/field_coverage.rs`, whose agy case counts the records
 each row is asked of, since that is the whole claim.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as

@@ -323,9 +323,9 @@ fn an_antigravity_transcript_is_read_and_its_fields_counted() {
 /// live ONLY there. The counts are the claim, and what each row is ASKED of is the whole of it:
 /// `usage` and `usage.credits` are asked of every answer, and the compaction's credits of every
 /// `compact_boundary` — never of a record that already carries the thing being watched, which is
-/// how all three came to hold no records at all on the store that was measured, and so were never
-/// reported. A row with no records is invisible, and invisible is indistinguishable from an
-/// adapter that declares nothing.
+/// how the two credits rows came to hold no records at all on the store that was measured, and so
+/// were never reported, while `usage` beside them had its 28 and was reported at 0%. A row with no
+/// records is invisible, and invisible is indistinguishable from an adapter that declares nothing.
 #[test]
 fn a_qoder_transcript_is_read_and_its_credits_counted() {
     let root = scratch("qoder");
@@ -334,16 +334,21 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
     std::fs::write(
         project.join("0f0e0d0c-0000-4000-8000-000000000851.jsonl"),
         concat!(
-            // An answer that reports usage AND says what it cost. `requestId` is on every one of
-            // this agent's assistant records (the family's census, #s468), unlike the mirror's.
+            // An answer that reports usage AND says what it cost, carrying the TOP-LEVEL
+            // `requestId` the fold's dedup key reads (`metrics.rs`, `message.id` + this).
             r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_0","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25}}}"#,
             "\n",
-            // Usage, but no credits: the money is the thing that went missing.
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_1","timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
+            // Usage, but no credits: the money is the thing that went missing. Its request id
+            // sits at `requestTokenAnchor.requestId`, which is where the ONE store measured puts
+            // it on all 28 of its answers, with no top-level key at all — so this record is not
+            // counted as present, and that is the point: the row watches the path the fold reads,
+            // never the nested id, since watching the nested one would read 100% while the fold's
+            // dedup key gets nothing.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestTokenAnchor":{"requestId":"req_1"},"timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
             "\n",
             // No usage at all — the shape the measured client actually writes, and the one that
             // used to EMPTY the credits row rather than move it. Asked for credits all the same.
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_2","timestamp":"2026-11-01T00:00:02Z","message":{"id":"m2","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:02Z","message":{"id":"m2","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
             "\n",
             // A compaction that kept its credits, and one that did not. `subtype` is what makes
             // these compactions: the fold reads `compactUsage` only inside the `compact_boundary`
@@ -408,10 +413,13 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
     );
     assert_eq!(counts("assistant.message.model"), n(3, 3));
     assert_eq!(counts("assistant.message.id"), n(3, 3));
-    // Declared for THIS agent though the qwork list leaves it out: its census finds it on every
-    // assistant record here, while the mirror never writes it. The fold builds its usage dedup
-    // key from `message.id` plus this.
-    assert_eq!(counts("assistant.requestId"), n(3, 3));
+    // Declared for THIS agent though the qwork list leaves it out, and asked of every answer: the
+    // fold builds its usage dedup key from `message.id` plus this, at the top level. One of the
+    // three carries it there; one puts its id at `requestTokenAnchor.requestId`, the shape the
+    // measured store writes on all 28 of its answers; one carries neither. So the row reads a
+    // share rather than 100%, which is what a row watching the cost's own path does when the
+    // client writes the id somewhere else.
+    assert_eq!(counts("assistant.requestId"), n(3, 1));
     assert_eq!(
         counts("record.timestamp"),
         n(4, 4),

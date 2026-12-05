@@ -2642,15 +2642,17 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// while the money is lost. Widening that row to every `system` record would be wrong instead —
 /// most are not compactions, so the rate would drift with unrelated volume.
 ///
-/// `assistant.requestId` IS declared here though the qwork list below leaves it out, and the
-/// difference is evidence rather than taste: the family's own census records `responseGroupId` on
-/// every one of this store's 28 assistant records and paired ONE TO ONE with `requestId`
-/// (`qoderwork/discover.rs`, #s468), so the key is on all 28 by that pairing rather than by a
-/// census of its own — while the qwork projector never writes it at all (0 references). The fold
-/// builds its usage dedup key as `message.id` + `requestId`, so losing it changes how one call's
-/// repeated lines collapse. The qwork justification — 0 of 1,100 records — is mirror evidence and
-/// cannot speak for this agent, which was the mistake. If the pairing is looser than the census
-/// says, the cost is a 0% row, not a vanished one.
+/// `assistant.requestId` IS declared here though the qwork list below leaves it out, and what it
+/// watches is the path the COST reads: the fold builds its usage dedup key as `message.id` +
+/// a TOP-LEVEL `requestId`, so that key is what decides how one call's repeated lines collapse.
+/// On the one store measured it reads 0 of 28 — the client writes no top-level key at all and puts
+/// its id at `requestTokenAnchor.requestId`, 28 of 28 — so this row is expected to sit at 0%, and
+/// that 0% is the finding rather than a fault of the row: the dedup key the fold reaches for is
+/// not there, and the id it would need is one level down. The row is NOT moved to the nested path,
+/// which would read 100% while the fold still got nothing — the same lie the compaction row above
+/// avoids by naming the fold's gate. Whether the fold should read the nested id is a question
+/// about the fold, not about this list, and is filed as its own task. The qwork list leaves the
+/// row out because its projector writes neither key (0 references).
 ///
 /// `usage.cache_creation` is left out for a reason of THIS agent's own: Qoder's money is credits
 /// and its aliases are unpriced, so the one-hour cache split moves nothing that its cost reads.
@@ -2668,13 +2670,18 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// skipped there: the format sweep reports nothing unrecognised and discovery lists exactly one
 /// candidate.
 ///
-/// **What follows from that, and what does not.** `usage.credits` is now asked of every answer,
-/// so on that store it reads 0 of 28 rather than vanishing; an answer on this client carries no
-/// usage at all, so that 0% is a reading about the client, and the transition it would catch is
-/// the one the fold documents. `assistant.requestId` was not in the list when that run happened,
-/// so its rate there is unmeasured. And `system.compactUsage.credits` is asked of every
-/// COMPACTION, which nothing has counted on that store: a session that never compacted leaves
-/// that row with no records, and no claim here says otherwise.
+/// **Then the record shapes on that same store were counted, which settled the rest.** Over its
+/// 92 records: no `usage` key under `message` at all, so the 0 of 28 above is a client that does
+/// not write it rather than one writing it empty — the absence is a genuine reading. No record
+/// carries a `subtype` of any kind, so that session never compacted: asked of every compaction,
+/// `system.compactUsage.credits` holds zero records there and stays ABSENT rather than reading
+/// 0%, which is the residual below, measured instead of predicted. And no answer carries a
+/// top-level `requestId`, while all 28 carry `requestTokenAnchor.requestId` — so that row sits at
+/// 0 of 28 for the reason given above, the key the fold reads being one level up from the key the
+/// client writes.
+///
+/// So `usage.credits` is now asked of every answer and reads 0 of 28 rather than vanishing, and
+/// the transition it would catch is the one the fold documents.
 ///
 /// **The residual, named rather than left to a reader.** Making the population the fold's gate
 /// closes the vanish-when-`compactUsage`-stops route, not every route: the row still holds no
