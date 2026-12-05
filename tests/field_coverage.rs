@@ -316,3 +316,214 @@ fn an_antigravity_transcript_is_read_and_its_fields_counted() {
         assert!(r["usual"].is_null(), "{r}");
     }
 }
+
+/// #s851: the Qoder leg. Its money is `usage.credits` — the model aliases are opaque and cannot be
+/// priced from token counts — and the fold reads those credits in TWO places, so both are rows:
+/// an answer's own usage, and a compaction's `compactUsage`, where on CLI >= 1.1.86 the credits
+/// live ONLY there. The counts are the claim: `usage` is asked of EVERY answer, so a client that
+/// stops writing it moves the rate instead of emptying the row, while the credits rows are asked
+/// of what already reports usage.
+#[test]
+fn a_qoder_transcript_is_read_and_its_credits_counted() {
+    let root = scratch("qoder");
+    let project = root.join("qoder").join("-work-credits");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("0f0e0d0c-0000-4000-8000-000000000851.jsonl"),
+        concat!(
+            // An answer that reports usage AND says what it cost.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25}}}"#,
+            "\n",
+            // Usage, but no credits: the money is the thing that went missing.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
+            "\n",
+            // No usage at all: counted by the wide row, not asked for credits.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:02Z","message":{"id":"m2","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
+            "\n",
+            // A compaction that kept its credits, and one that did not.
+            r#"{"type":"system","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:03Z","tag":"compacted_manually","compactUsage":{"input_tokens":10,"output_tokens":2,"credits":0.5}}"#,
+            "\n",
+            r#"{"type":"system","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:04Z","tag":"compacted_manually","compactUsage":{"input_tokens":10,"output_tokens":2}}"#,
+            "\n",
+            r#"{"type":"user","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t0","content":"done"}]},"toolUseResult":{"stdout":"done"}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let (out, err, ok) = run(&root, &["--field-coverage", "--json", "--agent", "qoder"]);
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("read 1 transcript"),
+        "the declaration is what makes the sweep read it at all: {err}"
+    );
+    let rows = rows(&out);
+    let row = |field: &str| {
+        rows.iter()
+            .find(|r| r["agent"] == "qoder" && r["field"] == field)
+            .unwrap_or_else(|| panic!("no {field} row: {out}"))
+            .clone()
+    };
+    let counts = |field: &str| {
+        let r = row(field);
+        (r["records"].clone(), r["present"].clone())
+    };
+    let n = |a: u64, b: u64| (serde_json::json!(a), serde_json::json!(b));
+
+    // Asked of EVERY answer, so usage that stops arriving falls toward 0 rather than vanishing.
+    assert_eq!(
+        counts("assistant.message.usage"),
+        n(3, 2),
+        "every answer, the one reporting nothing included"
+    );
+    // Asked of an answer that reports usage: did it say what it cost.
+    assert_eq!(
+        counts("assistant.message.usage.credits"),
+        n(2, 1),
+        "only the two answers that report usage"
+    );
+    // The other half of the same money, which a compaction keeps somewhere else entirely.
+    assert_eq!(
+        counts("system.compactUsage.credits"),
+        n(2, 1),
+        "both compactions asked, one of them kept its credits"
+    );
+    assert_eq!(counts("assistant.message.model"), n(3, 3));
+    assert_eq!(counts("assistant.message.id"), n(3, 3));
+    assert_eq!(
+        counts("record.timestamp"),
+        n(4, 4),
+        "the three answers and the user record, never the system lines"
+    );
+    assert_eq!(counts("user.cwd"), n(1, 1));
+    assert_eq!(counts("user.toolUseResult"), n(1, 1));
+
+    // Left out deliberately, each for a reason in the declaration: a row that can only ever read
+    // 0% is worse than no row, because it reads as a client that stopped writing the field.
+    for absent in [
+        "assistant.requestId",
+        "assistant.message.usage.cache_creation",
+    ] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r["agent"] == "qoder" && r["field"] == absent),
+            "{absent} is not declared for this family: {out}"
+        );
+    }
+
+    // Unlike an agy step (#s850), this client states its version, so a drop CAN be flagged here.
+    for r in rows.iter().filter(|r| r["agent"] == "qoder") {
+        assert_eq!(r["version"], "1.1.86", "{r}");
+    }
+}
+
+/// #s851: the QoderWork family's leg, exercised on the shapes the Qwenwork MIRROR writes — which
+/// is what a reader of this agent actually has, since every Qwenwork transcript measured was one
+/// this crate projected from the opencode SQLite log (#s657). The claim that matters: the model
+/// row tests a NON-EMPTY name, because the projector writes the empty string for a model it does
+/// not know, and a presence test would read that as written and hide the one move the report
+/// exists to catch.
+#[test]
+fn a_qwenwork_transcript_is_read_and_an_unnamed_model_is_not_counted() {
+    let root = scratch("qwenwork");
+    let project = root.join("qwenwork").join("-work-mirror");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut body = String::from(concat!(
+        // The family's own head row: no message, so no answer and no user row is asked of it.
+        r#"{"type":"runtime-config","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","timestamp":"2026-11-02T00:00:00Z","model":"qwen-mode","reasoningEffort":null,"contextWindow":null}"#,
+        "\n",
+        // What the projector writes when it does not know the model: present, and empty.
+        r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","version":"1.0.0","timestamp":"2026-11-02T00:00:01Z","message":{"id":"q0","model":"","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
+        "\n",
+        r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","version":"1.0.0","timestamp":"2026-11-02T00:00:02Z","message":{"id":"q1","model":"qwen3-max","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":4,"output_tokens":6,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#,
+        "\n",
+        // Reports usage AND what the agent figured it cost: the family's own money (#s662).
+        r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","version":"1.0.0","timestamp":"2026-11-02T00:00:03Z","message":{"id":"q2","model":"qwen3-max","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":4,"output_tokens":6,"cost_usd":0.0012}}}"#,
+        "\n",
+        r#"{"type":"user","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","version":"1.0.0","timestamp":"2026-11-02T00:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t0","content":"done"}]},"toolUseResult":{"stdout":"done"}}"#,
+        "\n",
+    ));
+    // The family's store scan skips a transcript under `MIN_TRANSCRIPT_BYTES` (4 KiB) as
+    // single-prompt junk, so the fixture is padded past that floor with records NO row is asked
+    // of: a `system` line carrying no `compactUsage` is neither a conversation record nor a
+    // compaction, so every count asserted below is still the four records above. The floor is
+    // worth knowing in its own right — coverage for this family never sees a smaller session,
+    // and a fixture under it reads exactly like an adapter that declares nothing.
+    while body.len() < 5 * 1024 {
+        body += r#"{"type":"system","sessionId":"0f0e0d0c-0000-4000-8000-000000000852","version":"1.0.0","timestamp":"2026-11-02T00:00:04Z","content":"padding past the family's 4 KiB floor"}"#;
+        body.push('\n');
+    }
+    std::fs::write(
+        project.join("0f0e0d0c-0000-4000-8000-000000000852.jsonl"),
+        body,
+    )
+    .unwrap();
+    let (out, err, ok) = run(
+        &root,
+        &["--field-coverage", "--json", "--agent", "qwenwork"],
+    );
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("read 1 transcript"),
+        "the declaration is what makes the sweep read it at all: {err}"
+    );
+    let rows = rows(&out);
+    let row = |field: &str| {
+        rows.iter()
+            .find(|r| r["agent"] == "qwenwork" && r["field"] == field)
+            .unwrap_or_else(|| panic!("no {field} row: {out}"))
+            .clone()
+    };
+    let counts = |field: &str| {
+        let r = row(field);
+        (r["records"].clone(), r["present"].clone())
+    };
+    let n = |a: u64, b: u64| (serde_json::json!(a), serde_json::json!(b));
+
+    // THE claim: an empty model is asked and not counted. A presence test would read (3, 3).
+    assert_eq!(
+        counts("assistant.message.model"),
+        n(3, 2),
+        "the projector writes the empty string for a model it does not know"
+    );
+    assert_eq!(
+        counts("assistant.message.usage"),
+        n(3, 2),
+        "asked of every answer; the projector writes usage only where the message has it"
+    );
+    // The family's money: asked of what reports usage, and the projector writes it only where it
+    // is above zero, so an absent one is a call that reported no cost, not a key that moved.
+    assert_eq!(
+        counts("assistant.message.usage.cost_usd"),
+        n(2, 1),
+        "both answers that report usage are asked; one of them priced itself"
+    );
+    assert_eq!(counts("assistant.message.id"), n(3, 3));
+    assert_eq!(
+        counts("record.timestamp"),
+        n(4, 4),
+        "the three answers and the user record, never the runtime-config head"
+    );
+    assert_eq!(counts("user.cwd"), n(1, 1));
+    assert_eq!(counts("user.toolUseResult"), n(1, 1));
+
+    // Measured absent on 1,100 real mirror records, so declaring them would give this agent rows
+    // that can only read 0% — a permanent accusation against a client that never wrote them.
+    for absent in [
+        "assistant.requestId",
+        "assistant.message.usage.cache_creation",
+        "assistant.message.usage.credits",
+    ] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r["agent"] == "qwenwork" && r["field"] == absent),
+            "{absent} is not declared for this family: {out}"
+        );
+    }
+
+    // The projector carries the client version through, so a drop can be flagged here too.
+    for r in rows.iter().filter(|r| r["agent"] == "qwenwork") {
+        assert_eq!(r["version"], "1.0.0", "{r}");
+    }
+}
