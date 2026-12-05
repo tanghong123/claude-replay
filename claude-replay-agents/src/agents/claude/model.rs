@@ -2629,16 +2629,43 @@ pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
 /// `assistant.message.usage` is asked of EVERY answer rather than of answers that already report
 /// usage, so a client that stops writing usage altogether moves this rate toward 0 instead of
 /// emptying the row (#s850's rule: a row with no records left reads exactly like an agent nobody
-/// ran). The two credits rows are the narrow question — when an answer DOES report usage, does it
-/// say what it cost — so they sit behind `answer_reports_usage`.
+/// ran). **The credits rows obey that same rule, and did not at first.** Asking them only of an
+/// answer that ALREADY reports usage emptied them on the measured store, where no answer reports
+/// usage at all: the rows were not reported, which is invisible and indistinguishable from an
+/// adapter that declares nothing — the very failure this change exists to remove, reintroduced
+/// three rows into the change that removes it. So `usage.credits` is asked of every answer, and
+/// the compaction's credits of every COMPACTION. `is_compact_boundary` is the fold's own gate
+/// (`metrics.rs` reads `compactUsage` only inside `subtype == "compact_boundary"`), which makes
+/// the population a structural marker rather than the watched field's own container: a client
+/// that stops writing `compactUsage` then reads 0% against a real denominator instead of deleting
+/// the row, and an object arriving on a record the fold does NOT read can no longer report ~100%
+/// while the money is lost. Widening that row to every `system` record would be wrong instead —
+/// most are not compactions, so the rate would drift with unrelated volume.
+///
+/// `assistant.requestId` IS declared here though the qwork list below leaves it out, and the
+/// difference is evidence rather than taste: the family's own census records it on every one of
+/// this store's 28 assistant records (`qoderwork/discover.rs`, #s468), while the qwork projector
+/// never writes it at all. The fold builds its usage dedup key as `message.id` + `requestId`, so
+/// losing it changes how one call's repeated lines collapse. The qwork justification — 0 of 1,100
+/// records — is mirror evidence and cannot speak for this agent, which was the mistake.
+///
+/// `usage.cache_creation` is left out for a reason of THIS agent's own: Qoder's money is credits
+/// and its aliases are unpriced, so the one-hour cache split moves nothing that its cost reads.
 ///
 /// **A Qoder row can be flagged for a drop.** The client states its version (this fold keys its
 /// own behaviour to CLI >= 1.1.86), and the adapter overrides no `record_version`, so the trait
 /// default reads the top-level `version` a Claude-Code-format client writes. That is the opposite
 /// of the Antigravity case (#s850), where every row keys under `?` and the flag can never fire.
 ///
-/// **Declared from the fold and NOT measured:** neither `~/.qoder` nor `~/.qoderwork` exists on
-/// the box this was written on, so the rates are whatever a run where the store lives first says.
+/// **Measured** on a box that has the store, CLI 1.1.86-hotfix.2, one transcript of 28 answers:
+/// `message.id`, `message.model`, `record.timestamp`, `user.cwd` and `user.toolUseResult` all
+/// complete, and `usage` 0 of 28 — so both credits rows now read 0% where before they vanished,
+/// which is the whole reason for widening them. An answer on this client carries no usage at all,
+/// so the answer-side credits row reads 0% by the client's own construction and the money is on
+/// the compaction row; that 0% is a reading about the client, and the transition it would catch
+/// is the one the fold documents. Nothing is being skipped: the format sweep reports nothing
+/// unrecognised there and discovery lists exactly one candidate. `qoderwork` has no store on
+/// either box measured, so that leg of the shared list below is UNMEASURED, not passing.
 pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
     CoverageField {
         name: "assistant.message.model",
@@ -2652,13 +2679,18 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
     },
     CoverageField {
         name: "assistant.message.usage.credits",
-        applies: answer_reports_usage,
+        applies: is_answer,
         present: has_usage_credits,
     },
     CoverageField {
         name: "system.compactUsage.credits",
-        applies: carries_compact_usage,
+        applies: is_compact_boundary,
         present: has_compact_credits,
+    },
+    CoverageField {
+        name: "assistant.requestId",
+        applies: is_answer,
+        present: has_request_id,
     },
     CoverageField {
         name: "assistant.message.id",
@@ -2697,12 +2729,20 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
 /// writes it only where the message has it (333 of 746 answers), so usage that stops arriving
 /// moves this rate. `user.toolUseResult` is conditional the same way.
 ///
-/// `usage.cost_usd` is this family's MONEY — what the agent itself figured a call cost (#s662),
+/// `usage.cost_usd` is the MIRROR's money — what the engine itself figured a step cost (#s662),
 /// the one cost field these records carry, since they bill in no credits. It reads 0% on all
 /// 1,100 records measured, and is declared anyway, as #s850 declares Antigravity's unseen cache
-/// write: the projector writes it only where it is ABOVE ZERO, so a 0% here says no call
+/// write: the projector writes it only where it is ABOVE ZERO, so a 0% here says no step
 /// reported a cost, which is a reading about the agent and not about a missing key. That is what
-/// separates it from `usage.credits` below, whose 0% would say nothing at all.
+/// separates it from `usage.credits` below, whose 0% would say nothing at all. The honest limit:
+/// our projector is the only writer of the key in the tree, so on a NATIVE QoderWork store, which
+/// shares this list, the row can only read 0% because nothing there writes it — the cost of one
+/// list for two agents, named here rather than hidden.
+///
+/// It is asked of every answer, not of answers that already report usage. Asked the narrow way it
+/// VANISHED on a native store where no answer reports usage — the row-empties failure this very
+/// declaration invokes two paragraphs above, which the measurement caught and the argument did
+/// not.
 ///
 /// **`assistant.message.model` tests a NON-EMPTY name here, where Claude's own row tests only
 /// that a string is present.** The projector writes `unwrap_or_default()`, so an unknown model is
@@ -2724,7 +2764,9 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
 /// the split. `usage.credits`: Qwenwork is not credits-billed — 0 of 1,100 — so a shared credits
 /// row would be a permanent 0% on the family's live member. QoderWork does bill in credits, so
 /// the cost of sharing one list is that QoderWork's credits are not watched; the credits rows
-/// live on the Qoder leg, and the reasoning for leaving QoderWork untuned is on the task.
+/// live on the Qoder leg. Qwenwork is the member with live data on both boxes measured — and
+/// `qoderwork` reads 0 transcripts on each — so the list is tuned to the member that can be
+/// checked, the two sharing one adapter and one `Home`.
 ///
 /// One limit worth knowing, and not a choice made here: the family's store scan skips any
 /// transcript under `MIN_TRANSCRIPT_BYTES` (4 KiB) as single-prompt junk, so coverage for these
@@ -2740,10 +2782,32 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
 /// records), so the daily review's reader knows which rates are the resting state and not news:
 /// `message.id`, `message.model`, `record.timestamp` and `user.cwd` at 100%, `usage` at 45%,
 /// `usage.cost_usd` at 0%, and `user.toolUseResult` at 1.3%. That last one is low by the
-/// projector's construction, not by a client's omission: it writes `toolUseResult` for a
-/// sub-agent's END, while a `tool_result` block — what the row is asked of — is on every tool
-/// reply, so the row stands for the native store and reads near zero on a mirror. None of the
-/// seven was flagged.
+/// projector's construction, not by a client's omission: it writes `toolUseResult` for a `task`
+/// and a `question` only, while a `tool_result` block — what the row is asked of — is on every
+/// tool reply, so the row stands for the native store and reads near zero on a mirror. None of
+/// the seven was flagged.
+///
+/// **`usage` here is a WORKLOAD ratio, not a client property, and that is a live risk.** The
+/// projector attaches usage to the step-finish record only, one per message, while every part
+/// record is an answer — so measured per transcript the rate spans 0.299 to 0.488 over the 24
+/// mirrors, a spread of 0.189 against `DROP` of 0.2. A future version whose sessions are
+/// tool-heavier can therefore flag with nothing changed in the client; aggregation over many
+/// sessions damps it, but the margin is thin and a reader of a flag on THIS row should check the
+/// shape of the sessions before believing it. The tempting fix was measured and refused: usage
+/// and `stop_reason` are exactly co-extensive here (1,927 of 1,927, spread 0.000), so asking the
+/// row of `stop_reason` records would read a flat 1.000 and kill the workload sensitivity — but
+/// it would also empty the row if the step-finish record itself ever went, which is the
+/// invisibility this change exists to remove. A visible rate that can be misread beats a row
+/// that disappears.
+///
+/// On a NATIVE store the same list reads very differently, which is the other half of the
+/// evidence: measured on a second box, three native client versions carry `message.id` and
+/// `message.model` complete and `usage` in 0 of 1,058, 0 of 2,041 and 0 of 475 answers, with
+/// `user.toolUseResult` 884 of 887 on the newest and complete on the other two. So `usage`
+/// DISTINGUISHES rather than resting at one value — 45% on a mirror, 0% on native — and on a
+/// native store its absence is itself the finding: the fold reads no tokens from an answer at
+/// all. Those two version lines belong to two ENGINES pooled under one agent name, which is a
+/// hazard in the report's keying rather than in this list, and is filed as its own task.
 pub(crate) const QWORK_FAMILY_COVERAGE_FIELDS: &[CoverageField] = &[
     CoverageField {
         name: "assistant.message.model",
@@ -2757,7 +2821,7 @@ pub(crate) const QWORK_FAMILY_COVERAGE_FIELDS: &[CoverageField] = &[
     },
     CoverageField {
         name: "assistant.message.usage.cost_usd",
-        applies: answer_reports_usage,
+        applies: is_answer,
         present: has_usage_cost_usd,
     },
     CoverageField {
@@ -2790,10 +2854,6 @@ fn has_model_named(v: &Value) -> bool {
         .and_then(Value::as_str)
         .is_some_and(|m| !m.is_empty())
 }
-/// An answer that reports usage at all: what the fold reads its counts and its credits from.
-fn answer_reports_usage(v: &Value) -> bool {
-    is_answer(v) && has_usage(v)
-}
 fn has_usage_credits(v: &Value) -> bool {
     v.pointer("/message/usage/credits")
         .is_some_and(Value::is_number)
@@ -2805,10 +2865,14 @@ fn has_usage_cost_usd(v: &Value) -> bool {
     v.pointer("/message/usage/cost_usd")
         .is_some_and(Value::is_number)
 }
-/// A record carrying a compaction's own usage, which is where a Qoder CLI >= 1.1.86 compaction
-/// keeps its credits — the fold's one path to that money.
-fn carries_compact_usage(v: &Value) -> bool {
-    v.get("compactUsage").is_some_and(Value::is_object)
+/// A COMPACTION, named by the fold's own gate rather than by the field being watched: `metrics.rs`
+/// reads `compactUsage` only inside `subtype == "compact_boundary"`, so this is the whole
+/// population whose credits the fold COULD read, object present or not. Asking instead for a
+/// record that already carries `compactUsage` empties the row the moment a client stops writing
+/// it, and would read ~100% for an object arriving on a record the fold never looks at.
+fn is_compact_boundary(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("system")
+        && v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
 }
 fn has_compact_credits(v: &Value) -> bool {
     v.pointer("/compactUsage/credits")

@@ -331,19 +331,30 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
     std::fs::write(
         project.join("0f0e0d0c-0000-4000-8000-000000000851.jsonl"),
         concat!(
-            // An answer that reports usage AND says what it cost.
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25}}}"#,
+            // An answer that reports usage AND says what it cost. `requestId` is on every one of
+            // this agent's assistant records (the family's census, #s468), unlike the mirror's.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_0","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25}}}"#,
             "\n",
             // Usage, but no credits: the money is the thing that went missing.
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_1","timestamp":"2026-11-01T00:00:01Z","message":{"id":"m1","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":7,"output_tokens":9}}}"#,
             "\n",
-            // No usage at all: counted by the wide row, not asked for credits.
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:02Z","message":{"id":"m2","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
+            // No usage at all — the shape the measured client actually writes, and the one that
+            // used to EMPTY the credits row rather than move it. Asked for credits all the same.
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_2","timestamp":"2026-11-01T00:00:02Z","message":{"id":"m2","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#,
             "\n",
-            // A compaction that kept its credits, and one that did not.
-            r#"{"type":"system","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:03Z","tag":"compacted_manually","compactUsage":{"input_tokens":10,"output_tokens":2,"credits":0.5}}"#,
+            // A compaction that kept its credits, and one that did not. `subtype` is what makes
+            // these compactions: the fold reads `compactUsage` only inside the `compact_boundary`
+            // gate, so a record carrying the object WITHOUT the subtype is money the fold never
+            // sees, and the family's census finds every `compactUsage` on a boundary line.
+            r#"{"type":"system","subtype":"compact_boundary","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:03Z","compactMetadata":{"trigger":"manual","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":10,"output_tokens":2,"credits":0.5}}"#,
             "\n",
-            r#"{"type":"system","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:04Z","tag":"compacted_manually","compactUsage":{"input_tokens":10,"output_tokens":2}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:04Z","compactMetadata":{"trigger":"auto","preTokens":2000,"postTokens":200},"compactUsage":{"input_tokens":10,"output_tokens":2}}"#,
+            "\n",
+            // A boundary with NO `compactUsage` at all: the population is the fold's gate, so
+            // this is counted and unmet. Asked the old way — of a record already carrying the
+            // object — it would have been invisible, and a client that stopped writing the object
+            // would have deleted the row instead of moving its rate.
+            r#"{"type":"system","subtype":"compact_boundary","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:05Z","compactMetadata":{"trigger":"auto","preTokens":3000,"postTokens":300}}"#,
             "\n",
             r#"{"type":"user","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","timestamp":"2026-11-01T00:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t0","content":"done"}]},"toolUseResult":{"stdout":"done"}}"#,
             "\n",
@@ -375,20 +386,29 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
         n(3, 2),
         "every answer, the one reporting nothing included"
     );
-    // Asked of an answer that reports usage: did it say what it cost.
+    // THE money, and asked of every answer for the same reason as usage itself: on the client
+    // that was measured no answer reports usage at all, and asked only of the ones that do, this
+    // row held no records and was never reported — invisible, which reads exactly like an adapter
+    // that declares nothing.
     assert_eq!(
         counts("assistant.message.usage.credits"),
-        n(2, 1),
-        "only the two answers that report usage"
+        n(3, 1),
+        "every answer asked, the one reporting no usage included"
     );
-    // The other half of the same money, which a compaction keeps somewhere else entirely.
+    // The other half of the same money, which a compaction keeps somewhere else entirely. The
+    // population is the fold's own gate — every `compact_boundary` — so the boundary carrying no
+    // `compactUsage` is counted and unmet instead of leaving the row empty.
     assert_eq!(
         counts("system.compactUsage.credits"),
-        n(2, 1),
-        "both compactions asked, one of them kept its credits"
+        n(3, 1),
+        "all three boundaries asked, one of them kept its credits"
     );
     assert_eq!(counts("assistant.message.model"), n(3, 3));
     assert_eq!(counts("assistant.message.id"), n(3, 3));
+    // Declared for THIS agent though the qwork list leaves it out: its census finds it on every
+    // assistant record here, while the mirror never writes it. The fold builds its usage dedup
+    // key from `message.id` plus this.
+    assert_eq!(counts("assistant.requestId"), n(3, 3));
     assert_eq!(
         counts("record.timestamp"),
         n(4, 4),
@@ -397,19 +417,17 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
     assert_eq!(counts("user.cwd"), n(1, 1));
     assert_eq!(counts("user.toolUseResult"), n(1, 1));
 
-    // Left out deliberately, each for a reason in the declaration: a row that can only ever read
-    // 0% is worse than no row, because it reads as a client that stopped writing the field.
-    for absent in [
-        "assistant.requestId",
-        "assistant.message.usage.cache_creation",
-    ] {
-        assert!(
-            !rows
-                .iter()
-                .any(|r| r["agent"] == "qoder" && r["field"] == absent),
-            "{absent} is not declared for this family: {out}"
-        );
-    }
+    // Left out for a reason of this agent's own, written in the declaration: Qoder's money is
+    // credits and its aliases are unpriced, so the one-hour cache split moves nothing its cost
+    // reads. (The qwork justification — 0 of 1,100 records — is MIRROR evidence and cannot speak
+    // for this agent, which is why `requestId` is declared above rather than left out with it.)
+    let absent = "assistant.message.usage.cache_creation";
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r["agent"] == "qoder" && r["field"] == absent),
+        "{absent} is not declared for this agent: {out}"
+    );
 
     // Unlike an agy step (#s850), this client states its version, so a drop CAN be flagged here.
     for r in rows.iter().filter(|r| r["agent"] == "qoder") {
@@ -491,12 +509,13 @@ fn a_qwenwork_transcript_is_read_and_an_unnamed_model_is_not_counted() {
         n(3, 2),
         "asked of every answer; the projector writes usage only where the message has it"
     );
-    // The family's money: asked of what reports usage, and the projector writes it only where it
-    // is above zero, so an absent one is a call that reported no cost, not a key that moved.
+    // The family's money: asked of EVERY answer, because asked only of answers that report usage
+    // it vanished on a native store where none do. The projector writes it only above zero, so an
+    // absent one is a step that reported no cost rather than a key that moved.
     assert_eq!(
         counts("assistant.message.usage.cost_usd"),
-        n(2, 1),
-        "both answers that report usage are asked; one of them priced itself"
+        n(3, 1),
+        "every answer asked, including the one with no usage; one step priced itself"
     );
     assert_eq!(counts("assistant.message.id"), n(3, 3));
     assert_eq!(
