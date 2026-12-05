@@ -472,6 +472,11 @@ impl TranscriptAdapter for QoderAdapter {
     fn turn_aside(&self, raw_lines: &[&str]) -> Vec<bool> {
         agents::claude::model::turn_aside(raw_lines)
     }
+    /// Judged against Claude's list rather than copied from it (#s851): this agent's money is
+    /// `usage.credits`, read both on an answer's usage and on a compaction's `compactUsage`.
+    fn coverage_fields(&self) -> &'static [claude_replay_engine::seam::CoverageField] {
+        agents::claude::model::QODER_COVERAGE_FIELDS
+    }
     fn metrics_acc(&self) -> Box<dyn MetricsAccumulator> {
         // The family's `runtime-config` head carries `reasoningEffort`/`contextWindow` —
         // present-and-null in real stores, which is exactly "recorded, unknown" (#62).
@@ -617,6 +622,13 @@ macro_rules! qwork_family_adapter {
             }
             fn turn_aside(&self, raw_lines: &[&str]) -> Vec<bool> {
                 agents::claude::model::turn_aside(raw_lines)
+            }
+            /// One list for both members (#s851). Qwenwork is the live member and what was
+            /// measured; QoderWork rides it rather than earning a tuned list of its own. The
+            /// cost of that: QoderWork bills in credits and those are watched on the Qoder leg
+            /// only. The reasoning is on the task.
+            fn coverage_fields(&self) -> &'static [claude_replay_engine::seam::CoverageField] {
+                agents::claude::model::QWORK_FAMILY_COVERAGE_FIELDS
             }
             fn metrics_acc(&self) -> Box<dyn MetricsAccumulator> {
                 // The family's `runtime-config` head carries `reasoningEffort`/`contextWindow` —
