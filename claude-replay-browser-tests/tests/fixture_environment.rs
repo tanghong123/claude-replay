@@ -1,4 +1,11 @@
-//! The monitor subprocess must not inherit real configuration or store overrides.
+//! What the crate's own machinery must keep doing, asserted here rather than in a case about the
+//! pages: the monitor subprocess must not inherit real configuration or store overrides; a case
+//! leaves no scratch behind unless it failed; a browser that will not answer is given up on and
+//! killed, and one a runner left behind is reaped; every browser sets the idle timeout; no case
+//! writes a monitor's port into an address; every case with a macOS half is listed for the Mac;
+//! the port holder and the stranded-monitor reaper read what they claim to; a downloads read
+//! that never answers is given up; and no wait in the crate resolves only from a frame (#s842,
+//! #s846), whose two clocks the harness itself holds apart.
 mod harness;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -854,13 +861,20 @@ fn a_frame_wait_answers_on_a_page_that_never_paints() {
     let started = std::time::Instant::now();
     harness::frame_then(&tab, 50);
     let took = started.elapsed();
+    // Both ends, because either alone passes for the wrong reason: the upper fails a helper that
+    // waits on the frame (which never comes here) or on the crate's timeout, and the lower fails
+    // one that waited for neither — a helper that answered at once would pass the upper bound
+    // while asserting nothing about the clock. And both read FROM the constant rather than written
+    // out (#s847, as its two-frame twin below has since #s846), so a change to the patience cannot
+    // leave this case asserting an old number: at 900 ms and 3 s spelled out, it was also an
+    // unwritten CEILING on the constant, since a patience over about 2.9 s would have failed here
+    // for arithmetic rather than for anything about frames. The 50 ms this call adds after the
+    // frame rides inside the margin.
+    let patience = std::time::Duration::from_millis(harness::FRAME_PATIENCE);
     assert!(
-        // Both ends, because either alone passes for the wrong reason: under 3 s fails a helper
-        // that waits on the frame (which never comes here) or on the crate's timeout, and the
-        // wall clock's own second fails one that waited for neither — a helper that answered at
-        // once would pass the upper bound while asserting nothing about the clock.
-        took >= std::time::Duration::from_millis(900) && took < std::time::Duration::from_secs(3),
-        "the wait answers on its wall clock rather than on the frame or at once: it took {took:?}"
+        took >= patience.mul_f64(0.9) && took < patience * 3,
+        "the wait answers on its wall clock ({patience:?}) rather than on the frame or at once: it \
+         took {took:?}"
     );
     assert_eq!(
         harness::eval(&tab, "1 + 1").as_i64(),
@@ -1136,18 +1150,6 @@ fn no_wait_in_the_crate_resolves_only_from_a_frame() {
         "the crate names the call where this guard's doc says it does, and nowhere else"
     );
 }
-
-// #s846: that two frames wait LONGER than one is the actual claim, so an inversion must fail as
-// well as a collapse. The two differ on purpose, measured (#204's 0–1 frames in 900 ms), and a
-// change that set them equal would pass the test below whenever it set both to the same number
-// consistently. Both sides are constants, so this half is asserted at compile time rather than
-// inside the test: as a const ITEM it is evaluated when the crate is CHECKED, so `cargo check`
-// and `cargo clippy` refuse the collapse too, and not only a build that reaches codegen. The
-// test below holds the other half, the number written into the JS string, which no const reads.
-const _: () = assert!(
-    harness::TWO_FRAME_PATIENCE > harness::FRAME_PATIENCE,
-    "two frames wait longer than one; see TWO_FRAME_PATIENCE for why"
-);
 
 /// #s846: the wall clock written into [`harness::TWO_FRAMES`] is [`harness::TWO_FRAME_PATIENCE`],
 /// which is deliberately NOT [`harness::FRAME_PATIENCE`].

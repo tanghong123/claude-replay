@@ -3508,21 +3508,45 @@ pub fn eval(tab: &headless_chrome::Tab, js: &str) -> serde_json::Value {
 
 /// How long ONE frame is waited for before a wall clock answers in its place.
 ///
-/// Long enough that a real frame is the one that wins (a frame at 60 Hz is 16 ms, and the laziest
-/// sample measured in #204 was one frame in 300 ms), short enough that a page which will never
+/// Long enough that a real frame is the one that wins, short enough that a page which will never
 /// paint is not waited on. [`frame_then`] waits this long; two frames wait
 /// [`TWO_FRAME_PATIENCE`], which is not the same number and says why.
+///
+/// MEASURED, at the sites themselves (#s847): a probe inside [`frame_then`] recorded which arm
+/// answered and how long the frame took, over one suite run on the Linux build box, where the
+/// suite runs (#s833). All seven call sites are in two binaries, `browser_follow` and
+/// `fixture_environment`, so the run sampled every one: 273 calls, 272 answered by the frame, the
+/// frame arriving in 2 ms at the mean and 17 ms at the longest. This number is 59 times that
+/// longest. The one call that answered on the clock answered at exactly this number, and it is
+/// `a_frame_wait_answers_on_a_page_that_never_paints`, which replaces `requestAnimationFrame` with
+/// a function that never calls back — the one place the clock is MEANT to answer.
+///
+/// The margin over 17 ms is not for Linux. A Mac's headless tab has been measured withholding
+/// frames (#204: most 300 ms samples of a healthy page read one frame; #351's validation of
+/// `TRACK_IDLE_JS`: 0–1 frames in 900 ms early in a case), and the Mac still runs the cases on
+/// `scripts/browser-mac-only.sh`'s list once a day. No `frame_then` site is on that list, so
+/// nothing here measures a Mac: the margin is what stands in for the measurement not made, which
+/// is also why it is not cut to fit Linux's 17 ms.
+///
+/// Whoever changes it is checked by that case, which reads BOTH its bounds from this constant.
 pub const FRAME_PATIENCE: u64 = 1_000;
 
 /// How long TWO frames are waited for — five times [`FRAME_PATIENCE`], and not for symmetry.
 ///
 /// A lazy stretch that still yields one frame yields NO second one, and this crate has measured
-/// such a stretch: `TRACK_IDLE_JS` records "0–1 frames in 900 ms early in a case, and 32 per
-/// 500 ms later" (#204). Early in a case is exactly when these waits run. So `FRAME_PATIENCE`
-/// would leave a two-frame wait about 100 ms of room over a measured stretch, and the clock,
-/// rather than the frames, could answer: a call site would quietly become "wait a second, then
-/// measure", which is what they were written NOT to do (#321 — the second frame matters most
-/// exactly when frames are laziest).
+/// such a stretch: "0–1 frames in 900 ms early in a case, and 32 per 500 ms later" — #351's own
+/// validation of `TRACK_IDLE_JS` (a1d36905), on a Mac, NOT #204, which three comments used to
+/// credit it to (#s847; #204's own figure is the 300 ms samples). Early in a case is exactly when
+/// these waits run. So `FRAME_PATIENCE` would leave a two-frame wait about 100 ms of room over a
+/// measured stretch, and the clock, rather than the frames, could answer: a call site would
+/// quietly become "wait a second, then measure", which is what they were written NOT to do (#321 —
+/// the second frame matters most exactly when frames are laziest).
+///
+/// That stretch has not been seen on Linux, and the argument does not rest on it being common.
+/// The same instrument there (#s847, one suite run, 1,995 settles) read 42 and 43 frames in a
+/// 700 ms window — 60 Hz — and 1,981 settles returned early; but ONE ran its whole budget for want
+/// of frames, so the shape is not Linux-proof either, and the Mac, where it was measured, runs its
+/// own list daily.
 ///
 /// Five seconds is not a measured duration; nothing here knows how long the laziest stretch can
 /// run. What picks it is a CEILING, not that argument, because a wider clock is otherwise nearly
@@ -3537,6 +3561,24 @@ pub const FRAME_PATIENCE: u64 = 1_000;
 /// Because a JS string constant cannot interpolate a Rust number, [`TWO_FRAMES`] writes it out,
 /// and `the_two_frame_wait_is_bounded_by_the_frame_patience` holds the two together.
 pub const TWO_FRAME_PATIENCE: u64 = 5_000;
+
+// #s846: that two frames wait LONGER than one is the actual claim, so an inversion must fail as
+// well as a collapse. The two differ on purpose, each for the reason written beside it (#s847: one
+// frame's number is measured, the two-frame clock's is a ceiling), and a change that set them
+// equal would pass `the_two_frame_wait_is_bounded_by_the_frame_patience` whenever it set both to
+// the same number consistently. Both sides are constants, so this half is asserted at compile time rather
+// than inside that case: as a const ITEM it is evaluated when the crate is CHECKED, so `cargo
+// check` and `cargo clippy` refuse the collapse too, and not only a build that reaches codegen.
+// The case holds the other half, the number written into the JS string, which no const reads.
+//
+// It lives HERE, beside the constants it is about, and not beside the case (#s848): every test
+// binary declares `mod harness`, so a pass over ONE binary refuses the collapse as well — in
+// `fixture_environment.rs`, where #s846 first put it, `cargo check -p claude-replay-browser-tests
+// --test browser_follow` never compiled it at all.
+const _: () = assert!(
+    TWO_FRAME_PATIENCE > FRAME_PATIENCE,
+    "two frames wait longer than one; see TWO_FRAME_PATIENCE for why"
+);
 
 /// Wait for ONE painted frame and then `ms` more — and ALWAYS answer, whether or not a frame ever
 /// comes (#s842).
@@ -3583,12 +3625,13 @@ pub fn frame_then(tab: &headless_chrome::Tab, ms: u64) {
 /// connection, into both of [`IDLE_BROWSER_TIMEOUT`]'s deadlines, and the case then dies somewhere
 /// else with a symptom that names neither the wait nor the frame.
 ///
-/// A page in this suite HAS been measured in a state where this wait does not finish:
-/// `TRACK_IDLE_JS` records 0–1 frames in 900 ms early in a case, and a stretch that yields one
-/// frame yields no second one. That is why the clock here is [`TWO_FRAME_PATIENCE`] and not
-/// [`FRAME_PATIENCE`] — see that constant for the argument. (What that range says about the
-/// ONE-frame sites is a separate question, since it includes samples of zero; it is #s842's
-/// number and is not touched here.)
+/// A page in this suite HAS been measured in a state where this wait does not finish: 0–1 frames
+/// in 900 ms early in a case (#351's validation of `TRACK_IDLE_JS`, on a Mac), and a stretch that
+/// yields one frame yields no second one. That is why the clock here is [`TWO_FRAME_PATIENCE`] and
+/// not [`FRAME_PATIENCE`] — see that constant for the argument. What that range said about the
+/// ONE-frame sites was left open here, and #s847 measured it instead of arguing it: over one suite
+/// run those sites answered on the frame 272 times of 273, the longest frame 17 ms, so the
+/// one-frame clock is nowhere near as thin as this one was.
 ///
 /// The winner clears the loser's timer, so a wait the frames answered leaves nothing pending:
 /// [`track_idle`]'s `pending` counts a timer due inside a settle's deadline, and a live one
@@ -5621,10 +5664,13 @@ const TRACK_IDLE_JS: &str = r##"(function(){
     }
     return "";
   };
-  // A headless tab renders lazily for stretches (#204): measured inside a scenario page, 0–1 frames in
-  // 900 ms early in a case and 32 per 500 ms later, and neither bringToFront, focus emulation nor a
-  // mouse move reliably wakes it. A lazy tab never shows two frames, so its settle runs the full
-  // budget, as before. Answering "under way" with quiet time instead was tried and read early: the
+  // A headless tab renders lazily for stretches (#204): measured inside a scenario page HERE, by this
+  // instrument under CR_SETTLE_CHECK (#351, a1d36905, on a Mac — the figure is this file's own, not
+  // #204's, which three comments used to credit it to, #s847), 0–1 frames in 900 ms early in a case
+  // and 32 per 500 ms later, and neither bringToFront, focus emulation nor a mouse move reliably
+  // wakes it. A lazy tab never shows two frames, so its settle runs the full budget, as before. On
+  // Linux the same check reads 42-43 frames in a 700 ms window and 1,981 settles of 1,995 return
+  // early, one of them running its budget for want of frames (#s847). Answering "under way" with quiet time instead was tried and read early: the
   // event for a scroll already applied came ~600 ms later, with the next lazy frame (the #344 shape).
   w.__settle = function (ms, check) {
     return new Promise(function (resolve) {
