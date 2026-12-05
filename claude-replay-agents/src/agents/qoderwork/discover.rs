@@ -130,9 +130,14 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // head's selection, or the key turns up on another record type.
     "businessIdentity",
     // #s468 (same session): a uuid string on every assistant record (28), constant over the
-    // records of one API answer and paired one to one with `requestId`, which already groups an
-    // answer. REVISIT if one `responseGroupId` spans several `requestId`s: a retried or continued
-    // answer the page might want to join.
+    // records of one API answer and paired one to one with `requestTokenAnchor.requestId`, which
+    // already groups an answer. The NESTED id is the one meant here, and saying so matters: this
+    // client writes no TOP-LEVEL `requestId` at all (0 of 3,602 answers over both stores, #s851),
+    // which is the key the fold's usage dedup reads, so a reader who takes the pairing for the
+    // top-level key concludes the opposite of the truth — as #s851 did. REVISIT if one
+    // `responseGroupId` spans several ids: a retried or continued answer the page might want to
+    // join. (`responseGroupId` is this agent's alone: 0% on the qwork mirrors, so it is no key
+    // for the family.)
     "responseGroupId",
     // #s662: the opencode mirror's `files_changed` record, the absolute paths one of the
     // engine's steps changed (measured 2026-11-23 on aries-black: 53 patch parts, 1 to 17 paths
