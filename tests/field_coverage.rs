@@ -221,3 +221,98 @@ fn a_compressed_codex_rollout_is_counted() {
         assert_eq!(row["rate"], 1.0, "{row}");
     }
 }
+
+/// #s850: the Antigravity adapter declares what its cost and cards read, so the sweep READS an agy
+/// transcript. Until it did, Claude's and Codex's were the only declarations, and a transcript
+/// whose adapter declares nothing is skipped before it is counted: `--field-coverage` over an agy
+/// path answered `read 0 transcript(s)` and nothing watched a field of that format going empty.
+/// The counts here are the whole claim — which records each row is asked of is what decides what
+/// the row can catch.
+#[test]
+fn an_antigravity_transcript_is_read_and_its_fields_counted() {
+    let root = scratch("antigravity");
+    let logs = root
+        .join("antigravity/brain")
+        .join("1d2f3a4b-0000-4000-8000-000000000850")
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("transcript_full.jsonl"),
+        concat!(
+            r#"{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-11-23T01:43:40Z","content":"Check two things"}"#,
+            "\n",
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T01:43:41Z","model":"gemini-3.8-flash-medium","input_tokens":9689,"output_tokens":1,"cache_read_tokens":0}"#,
+            "\n",
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T01:43:42Z","input_tokens":23728,"output_tokens":17784,"cache_read_tokens":0}"#,
+            "\n",
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"ERROR","created_at":"2026-11-23T01:43:43Z"}"#,
+            "\n",
+            // No `created_at`, so `decode_line` drops it whole: a record that never renders.
+            r#"{"step_index":4,"type":"GENERIC","source":"MODEL","status":"DONE","content":"ok"}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let (out, err, ok) = run(&root, &["--field-coverage", "--json", "--agent", "agy"]);
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("read 1 transcript"),
+        "the declaration is what makes the sweep read it: {err}"
+    );
+    let rows = rows(&out);
+    let row = |field: &str| {
+        rows.iter()
+            .find(|r| r["agent"] == "antigravity" && r["field"] == field)
+            .unwrap_or_else(|| panic!("no {field} row: {out}"))
+            .clone()
+    };
+
+    // Asked of every model step, so usage that stops arriving falls to 0 instead of vanishing.
+    for field in [
+        "PLANNER_RESPONSE.input_tokens",
+        "PLANNER_RESPONSE.output_tokens",
+    ] {
+        let counted = row(field);
+        assert_eq!(
+            counted["records"], 3,
+            "every model step, the one that spent nothing included: {counted}"
+        );
+        assert_eq!(counted["present"], 2, "{counted}");
+    }
+    // Asked of a step that reports usage: which model spent it, and which part was cached.
+    let model = row("PLANNER_RESPONSE.model");
+    assert_eq!(
+        model["records"], 2,
+        "only the two steps that report usage: {model}"
+    );
+    assert_eq!(model["present"], 1, "{model}");
+    let reads = row("PLANNER_RESPONSE.cache_read_tokens");
+    assert_eq!(
+        (reads["records"].clone(), reads["present"].clone()),
+        (serde_json::json!(2), serde_json::json!(2)),
+        "{reads}"
+    );
+    let writes = row("PLANNER_RESPONSE.cache_write_tokens");
+    assert_eq!(
+        (writes["records"].clone(), writes["present"].clone()),
+        (serde_json::json!(2), serde_json::json!(0)),
+        "this client has not been seen to record a cache write, which the catalog prices: {writes}"
+    );
+    let content = row("USER_INPUT.content");
+    assert_eq!(content["records"], 1, "{content}");
+    assert_eq!(content["present"], 1, "{content}");
+    let stamp = row("step.created_at");
+    assert_eq!(
+        (stamp["records"].clone(), stamp["present"].clone()),
+        (serde_json::json!(5), serde_json::json!(4)),
+        "every step is asked, the undated one included, which is what asking through is_step \
+         could not do: {stamp}"
+    );
+
+    // An agy step states no client version, so every row keys under `?` and none can be flagged.
+    for r in rows.iter().filter(|r| r["agent"] == "antigravity") {
+        assert_eq!(r["version"], "?", "{r}");
+        assert_eq!(r["dropped"], false, "{r}");
+        assert!(r["usual"].is_null(), "{r}");
+    }
+}

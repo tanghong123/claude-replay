@@ -696,6 +696,9 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn decode_line(&self, line: &str, _cwd: &mut String, out: &mut Vec<Message>) {
         agents::antigravity::model::decode_line(line, out);
     }
+    fn coverage_fields(&self) -> &'static [claude_replay_engine::seam::CoverageField] {
+        agents::antigravity::model::COVERAGE_FIELDS
+    }
     fn metrics_acc(&self) -> Box<dyn MetricsAccumulator> {
         Box::new(agents::antigravity::metrics::MetricsAcc::default())
     }

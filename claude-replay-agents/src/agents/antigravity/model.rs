@@ -1,8 +1,9 @@
 //! Decode the plaintext trajectory log produced by Antigravity CLI.
 
 use claude_replay_engine::seam::{
-    epoch_secs, note_unknown, unknown_watching_keys, Block, Elision, LinePreprocessor, Message,
-    NoteKind, PreprocessedLine, Shaping, ToolExecution, ToolStatus, UnknownAt,
+    epoch_secs, note_unknown, unknown_watching_keys, Block, CoverageField, Elision,
+    LinePreprocessor, Message, NoteKind, PreprocessedLine, Shaping, ToolExecution, ToolStatus,
+    UnknownAt,
 };
 use serde_json::Value;
 
@@ -322,3 +323,259 @@ pub(crate) const SHAPING: Shaping = Shaping {
     keep_orphan: |_| true,
     finish_turns: claude_replay_engine::seam::coalesce_spans,
 };
+
+/// The token keys a step can carry, all four folded by `metrics.rs`. A step carrying none of them
+/// reports no usage at all, which is a different thing from reporting it as zero.
+const USAGE_KEYS: &[&str] = &[
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+];
+
+/// What the Antigravity cost and cards depend on (#363, #s850), for `--field-coverage`: the counts
+/// a step is priced from and the `model` that says at which price, the prompt a card and a turn
+/// show, and every step's `created_at` (the session span and each turn's time).
+///
+/// **Which records a row is asked of decides what it can catch.** The two counts every model step
+/// must carry, `input_tokens` and `output_tokens`, are asked of EVERY `PLANNER_RESPONSE`, so that a
+/// client dropping its usage altogether moves these rates to 0 — the case this report was built
+/// for ("a usage block that stops arriving"). Asked only of a step that already reports usage, they
+/// would have no records left to count and the rows would vanish instead, which reads exactly like
+/// an agent nobody ran. Their rate therefore sits below one wherever a step legitimately spends
+/// nothing, and only a move is news. The `model` and the two cache parts answer the narrower
+/// question — when a step DOES report usage, does it say which model spent it, and which part was
+/// cached — so they are asked of `reports_usage`, with the two wide rows as the alarm if usage
+/// stops. `reports_usage` is a little wider than what the fold prices: the fold also returns early
+/// where every count is zero.
+///
+/// `created_at` is asked of every step by `step_index` and `type` alone, never through `is_step`,
+/// which requires the timestamp itself and would always read 1. A step without it is dropped whole
+/// by `decode_line`, so the rate stands for records that never render, not for a lost time.
+///
+/// `cache_write_tokens` reads 0 on every transcript measured so far: this client has not been seen
+/// to record a cache write, which is one of the readings #s715 is settling. The row says that
+/// rather than nothing, since the catalog prices a write (`cache_write_micros` on every Gemini
+/// row), so a write the step leaves out is a cost the fold cannot see.
+///
+/// **An agy step states no client version**, as `note_shape` says, so every row of this agent keys
+/// under `?`, and the drop flag — the newest version against the best of the ones before it — can
+/// never fire here: the fill rates are what this agent can offer, to be read across sweeps by eye.
+/// This adapter overrides no `record_version`, so the trait default would bucket by a top-level
+/// `version` string if the client ever wrote one, and `--unknown` would report that key as new,
+/// since `version` is outside `STEP_KEYS`. Short of that, a version would have to come from outside
+/// the transcript — the per-conversation SQLite beside the brain directory, or the status-line
+/// payload `limits.rs` reads — which the per-record seam cannot reach. Measured over six
+/// conversations on two boxes, 2026-12-05: the five written up to 2026-11-13 carry no `model` and
+/// the one after it does, which is exactly the move this report cannot flag, and which `--unknown`
+/// does report per session as `model.unpriced`.
+///
+/// A row is named for the record type as the transcript writes it, which is how `--unknown` names
+/// this agent's shapes (`PLANNER_RESPONSE.truncated_fields`), so the two sweeps of one daily review
+/// speak the same names. `step.` is the every-step row, as Codex's `record.timestamp` is its
+/// every-record one; here every record is a step.
+pub(crate) const COVERAGE_FIELDS: &[CoverageField] = &[
+    CoverageField {
+        name: "PLANNER_RESPONSE.input_tokens",
+        applies: is_model_step,
+        present: |v| v["input_tokens"].is_u64(),
+    },
+    CoverageField {
+        name: "PLANNER_RESPONSE.output_tokens",
+        applies: is_model_step,
+        present: |v| v["output_tokens"].is_u64(),
+    },
+    CoverageField {
+        name: "PLANNER_RESPONSE.model",
+        applies: reports_usage,
+        present: has_model,
+    },
+    CoverageField {
+        name: "PLANNER_RESPONSE.cache_read_tokens",
+        applies: reports_usage,
+        present: |v| v["cache_read_tokens"].is_u64(),
+    },
+    CoverageField {
+        name: "PLANNER_RESPONSE.cache_write_tokens",
+        applies: reports_usage,
+        present: |v| v["cache_write_tokens"].is_u64(),
+    },
+    CoverageField {
+        name: "USER_INPUT.content",
+        applies: |v| v["type"] == "USER_INPUT",
+        present: |v| field(v, "content").is_some(),
+    },
+    CoverageField {
+        name: "step.created_at",
+        applies: |v| v["step_index"].is_u64() && v["type"].is_string(),
+        present: |v| field(v, "created_at").is_some(),
+    },
+];
+
+/// A model's own response step, whether or not it reports what it spent. Not every step the model
+/// wrote: a tool result is a `GENERIC` of source `MODEL`.
+fn is_model_step(value: &Value) -> bool {
+    value["type"] == "PLANNER_RESPONSE"
+}
+
+/// A model step that reports usage at all: what the fold reads its counts and price from.
+fn reports_usage(value: &Value) -> bool {
+    is_model_step(value) && USAGE_KEYS.iter().any(|key| value[*key].is_u64())
+}
+
+fn has_model(value: &Value) -> bool {
+    field(value, "model").is_some()
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn field_named(name: &str) -> &'static CoverageField {
+        COVERAGE_FIELDS
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no coverage field named {name}"))
+    }
+
+    fn step(extra: Value) -> Value {
+        let mut v = json!({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+            "created_at": "2026-11-23T01:43:40Z",
+        });
+        let (Some(base), Some(extra)) = (v.as_object_mut(), extra.as_object()) else {
+            panic!("both are objects");
+        };
+        for (key, value) in extra {
+            base.insert(key.clone(), value.clone());
+        }
+        v
+    }
+
+    /// #s850: the counts a model step must carry are asked of every model step, so usage that
+    /// stops arriving moves a rate instead of emptying the rows; the model and the cache parts are
+    /// asked of a step that reports usage; and `created_at` is asked without reading the field the
+    /// question is about.
+    #[test]
+    fn antigravity_declares_what_its_cost_and_cards_read() {
+        let priced = step(json!({
+            "model": "gemini-3.8-flash-medium",
+            "input_tokens": 9689, "output_tokens": 1, "cache_read_tokens": 0,
+        }));
+        // The five conversations on hong-devserver: usage reported, no model, so unpriced.
+        let modelless = step(json!({"input_tokens": 23728, "output_tokens": 17784}));
+        let spent_nothing = step(json!({"status": "ERROR"}));
+        let wrote_cache = step(json!({"input_tokens": 7, "cache_write_tokens": 12}));
+        let prompt = json!({
+            "step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
+            "created_at": "2026-10-25T00:17:21Z", "content": "Check two things",
+        });
+
+        // The alarm for usage that stops arriving: a step that spends nothing is still counted,
+        // and reads as absent, so the rate falls instead of the row disappearing.
+        for name in [
+            "PLANNER_RESPONSE.input_tokens",
+            "PLANNER_RESPONSE.output_tokens",
+        ] {
+            let count = field_named(name);
+            assert!(
+                (count.applies)(&priced) && (count.present)(&priced),
+                "{name}"
+            );
+            assert!(
+                (count.applies)(&spent_nothing) && !(count.present)(&spent_nothing),
+                "{name}: a model step that reports no usage is counted and reads absent"
+            );
+            assert!(!(count.applies)(&prompt), "{name}: a prompt spends nothing");
+        }
+        let input = field_named("PLANNER_RESPONSE.input_tokens");
+        let output = field_named("PLANNER_RESPONSE.output_tokens");
+        assert!(
+            (input.present)(&wrote_cache) && !(output.present)(&wrote_cache),
+            "each count row reads its own key"
+        );
+        assert!(
+            !(input.present)(&step(json!({"input_tokens": "9689"}))),
+            "a count that is not a number prices as 0, so it is not present"
+        );
+
+        let model = field_named("PLANNER_RESPONSE.model");
+        assert!((model.applies)(&priced) && (model.present)(&priced));
+        assert!(
+            (model.applies)(&modelless) && !(model.present)(&modelless),
+            "a step that spent tokens is asked which model spent them"
+        );
+        assert!(
+            !(model.applies)(&spent_nothing),
+            "a step that reports no usage is not asked for a model"
+        );
+        assert!(
+            !(model.applies)(&prompt),
+            "a prompt is not asked for a model"
+        );
+        assert!(
+            !(model.present)(&step(json!({"input_tokens": 1, "model": "  "}))),
+            "a blank model is no model"
+        );
+
+        let reads = field_named("PLANNER_RESPONSE.cache_read_tokens");
+        let writes = field_named("PLANNER_RESPONSE.cache_write_tokens");
+        assert!((reads.applies)(&priced) && (reads.present)(&priced));
+        assert!(
+            (reads.applies)(&modelless) && !(reads.present)(&modelless),
+            "a step reporting usage with no cache read of its own reads absent, not zero"
+        );
+        assert!(
+            (writes.applies)(&priced) && !(writes.present)(&priced),
+            "a write the step leaves out is absent, not zero: the cost cannot see it"
+        );
+        assert!(
+            (writes.applies)(&wrote_cache) && (writes.present)(&wrote_cache),
+            "a step that records a cache write reads present"
+        );
+        assert!(
+            (writes.applies)(&step(json!({"cache_write_tokens": 3}))),
+            "a cache write alone is usage, so the row is asked of the step"
+        );
+        assert!(!(reads.applies)(&spent_nothing) && !(writes.applies)(&spent_nothing));
+
+        let content = field_named("USER_INPUT.content");
+        assert!((content.applies)(&prompt) && (content.present)(&prompt));
+        assert!(
+            !(content.applies)(&priced),
+            "a model step is not the prompt"
+        );
+        let empty_prompt = json!({
+            "step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
+            "created_at": "2026-10-25T00:17:21Z",
+        });
+        assert!(
+            (content.applies)(&empty_prompt) && !(content.present)(&empty_prompt),
+            "a prompt with no content is counted and reads absent"
+        );
+
+        let stamp = field_named("step.created_at");
+        assert!((stamp.applies)(&prompt) && (stamp.present)(&prompt));
+        assert!((stamp.applies)(&spent_nothing) && (stamp.present)(&spent_nothing));
+        // Only the timestamp is missing, so is_step answers about THAT field and nothing else.
+        let undated = json!({
+            "step_index": 3, "type": "GENERIC", "source": "MODEL", "status": "DONE",
+        });
+        let mut dated = undated.clone();
+        dated["created_at"] = json!("2026-10-25T00:17:40Z");
+        assert!(
+            (stamp.applies)(&undated) && !(stamp.present)(&undated),
+            "a step with no timestamp is still asked for one, which is_step could not ask"
+        );
+        assert!(
+            is_step(&dated) && !is_step(&undated),
+            "the timestamp is the only difference, so is_step requires the field this row watches"
+        );
+
+        // A typo in USAGE_KEYS would shrink a denominator in silence; the keys are the projection's.
+        for key in USAGE_KEYS {
+            assert!(STEP_KEYS.contains(key), "{key} is not a step key");
+        }
+    }
+}
