@@ -871,14 +871,20 @@ dialog replaces the box, so no box holds too). **Each of the box's marks is read
 draws it** (#s867, `herdr_box_body`, the one finder every reader of the box goes through, the image
 counter included — it kept a looser copy): the rules at COLUMN 0, each a RUN of 8 or more (the real
 rule is the pane's width, measured 119 of 119 columns and tracking the width down to 22), and the
-prompt OPENING the line between them. Those three refuse all 19 of the real dialog screens
-`dialog.rs` is built on, and measurement says which does it: at least 9 draw two full-width rules at
-column 0 of their own, so their geometry is accepted and the PROMPT refuses them — and letting the
-prompt open any body line rather than the first leaves every one of those verdicts unchanged, so
-what keeps them out is carrying no prompt pair at all. The opening refinement earns its place on the
-shape this task was filed for, an indented pointed row drawn inside the rules, which is not
-hypothetical: the `/` command menu's own selected row is one, drawn just above the box's top rule
-while the box's prompt stays at column 0.
+prompt OPENING the line between them. The PAIR is still chosen the old finder's way, the last two
+lines whose first visible non-blank character is `─`, and then both must be rules in that strict
+sense or there is no box, so every box it accepts the old finder accepted too: choosing by the
+strict test stepped over the one indented `─` line the four plan approvals draw, and under a stale
+box still on screen above such a dialog paired that box's own rules and read it as a live empty box
+(found in review; `a_stale_box_above_a_real_dialog_is_never_read_as_live` puts each of the 18 real
+screens that are no box under one). Those marks refuse all 18 of the screens `dialog.rs` is built
+on that are no box (the 19th, `no-dialog.txt`, is one), and measurement says which does it: at
+least 9 draw two full-width rules at column 0 of their own, so their geometry is accepted and the
+PROMPT refuses them — and letting the prompt open any body line rather than the first leaves every
+one of those verdicts unchanged, so what keeps them out is carrying no prompt pair at all. The
+opening refinement earns its place on the shape this task was filed for, an indented pointed row
+drawn between the rules, which the case holds by hand: the client's own indented pointed rows, the
+`/` command menu's selected row among them, are drawn above the box's top rule, outside it.
 **How far the box sits above the foot decides NOTHING** (#s871, which carries the defect it leaves
 open): what sits below a live box is the client's own footer, and its height is the reader's, not the
 client's. The status line sets most of it — the box moves up one line per status line, so the gap is

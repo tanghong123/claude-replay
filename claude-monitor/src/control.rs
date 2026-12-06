@@ -1297,8 +1297,10 @@ fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
     // wraps, and a draft taller than the box's visible height is SCROLLED: the top rule is
     // drawn as `─── ↑ N more ───` and the PROMPT LINE is hidden with the scrolled-off lines,
     // so the first visible body line is the draft itself. The old finder and this one agree on
-    // that screen, `Missing`, because the prompt is not in the body — no regression here, and
-    // no capture size can mend it, since the prompt is drawn nowhere.
+    // that screen, `Missing`: both choose the indicator as the top of the pair, and the old one
+    // then found no prompt under it while this one refuses it as a rule, a run of 3. Accepting
+    // it would still leave a body with no prompt, so no regression here, and no capture size
+    // can mend it, since the prompt is drawn nowhere.
     //
     // That band is reachable on the relay's own path, which is why #s874 is open rather than a
     // curiosity: the visible height scales with the PANE, measured about 21 body lines at 50
@@ -1308,17 +1310,33 @@ fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
     // and then reads `Missing`, which after a paste answers `typed and left in the input`.
     // `a_scrolled_draft_hides_its_prompt_and_reads_as_no_box` holds the shape.
     //
-    // At COLUMN 0, as every measured rule is: leading whitespace used to be trimmed, so an
-    // indented rule counted, and a dialog's own frame could stand in for the box's.
-    let is_rule = |line: &&str| {
+    // Two tests, and which one does what matters. The PAIR is chosen by the old finder's test,
+    // a line whose first visible non-blank cell is the rule glyph, however indented or short;
+    // then BOTH lines chosen must be rules in the strict sense, at COLUMN 0 (as every measured
+    // rule is) and a run of RULE_MIN or more, or there is no box. So every box this finder
+    // accepts the old one accepted too, and it only ever refuses more. Choosing the pair by the
+    // strict test instead would STEP OVER a line that is rule-like and not a rule, and that is
+    // a hole the review of #s867 found: the four plan approvals draw one indented `─` line and
+    // no other, so under a stale box still on screen above one (#s871's shape) the search went
+    // past the dialog's line and paired the stale box's own rules, which read as a live empty
+    // box. Here that indented line stops the search and the pair it forms is refused.
+    // What it costs is a draft whose wrapped line begins with `─`, which reads `Missing` rather
+    // than `Draft`, as it did under the old finder: a hold, never a send into the wrong place.
+    let rule_like = |line: &&str| {
+        visible_cells(line, &mut false)
+            .iter()
+            .find(|(c, _)| !c.is_whitespace())
+            .is_some_and(|(c, _)| *c == RULE)
+    };
+    let is_rule = |line: &str| {
         let cells = visible_cells(line, &mut false);
         cells.first().is_some_and(|(c, _)| *c == RULE)
             && cells.iter().take_while(|(c, _)| *c == RULE).count() >= RULE_MIN
     };
-    // The box: the last rule and the rule above it.
-    let bottom = lines.iter().rposition(is_rule)?;
-    let top = lines[..bottom].iter().rposition(is_rule)?;
-    Some(top + 1..bottom)
+    // The box: the last rule-like line and the one above it, each a rule.
+    let bottom = lines.iter().rposition(rule_like)?;
+    let top = lines[..bottom].iter().rposition(rule_like)?;
+    (is_rule(lines[top]) && is_rule(lines[bottom])).then(|| top + 1..bottom)
 }
 
 pub fn herdr_input_line(screen: &str) -> InputLine {
@@ -3102,23 +3120,6 @@ mod tests {
         }
     }
 
-    /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
-    /// is. These are the 19 real screens `dialog.rs` is built on, so this is the dialog leg of
-    /// the guard answered from measured screens rather than from shapes I invented.
-    ///
-    /// It also pins WHICH test does the refusing, because that turned out not to be the one the
-    /// comments assumed. At least 9 of these draw TWO rules at column 0, full width, so the
-    /// box-finder accepts their geometry and the PROMPT is what refuses them — and measurement
-    /// narrows that further: allowing the prompt to open any line of the body, not just the
-    /// first, leaves every verdict here unchanged, so what refuses them is that the lines between
-    /// their rules carry no prompt pair at all. The "opening the line" refinement earns its place
-    /// on the shape this task was filed for — a pointed row drawn inside the rules but indented —
-    /// which `herdr_input_line_wants_the_boxs_rules_and_prompt_where_the_box_draws_them` holds
-    /// and mutation turns red; it is not what keeps these screens out.
-    ///
-    /// That is the thin spot in this guard, and a case that merely asserted `Missing` would hide
-    /// it: if a client ever drew a prompt inside those rules, every one of these would read as a
-    /// box and only this assertion would say so.
     /// A draft taller than the box's visible height is SCROLLED by the client, and the shape it
     /// leaves is measured rather than imagined (2.1.337 in a scratch config, for #s872): the top
     /// rule becomes `─── ↑ N more ───` and the PROMPT LINE goes with the hidden lines, so the
@@ -3129,11 +3130,13 @@ mod tests {
     ///
     /// This asserts CURRENT behaviour, and it is current behaviour both finders share: the old one
     /// accepted that top rule, since it asked only that a line begin with the rule glyph, and
-    /// still answered `Missing` because the body's first line carries no prompt. So #s867 does not
-    /// cause it. It is pinned here for two reasons: a later reader who meets the three-dash rule
-    /// will reach for `RULE_MIN` and this says why that is not the fix, and the hold it causes is
-    /// a lost send before the paste but `typed and left in the input` after one, which is what
-    /// makes it worth a task (#s872) rather than a shrug.
+    /// still answered `Missing` because the body's first line carries no prompt; this one takes
+    /// the same line as the top of the pair and refuses it as a rule, a run of 3. So #s867 does
+    /// not cause it. It is pinned here for two reasons: a later reader who meets the three-dash
+    /// rule will reach for `RULE_MIN` and this says why loosening it is not the fix, and the hold
+    /// it causes is a lost send before the paste but `typed and left in the input` after one,
+    /// which is what makes it worth a task (#s874, the fix; #s872 measured it) rather than a
+    /// shrug.
     #[test]
     fn a_scrolled_draft_hides_its_prompt_and_reads_as_no_box() {
         let wide = "\u{2500}".repeat(22);
@@ -3150,17 +3153,18 @@ mod tests {
         assert_eq!(
             herdr_input_line(&scrolled),
             InputLine::Missing,
-            "#s872 is open: a scrolled box hides its prompt, so neither finder sees a box"
+            "#s874 is open: a scrolled box hides its prompt, so neither finder sees a box"
         );
-        // And the reason is the PROMPT, not the short rule: accepting the indicator as a rule,
-        // which the old finder did, still leaves a body whose first line is the draft.
+        // And loosening the short rule is not the fix: accepting the indicator as a rule, which
+        // the old finder did, still leaves a body whose first line is the draft.
         let indicator_is_a_rule = scrolled
             .lines()
             .next()
             .is_some_and(|l| l.starts_with('\u{2500}'));
         assert!(
             indicator_is_a_rule,
-            "the old finder's rule test accepted this line, so RULE_MIN is not what refuses it"
+            "the old finder's rule test accepted this line and still read Missing, so loosening \
+             RULE_MIN would not mend it"
         );
         // A paste over the client's collapse threshold never reaches that shape: it becomes a
         // one-line placeholder, so the box stays 3 lines tall at any width (measured at 100
@@ -3179,6 +3183,24 @@ mod tests {
         );
     }
 
+    /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
+    /// is. These are the 19 real screens `dialog.rs` is built on (18 that are no box, and
+    /// `no-dialog.txt`, which is one), so this is the dialog leg of the guard answered from
+    /// measured screens rather than from shapes I invented.
+    ///
+    /// It also pins WHICH test does the refusing, because that turned out not to be the one the
+    /// comments assumed. At least 9 of these draw TWO rules at column 0, full width, so the
+    /// box-finder accepts their geometry and the PROMPT is what refuses them — and measurement
+    /// narrows that further: allowing the prompt to open any line of the body, not just the
+    /// first, leaves every verdict here unchanged, so what refuses them is that the lines between
+    /// their rules carry no prompt pair at all. The "opening the line" refinement earns its place
+    /// on the shape this task was filed for — a pointed row drawn inside the rules but indented —
+    /// which `herdr_input_line_wants_the_boxs_rules_and_prompt_where_the_box_draws_them` holds
+    /// and mutation turns red; it is not what keeps these screens out.
+    ///
+    /// That is the thin spot in this guard, and a case that merely asserted `Missing` would hide
+    /// it: if a client ever drew a prompt inside those rules, every one of these would read as a
+    /// box and only this assertion would say so.
     #[test]
     fn no_dialog_screen_in_the_fixtures_is_read_as_an_input_box() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dialogs");
@@ -3343,6 +3365,44 @@ mod tests {
             InputLine::Empty,
             "#s871 is open: a stale box above an unrecognised dialog still reads as live"
         );
+    }
+
+    /// The screen the review of #s867 found: a box the client drew before a dialog opened,
+    /// still on screen ABOVE that dialog. A finder that steps over a dialog's own rule-like line
+    /// pairs the stale box's rules and reads it as a live empty box, so a send types into the
+    /// dialog, where a leading digit picks a choice. The four plan approvals are the fixtures
+    /// that need it, since their only `─` line is indented; so every real dialog screen is put
+    /// under a stale box here, and none may read Empty. (A dialog that draws no `─` line at all,
+    /// the `▔` one in the footer case, is #s871's and is not among these screens.)
+    #[test]
+    fn a_stale_box_above_a_real_dialog_is_never_read_as_live() {
+        let wide: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        let stale = [
+            "a reply above",
+            wide.as_str(),
+            "\u{276f}\u{a0}\u{1b}[2mTry \"how does this work?\"\u{1b}[0m",
+            wide.as_str(),
+            "",
+            "  \u{23f5}\u{23f5} bypass permissions on",
+        ]
+        .join("\n");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dialogs");
+        let mut dialogs = 0;
+        for entry in std::fs::read_dir(&dir).expect("the dialog fixtures") {
+            let name = entry.expect("a fixture").file_name();
+            let name = name.to_string_lossy();
+            if name == "no-dialog.txt" {
+                continue;
+            }
+            let screen = format!("{stale}\n{}", dialog_fixture(&name));
+            assert_ne!(
+                herdr_input_line(&screen),
+                InputLine::Empty,
+                "{name} under a stale box reads as a live empty box"
+            );
+            dialogs += 1;
+        }
+        assert_eq!(dialogs, 18, "every real screen that is no box was read");
     }
 
     /// #s226: the send's checks, in order — the pane must be PROVEN this session's by herdr's own
