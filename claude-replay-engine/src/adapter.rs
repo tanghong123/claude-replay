@@ -483,6 +483,30 @@ pub trait TranscriptAdapter: Sync {
         false
     }
 
+    /// Which comparison LINE this transcript's records belong to, for `--field-coverage` (#s855).
+    /// `None` is the default and means one line, so every adapter that does not answer behaves
+    /// exactly as it did before.
+    ///
+    /// `--field-coverage` flags a field whose newest version carries it clearly less often than
+    /// the best version before it, which reads a version as one client's past. That holds while
+    /// one agent means one client, and stops holding for a family that pools ENGINES: Qwenwork
+    /// picks an engine per chat, so a chat on its bundled opencode engine is mirrored by this
+    /// crate under the ENGINE's version while a native chat carries the CLIENT's, two version
+    /// lines of one agent with very different field rates. Compared across lines, each reads as
+    /// the other's past and the flag fires with nothing changed in either client.
+    ///
+    /// An adapter answers per TRANSCRIPT, because a whole file belongs to one engine and because
+    /// provenance is what actually knows: the mirror writes no marker of its own (it writes the
+    /// family's ordinary shapes precisely so every reader takes a mirror as any other transcript),
+    /// so the alternative was guessing from the SHAPE of a version string. A line is only ever
+    /// judged against its own past; the name is the adapter's to choose and is not reported.
+    ///
+    /// An adapter that pools engines WITHOUT naming them keeps the default, and keeps the defect
+    /// this answers: the report cannot tell lines apart that the adapter does not distinguish.
+    fn coverage_line(&self, _path: &Path) -> Option<String> {
+        None
+    }
+
     /// The client version a record says it was written by, for `--field-coverage`. The scan keeps
     /// the last one a file stated, so an agent that writes it once (in a session head) answers
     /// only there.
