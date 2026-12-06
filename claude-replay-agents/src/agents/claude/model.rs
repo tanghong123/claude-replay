@@ -1387,9 +1387,11 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
     // LAST here, FIRST in `discover.rs`'s `derived_from_in`, and both on purpose: the last of a
     // via is the session's OWN parent, which is what this needs, while that helper's first-match
     // is #s653 behaviour whose consequence for a fork of a fork is the REVISIT written over it.
-    // The directions are observable only where a via repeats, which `compact` does once a
-    // derived session compacts again — so the divergence is real, documented at both ends, and
-    // settled in its own task rather than harmonised by whoever reads the two next.
+    // The directions differ only where the via ASKED FOR repeats, so only `fork` and `branch`
+    // can show it — never `compact`, which neither reader is ever asked for (it is read here
+    // only as an entry to excuse). A fork of a fork or a branch of a branch is therefore the
+    // shape that catches it, and no session either box holds has one. Documented at both ends
+    // and settled in #s863 rather than harmonised by whoever reads the two next.
     //
     // The two are a UNION, which silences one chain more than #s800's wording does: in a fork OF
     // A BRANCH the last `fork` entry names the fork's own parent B while an inherited `branch`
@@ -14426,7 +14428,8 @@ mod tests {
         // The two parents are a UNION, so a chain holding both vias excuses an entry naming
         // EITHER. In a fork of a branch the last `fork` names the fork's own parent and the
         // inherited `branch` names the grandparent, so `compact P` is excused — where the pure
-        // fork-of-a-fork analogue below still reports it. Asserted so the difference is on
+        // fork-of-a-fork analogue in `a_forks_inherited_resume_and_compact_naming_its_parent_are_known`
+        // still reports it. Asserted so the difference is on
         // record and a later narrowing is a visible change, not a silent one.
         let b = "b-s854";
         assert!(

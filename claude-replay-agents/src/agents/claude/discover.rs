@@ -374,9 +374,9 @@ pub fn continued_in(transcript: &Path) -> Option<claude_replay_engine::seam::Con
 ///
 /// A BRANCH is the exception, and the reason `fork_origin` does not rely on that record (#s854):
 /// `/branch` writes copies of the parent's records FIRST, so on the one branch session measured
-/// the first `derived-from` is at byte 414,060 — far past this — and the five of them run to byte
-/// 2,743,500. Raising the bound to reach it was never the trade, since this probe runs for every
-/// session in a scan; the branch's parent is read from `forkedFrom` on an early copy instead.
+/// the first of its five `derived-from` records is at byte 414,060 — far past this. Raising the
+/// bound to reach it was never the trade, since this probe runs for every session in a scan;
+/// the branch's parent is read from `forkedFrom` on an early copy instead.
 const DERIVED_FROM_HEAD: u64 = 64 * 1024;
 
 /// The other session a Claude session derives from by `via` (#s653): the first entry of the
@@ -478,11 +478,14 @@ fn derived_from_in(head: &str, stem: &str, via: &str) -> Option<String> {
 /// FIRST `derived-from` record, whose list was measured as `[compact P, branch P]` — no `fork`
 /// entry at all, one naming the parent appearing only on the later records.
 ///
-/// REVISIT, each predicted from the shape and NOT measured: a branch of a fork (1 should answer
-/// its own parent, as above); a branch of a branch (each copy is rewritten as it is copied, so
-/// `forkedFrom` should name the nearest parent); and a fork of a fork, whose behaviour this does
-/// not change — `derived_from` takes the first matching entry, so it still answers the
-/// grandparent.
+/// REVISIT, each predicted from the shape and NOT measured on a real session, though the first
+/// two are held by cases built from the shapes above: a branch of a fork and a branch of a
+/// branch, where 1 answers the nearest parent because each copy's `forkedFrom` is rewritten as
+/// it is copied, which is why 1 is asked first. A fork of a fork is the shape where 2 and 3
+/// would still be reached — by a client that writes the entry and no copy marker — and there
+/// `derived_from_in`'s first-match answers the GRANDparent, since a derived session's head
+/// carries its parent's entries before its own. That is #s863's question, not this one's: for
+/// any client writing the copy marker, 1 has already answered.
 pub fn fork_origin(path: &Path) -> Option<String> {
     let head = head_text(path)?;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -509,18 +512,18 @@ fn forked_from_in(head: &str, stem: &str) -> Option<String> {
     head.lines()
         .filter(|l| l.contains("\"forkedFrom\""))
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        // Against the FILE's name only, and deliberately not against the record's own
+        // `sessionId` the way `derived_from_in` checks its record's (#s854 review): the two
+        // `sessionId`s mean different things. There, the record is the session's own
+        // `derived-from`, so an entry naming it is a self-edge. Here, the record is a COPY of
+        // the PARENT's, and `/branch` rewriting its `sessionId` is what makes them differ — a
+        // copy the client left unrewritten has `sessionId` equal to `forkedFrom.sessionId`,
+        // both the parent, and that is the parent's name and not a self-edge. Measured: adding
+        // the symmetric check turned such a copy's answer from the parent into `None`, which is
+        // a family of one for a session whose parent the file names perfectly well.
         .find_map(|v| {
             let id = v.get("forkedFrom")?.get("sessionId")?.as_str()?.to_string();
-            // Against the record's OWN id as well as the file's, as `derived_from_in` reads its
-            // record: a copy's `sessionId` is rewritten to the branch's, so a marker naming that
-            // is the session itself and no edge. The two differ only where a transcript's name
-            // is not its id, and a self-edge would otherwise reach `family_root`, which turns it
-            // into a family of one — the right answer by accident rather than by a rule.
-            let own = v
-                .get("sessionId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            (!id.is_empty() && id != stem && id != own).then_some(id)
+            (!id.is_empty() && id != stem).then_some(id)
         })
 }
 
@@ -1228,6 +1231,20 @@ mod tests {
             Some(p),
             "each copy is rewritten as it is copied, so forkedFrom names the nearest parent"
         );
+
+        // A copy the client left UNREWRITTEN: its own `sessionId` is still the parent's, so the
+        // record's two ids agree while the FILE's name is the branch's. The parent is named
+        // perfectly well and must still answer. This is the shape that made the #s854 review
+        // reject a symmetric "ignore an id equal to the record's own `sessionId`" guard, which
+        // `derived_from_in` rightly has for its own record: measured, it turned this answer from
+        // the parent into `None` — a family of one. Red if that guard comes back.
+        let unrewritten = "44444444-0000-4000-8000-000000000860";
+        let kept_id = write(unrewritten, vec![copy(p)]);
+        assert_eq!(
+            fork_origin(&kept_id).as_deref(),
+            Some(p),
+            "a copy whose sessionId was not rewritten still names its parent"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1339,8 +1356,11 @@ mod tests {
             "a carrier whose line crosses the head does not parse, so nothing names the parent"
         );
 
-        // A branch small enough to leave its `derived-from` inside the head, which the measured
-        // session cannot show: the `branch` entry answers, where `fork` alone would not.
+        // A branch with NO copies, so its `derived-from` is the first record and inside the
+        // head: the `branch` entry answers, where `fork` alone would not. Not "a small branch":
+        // the copies come FIRST on a real one, so a head holding that record holds `forkedFrom`
+        // carriers too and question 1 has already answered. This shape is what reaches question
+        // 3 — a client that writes the entry and no copy marker — and nothing has shown one.
         let small = "dddddddd-0000-4000-8000-000000000854";
         let mut lines = bookkeeping(small);
         lines.push(derived(small, &[(p, "compact"), (p, "branch")]));
