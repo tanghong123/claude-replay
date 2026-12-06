@@ -3686,6 +3686,49 @@ mod residency_tests {
         assert!(global.per_model["claude-opus-5-5"].us_inference.is_empty());
     }
 
+    /// #s885: a compaction is a call of its own, US-only only where its own usage says so
+    /// (#s883). Its tokens join the last real model's bucket, and with `inference_geo` "us" that
+    /// bucket's `us_inference` too: a million input and a million output on Opus 5.5 are $24,
+    /// $26.40 US-only, while the global answer before it stays $37.20 either way.
+    #[test]
+    fn a_us_only_compaction_pays_eleven_tenths_and_a_global_one_does_not() {
+        let compaction = |geo: &str| {
+            let mut line = serde_json::json!({"type": "system", "subtype": "compact_boundary",
+                "timestamp": "2026-12-06T10:05:00Z",
+                "compactMetadata": {"trigger": "auto", "preTokens": 2 * MILLION,
+                    "postTokens": 5_000},
+                "compactUsage": {"input_tokens": MILLION, "output_tokens": MILLION,
+                    "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}});
+            line["compactUsage"][USAGE_INFERENCE_GEO] = geo.into();
+            line
+        };
+        let before = || answer("msg_g", "claude-opus-5-5", Some("global"), MILLION);
+
+        let us = fold(&[before(), compaction("us")]);
+        let opus = us.per_model["claude-opus-5-5"];
+        assert_eq!(
+            (opus.input, opus.output),
+            (2 * MILLION, 2 * MILLION),
+            "the compaction lands on the last real model"
+        );
+        assert_eq!(
+            opus.us_inference,
+            UsInference::from(TokenCounts {
+                input: MILLION,
+                output: MILLION,
+                ..Default::default()
+            }),
+            "the US-only compaction alone"
+        );
+        let got = us.cost_usd.unwrap();
+        assert!(close(got, 37.2 + 1.1 * 24.0), "{got}");
+
+        let global = fold(&[before(), compaction("global")]);
+        assert!(global.per_model["claude-opus-5-5"].us_inference.is_empty());
+        let got = global.cost_usd.unwrap();
+        assert!(close(got, 37.2 + 24.0), "{got}");
+    }
+
     /// Only the word `us` is US-only: `global` (the default), `not_available` (older clients), a
     /// null, no key and a region the page does not price are all the standard rates.
     #[test]
