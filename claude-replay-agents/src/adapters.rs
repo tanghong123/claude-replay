@@ -554,6 +554,14 @@ macro_rules! qwork_family_adapter {
                 $home.agent
             }
 
+            /// Which `--field-coverage` line a transcript belongs to (#s855): this family is
+            /// the one that pools engines, since Qwenwork mirrors its opencode chats under the
+            /// ENGINE's version beside native chats under the CLIENT's. Answers for a mirror of
+            /// ours and defaults for the app's own store.
+            fn coverage_line(&self, path: &Path) -> Option<String> {
+                agents::qoderwork::discover::coverage_line_for(&$home, path)
+            }
+
             /// Qwenwork's routing modes (#s671), which its gateway resolves to a backend model
             /// it never names. Qwenwork's alone: QoderWork's ids were never measured, so a
             /// QoderWork session with such an id is still reported.
