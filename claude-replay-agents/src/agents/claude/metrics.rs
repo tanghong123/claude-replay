@@ -3727,6 +3727,18 @@ mod residency_tests {
         assert!(global.per_model["claude-opus-5-5"].us_inference.is_empty());
         let got = global.cost_usd.unwrap();
         assert!(close(got, 37.2 + 24.0), "{got}");
+
+        // A US-only answer before a global compaction: the subset is the answer's alone, so the
+        // compaction reads its own usage, never the call before it.
+        let us_answer = || answer("msg_u", "claude-opus-5-5", Some("us"), MILLION);
+        let after_us = fold(&[us_answer(), compaction("global")]);
+        assert_eq!(
+            after_us.per_model["claude-opus-5-5"].us_inference,
+            fold(&[us_answer()]).per_model["claude-opus-5-5"].us_inference,
+            "the US-only answer alone"
+        );
+        let got = after_us.cost_usd.unwrap();
+        assert!(close(got, 40.92 + 24.0), "{got}");
     }
 
     /// Only the word `us` is US-only: `global` (the default), `not_available` (older clients), a
