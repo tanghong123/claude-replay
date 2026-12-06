@@ -213,6 +213,93 @@ pub struct TokenCounts {
     /// long prompt serializes exactly as before.
     #[serde(default, skip_serializing_if = "LongPrompt::is_empty")]
     pub long_prompt: LongPrompt,
+    /// Of the counts above, the part that came from answers whose usage reports
+    /// `inference_geo: "us"` (#s883), with its own long-prompt part — a SUBSET, never added on
+    /// top, so a reader that knows nothing of it still sees every token. Anthropic bills US-only
+    /// inference at 1.1x on every token class for the models the catalog's `data_residency` rule
+    /// lists; [`price_with`](Self::price_with) adds that surcharge for this part, after the
+    /// long factors and the 1-hour write rate. Recorded whatever the model, so a model the rule
+    /// comes to list later prices right without a refold; a model it does not list is priced as
+    /// before. Absent from the serialized form while empty, so a session with no US-only answer
+    /// serializes exactly as before.
+    #[serde(default, skip_serializing_if = "UsInference::is_empty")]
+    pub us_inference: UsInference,
+}
+
+/// The token classes of the answers that ran US-only — see [`TokenCounts::us_inference`].
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct UsInference {
+    pub input: u64,
+    pub cache_creation: u64,
+    pub cache_read: u64,
+    pub output: u64,
+    /// Of this subset's `cache_creation`, the 1-hour writes — see
+    /// [`TokenCounts::cache_creation_1h`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_creation_1h: u64,
+    /// Of this subset, the part over the model's long-prompt threshold — see
+    /// [`TokenCounts::long_prompt`].
+    #[serde(default, skip_serializing_if = "LongPrompt::is_empty")]
+    pub long_prompt: LongPrompt,
+}
+
+impl UsInference {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The subset as counts of their own, its long part included, so it prices by the same
+    /// rules as any counts.
+    pub fn counts(&self) -> TokenCounts {
+        TokenCounts {
+            input: self.input,
+            cache_creation: self.cache_creation,
+            cache_read: self.cache_read,
+            output: self.output,
+            cache_creation_1h: self.cache_creation_1h,
+            long_prompt: self.long_prompt,
+            us_inference: Self::default(),
+        }
+    }
+
+    /// What `self` holds beyond `before`, field by field and its long part with it.
+    fn saturating_sub(&self, before: &Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(before.input),
+            cache_creation: self.cache_creation.saturating_sub(before.cache_creation),
+            cache_read: self.cache_read.saturating_sub(before.cache_read),
+            output: self.output.saturating_sub(before.output),
+            cache_creation_1h: self
+                .cache_creation_1h
+                .saturating_sub(before.cache_creation_1h),
+            long_prompt: self.long_prompt.saturating_sub(&before.long_prompt),
+        }
+    }
+}
+
+impl From<TokenCounts> for UsInference {
+    /// A request's classes and their long part, all of them US-only.
+    fn from(t: TokenCounts) -> Self {
+        Self {
+            input: t.input,
+            cache_creation: t.cache_creation,
+            cache_read: t.cache_read,
+            output: t.output,
+            cache_creation_1h: t.cache_creation_1h,
+            long_prompt: t.long_prompt,
+        }
+    }
+}
+
+impl std::ops::AddAssign for UsInference {
+    fn add_assign(&mut self, o: Self) {
+        self.input += o.input;
+        self.cache_creation += o.cache_creation;
+        self.cache_read += o.cache_read;
+        self.output += o.output;
+        self.cache_creation_1h += o.cache_creation_1h;
+        self.long_prompt += o.long_prompt;
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -247,6 +334,19 @@ impl LongPrompt {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// What `self` holds beyond `before`, field by field.
+    fn saturating_sub(&self, before: &Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(before.input),
+            cache_creation: self.cache_creation.saturating_sub(before.cache_creation),
+            cache_read: self.cache_read.saturating_sub(before.cache_read),
+            output: self.output.saturating_sub(before.output),
+            cache_creation_1h: self
+                .cache_creation_1h
+                .saturating_sub(before.cache_creation_1h),
+        }
+    }
 }
 
 impl From<TokenCounts> for LongPrompt {
@@ -280,14 +380,14 @@ impl std::ops::AddAssign for TokenCounts {
         self.output += o.output;
         self.cache_creation_1h += o.cache_creation_1h;
         self.long_prompt += o.long_prompt;
+        self.us_inference += o.us_inference;
     }
 }
 
 impl TokenCounts {
-    /// What `self` holds beyond `before`, field by field and the long-prompt subset with it —
-    /// the difference between two captures of one monotone fold.
+    /// What `self` holds beyond `before`, field by field and the long-prompt and US-only subsets
+    /// with it — the difference between two captures of one monotone fold.
     pub fn saturating_sub(&self, before: &Self) -> Self {
-        let (a, b) = (self.long_prompt, before.long_prompt);
         Self {
             input: self.input.saturating_sub(before.input),
             cache_creation: self.cache_creation.saturating_sub(before.cache_creation),
@@ -296,13 +396,8 @@ impl TokenCounts {
             cache_creation_1h: self
                 .cache_creation_1h
                 .saturating_sub(before.cache_creation_1h),
-            long_prompt: LongPrompt {
-                input: a.input.saturating_sub(b.input),
-                cache_creation: a.cache_creation.saturating_sub(b.cache_creation),
-                cache_read: a.cache_read.saturating_sub(b.cache_read),
-                output: a.output.saturating_sub(b.output),
-                cache_creation_1h: a.cache_creation_1h.saturating_sub(b.cache_creation_1h),
-            },
+            long_prompt: self.long_prompt.saturating_sub(&before.long_prompt),
+            us_inference: self.us_inference.saturating_sub(&before.us_inference),
         }
     }
 
@@ -327,8 +422,22 @@ impl TokenCounts {
     /// of `cache_creation` the catalog's 5-minute rate. The [`long_prompt`](Self::long_prompt)
     /// subset is priced at the model's long factors when its catalog policy has a long-context
     /// rule, a 1-hour write taking the input factor since its rate is the input rate; the rest at
-    /// the standard rates.
+    /// the standard rates. The [`us_inference`](Self::us_inference) subset pays the catalog's
+    /// data-residency factor on top of all of that, where the rule lists the model (#s883).
     pub fn price_with(&self, prices: &PriceTable, model: &ModelContext) -> Option<PriceEstimate> {
+        let price = self.price_before_residency(prices, model)?;
+        with_residency(prices, model, price, &self.us_inference, |us| {
+            us.price_before_residency(prices, model)
+        })
+    }
+
+    /// [`price_with`](Self::price_with) without the [`us_inference`](Self::us_inference)
+    /// surcharge: every token at its class's rate, its long part at the long factors.
+    fn price_before_residency(
+        &self,
+        prices: &PriceTable,
+        model: &ModelContext,
+    ) -> Option<PriceEstimate> {
         let long = self.long_prompt;
         let factors = (!long.is_empty())
             .then(|| builtin_request_policies().get(&prices.normalizer.normalize(model)))
@@ -349,7 +458,7 @@ impl TokenCounts {
                 cache_creation_1h: self
                     .cache_creation_1h
                     .saturating_sub(long.cache_creation_1h),
-                long_prompt: LongPrompt::default(),
+                ..Default::default()
             },
         )?;
         let price = prices.resolve(model)?;
@@ -711,45 +820,57 @@ impl RequestPricing {
         // Every class over one common denominator, so the price stays one exact fraction.
         let factors = policy.map_or(OPENAI_LONG_FACTORS, RequestPolicy::long_factors);
         let den = factors.den();
-        let mut numerator = 0u128;
-        for (count, rate, [n, d], multiple) in [
-            (tokens.input, base.input(), factors.input, 1),
-            (
-                tokens.cache_creation_5m(),
-                base.cache_write(),
-                factors.cache_write,
-                1,
-            ),
-            (
-                tokens.cache_creation_1h,
-                base.input(),
-                factors.input,
-                CACHE_WRITE_1H_INPUT_MULTIPLE,
-            ),
-            (tokens.cache_read, base.cache_read(), factors.cache_read, 1),
-            (tokens.output, base.output(), factors.output, 1),
-        ] {
-            let context_num = if long { n * (den / d) } else { den };
-            let Some(n) = u128::from(count)
-                .checked_mul(u128::from(rate.amount_micros()))
-                .and_then(|n| n.checked_mul(u128::from(multiple)))
-                .and_then(|n| n.checked_mul(tier_num))
-                .and_then(|n| n.checked_mul(u128::from(context_num)))
-                .and_then(|n| numerator.checked_add(n))
-            else {
-                return (None, true);
-            };
-            numerator = n;
-        }
-        let denominator = u128::from(base.unit().tokens())
-            * u128::from(AMOUNT_MICROS_PER_UNIT)
-            * tier_den
-            * u128::from(den);
-        let price = PriceEstimate::new(
-            numerator,
-            denominator,
-            base.unit().currency().map(str::to_string),
-        );
+        let class_price = |tokens: &TokenCounts| {
+            let mut numerator = 0u128;
+            for (count, rate, [n, d], multiple) in [
+                (tokens.input, base.input(), factors.input, 1),
+                (
+                    tokens.cache_creation_5m(),
+                    base.cache_write(),
+                    factors.cache_write,
+                    1,
+                ),
+                (
+                    tokens.cache_creation_1h,
+                    base.input(),
+                    factors.input,
+                    CACHE_WRITE_1H_INPUT_MULTIPLE,
+                ),
+                (tokens.cache_read, base.cache_read(), factors.cache_read, 1),
+                (tokens.output, base.output(), factors.output, 1),
+            ] {
+                let context_num = if long { n * (den / d) } else { den };
+                numerator = u128::from(count)
+                    .checked_mul(u128::from(rate.amount_micros()))
+                    .and_then(|n| n.checked_mul(u128::from(multiple)))
+                    .and_then(|n| n.checked_mul(tier_num))
+                    .and_then(|n| n.checked_mul(u128::from(context_num)))
+                    .and_then(|n| numerator.checked_add(n))?;
+            }
+            let denominator = u128::from(base.unit().tokens())
+                * u128::from(AMOUNT_MICROS_PER_UNIT)
+                * tier_den
+                * u128::from(den);
+            Some(PriceEstimate::new(
+                numerator,
+                denominator,
+                base.unit().currency().map(str::to_string),
+            ))
+        };
+        // The request's US-only part (#s883) pays the residency factor on top of its class: the
+        // page applies it on top of fast mode, the caching multipliers and the long rates alike.
+        let price = class_price(&tokens).and_then(|price| {
+            with_residency(
+                prices,
+                &ModelContext::new(model),
+                price,
+                &tokens.us_inference,
+                |us| class_price(&us),
+            )
+        });
+        let Some(price) = price else {
+            return (None, true);
+        };
         (
             Some(price),
             policy.is_some_and(|p| {
@@ -1173,6 +1294,15 @@ impl PriceEstimate {
         let denominator = self.denominator.checked_mul(left_factor)?;
         Some(Self::new(numerator, denominator, self.currency.clone()))
     }
+
+    /// This price times `num / den`, exactly.
+    fn checked_scale(&self, num: u64, den: u64) -> Option<Self> {
+        Some(Self::new(
+            self.numerator.checked_mul(u128::from(num))?,
+            self.denominator.checked_mul(u128::from(den))?,
+            self.currency.clone(),
+        ))
+    }
 }
 
 fn gcd(mut left: u128, mut right: u128) -> u128 {
@@ -1259,7 +1389,22 @@ struct PricingCatalog {
     cache_write_basis: String,
     sources: BTreeMap<String, PricingSource>,
     units: BTreeMap<String, PricingUnit>,
+    /// The data-residency surcharge (#s883), where the catalog states one.
+    #[serde(default)]
+    data_residency: Option<ResidencyRule>,
     models: Vec<PricingEntry>,
+}
+
+/// What a request that names a region pays on top of its other rates (#s883): `factor` on every
+/// token class, for the listed model ids only. The fold records one region, `us`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResidencyRule {
+    inference_geo: String,
+    factor: [u64; 2],
+    source: String,
+    note: String,
+    ids: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1394,6 +1539,43 @@ pub fn prices_fast(model: &str) -> bool {
         .is_some_and(|policy| policy.fast.is_some())
 }
 
+/// The catalog's data-residency rule (#s883): the factor a US-only answer pays on every token
+/// class, by the model ids it lists. Anthropic's pricing page ("Data residency pricing", read raw
+/// 2026-12-06): for Claude 4.6 and later models, `inference_geo` "us" is 1.1x on input, output,
+/// cache writes and cache reads, on Claude Haiku 5.5's over-100,000 prices too, on top of fast
+/// mode and the caching multipliers; earlier models refuse the parameter and always bill standard.
+fn builtin_residency() -> &'static BTreeMap<String, [u64; 2]> {
+    static RESIDENCY: OnceLock<BTreeMap<String, [u64; 2]>> = OnceLock::new();
+    RESIDENCY.get_or_init(|| {
+        builtin_prices();
+        let catalog: PricingCatalog = serde_json::from_str(PRICING_JSON).unwrap();
+        catalog
+            .data_residency
+            .map(|rule| rule.ids.into_iter().map(|id| (id, rule.factor)).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// `price` with the surcharge the US-only part `us` owes on top of it (#s883): `part` prices that
+/// part at the rates `price` was priced at, and the residency factor less one of it is added. A
+/// model the rule does not list, or no US-only part, leaves `price` as it is.
+fn with_residency(
+    prices: &PriceTable,
+    model: &ModelContext,
+    price: PriceEstimate,
+    us: &UsInference,
+    part: impl FnOnce(TokenCounts) -> Option<PriceEstimate>,
+) -> Option<PriceEstimate> {
+    if us.is_empty() {
+        return Some(price);
+    }
+    let Some(&[num, den]) = builtin_residency().get(&prices.normalizer.normalize(model)) else {
+        return Some(price);
+    };
+    let surcharge = part(us.counts())?.checked_scale(num.checked_sub(den)?, den)?;
+    price.checked_add(&surcharge)
+}
+
 fn builtin_request_policies() -> &'static BTreeMap<String, RequestPolicy> {
     static POLICIES: OnceLock<BTreeMap<String, RequestPolicy>> = OnceLock::new();
     POLICIES.get_or_init(|| {
@@ -1522,6 +1704,41 @@ fn parse_pricing_catalog(json: &str) -> Result<BTreeMap<String, ModelPrice>, Str
             }
             if prices.insert(id.clone(), price.clone()).is_some() {
                 return Err(format!("duplicate pricing id {id}"));
+            }
+        }
+    }
+    if let Some(rule) = &catalog.data_residency {
+        // The fold carries one region's tokens apart (`TokenCounts::us_inference`), so a rule for
+        // any other would price nothing.
+        if rule.inference_geo != "us" {
+            return Err(format!(
+                "data residency for {} has no tokens to price: only us is recorded",
+                rule.inference_geo
+            ));
+        }
+        let [num, den] = rule.factor;
+        if num == 0 || den == 0 || num > 100 || den > 100 || num <= den {
+            return Err("a data residency factor must be over 1, its terms in 1..=100".into());
+        }
+        if !catalog.sources.contains_key(&rule.source) {
+            return Err(format!(
+                "data residency references unknown source {}",
+                rule.source
+            ));
+        }
+        if rule.note.trim().is_empty() {
+            return Err("data residency needs a note".into());
+        }
+        if rule.ids.is_empty() {
+            return Err("data residency must name a model".into());
+        }
+        let mut listed = std::collections::BTreeSet::new();
+        for id in &rule.ids {
+            if !prices.contains_key(id) {
+                return Err(format!("data residency names {id}, which no entry prices"));
+            }
+            if !listed.insert(id) {
+                return Err(format!("data residency names {id} twice"));
             }
         }
     }
@@ -3123,6 +3340,20 @@ mod long_prompt_tests {
             output: 0,
             cache_creation_1h: 0,
         },
+        us_inference: UsInference {
+            input: 0,
+            cache_creation: 0,
+            cache_read: 0,
+            output: 0,
+            cache_creation_1h: 0,
+            long_prompt: LongPrompt {
+                input: 0,
+                cache_creation: 0,
+                cache_read: 0,
+                output: 0,
+                cache_creation_1h: 0,
+            },
+        },
     };
 
     fn usd(tokens: TokenCounts, model: &str) -> f64 {
@@ -3518,5 +3749,363 @@ mod cache_1h_tests {
         assert_eq!(delta.cache_creation_1h, 100);
         assert_eq!(delta.long_prompt.cache_creation_1h, 40);
         assert_eq!(total.prompt(), 200, "the prompt counts the aggregate once");
+    }
+}
+
+/// #s883: an answer that ran US-only (`inference_geo` "us") pays 1.1x on every token class, for
+/// Claude 4.6 and later, on top of the long rates, the 1-hour write rate and fast mode. The rule is
+/// the pricing page's Data residency pricing section, read raw 2026-12-06; the fold's side of it
+/// is in the Claude adapter's tests.
+#[cfg(test)]
+mod residency_tests {
+    use super::*;
+
+    const MILLION: u64 = 1_000_000;
+
+    /// Every catalog id the page's "Claude 4.6 and later" covers.
+    const COVERED: &[&str] = &[
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
+        "claude-fable-5-1",
+        "claude-mythos-5-1",
+        "claude-fable-5",
+        "claude-mythos-5",
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-4-6",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5",
+        "claude-sonnet-4-6",
+        "claude-haiku-5-5",
+    ];
+
+    /// Every other Claude id the catalog prices: earlier than 4.6, which refuse the parameter and
+    /// bill standard, and the Bedrock id, whose provider prices its regions itself.
+    const NOT_COVERED: &[&str] = &[
+        "claude-opus-4-5",
+        "claude-opus-4-1",
+        "claude-opus-4-1-20250805",
+        "claude-opus-4",
+        "claude-3-opus",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4",
+        "claude-3-7-sonnet",
+        "claude-3-7-sonnet-20250219",
+        "claude-3-5-sonnet",
+        "claude-3-sonnet",
+        "claude-haiku-4-5",
+        "claude-haiku-4-5-20251001",
+        "claude-haiku-3-5",
+        "claude-3-5-haiku",
+        "claude-3-5-haiku-20241022",
+        "claude-3-haiku",
+        "claude-3-haiku-20240307",
+        "us-anthropic-claude-opus-4-20250514-v1:0",
+    ];
+
+    /// `a` and `b` are the same exact amount: `PriceEstimate` keeps its fraction unreduced, so
+    /// `==` would compare spellings.
+    fn same(a: &PriceEstimate, b: &PriceEstimate) -> bool {
+        a.currency == b.currency && a.numerator * b.denominator == b.numerator * a.denominator
+    }
+
+    /// `n / d` US dollars, exactly.
+    fn dollars(n: u128, d: u128) -> PriceEstimate {
+        PriceEstimate::new(n, d, Some("USD".into()))
+    }
+
+    fn price(tokens: TokenCounts, model: &str) -> PriceEstimate {
+        tokens.price(&ModelContext::new(model)).expect("priced")
+    }
+
+    fn class_price(class: RequestPricing, tokens: TokenCounts, model: &str) -> PriceEstimate {
+        let (price, _) = class.price_with(&PriceTable::default(), model, tokens);
+        price.expect("priced")
+    }
+
+    /// `tokens`, every one of them from a US-only answer.
+    fn all_us(tokens: TokenCounts) -> TokenCounts {
+        TokenCounts {
+            us_inference: tokens.into(),
+            ..tokens
+        }
+    }
+
+    /// One count per class the page names: input, a 5-minute write, a 1-hour write, a cache read
+    /// and output, each on its own.
+    fn each_class() -> [(&'static str, TokenCounts); 5] {
+        let none = TokenCounts::default();
+        [
+            (
+                "input",
+                TokenCounts {
+                    input: MILLION,
+                    ..none
+                },
+            ),
+            (
+                "5-minute write",
+                TokenCounts {
+                    cache_creation: MILLION,
+                    ..none
+                },
+            ),
+            (
+                "1-hour write",
+                TokenCounts {
+                    cache_creation: MILLION,
+                    cache_creation_1h: MILLION,
+                    ..none
+                },
+            ),
+            (
+                "cache read",
+                TokenCounts {
+                    cache_read: MILLION,
+                    ..none
+                },
+            ),
+            (
+                "output",
+                TokenCounts {
+                    output: MILLION,
+                    ..none
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_us_only_answer_pays_eleven_tenths_on_every_class_it_reports() {
+        // Opus 5.5 at the page's rates: $4 input, $5 a 5-minute write, $8 a 1-hour write, $0.20 a
+        // cache read, $20 output, a million each, and 1.1x of each.
+        for ((class, tokens), (global, us)) in each_class().into_iter().zip([
+            ((4, 1), (44, 10)),
+            ((5, 1), (55, 10)),
+            ((8, 1), (88, 10)),
+            ((2, 10), (22, 100)),
+            ((20, 1), (220, 10)),
+        ]) {
+            let model = "claude-opus-5-5";
+            assert!(
+                same(&price(tokens, model), &dollars(global.0, global.1)),
+                "{class}: a global answer keeps the standard rate"
+            );
+            assert!(
+                same(&price(all_us(tokens), model), &dollars(us.0, us.1)),
+                "{class}: a US-only answer pays 1.1x, got {:?}",
+                price(all_us(tokens), model)
+            );
+        }
+        for model in COVERED {
+            for (class, tokens) in each_class() {
+                let want = price(tokens, model).checked_scale(11, 10).unwrap();
+                assert!(
+                    same(&price(all_us(tokens), model), &want),
+                    "{model} {class}: 1.1x the standard price"
+                );
+                let class_got = class_price(RequestPricing::default(), all_us(tokens), model);
+                assert!(
+                    same(&class_got, &want),
+                    "{model} {class}: the request-class path agrees"
+                );
+            }
+        }
+    }
+
+    /// A session holding a US-only answer and a global one: only the first pays the surcharge.
+    #[test]
+    fn a_session_pays_the_surcharge_on_its_us_only_part_alone() {
+        let us_part = TokenCounts {
+            input: 3,
+            cache_creation: 700,
+            cache_creation_1h: 300,
+            cache_read: 50_000,
+            output: 900,
+            ..Default::default()
+        };
+        let global_part = TokenCounts {
+            input: 7,
+            cache_creation: 1_000,
+            cache_creation_1h: 100,
+            cache_read: 80_000,
+            output: 2_000,
+            ..Default::default()
+        };
+        let mut session = global_part;
+        session += all_us(us_part);
+        let model = "claude-sonnet-4-6";
+        let want = price(global_part, model)
+            .checked_add(&price(us_part, model).checked_scale(11, 10).unwrap())
+            .unwrap();
+        assert!(
+            same(&price(session, model), &want),
+            "{:?}",
+            price(session, model)
+        );
+    }
+
+    #[test]
+    fn a_us_only_answer_on_a_model_the_rule_does_not_list_is_priced_as_before() {
+        for model in NOT_COVERED.iter().chain(&["gpt-6-sol"]) {
+            for (class, tokens) in each_class() {
+                assert!(
+                    same(&price(all_us(tokens), model), &price(tokens, model)),
+                    "{model} {class}: no surcharge"
+                );
+                let fast = RequestPricing {
+                    tier: ServiceTier::Fast,
+                    long_context: None,
+                    tier_confirmed: true,
+                };
+                assert!(
+                    same(
+                        &class_price(fast, all_us(tokens), model),
+                        &class_price(fast, tokens, model)
+                    ),
+                    "{model} {class}: no surcharge in a class either"
+                );
+            }
+        }
+    }
+
+    /// The page stacks the multiplier with the long rates (Haiku 5.5 over 100,000 prompt tokens,
+    /// 5x), the 1-hour write rate (2x input) and fast mode (2x), on both pricing paths.
+    #[test]
+    fn the_surcharge_stacks_on_the_long_rates_the_1_hour_write_and_fast_mode() {
+        let tokens = TokenCounts {
+            input: MILLION,
+            cache_creation: MILLION,
+            cache_creation_1h: MILLION / 2,
+            cache_read: MILLION,
+            output: MILLION,
+            ..Default::default()
+        };
+        // Haiku 5.5 long: $0.50 + $0.3125 (500,000 at $0.625) + $0.50 (500,000 at $1) + $0.05 +
+        // $2.50 = $3.8625, and 1.1x of it.
+        let long = TokenCounts {
+            long_prompt: tokens.into(),
+            ..tokens
+        };
+        assert!(same(
+            &price(long, "claude-haiku-5-5"),
+            &dollars(38_625, 10_000)
+        ));
+        assert!(
+            same(
+                &price(all_us(long), "claude-haiku-5-5"),
+                &dollars(424_875, 100_000)
+            ),
+            "{:?}",
+            price(all_us(long), "claude-haiku-5-5")
+        );
+        let long_class = RequestPricing {
+            tier: ServiceTier::Standard,
+            long_context: Some(true),
+            tier_confirmed: true,
+        };
+        assert!(same(
+            &class_price(long_class, all_us(tokens), "claude-haiku-5-5"),
+            &dollars(424_875, 100_000)
+        ));
+        // Opus 5.5 fast: 2x of $4 + $2.50 + $4 + $0.20 + $20 = $61.40, and 1.1x of it.
+        let fast = RequestPricing {
+            tier: ServiceTier::Fast,
+            long_context: None,
+            tier_confirmed: true,
+        };
+        assert!(same(
+            &class_price(fast, tokens, "claude-opus-5-5"),
+            &dollars(6_140, 100)
+        ));
+        assert!(
+            same(
+                &class_price(fast, all_us(tokens), "claude-opus-5-5"),
+                &dollars(67_540, 1_000)
+            ),
+            "{:?}",
+            class_price(fast, all_us(tokens), "claude-opus-5-5")
+        );
+    }
+
+    /// Every Claude id the catalog prices is either listed by the rule or left out on purpose, so
+    /// a new model's row makes its author decide (the page's "4.6 and later" is a version, not a
+    /// list).
+    #[test]
+    fn every_claude_id_in_the_catalog_is_decided() {
+        let listed: std::collections::BTreeSet<&str> =
+            builtin_residency().keys().map(String::as_str).collect();
+        assert_eq!(listed, COVERED.iter().copied().collect());
+        for id in builtin_prices().keys().filter(|id| id.contains("claude")) {
+            assert!(
+                COVERED.contains(&id.as_str()) || NOT_COVERED.contains(&id.as_str()),
+                "{id}: is it Claude 4.6 or later? List it in data_residency or in NOT_COVERED"
+            );
+        }
+        assert_eq!(builtin_residency()["claude-opus-4-6"], [11, 10]);
+    }
+
+    #[test]
+    fn the_catalog_refuses_a_residency_rule_it_cannot_apply() {
+        let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut catalog: serde_json::Value = serde_json::from_str(PRICING_JSON).unwrap();
+            edit(&mut catalog["data_residency"]);
+            parse_pricing_catalog(&catalog.to_string())
+        };
+        assert!(with(&|_| {}).is_ok());
+        let err = with(&|r| r["inference_geo"] = "eu".into()).unwrap_err();
+        assert!(err.contains("only us"), "{err}");
+        for factor in [[1, 1], [9, 10], [11, 0], [101, 100]] {
+            let err = with(&|r| r["factor"] = serde_json::json!(factor)).unwrap_err();
+            assert!(err.contains("factor"), "{factor:?}: {err}");
+        }
+        let err = with(&|r| r["source"] = "nowhere".into()).unwrap_err();
+        assert!(err.contains("unknown source"), "{err}");
+        let err = with(&|r| r["note"] = " ".into()).unwrap_err();
+        assert!(err.contains("note"), "{err}");
+        let err = with(&|r| r["ids"] = serde_json::json!(["claude-opus-9"])).unwrap_err();
+        assert!(err.contains("no entry prices"), "{err}");
+        let err = with(&|r| r["ids"] = serde_json::json!(["claude-opus-4-6", "claude-opus-4-6"]))
+            .unwrap_err();
+        assert!(err.contains("twice"), "{err}");
+        let err = with(&|r| r["ids"] = serde_json::json!([])).unwrap_err();
+        assert!(err.contains("name a model"), "{err}");
+        let err = with(&|r| r["regions"] = "us".into()).unwrap_err();
+        assert!(err.contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn a_sum_and_a_difference_carry_the_us_only_part() {
+        let us = all_us(TokenCounts {
+            input: 10,
+            cache_creation: 100,
+            cache_creation_1h: 40,
+            long_prompt: LongPrompt {
+                input: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut total = us;
+        total += us;
+        assert_eq!(total.us_inference.cache_creation_1h, 80);
+        assert_eq!(total.us_inference.long_prompt.input, 20);
+        let delta = total.saturating_sub(&us);
+        assert_eq!(delta.us_inference, us.us_inference);
+        assert_eq!(delta, us);
+    }
+
+    #[test]
+    fn a_session_with_no_us_only_answer_serializes_as_before() {
+        let plain = r#"{"input":1,"cache_creation":2,"cache_read":3,"output":4}"#;
+        let t: TokenCounts = serde_json::from_str(plain).unwrap();
+        assert!(t.us_inference.is_empty());
+        assert_eq!(serde_json::to_string(&t).unwrap(), plain);
+        let us = all_us(t);
+        let round: TokenCounts =
+            serde_json::from_str(&serde_json::to_string(&us).unwrap()).unwrap();
+        assert_eq!(round, us);
     }
 }

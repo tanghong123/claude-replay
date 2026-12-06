@@ -7,7 +7,8 @@
 //! helpers — lives in the engine's `model`. `parse_main` is the frozen `#[cfg(test)]` reference parser.
 
 use super::metrics::{
-    message_usage, COMPACT_USAGE, USAGE_CACHE_CREATION, USAGE_COST_USD, USAGE_CREDITS,
+    message_usage, COMPACT_USAGE, INFERENCE_GEO_US, USAGE_CACHE_CREATION, USAGE_COST_USD,
+    USAGE_CREDITS, USAGE_INFERENCE_GEO,
 };
 use claude_replay_engine::seam::*;
 use serde_json::Value;
@@ -2656,19 +2657,22 @@ const USAGE_KEYS_READ: &[&str] = &[
     "speed",
     // Advisor calls (#s361), whose entry types have a census of their own.
     "iterations",
+    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
+    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
+    // every token category for Claude 4.6 and later (data residency pricing), which the fold
+    // carries apart (`TokenCounts::us_inference`) and `pricing.json`'s `data_residency` rule prices
+    // (#s883). Known only for the words `USAGE_INFERENCE_GEO_KNOWN` lists: any other is a region
+    // nothing prices.
+    USAGE_INFERENCE_GEO,
 ];
 
 /// The keys inside `message.usage` looked at and left unread (#s882), each with what was seen
 /// (the same measurement as `USAGE_KEYS_READ`). Adding one is the deliberate act the
 /// `TOOL_RESULT_KNOWN_IGNORED` list is: it says the key carries nothing the cost or a card uses.
-/// Three of them are known only for the values measured (`usage_value_known`), since another value
-/// would be money the cost does not price: any other is reported under the key's own row.
+/// Two of them, and `inference_geo` among the read keys, are known only for the values measured or
+/// priced (`usage_value_known`), since another value would be money the cost does not price: any
+/// other is reported under the key's own row.
 const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
-    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
-    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
-    // every token category for its newer models (data residency pricing), which neither the fold
-    // nor `pricing.json` applies, so it is known only as one of those words or null.
-    USAGE_INFERENCE_GEO,
     // `{thinking_tokens}`, non-zero on 235,823 objects: a breakdown of `output_tokens`, which the
     // cost already counts whole (above `output_tokens` on 4, so not always a strict subset, which
     // changes nothing while the cost reads the total).
@@ -2686,11 +2690,11 @@ const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
 
 /// `fallback_credit` inside `message.usage` (#s882): known while null, news with any other value.
 const USAGE_FALLBACK_CREDIT: &str = "fallback_credit";
-/// `inference_geo` inside `message.usage` (#s882): known while one of `USAGE_INFERENCE_GEO_KNOWN`
-/// or null.
-const USAGE_INFERENCE_GEO: &str = "inference_geo";
-/// The `inference_geo` words measured that carry no surcharge (#s882).
-const USAGE_INFERENCE_GEO_KNOWN: &[&str] = &["global", "not_available"];
+/// The `inference_geo` words the cost prices right (#s882, #s883): `global` and `not_available`,
+/// measured, carry no surcharge, and `us` pays the catalog's data-residency factor on the models
+/// its rule lists (every catalog model of Claude 4.6 or later; earlier ones refuse the parameter
+/// and bill standard). `inference_geo` is known while one of these or null.
+const USAGE_INFERENCE_GEO_KNOWN: &[&str] = &["global", "not_available", INFERENCE_GEO_US];
 /// `server_tool_use` inside `message.usage` (#s882): known while every count in it is 0.
 const USAGE_SERVER_TOOL_USE: &str = "server_tool_use";
 
@@ -16839,7 +16843,8 @@ mod tests {
     /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
     /// `<type>.usage.<key>`, beside every known one in the same object, so the census provably
     /// ran on that object. `fallback_credit` is known while null, `inference_geo` for the words
-    /// measured and `server_tool_use` while its counts are 0, and each is news otherwise. The
+    /// measured and `us`, which the cost prices (#s883), and `server_tool_use` while its counts
+    /// are 0, and each is news otherwise. The
     /// family's credit keys are silent through the family's lists and reported through Claude's
     /// own decoder, where they would mean Claude Code's format moved.
     #[test]
@@ -16866,8 +16871,9 @@ mod tests {
             unknown_usage_keys(&parse(fallback), &[]),
             vec![USAGE_FALLBACK_CREDIT]
         );
-        // The two keys a value could make priced money: known for the values measured, reported
-        // for any other (`us` carries a 1.1x surcharge; a search count is unpriced spend).
+        // The two keys a value could make priced money: known for the values measured or priced,
+        // reported for any other (`us` pays its 1.1x surcharge since #s883, and another region
+        // is one nothing prices; a search count is unpriced spend).
         let usage = |u: &str| {
             parse(&format!(
                 r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":1,{u}}}}}}}"#
@@ -16876,6 +16882,7 @@ mod tests {
         for known in [
             r#""inference_geo":"global""#,
             r#""inference_geo":"not_available""#,
+            r#""inference_geo":"us""#,
             r#""inference_geo":null"#,
             r#""server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}"#,
             r#""server_tool_use":{}"#,
@@ -16884,8 +16891,8 @@ mod tests {
             assert!(unknown_usage_keys(&usage(known), &[]).is_empty(), "{known}");
         }
         for (news, key) in [
-            (r#""inference_geo":"us""#, USAGE_INFERENCE_GEO),
             (r#""inference_geo":"eu""#, USAGE_INFERENCE_GEO),
+            (r#""inference_geo":"US""#, USAGE_INFERENCE_GEO),
             (
                 r#""server_tool_use":{"web_search_requests":3,"web_fetch_requests":0}"#,
                 USAGE_SERVER_TOOL_USE,

@@ -1814,11 +1814,19 @@ itself was measured as a turn key and refused, #362: it groups the client's prom
 reader's prompts.) The keys inside `message.usage` have a census of their own (#s882,
 `USAGE_KEYS_READ`/`USAGE_KEYS_KNOWN_IGNORED`, the family's in `FAMILY_USAGE_KEYS`), reported as
 `<type>.usage.<key>` beside `<type>.usage.iterations.<kind>`, so a money key a client adds is heard
-the day it arrives; three keys are known only for the values measured, since another would be
-money the cost does not price: `fallback_credit` while null, `inference_geo` while `global`,
-`not_available` or null (`us` is priced 1.1x), `server_tool_use` while its counts are 0
+the day it arrives; three keys are known only for the values measured or priced, since another
+would be money the cost does not price: `fallback_credit` while null, `inference_geo` while
+`global`, `not_available`, `us` or null, `server_tool_use` while its counts are 0
 (`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
-`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`). **A US-only answer pays the
+data-residency surcharge** (#s883): Anthropic bills `inference_geo` "us" at 1.1x on every token
+class for Claude 4.6 and later, on top of the long rates, the 1-hour write and fast mode (the
+pricing page's Data residency pricing section). The Claude fold keeps such an answer's tokens in
+`TokenCounts::us_inference`, a subset with its own long part, for any model, and `pricing.json`'s
+`data_residency` rule lists the ids that pay it; `TokenCounts::price_with` and
+`RequestPricing::price_with` both add it. Every Claude id the catalog prices is either listed or
+left out on purpose (`every_claude_id_in_the_catalog_is_decided`), so a new model's row decides
+it; another region stays news.
 
 **Text the client wraps in tags is read from the record, not shown raw** (#s79, the owner: "claude
 now differentiates messages from another session, or including copy/pasted contents"). A message
@@ -2128,7 +2136,7 @@ with no figure on either side, and no other cost, marker or token count moved. C
 Antigravity CLI are out of reach, as they write no `type: assistant` record. (Antigravity's 5 read
 unpriced under both folds, for a step that names no model, which is older and not this rule.) The
 byte gate's frozen corpus has no session that fires. The two facts ride in the accumulator's
-state, and `FOLD_VERSION` moved to 116 with them, so a metrics cursor, a durable session entry or a
+state, and `FOLD_VERSION` moved to 117 with them, so a metrics cursor, a durable session entry or a
 ledger entry from before (the ledger's version holds the fold's) is folded again rather than
 served. A cursor without the two keys would fall back to the pair that cannot fire. The cases are
 `each_usage_shape_decides_whether_a_session_reported_anything` (absent, counts, zeros, empty and
