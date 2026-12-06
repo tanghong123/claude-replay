@@ -2661,28 +2661,60 @@ const USAGE_KEYS_READ: &[&str] = &[
 /// The keys inside `message.usage` looked at and left unread (#s882), each with what was seen
 /// (the same measurement as `USAGE_KEYS_READ`). Adding one is the deliberate act the
 /// `TOOL_RESULT_KNOWN_IGNORED` list is: it says the key carries nothing the cost or a card uses.
+/// Three of them are known only for the values measured (`usage_value_known`), since another value
+/// would be money the cost does not price: any other is reported under the key's own row.
 const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
-    // A string on all but 71 objects (null there), its values not read for this look: where the
-    // request ran. REVISIT if a price is ever published per region.
-    "inference_geo",
+    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
+    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
+    // every token category for its newer models (data residency pricing), which neither the fold
+    // nor `pricing.json` applies, so it is known only as one of those words or null.
+    USAGE_INFERENCE_GEO,
     // `{thinking_tokens}`, non-zero on 235,823 objects: a breakdown of `output_tokens`, which the
     // cost already counts whole (above `output_tokens` on 4, so not always a strict subset, which
     // changes nothing while the cost reads the total).
     "output_tokens_details",
-    // `{web_search_requests, web_fetch_requests}`, both 0 on every object here and in the gate's
-    // transcripts. A non-zero web search count is spend the cost does not price (searches bill per
-    // thousand), which nothing here would say: REVISIT the day one appears.
-    "server_tool_use",
-    // Null on every one of the 334,422 objects that carry it (client 2.1.331 on). By its name a
+    // `{web_search_requests, web_fetch_requests}`, both 0 on every one of the 334,600 objects here
+    // and the 7,016 in the gate's transcripts. Searches bill per thousand and the cost prices none,
+    // so it is known only while every count in it is 0 (or it is empty or null). The names inside
+    // it are not censused themselves: a new one is heard only once its count is above 0.
+    USAGE_SERVER_TOOL_USE,
+    // Null on every one of the 334,600 objects that carry it (client 2.1.331 on). By its name a
     // credit the client spent where it fell back, which the cost would not price, so it is known
-    // only while null: `unknown_usage_keys` reports any other value under the key's own row.
+    // only while null.
     USAGE_FALLBACK_CREDIT,
 ];
 
 /// `fallback_credit` inside `message.usage` (#s882): known while null, news with any other value.
 const USAGE_FALLBACK_CREDIT: &str = "fallback_credit";
+/// `inference_geo` inside `message.usage` (#s882): known while one of `USAGE_INFERENCE_GEO_KNOWN`
+/// or null.
+const USAGE_INFERENCE_GEO: &str = "inference_geo";
+/// The `inference_geo` words measured that carry no surcharge (#s882).
+const USAGE_INFERENCE_GEO_KNOWN: &[&str] = &["global", "not_available"];
+/// `server_tool_use` inside `message.usage` (#s882): known while every count in it is 0.
+const USAGE_SERVER_TOOL_USE: &str = "server_tool_use";
 
-/// The keys inside `v`'s `message.usage` outside the census (#s882).
+/// Whether a known usage key's VALUE is one the census knows (#s882): only the three keys a value
+/// could turn into unpriced money are judged; every other known key is known whatever it holds.
+fn usage_value_known(k: &str, x: &Value) -> bool {
+    match k {
+        USAGE_FALLBACK_CREDIT => x.is_null(),
+        USAGE_INFERENCE_GEO => {
+            x.is_null()
+                || x.as_str()
+                    .is_some_and(|g| USAGE_INFERENCE_GEO_KNOWN.contains(&g))
+        }
+        USAGE_SERVER_TOOL_USE => {
+            x.is_null()
+                || x.as_object()
+                    .is_some_and(|o| o.values().all(|n| n.as_u64() == Some(0)))
+        }
+        _ => true,
+    }
+}
+
+/// The keys inside `v`'s `message.usage` outside the census (#s882), or known and holding a value
+/// it does not know (`usage_value_known`).
 /// `also_known` is an adapter's own usage keys (the QoderWork family's and the Qoder store's,
 /// `FAMILY_USAGE_KEYS`), so the same key on a Claude Code record is still reported.
 fn unknown_usage_keys<'a>(v: &'a Value, also_known: &[&str]) -> Vec<&'a str> {
@@ -2693,7 +2725,7 @@ fn unknown_usage_keys<'a>(v: &'a Value, also_known: &[&str]) -> Vec<&'a str> {
         .iter()
         .filter(|(k, x)| {
             let k = k.as_str();
-            (k == USAGE_FALLBACK_CREDIT && !x.is_null())
+            !usage_value_known(k, x)
                 || !(USAGE_KEYS_READ.contains(&k)
                     || USAGE_KEYS_KNOWN_IGNORED.contains(&k)
                     || also_known.contains(&k))
@@ -16806,7 +16838,8 @@ mod tests {
 
     /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
     /// `<type>.usage.<key>`, beside every known one in the same object, so the census provably
-    /// ran on that object. `fallback_credit` is known while null and news with a value. The
+    /// ran on that object. `fallback_credit` is known while null, `inference_geo` for the words
+    /// measured and `server_tool_use` while its counts are 0, and each is news otherwise. The
     /// family's credit keys are silent through the family's lists and reported through Claude's
     /// own decoder, where they would mean Claude Code's format moved.
     #[test]
@@ -16815,7 +16848,7 @@ mod tests {
             FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         unknown_watch_keys(true);
-        let claude = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882a","uuid":"a1","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"x","speed":"standard","output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"iterations":[{"type":"message"}],"fallback_credit":null,"overage_credit_s882":0},"content":[{"type":"text","text":"known and one new"}]}}"##;
+        let claude = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882a","uuid":"a1","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"iterations":[{"type":"message"}],"fallback_credit":null,"overage_credit_s882":0},"content":[{"type":"text","text":"known and one new"}]}}"##;
         let fallback = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882b","uuid":"a2","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1,"fallback_credit":0.25},"content":[{"type":"text","text":"a credit spent"}]}}"##;
         let qoder = |sid: &str| {
             format!(
@@ -16833,6 +16866,37 @@ mod tests {
             unknown_usage_keys(&parse(fallback), &[]),
             vec![USAGE_FALLBACK_CREDIT]
         );
+        // The two keys a value could make priced money: known for the values measured, reported
+        // for any other (`us` carries a 1.1x surcharge; a search count is unpriced spend).
+        let usage = |u: &str| {
+            parse(&format!(
+                r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":1,{u}}}}}}}"#
+            ))
+        };
+        for known in [
+            r#""inference_geo":"global""#,
+            r#""inference_geo":"not_available""#,
+            r#""inference_geo":null"#,
+            r#""server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}"#,
+            r#""server_tool_use":{}"#,
+            r#""server_tool_use":null"#,
+        ] {
+            assert!(unknown_usage_keys(&usage(known), &[]).is_empty(), "{known}");
+        }
+        for (news, key) in [
+            (r#""inference_geo":"us""#, USAGE_INFERENCE_GEO),
+            (r#""inference_geo":"eu""#, USAGE_INFERENCE_GEO),
+            (
+                r#""server_tool_use":{"web_search_requests":3,"web_fetch_requests":0}"#,
+                USAGE_SERVER_TOOL_USE,
+            ),
+            (
+                r#""server_tool_use":{"web_search_requests":0,"web_fetch_requests":2}"#,
+                USAGE_SERVER_TOOL_USE,
+            ),
+        ] {
+            assert_eq!(unknown_usage_keys(&usage(news), &[]), vec![key], "{news}");
+        }
         let credited = parse(&qoder("s-s882c"));
         let mut through_claude = unknown_usage_keys(&credited, &[]);
         through_claude.sort_unstable();
