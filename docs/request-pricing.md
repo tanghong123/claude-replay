@@ -40,6 +40,20 @@ creation and a hit, explicit or implicit) at the published 10-yuan-to-$1.413 inp
 ratio, and by the explicit-cache (Qwen4) page's creation ratios (about 125% of input
 for TTL 5m, about 200% for TTL 1h).
 
+A Claude answer whose usage reports `inference_geo: "us"` (US-only inference) pays
+Anthropic's data-residency factor, 1.1x, on every token class for Claude 4.6 and later
+models: the catalog's `data_residency` rule lists their ids, and earlier models, which
+refuse the parameter, bill standard. Its tokens are a subset of the counts,
+`TokenCounts::us_inference`, with its own long-prompt part; a consumer's deltas
+(`saturating_sub`) and merged classes (`+=`) carry it. Both `TokenCounts::price_with` and
+`RequestPricing::cost_with` add the factor on top of everything else the request pays: the
+class's tier (fast mode), its long-context rate and the 1-hour write rate, as the pricing
+page's caching and fast mode sections stack it. It needs no request class of its own, so a
+US-only answer on a model without request rules still has none. Any other region (`global`,
+`not_available`) is standard. Rule read on Anthropic's
+[pricing page](https://platform.claude.com/docs/en/about-claude/pricing), Data residency
+pricing, on 2026-12-06.
+
 The returned incomplete-evidence flag also covers unsupported tiers and GPT
 models without verified request rules. These estimates are not necessarily lower
 bounds: a missing tier might be Flex or Fast. Prices use exact integer arithmetic

@@ -83,7 +83,7 @@ pub use crate::metrics::{
     credits_cost, estimate_cost, long_prompt_over, parse_reader_with, parse_ts, prices_fast,
     stated_cost, total_cost, AgentAccount, AnswerClock, AnswerLine, AnswerTiming, LongPrompt,
     Metrics, MetricsTotals, RateLimitWindow, RateLimits, ReportedCost, RequestPricing, RuntimeInfo,
-    ServiceTier, TimeSpan, TokenCounts, UsageKind,
+    ServiceTier, TimeSpan, TokenCounts, UsInference, UsageKind,
 };
 #[doc(hidden)]
 pub use crate::model::attach_skill_body;
