@@ -1127,6 +1127,11 @@ pub fn herdr_agent_list(socket: &str) -> Result<Vec<HerdrPane>> {
 /// bounded height: see `herdr_box_body`, which records what that cost, and #s871 for the defect it
 /// leaves open.
 ///
+/// A box whose draft is taller than it can show is SCROLLED (#s874): its top rule is drawn as
+/// `─── ↑ N more ───` and the prompt line is hidden with the lines above. That screen reads
+/// `Draft` when the body under it shows text that is not dim, since a scrolled box always holds
+/// a draft. `herdr_box_body` says exactly which line counts as that top.
+///
 /// Before this, an indented rule counted as a rule and the prompt was found anywhere on its line,
 /// so a screen that is no box could satisfy the lot. Three things it does NOT decide, each
 /// measured rather than assumed. A draft is still told from a suggestion by how it is PAINTED.
@@ -1245,8 +1250,10 @@ fn visible_cells(line: &str, dim: &mut bool) -> Vec<(char, bool)> {
 /// draws no box. One finder, because there were two and they could drift (#s867): this one and
 /// `herdr_input_images`, whose own comment claimed it found the box "as `herdr_input_line` finds
 /// it" while keeping a looser copy of the search. A screen the box's marks do not fit is no box,
-/// and every caller reads that as nothing may be typed or nothing attached.
-fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
+/// and every caller reads that as nothing may be typed or nothing attached. With the lines it
+/// says whether the box is SCROLLED (#s874): its top is the client's `─── ↑ N more ───` and its
+/// prompt line is out of sight.
+fn herdr_box_body(lines: &[&str]) -> Option<(std::ops::Range<usize>, bool)> {
     const RULE: char = '\u{2500}';
     // The real rule spans the pane: measured 119 of 119 visible columns on both of the box's
     // rules, in a raw 2.1.337 capture (`control-empty-input-2.1.337.ansi`, sha256 8d4a7f89…) and
@@ -1296,25 +1303,36 @@ fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
     // relay's 2,000-character envelope leaves a 3-line box at any width. BELOW it the draft
     // wraps, and a draft taller than the box's visible height is SCROLLED: the top rule is
     // drawn as `─── ↑ N more ───` and the PROMPT LINE is hidden with the scrolled-off lines,
-    // so the first visible body line is the draft itself. The old finder and this one agree on
-    // that screen, `Missing`: both choose the indicator as the top of the pair, and the old one
-    // then found no prompt under it while this one refuses it as a rule, a run of 3. Accepting
-    // it would still leave a body with no prompt, so no regression here, and no capture size
-    // can mend it, since the prompt is drawn nowhere.
+    // so the first visible body line is the draft itself. Looking for the prompt cannot mend
+    // that, since the prompt is drawn nowhere, and loosening RULE_MIN would not either.
     //
-    // That band is reachable on the relay's own path, which is why #s874 is open rather than a
-    // curiosity: the visible height scales with the PANE, measured about 21 body lines at 50
-    // rows but between 6 and 9 at 24 — so an ordinary 80x24 terminal scrolled at 700
-    // characters while 400 left an 8-line box intact. A body of roughly 500 to 849 characters
-    // into a standard pane is above the cap and below the threshold, and there our paste lands
-    // and then reads `Missing`, which after a paste answers `typed and left in the input`.
-    // `a_scrolled_draft_hides_its_prompt_and_reads_as_no_box` holds the shape.
+    // That band is on the relay's own path: the visible height scales with the PANE, measured
+    // about 21 body lines at 50 rows but between 6 and 9 at 24, so an ordinary 80x24 terminal
+    // scrolled at 700 characters while 400 left an 8-line box intact. A body of roughly 500 to
+    // 849 characters lands there. Until #s874 that screen read `Missing`, and after a paste
+    // that answers `typed and left in the input, not sent`.
+    //
+    // So the scroll indicator is read as what it is: positive evidence of a draft. The client
+    // draws it on the input box only, and only when the box holds more text than it shows. The
+    // chosen TOP line may be that indicator instead of a strict rule, and then the box is
+    // SCROLLED and its reader answers `Draft`. It is matched as a WHOLE line, never by its
+    // arrow: the rule glyph at column 0, a space, `↑`, a space, a decimal count, ` more`, a
+    // space, rule glyphs to the end. Six of the 19 real dialog screens draw `↑` in a hint line
+    // ("Enter to select · ↑/↓ to navigate"), and a reader keyed on the arrow would take such a
+    // screen for a box holding a draft and press Enter into the dialog. None of them draws the
+    // arrow on a line that opens with the rule glyph. The BOTTOM must still be a strict rule:
+    // the bottom rule stays full width in every scrolled box measured, and a `↓ N more` there
+    // was never seen. An indented indicator, one with no count, and one whose arrow is not
+    // U+2191 are no box. `a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft` holds the
+    // shapes, from the bytes of a real capture.
     //
     // Two tests, and which one does what matters. The PAIR is chosen by the old finder's test,
     // a line whose first visible non-blank cell is the rule glyph, however indented or short;
     // then BOTH lines chosen must be rules in the strict sense, at COLUMN 0 (as every measured
     // rule is) and a run of RULE_MIN or more, or there is no box. So every box this finder
-    // accepts the old one accepted too, and it only ever refuses more. Choosing the pair by the
+    // accepts the old one accepted too, and it only ever refuses more. (The one widening, the
+    // scroll indicator as the top, is a line the old test accepted as well, and the old reader
+    // then refused it for want of a prompt.) Choosing the pair by the
     // strict test instead would STEP OVER a line that is rule-like and not a rule, and that is
     // a hole the review of #s867 found: the four plan approvals draw one indented `─` line and
     // no other, so under a stale box still on screen above one (#s871's shape) the search went
@@ -1333,20 +1351,61 @@ fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
         cells.first().is_some_and(|(c, _)| *c == RULE)
             && cells.iter().take_while(|(c, _)| *c == RULE).count() >= RULE_MIN
     };
-    // The box: the last rule-like line and the one above it, each a rule.
+    // The client's scroll indicator, `─── ↑ N more ───`, as a whole line (#s874).
+    let is_scroll_indicator = |line: &str| {
+        let text: String = visible_cells(line, &mut false)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        let text = text.trim_end();
+        // The rule glyph opens the line at column 0 and closes it, as on a rule.
+        let Some(middle) = text.strip_prefix(RULE) else {
+            return false;
+        };
+        let Some(middle) = middle.trim_start_matches(RULE).strip_suffix(RULE) else {
+            return false;
+        };
+        let middle = middle.trim_end_matches(RULE);
+        let Some(count) = middle
+            .strip_prefix(" \u{2191} ")
+            .and_then(|m| m.strip_suffix(" more "))
+        else {
+            return false;
+        };
+        !count.is_empty() && count.chars().all(|c| c.is_ascii_digit())
+    };
+    // The box: the last rule-like line and the one above it. The bottom is a rule; the top is a
+    // rule, or the scroll indicator of a box holding more than it shows.
     let bottom = lines.iter().rposition(rule_like)?;
     let top = lines[..bottom].iter().rposition(rule_like)?;
-    (is_rule(lines[top]) && is_rule(lines[bottom])).then(|| top + 1..bottom)
+    let scrolled = is_scroll_indicator(lines[top]);
+    (is_rule(lines[bottom]) && (is_rule(lines[top]) || scrolled))
+        .then(|| (top + 1..bottom, scrolled))
 }
 
 pub fn herdr_input_line(screen: &str) -> InputLine {
     const GLYPH: char = '\u{276f}';
     const NBSP: char = '\u{a0}';
     let lines: Vec<&str> = screen.lines().collect();
-    let Some(at) = herdr_box_body(&lines) else {
+    let Some((at, scrolled)) = herdr_box_body(&lines) else {
         return InputLine::Missing;
     };
     let body = &lines[at];
+    if scrolled {
+        // A scrolled box (#s874): the prompt line is out of sight, and what shows is the draft
+        // the client scrolled. It reads as one only where the body shows text that is not dim;
+        // a scrolled box with nothing to show is no shape the client was seen to draw.
+        let mut dim = false;
+        for line in body {
+            if visible_cells(line, &mut dim)
+                .iter()
+                .any(|(c, dim)| !c.is_whitespace() && !dim)
+            {
+                return InputLine::Draft;
+            }
+        }
+        return InputLine::Missing;
+    }
     let Some(first) = body.first() else {
         return InputLine::Missing;
     };
@@ -1419,10 +1478,12 @@ pub fn codex_input_line(screen: &str) -> InputLine {
 /// How many images the Claude pane's input box holds (#s237): each pasted image shows there as
 /// `[Image #N]` (measured, Claude Code 2.1.310), counted in the LAST box on screen, as
 /// `herdr_input_line` finds it. The box was empty before the paste (`herdr_send_verdict`), so
-/// every one there is ours.
+/// every one there is ours. A SCROLLED box (#s874) is counted by what it shows: the images were
+/// pasted first, so they are the lines that scroll out of sight, and the count can only come out
+/// LOW, which holds the send with nothing typed after them. It never counts one that is not there.
 pub fn herdr_input_images(screen: &str) -> usize {
     let lines: Vec<&str> = screen.lines().collect();
-    let Some(at) = herdr_box_body(&lines) else {
+    let Some((at, _)) = herdr_box_body(&lines) else {
         return 0;
     };
     // The box's lines joined, so a token the box wrapped (`[Image` / `#2]`) still counts.
@@ -3128,43 +3189,107 @@ mod tests {
     /// an 8-line box intact: the cap scales with the pane, so a standard terminal reaches it with
     /// an ordinary relay body.
     ///
-    /// This asserts CURRENT behaviour, and it is current behaviour both finders share: the old one
-    /// accepted that top rule, since it asked only that a line begin with the rule glyph, and
-    /// still answered `Missing` because the body's first line carries no prompt; this one takes
-    /// the same line as the top of the pair and refuses it as a rule, a run of 3. So #s867 does
-    /// not cause it. It is pinned here for two reasons: a later reader who meets the three-dash
-    /// rule will reach for `RULE_MIN` and this says why loosening it is not the fix, and the hold
-    /// it causes is a lost send before the paste but `typed and left in the input` after one,
-    /// which is what makes it worth a task (#s874, the fix; #s872 measured it) rather than a
-    /// shrug.
+    /// Until #s874 this screen read `Missing`: no prompt is drawn, so no reading of the prompt
+    /// could find one, and after a paste that answered `typed and left in the input, not sent`.
+    /// Now the indicator itself is the evidence. The client draws it on the input box only, when
+    /// the box holds more draft than it shows, so the screen reads `Draft`: before typing that
+    /// holds as any draft does, and after the paste it is the confirmation the single Enter
+    /// waits for. The screens are built from the bytes of a real 2.1.337 capture (the rule's
+    /// colour, the dim `↑ N more`, the reverse-video cursor cell ending the draft), with the
+    /// draft's words made up.
+    ///
+    /// Every shape that differs from the real one in a single mark stays `Missing`, each one the
+    /// target of a mutation that turns it red: no count, a count that is not a number, another
+    /// arrow, the indicator indented, the indicator as the BOTTOM of the pair, and a hint line
+    /// with an up-arrow between two real rules (a dialog's "↑/↓ to navigate", which a reader
+    /// keyed on the arrow would take for a box holding a draft and press Enter into).
     #[test]
-    fn a_scrolled_draft_hides_its_prompt_and_reads_as_no_box() {
+    fn a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft() {
         let wide = "\u{2500}".repeat(22);
-        // The measured screen: a scroll indicator where the top rule would be, the draft's own
-        // lines below it, then the real bottom rule and the mode line.
-        let scrolled = [
-            "\u{2500}\u{2500}\u{2500} \u{2191} 3 more \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+        let rule = format!("\u{1b}[38;5;244m{wide}");
+        // The indicator as the capture draws it: three rule glyphs, the dim `↑ N more`, and rule
+        // glyphs to the pane's edge.
+        let indicator = |words: &str| {
+            let tail = 22 - 5 - words.chars().count();
+            format!(
+                "\u{1b}[38;5;244m\u{2500}\u{2500}\u{2500}\u{1b}[39m \u{1b}[2m{words}\u{1b}[0m \
+                 \u{1b}[38;5;244m{}",
+                "\u{2500}".repeat(tail)
+            )
+        };
+        let mode = " \u{1b}[39m  \u{1b}[38;5;220m\u{23f5}\u{23f5} auto mode on\u{1b}[39m";
+        let draft_under = |top: &str| {
+            [
+                "a reply above",
+                top,
+                "  relay relay relay",
+                "  relay relay relay",
+                "  relay relay rela\u{1b}[7m \u{1b}[0m",
+                rule.as_str(),
+                mode,
+            ]
+            .join("\n")
+        };
+        for words in ["\u{2191} 3 more", "\u{2191} 19 more"] {
+            let scrolled = draft_under(&indicator(words));
+            assert_eq!(
+                herdr_input_line(&scrolled),
+                InputLine::Draft,
+                "{words}: a scrolled box holds a draft"
+            );
+            let lines: Vec<&str> = scrolled.lines().collect();
+            assert_eq!(herdr_box_body(&lines), Some((2..5, true)), "{words}");
+        }
+        // Each mark, missed once.
+        let missed = [
+            ("no count", draft_under(&indicator("\u{2191} more"))),
+            (
+                "a count that is not a number",
+                draft_under(&indicator("\u{2191} N more")),
+            ),
+            ("another arrow", draft_under(&indicator("\u{2193} 3 more"))),
+            (
+                "the indicator indented",
+                draft_under(&format!("  {}", indicator("\u{2191} 3 more"))),
+            ),
+            (
+                "the indicator as the bottom",
+                [
+                    "a reply above",
+                    rule.as_str(),
+                    "\u{276f}\u{a0}relay relay relay",
+                    "  relay relay relay",
+                    indicator("\u{2191} 3 more").as_str(),
+                    mode,
+                ]
+                .join("\n"),
+            ),
+            (
+                "a hint line with an up-arrow between two rules",
+                [
+                    "a reply above",
+                    rule.as_str(),
+                    "Enter to select \u{b7} \u{2191}/\u{2193} to navigate \u{b7} Esc to cancel",
+                    rule.as_str(),
+                    mode,
+                ]
+                .join("\n"),
+            ),
+        ];
+        for (what, screen) in &missed {
+            assert_eq!(herdr_input_line(screen), InputLine::Missing, "{what}");
+        }
+        // The image counter reads a scrolled box by what it shows. The images were pasted first,
+        // so they scroll out of sight first, and the count comes out LOW, which holds.
+        let images = draft_under(&indicator("\u{2191} 1 more")).replacen(
             "  relay relay relay",
-            "  relay relay relay",
-            wide.as_str(),
-            "  \u{23f5}\u{23f5} auto mode on",
-        ]
-        .join("\n");
-        assert_eq!(
-            herdr_input_line(&scrolled),
-            InputLine::Missing,
-            "#s874 is open: a scrolled box hides its prompt, so neither finder sees a box"
+            "  [Image #2] relay",
+            1,
         );
-        // And loosening the short rule is not the fix: accepting the indicator as a rule, which
-        // the old finder did, still leaves a body whose first line is the draft.
-        let indicator_is_a_rule = scrolled
-            .lines()
-            .next()
-            .is_some_and(|l| l.starts_with('\u{2500}'));
-        assert!(
-            indicator_is_a_rule,
-            "the old finder's rule test accepted this line and still read Missing, so loosening \
-             RULE_MIN would not mend it"
+        assert_eq!(
+            herdr_input_images(&images),
+            1,
+            "two pasted, one scrolled off: the count is low and the send holds"
         );
         // A paste over the client's collapse threshold never reaches that shape: it becomes a
         // one-line placeholder, so the box stays 3 lines tall at any width (measured at 100
@@ -3227,7 +3352,11 @@ mod tests {
             // Of those, the ones whose geometry the box-finder accepts are refused by the prompt
             // test. Counted rather than named, so a fixture added later joins in.
             let lines: Vec<&str> = screen.lines().collect();
-            if herdr_box_body(&lines).is_some() {
+            if let Some((_, scrolled)) = herdr_box_body(&lines) {
+                // And none is a SCROLLED box (#s874), which would read `Draft`: after a paste,
+                // that is the reading the single Enter goes on, so a dialog read so would take
+                // the Enter. Six of these draw `↑` in a hint line, none on a rule.
+                assert!(!scrolled, "{name} reads as a scrolled box");
                 boxes_found += 1;
             }
         }
@@ -3395,10 +3524,17 @@ mod tests {
                 continue;
             }
             let screen = format!("{stale}\n{}", dialog_fixture(&name));
+            let read = herdr_input_line(&screen);
             assert_ne!(
-                herdr_input_line(&screen),
+                read,
                 InputLine::Empty,
                 "{name} under a stale box reads as a live empty box"
+            );
+            // Nor as a draft, which after a paste is what lets the Enter go (#s874).
+            assert_ne!(
+                read,
+                InputLine::Draft,
+                "{name} under a stale box reads as a draft"
             );
             dialogs += 1;
         }
@@ -3821,6 +3957,87 @@ mod tests {
             calls.matches("pane send-keys w1:p2 enter").count(),
             1,
             "{calls}"
+        );
+    }
+
+    /// #s874 on the send path: an empty box passes the first look and the one right before typing,
+    /// and the paste of a body too long for the pane leaves a SCROLLED box, its prompt line out of
+    /// sight. The look after the paste reads that as the draft, and the one Enter goes. Before
+    /// #s874 that look read `Missing` and the send held with the text left in the input.
+    #[test]
+    fn a_paste_that_scrolls_the_box_is_confirmed_and_sends() {
+        let w = HerdrWorld::new("scroll");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let wide: String = std::iter::repeat_n('\u{2500}', 80).collect();
+        let rule = format!("\u{1b}[38;5;244m{wide}");
+        let empty = [
+            "a reply".to_string(),
+            rule.clone(),
+            "\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m".to_string(),
+            rule.clone(),
+            "  \u{23f5}\u{23f5} auto mode on".to_string(),
+        ]
+        .join("\n");
+        let tail: String = std::iter::repeat_n('\u{2500}', 80 - 3 - 1 - 9 - 1).collect();
+        let scrolled = [
+            "a reply".to_string(),
+            format!(
+                "\u{1b}[38;5;244m\u{2500}\u{2500}\u{2500}\u{1b}[39m \u{1b}[2m\u{2191} 12 more\u{1b}[0m \
+                 \u{1b}[38;5;244m{tail}"
+            ),
+            "  the middle of a long message".to_string(),
+            "  and its end\u{1b}[7m \u{1b}[0m".to_string(),
+            rule.clone(),
+            "  \u{23f5}\u{23f5} auto mode on".to_string(),
+        ]
+        .join("\n");
+        w.set(&idle, &empty);
+        let server = w.serve((idle.clone(), scrolled));
+        let sent = w.send("a long message");
+        assert!(sent.is_ok(), "{}", shown(&sent));
+        server.join().unwrap();
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            3,
+            "the first look, the one right before typing and the one after it: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 enter").count(),
+            1,
+            "{calls}"
+        );
+    }
+
+    /// #s874 on the tmux path, which reads Claude's box with the same reader: a scrolled box is a
+    /// draft, so before typing it holds as a draft does, and after the paste it lets the Enter go.
+    #[test]
+    fn a_tmux_send_reads_a_scrolled_box_as_a_draft() {
+        use claude_replay_core::Agent;
+        let rule = "\u{2500}".repeat(40);
+        let tail = "\u{2500}".repeat(40 - 3 - 1 - 8 - 1);
+        let scrolled = format!(
+            "some output\n\u{2500}\u{2500}\u{2500} \u{2191} 4 more {tail}\n  the long message's \
+             end\n{rule}\n  \u{23f8} manual mode on\n"
+        );
+        assert_eq!(
+            tmux_before_typing(&tmux_target(Agent::CLAUDE, false), pane_reads(&scrolled)),
+            Err(INPUT_DRAFT.into()),
+            "before typing, a scrolled box is somebody's draft"
+        );
+        let entered = std::cell::Cell::new(false);
+        let outcome = paste_then_enter(
+            || Ok(()),
+            || tmux_input_line(Agent::CLAUDE, &scrolled),
+            || {
+                entered.set(true);
+                Ok(())
+            },
+            std::time::Duration::from_millis(1),
+        );
+        assert!(
+            outcome.is_ok() && entered.get(),
+            "after the paste it is ours"
         );
     }
 
