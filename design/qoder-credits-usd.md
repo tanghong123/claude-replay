@@ -34,7 +34,7 @@ figure the agent *measured* (credits deducted) rather than one we estimate (toke
   returns today, and so is `cost_partial`, EXCEPT for a session that produced an answer naming a
   model and from which the cost fold read no usage key at all, where `cost_partial` is true and
   `cost_usd` stays absent (#s869, Hong's decision on #s864). "Read" is the fold's own reads, at
-  key presence: a token count, even zero, credited to a bucket naming a model (an answer's usage,
+  key presence: a token count, even zero, read under a name that names a model (an answer's usage,
   an advisor iteration in it, or a compaction's), a `credits` key (an answer's or a compaction's),
   or an answer's stated `cost_usd` key (a compaction's is not read). Counts
   under no model or the client's `<synthetic>` placeholder are priced by nothing, so they do not
