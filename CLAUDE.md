@@ -1872,7 +1872,45 @@ makes the cost a silent lower bound. Each adapter declares the short list its co
 the report gives each field's fill rate per client version, flagging the newest version that
 writes one clearly (`coverage::DROP`, 20 points) less often than the best version before it. Run
 over a window (`--since 14d`), a drop is the news: a client update stopped writing something the
-cost or a card reads. **Which records a row is asked of decides what it can catch** (#s850): a row
+cost or a card reads. **A version is judged against its own ENGINE LINE alone** (#s855, Hong's
+choice on #s861): reading a version as one client's past holds while one agent means one client,
+and stops holding for a family that pools engines — Qwenwork picks an engine per chat, so a chat
+on its bundled opencode engine is mirrored under the ENGINE's version (45.4% of 4,246 answers
+carry `assistant.message.usage`, engine 1.18.18-beta-26111701) beside native chats under the
+CLIENT's (0 of 1,058, client 1.1.71), two lines of one agent that each read as the other's past.
+No choice of DENOMINATOR fixes it, which is why the fix is not a declaration: the counts never
+pooled, being keyed by version already, so the defect was in the COMPARISON. `TranscriptAdapter::
+coverage_line` answers which line a transcript belongs to (`None`, the default, is the one line
+every other agent has), `Tally::record` keeps its meaning and `record_in_line` carries a line, and
+`rows()` groups by (agent, field, line); the line rides on `Row` but is never emitted, the
+`--json` row being built key by key at its caller, so that stream keeps its keys and values, and
+with no line named the grouping is what it always was, down to the order. Where a line IS named a
+field can have a row per line, so `--json` is no longer unique per (agent, field, version) — two
+lines stating one version string give two rows — and the daily review, which keys a dropped row
+`<field>@<version>`, merges them. The family answers by PROVENANCE — a transcript under one of
+the mirrors this crate writes — never by the shape of a version string, since the projector
+writes the family's ordinary shapes precisely so every reader takes a mirror as any other
+transcript. An adapter that
+pools engines without naming them keeps the default and keeps the defect: the report cannot tell
+apart lines the adapter does not. Today the engine line sorts newest (18 beats 1 at the second
+component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
+engine's, which a client 1.19 would, and that is the direction the cases are written in. **The
+person's table shows one row per agent, field and LINE**, the line named beside the agent
+(`qwenwork/opencode`) and that column widened only where one is, so a box whose adapters name
+none prints what it always printed. Per line because the table's NEWEST column names a version
+and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
+by map order, which with no drop anywhere showed the native line's 0.0% of 1,058 while the same
+field was written 45.4% of 4,246 on the mirrored one. Within a line the row shown is always the
+version JUDGED, every row ahead of it being thin, so no preference beyond thin-gives-way-to-
+well-counted is needed. The cases are
+`two_engine_lines_of_one_agent_are_never_each_others_past` (the lines apart, the same counts
+pooled, and a drop inside one line judged against that line's own past, which is set BELOW the
+other line's rate so the assertion can tell grouped from pooled),
+`two_engine_lines_of_one_family_are_not_each_others_past`,
+`a_drop_inside_one_engine_line_is_still_shown_to_a_person` and
+`two_engine_lines_with_no_drop_both_reach_a_person` (the last three end-to-end through the binary
+over a store holding both lines). **Which records a row is asked of decides what it can catch**
+(#s850): a row
 asked only of the records that already carry what it watches has nothing left to count when the
 field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
 Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then
@@ -1903,7 +1941,68 @@ nothing: Qoder's `assistant.requestId` sits at 0 of 28 (0 of 3,602 over both sto
 client writes its id at `requestTokenAnchor.requestId` instead, and that 0% is the finding — a
 standing 0 cannot FLAG, since the comparison is against earlier versions, so it is a line to read
 and not an alarm to wait for. The declaration is held by `tests/field_coverage.rs`, whose agy case
-counts the records each row is asked of, since that is the whole claim.
+counts the records each row is asked of, since that is the whole claim. **The row and the fold are
+held to ONE path** (#s860, `the_qwork_usage_row_and_the_fold_read_one_path`): the family's
+`assistant.message.usage` row and the accumulator its adapter hands out both read
+`/message/usage` and nothing nearer, and they answer the same of every answer this session is
+billed for — an answer reporting tokens, one reporting none, the real anchored shape, Qoder's
+zeroed counts beside `usage.credits`, which the fold prices and a TOKENS-only reading of it called
+uncredited, and the mirror's `usage.cost_usd`, the family's other declared money row, whose
+absence had left the helper's stated-cost leg holding nothing. So a reader who teaches the cost a
+nearer path without moving the row — leaving the
+row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
+goes red instead of drifting. For the one direction no record can show — a second money path the
+fold learned while the row stayed on this one — `the_fold_reads_one_usage_path_in_its_source`
+reads the fold's own source, and what it reads is stated rather than implied: a `pointer` literal,
+on one line, in `metrics.rs`, whose path begins `/message/` (so the fold's own
+`/cache_creation/ephemeral_1h_input_tokens` is outside it) and carries one of seven money-ish
+names, so `/message/tokenUsage` fails it
+and `/message/content` does not, while a `get` chain, another file, a line rustfmt broke, a
+`const` and a money name outside the seven go unseen (a deeper read of the same object is the same
+path). Where they are MEANT to differ is asserted with each reason, since the row asks what the
+CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
+billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
+nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
+published rule that a failed call costs nothing. A fourth is a clause rather than an assert, since
+no single record can carry it: within one call the client repeats a cumulative usage on each line,
+so two lines both count as written while the fold credits only the growth.
+
+**A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
+(#s860): both clients compute the four counts per answer — input, output, cache read, cache
+creation — and write them only into their own log segments (Qwenwork 813
+`model.response.completed` and 16 `turn.finished`; Qoder 3 `turn.finished` and 2
+`fork.agent.completed`), never into the transcript a reader reads, whose one usage-sounding key is
+`requestTokenAnchor`, whose three sub-keys are the same three on every anchor in both stores
+(`request` and `response`, fixed 64-character hashes, and a uuid `requestId`) and are identifiers
+by measurement: of the 9,381 values those 3,127 anchors carry, none parses as JSON or holds a
+usage word. Reading those logs is ruled
+out by coverage, not by taste. Counting a log session folder as a depth-2 directory under
+`<store>/logs/sessions`, Qwenwork has 2,486 of them and Qoder 8; 4 and 2 name a session that has a
+transcript; and 6 files in 4 folders carry counts under Qwenwork's logs, 2 files in 2 folders
+under Qoder's, with 2,484 of Qwenwork's folders holding exactly one segment. So a cost joined from
+there would exist for a handful of sessions and be absent for every other. The folder tally needs
+that definition stated, because it moves with what you count — 2,488 at depth 2 under `logs`,
+2,486 at depth 3 or 4, 4,971 directories holding files — while the files-with-counts figure
+reproduced identically under every walk, and it is what carries the argument. It holds across
+every extension, not just the `.jsonl` segments: the 4,970 `.log` and `.json` files beside them in
+Qwenwork's log tree (388 MB in all, the largest file 209 MB; 403 MB with that tree's segments
+counted in) carry no count key, nor do Qoder's 8.
+So such a session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way
+of the
+all-zero-bucket guard: a silent answer enters no usage branch, so the per-model map stays EMPTY
+and `total_cost` returns `(None, false)` from a loop with nothing to iterate. (The guard is what
+protects a bucket opened from a usage object the cost reads nothing out of, as Qoder's zeroed
+counts beside `usage.credits` are — it is also what keeps `cost_partial` false there.) The
+monitor's ledger then gives the session no
+cost entry at all, which leaves a project total that omits a whole agent's spend reading as
+complete. Whether the cost should say `unpriced` there is #s864, Hong's: the fix would break
+`design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch. On the
+exact condition — a session with answers, not one of them reporting usage — over the 301
+sessions `agent-replay --paths --all` lists on this box: 0 of 273 Claude sessions fire, every
+one of that sweep's 1,129,098 Claude answers carrying usage, and 10 of 10 native-family
+sessions (9 Qwenwork, 1 Qoder). Codex and the Antigravity CLI fire 0 of 13 and 0 of 5, but
+VACUOUSLY — neither writes a `type: assistant` record, so the condition cannot reach them for a
+reason that has nothing to do with usage.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.

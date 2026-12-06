@@ -219,6 +219,22 @@ pub(crate) fn roots_for(home: &Home) -> Vec<PathBuf> {
     roots
 }
 
+/// Which `--field-coverage` comparison line a transcript of this home belongs to (#s855): the
+/// opencode engine for one of our MIRRORS, and the home's own line — the default, `None` — for a
+/// transcript in the app's store.
+///
+/// Provenance, never the version string's shape: the projector writes the family's ordinary
+/// shapes so every reader takes a mirror as any other transcript, and that is the only reason
+/// this question needs the path at all. `listed_root_for` is the same test `store_contains_for`
+/// uses for a mirror, and is read without bringing the mirror up to date; it answers `None` for
+/// every home but Qwenwork's, so QoderWork and Qoder keep the default by construction rather
+/// than by a special case.
+pub(crate) fn coverage_line_for(home: &Home, path: &Path) -> Option<String> {
+    super::opencode::listed_root_for(home)
+        .is_some_and(|m| path.starts_with(m))
+        .then(|| "opencode".to_string())
+}
+
 /// Whether `path` is under one of this home's roots, read without bringing a mirror up to date.
 pub(crate) fn store_contains_for(home: &Home, path: &Path) -> bool {
     path.starts_with(projects_dir_for(home))
