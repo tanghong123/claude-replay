@@ -2093,10 +2093,18 @@ does, and only here. The trigger is narrow, and both of its facts are taken in t
   reply (#s683), whose `/message/model` is neither empty nor `<synthetic>`, the client's own
   API-error record. This is what keeps the rule off Claude: every Claude answer carrying no usage
   names no model (41,123 of 41,123 over 400 transcripts), while every native answer names one;
-- and not one answer gave the cost a key it reads, on `/message/usage` or a compaction's
-  `compactUsage`: a token count even at zero, the 1-hour split, `credits` or a stated `cost_usd`.
-  It is key PRESENCE, never value, so a reported zero stays priced, and so do credits under
-  `billable: false`. Usage that merely looks implausible is not this case.
+- and the fold never took a key out of reported usage. That flag is set where the fold itself
+  reads, not from a list beside it, so a figure cannot exist without it: a token count (the
+  1-hour split included) `usage_tokens` found, even at zero, credited through `credit_to` to a
+  bucket that names a model, from an answer's `/message/usage` (a record naming no model goes to
+  the last one named), an `advisor_message` entry of its `usage.iterations`, or a compaction's
+  `compactUsage`; or a `credits` key (an answer's or a compaction's) or an answer's stated
+  `cost_usd`, whatever the model. Counts under an empty name or `<synthetic>` report nothing,
+  since no price table names either, so a session whose only usage is the client's `<synthetic>`
+  API error, at zero, beside a silent answer is unpriced; a `cost_usd` in `compactUsage` is read
+  by nothing and reports nothing. It is key PRESENCE, never value, so a reported zero stays
+  priced, and so do credits under `billable: false`. Usage that merely looks implausible is not
+  this case.
 
 Nothing else changed in the cost. Measured with the v1.616.0 fold and this one over all 7,287
 transcripts the format sweeps would read on this box (287 Claude sessions and their 6,949
@@ -2113,7 +2121,9 @@ served. A cursor without the two keys would fall back to the pair that cannot fi
 `each_usage_shape_decides_whether_a_session_reported_anything` (absent, counts, zeros, empty and
 no-count usage, each the others' control), `only_a_session_that_answered_reads_unpriced_for_reporting_nothing`,
 `a_session_whose_only_answers_are_copies_has_not_answered`,
-`one_reporting_answer_keeps_a_session_priced`, `tests/reported_nothing.rs` (a metrics cursor at
+`one_reporting_answer_keeps_a_session_priced`, the three `reported_usage_*` cases (an advisor
+iteration alone, which once tripped `finish`'s assert; counts under a real model against
+`<synthetic>` and an empty name; and what a compaction reports), `tests/reported_nothing.rs` (a metrics cursor at
 every line and a session restored from its own records at every resume point, through the Claude
 and the Qwenwork adapters), and in the ledger
 `a_session_that_answered_and_reported_nothing_is_a_lower_bound`, which also replaces an entry as
