@@ -56,6 +56,50 @@ pub(crate) struct MetricsAcc {
     /// `compactUsage` names no model of its own, and attributing its tokens to either would
     /// invent a phantom model row. Persisted in the cursor so a resume keeps it.
     last_real_model: String,
+    /// Whether this session produced an answer that NAMES A MODEL (#s869). With
+    /// [`saw_readable_usage`](Self::saw_readable_usage) it decides whether the session is
+    /// unpriced for having reported nothing (Hong's decision, #s864). An answer here is a
+    /// record of type `assistant`, NOT a copied reply (#s683 — priced in the session whose
+    /// request produced it, so a moved or forked session whose only answers so far are copies
+    /// has answered nothing itself), whose `/message/model` [names a model](names_a_model):
+    /// not empty and not the client's API-error placeholder `<synthetic>`, which is the
+    /// client's own record rather than an answer. Measured on this box: every one of 41,123
+    /// Claude answers carrying no usage names NO model, while every native Qoder (28) and
+    /// Qwenwork (3,574) answer names one — which is what keeps the rule from firing on a
+    /// Claude session.
+    saw_model_answer: bool,
+    /// Whether the cost fold itself took a key out of reported usage (#s869): set only where
+    /// the fold reads one, so a figure can never exist without it. That is two kinds of read:
+    ///
+    /// - a token count [`usage_tokens`] found, even at zero, credited to a bucket that
+    ///   [names a model](names_a_model) — an answer's `/message/usage` (a record naming none
+    ///   is credited to the last model named), an `advisor_message` entry of its
+    ///   `usage.iterations` (#s361), or a compaction's `compactUsage`. All three go through
+    ///   [`credit_to`](Self::credit_to). Counts credited under an empty name or `<synthetic>`
+    ///   are not reported: no price table names either, so they can never give a figure. A
+    ///   native session whose only usage is the client's `<synthetic>` API error, at zero,
+    ///   beside a silent answer is therefore unpriced, as it is without the error record;
+    /// - a `credits` key (an answer's or a compaction's) or a stated `cost_usd` (an answer's),
+    ///   whatever the model, since those figures ignore it. A `cost_usd` in `compactUsage` is
+    ///   read by nothing, so it reports nothing.
+    ///
+    /// Key PRESENCE, never a positive value: the `credits` and `cost_usd` bumps sit behind
+    /// `billable && c > 0.0`, so the flag is set before that guard, or a reported zero would
+    /// read as "nothing reported" and flip a session that did report. A zero that WAS reported
+    /// stays priced, which is Hong's sentence: Claude's all-zero answers are API errors and
+    /// synthetic records, never money. The usage shapes, as they exist in the data (measured
+    /// over 224,520 Claude answers, 28 Qoder and 3,574 Qwenwork), each a row of
+    /// `each_usage_shape_decides_whether_a_session_reported_anything`:
+    ///
+    /// - `absent`, no usage object at all — nothing read. Claude 41,123, and every native Qoder
+    ///   and Qwenwork answer;
+    /// - `counts`, at least one count above zero — reported. Claude 183,296, native 0;
+    /// - `zeros`, counts present and every one zero — REPORTED, so such a session stays priced.
+    ///   Claude 101, native 0;
+    /// - `empty`, a usage object carrying nothing — nothing read. Zero occurrences anywhere;
+    /// - `no_counts`, a non-empty usage object with no key the cost reads — nothing read. Zero
+    ///   occurrences anywhere.
+    saw_readable_usage: bool,
     span: TimeSpan,
     extra: std::collections::BTreeMap<String, u64>,
     /// The API call the last `usage` belonged to — `message.id`, plus the top-level
@@ -200,8 +244,7 @@ impl MetricsAcc {
                 if let Some(uuid) = v.get("uuid").and_then(Value::as_str) {
                     self.usage_id = Some(format!("compact:{uuid}"));
                 }
-                let tokens = usage_tokens(cu);
-                if tokens != TokenCounts::default() {
+                if let Some(tokens) = usage_tokens(cu) {
                     // The line names no model. Prefer the last real model seen; before any
                     // assistant line, the head's pick. `self.model` is unusable here: it can
                     // hold the API-error placeholder `<synthetic>` or still be empty. With
@@ -213,22 +256,30 @@ impl MetricsAcc {
                         self.runtime
                             .model
                             .as_deref()
-                            .filter(|p| !p.is_empty() && *p != "<synthetic>")
+                            .filter(|p| names_a_model(p))
                             .map(|p| self.named_model(p))
                             .unwrap_or_default()
                     };
-                    if !m.is_empty() {
-                        let bucket = self.per_model.entry(m).or_default();
-                        *bucket += tokens;
-                        // #s883: the summarization is a call of its own, US-only only where its
-                        // own usage says so.
-                        if us_inference(cu) {
-                            bucket.us_inference += tokens.into();
+                    if names_a_model(&m) {
+                        if tokens != TokenCounts::default() {
+                            let bucket = self.credit_to(&m, true, tokens);
+                            // #s883: the summarization is a call of its own, US-only only where
+                            // its own usage says so.
+                            if us_inference(cu) {
+                                bucket.us_inference += tokens.into();
+                            }
+                        } else {
+                            // Counts read at zero open no bucket here, as before, and are still
+                            // usage reported (#s869).
+                            self.usage_reported_for(&m);
                         }
                     }
                 }
                 let billable = cu.get("billable").and_then(Value::as_bool).unwrap_or(true);
                 if let Some(c) = cu.get(USAGE_CREDITS).and_then(Value::as_f64) {
+                    // Read before the guard: a zero or unbillable credit is reported (#s869). On
+                    // Qoder CLI >= 1.1.86 the credits live ONLY here.
+                    self.saw_readable_usage = true;
                     if billable && c > 0.0 {
                         self.bump("credits_micro", (c * 1e6).round() as u64);
                     }
@@ -274,7 +325,10 @@ impl MetricsAcc {
             // cache writes (new content, cached on first sight), and cache reads
             // (the whole context re-read every turn — the dominant number, kept
             // separate so it doesn't drown out genuinely-new input).
-            let seen = usage_tokens(u);
+            // Whether a count was read at all is what makes this usage reported (#s869), once it
+            // is credited below to a bucket naming a model.
+            let read = usage_tokens(u);
+            let seen = read.unwrap_or_default();
             // One API call may arrive as several lines carrying the same `usage`; credit
             // only what grew since this call was last seen (see `last_usage_key`). A line
             // that names no call at all falls back to the old add-everything behaviour, so
@@ -393,8 +447,7 @@ impl MetricsAcc {
                 None if fast_rule && credit != TokenCounts::default() => Some(class(None)),
                 None => None,
             };
-            let bucket = self.per_model.entry(m.clone()).or_default();
-            *bucket += credit;
+            let bucket = self.credit_to(&m, read.is_some(), credit);
             if let Some(long) = long {
                 bucket.long_prompt += long.into();
             }
@@ -436,6 +489,8 @@ impl MetricsAcc {
             // `original_credits` (the pre-adjustment figure).
             let billable = u.get("billable").and_then(|x| x.as_bool()).unwrap_or(true);
             if let Some(c) = u.get(USAGE_CREDITS).and_then(|x| x.as_f64()) {
+                // Read before the guard: a zero or unbillable credit is reported (#s869).
+                self.saw_readable_usage = true;
                 if billable && c > 0.0 {
                     self.bump("credits_micro", (c * 1e6).round() as u64);
                 }
@@ -444,16 +499,27 @@ impl MetricsAcc {
             // opencode mirror writes it (`cost_usd`, only where above zero), into micro-dollars
             // in `cost_usd_micro`. Claude Code writes no such key.
             if let Some(c) = u.get(USAGE_COST_USD).and_then(|x| x.as_f64()) {
+                // Read before the guard, as credits are (#s869).
+                self.saw_readable_usage = true;
                 if billable && c.is_finite() && c > 0.0 {
                     self.bump("cost_usd_micro", (c * 1e6).round() as u64);
                 }
             }
         }
+        // Whether this session ANSWERED at all (#s869) — the population the unpriced rule
+        // reads. `recorded` and not `m`: the resolved name falls back to `self.model`, so a
+        // record naming nothing would borrow the last answer's model and count as one.
+        if v.get("type").and_then(Value::as_str) == Some("assistant")
+            && !copied_reply(v)
+            && recorded.is_some_and(names_a_model)
+        {
+            self.saw_model_answer = true;
+        }
         if v.pointer("/message/model")
             .and_then(|x| x.as_str())
             .is_some()
         {
-            if !m.is_empty() && m != "<synthetic>" {
+            if names_a_model(&m) {
                 self.last_real_model = m.clone();
             }
             self.model = m;
@@ -547,6 +613,29 @@ impl MetricsAcc {
         )
     }
 
+    /// Credit `tokens` of reported usage to `model`'s bucket, opening it — the one way a push
+    /// credits `per_model` (a resume's `restore` and `reseed` write it whole). `reported` says
+    /// a key was read for them ([`usage_tokens`] gave `Some`), which marks the session's usage
+    /// reported (#s869), at zero too. Counts above zero mark it whatever the caller says: they
+    /// are what a figure is made of, so a future read site that passed `false` still cannot
+    /// give a figure without the flag.
+    fn credit_to(&mut self, model: &str, reported: bool, tokens: TokenCounts) -> &mut TokenCounts {
+        if reported || tokens != TokenCounts::default() {
+            self.usage_reported_for(model);
+        }
+        let bucket = self.per_model.entry(model.to_string()).or_default();
+        *bucket += tokens;
+        bucket
+    }
+
+    /// Mark usage read for `model` as reported (#s869), unless `model` names no model: counts
+    /// under an empty name or `<synthetic>` can never be priced, so they report nothing.
+    fn usage_reported_for(&mut self, model: &str) {
+        if names_a_model(model) {
+            self.saw_readable_usage = true;
+        }
+    }
+
     /// Credit the advisor calls a record's `usage.iterations` carries (#s361). The list has an
     /// entry per inference inside the call: a `message` entry is the call's own, already in the
     /// usage around it, and an `advisor_message` entry is another model the agent consulted, on its
@@ -575,12 +664,12 @@ impl MetricsAcc {
             let Some(model) = entry.get("model").and_then(Value::as_str) else {
                 continue;
             };
-            let tokens = usage_tokens(entry);
+            let read = usage_tokens(entry);
+            let tokens = read.unwrap_or_default();
             if tokens != TokenCounts::default() {
                 credited.push(model.to_string());
             }
-            let bucket = self.per_model.entry(model.to_string()).or_default();
-            *bucket += tokens;
+            let bucket = self.credit_to(model, read.is_some(), tokens);
             let long = long_prompt_over(model).is_some_and(|over| tokens.prompt() > over);
             if long {
                 bucket.long_prompt += tokens.into();
@@ -626,6 +715,8 @@ impl MetricsAcc {
             "last_usage_model": self.last_usage_model,
             "model": self.model,
             "last_real_model": self.last_real_model,
+            "saw_model_answer": self.saw_model_answer,
+            "saw_readable_usage": self.saw_readable_usage,
             "credited": self.credited,
             "credited_advisors": self.credited_advisors,
             "runtime": self.runtime,
@@ -680,6 +771,25 @@ impl MetricsAcc {
                     self.model.clone()
                 }
             });
+        // A cursor parked before these two keys existed cannot say whether the prefix answered
+        // or reported anything, and guessing either way would let a resumed fold disagree with
+        // a cold one about the same session. So an old cursor falls back to the ONE pair that
+        // cannot fire the rule, which is exactly today's output. `FOLD_VERSION` moved with this
+        // change and a cursor folded under another version is rejected cold, so no such cursor
+        // is read in practice: this is the belt to that braces.
+        match (
+            state.get("saw_model_answer").and_then(Value::as_bool),
+            state.get("saw_readable_usage").and_then(Value::as_bool),
+        ) {
+            (Some(answered), Some(reported)) => {
+                self.saw_model_answer = answered;
+                self.saw_readable_usage = reported;
+            }
+            _ => {
+                self.saw_model_answer = false;
+                self.saw_readable_usage = true;
+            }
+        }
         self.last_usage_model = state
             .get("last_usage_model")
             .and_then(|x| x.as_str())
@@ -759,6 +869,27 @@ impl MetricsAcc {
         let cost_usd = credits_cost(&self.extra)
             .or_else(|| stated_cost(&self.extra))
             .or(cost_usd);
+        // A session that ANSWERED and reported nothing at all is UNPRICED, not a measured zero
+        // (#s869, Hong's decision on #s864). A native Qoder or Qwenwork client computes its four
+        // token counts per answer and writes them only into its own log segments, so such a
+        // session showed `0 in · 0 out` and no cost — and the monitor's ledger gave it no entry,
+        // leaving a project total that omits a whole agent's spend reading as complete. The word
+        // `unpriced` is one a reader already meets, and `cost_partial` is what the ledger turns
+        // into a lower bound on every total holding it.
+        //
+        // `cost_usd` never moves (INV-2 in design/qoder-credits-usd.md): nothing was reported, so
+        // there is nothing to price. Only the marker changes, and only here. The assert holds by
+        // construction: the flag is set wherever the fold reads usage into something that can
+        // price (`credit_to`, the `credits` and `cost_usd` reads), not from a list beside them.
+        let cost_partial = if self.saw_model_answer && !self.saw_readable_usage {
+            debug_assert!(
+                cost_usd.is_none(),
+                "nothing the cost reads was reported, so no figure can exist: {cost_usd:?}"
+            );
+            true
+        } else {
+            cost_partial
+        };
         // The flat totals keep their meaning: the sum across models. Every existing consumer
         // reads these unchanged.
         let mut tot = TokenCounts::default();
@@ -837,6 +968,14 @@ impl MetricsAcc {
     }
 }
 
+/// Whether a model name names a model (#s869): not empty, and not `<synthetic>`, the client's
+/// placeholder on its own API-error records. The fold's one notion of "no model": the last real
+/// model, a compaction's pick, an answer, and usage reported all ask it. No price table names
+/// either, so counts under them never give a figure.
+fn names_a_model(model: &str) -> bool {
+    !model.is_empty() && model != "<synthetic>"
+}
+
 /// Whether a usage object says its call ran US-only (#s883). Any other word (`global`,
 /// `not_available`, a region not yet seen) or none is priced at the standard rates; the census
 /// reports a word it has not seen (`usage_value_known` in `model.rs`).
@@ -851,22 +990,32 @@ fn us_inference(usage: &Value) -> bool {
 /// 428.4M at 1 hour, 413.0M at 5 minutes, summing to the aggregate, and 10.0M on records with no
 /// `cache_creation`, which price at the 5-minute rate as every other family's do. A split larger
 /// than its aggregate, none seen, is held to it, so the count stays a subset.
-fn usage_tokens(usage: &Value) -> TokenCounts {
-    let field = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-    let cache_creation = field("cache_creation_input_tokens");
-    TokenCounts {
-        input: field("input_tokens"),
+///
+/// `None` when not one of those keys holds a count the cost can read (`as_u64`: a `null` or a
+/// string is no count), and `Some` — at zero too — when one does: whether usage was REPORTED
+/// (#s869) is this function's own reads, so it cannot drift from what the cost takes.
+fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
+    let mut read = false;
+    let mut count = |n: Option<&Value>| {
+        let n = n.and_then(Value::as_u64);
+        read |= n.is_some();
+        n.unwrap_or(0)
+    };
+    let cache_creation = count(usage.get("cache_creation_input_tokens"));
+    let tokens = TokenCounts {
+        input: count(usage.get("input_tokens")),
         cache_creation,
-        cache_read: field("cache_read_input_tokens"),
-        output: field("output_tokens"),
-        cache_creation_1h: usage
-            .get(USAGE_CACHE_CREATION)
-            .and_then(|c| c.get("ephemeral_1h_input_tokens"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .min(cache_creation),
+        cache_read: count(usage.get("cache_read_input_tokens")),
+        output: count(usage.get("output_tokens")),
+        cache_creation_1h: count(
+            usage
+                .get(USAGE_CACHE_CREATION)
+                .and_then(|c| c.get("ephemeral_1h_input_tokens")),
+        )
+        .min(cache_creation),
         ..Default::default()
-    }
+    };
+    read.then_some(tokens)
 }
 
 /// Whether a record is a reply ANOTHER session's API request produced, copied into this one
@@ -3137,6 +3286,329 @@ mod answer_tests {
         assert_eq!(got[0].last, secs("2026-10-30T10:00:01Z"));
         assert_eq!(got[1].sent, secs("2026-10-30T10:00:02Z"));
         assert_eq!(got[1].first, secs("2026-10-30T10:00:03Z"));
+    }
+
+    /// A fresh accumulator over these lines. The twin of `runtime_tests::fold`, which this
+    /// module cannot see.
+    fn fold(lines: &[&str]) -> MetricsAcc {
+        let mut acc = MetricsAcc::recording(&["effort", "permission", "client"]);
+        for l in lines {
+            acc.push(&serde_json::from_str::<Value>(l).unwrap());
+        }
+        acc
+    }
+
+    /// An answer naming `model`, carrying `usage` verbatim when given (#s869). `None` is the
+    /// `absent` shape: no usage key at all, which is what a native Qoder or Qwenwork answer is.
+    fn answer_with(model: &str, usage: Option<&str>) -> String {
+        let u = usage
+            .map(|u| format!(r#","usage":{u}"#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"type":"assistant","message":{{"role":"assistant","id":"msg_x",
+               "model":"{model}"{u}}},"timestamp":"2026-12-06T10:00:00Z"}}"#
+        )
+    }
+
+    /// The five usage shapes, each row the control for the others (#s869). A filter that
+    /// silently matched nothing would read exactly like one that found nothing wrong, so the
+    /// table holds both verdicts: `counts` and `zeros` must NOT fire, the other three must.
+    #[test]
+    fn each_usage_shape_decides_whether_a_session_reported_anything() {
+        let cases: &[(&str, Option<&str>, bool)] = &[
+            // absent: no usage key. Claude 41,123 (all naming no model), every native answer.
+            ("absent", None, true),
+            // counts: at least one count above zero. Claude 183,296, native 0.
+            (
+                "counts",
+                Some(r#"{"input_tokens":5,"output_tokens":2}"#),
+                false,
+            ),
+            // zeros: counts present and every one zero. Claude 101 — API errors and synthetic
+            // records, never money. A reported zero STAYS PRICED, which is Hong's sentence.
+            (
+                "zeros",
+                Some(r#"{"input_tokens":0,"output_tokens":0}"#),
+                false,
+            ),
+            // empty: a usage object carrying nothing. Zero occurrences in any store.
+            ("empty", Some("{}"), true),
+            // no_counts: non-empty, no key the cost reads. Zero occurrences in any store.
+            ("no_counts", Some(r#"{"service_tier":"standard"}"#), true),
+            // A count the cost cannot read is nothing reported: it reads with `as_u64`.
+            ("null count", Some(r#"{"input_tokens":null}"#), true),
+            // credits and a stated cost are sites the cost reads, at zero as well — the
+            // `billable && c > 0.0` guards must not decide this.
+            ("credits at zero", Some(r#"{"credits":0}"#), false),
+            (
+                "unbillable credits",
+                Some(r#"{"credits":7,"billable":false}"#),
+                false,
+            ),
+            ("stated cost at zero", Some(r#"{"cost_usd":0}"#), false),
+        ];
+        for (name, usage, want_unpriced) in cases {
+            let m = fold(&[&answer_with("claude-opus-5-5", *usage)]).finish();
+            assert_eq!(
+                m.cost_partial, *want_unpriced,
+                "{name}: cost_partial should be {want_unpriced}"
+            );
+            if *want_unpriced {
+                // Nothing was reported, so no figure can exist (INV-2).
+                assert_eq!(m.cost_usd, None, "{name}: a figure out of nothing");
+            }
+        }
+    }
+
+    /// The rule's population, both ways (#s869). What it costs to be wrong here is a session
+    /// that reads unpriced when its cost is simply zero, so each clause has its own row.
+    #[test]
+    fn only_a_session_that_answered_reads_unpriced_for_reporting_nothing() {
+        // Fires: an answer naming a real model that reported nothing.
+        assert!(
+            fold(&[&answer_with("claude-opus-5-5", None)])
+                .finish()
+                .cost_partial
+        );
+        // The router name native clients write is a model named (Qwenwork's `mode-` hash, and
+        // Qoder's "auto"): these are the sessions the rule is for.
+        assert!(fold(&[&answer_with("auto", None)]).finish().cost_partial);
+        // Does NOT fire: an answer naming no model is not a priced answer. Every one of this
+        // box's 41,123 usage-less Claude answers is this shape, which is why 0 of 400 Claude
+        // sessions fire.
+        assert!(
+            !fold(&[
+                r#"{"type":"assistant","message":{"role":"assistant","id":"msg_x"},
+               "timestamp":"2026-12-06T10:00:00Z"}"#
+            ])
+            .finish()
+            .cost_partial
+        );
+        // Nor the client's own API-error placeholder, which is not an answer.
+        assert!(
+            !fold(&[&answer_with("<synthetic>", None)])
+                .finish()
+                .cost_partial
+        );
+        // Nor an empty name.
+        assert!(!fold(&[&answer_with("", None)]).finish().cost_partial);
+        // Nor a session with no answer at all.
+        assert!(
+            !fold(
+                &[r#"{"type":"user","message":{"role":"user","content":"hi"},
+               "timestamp":"2026-12-06T10:00:00Z"}"#]
+            )
+            .finish()
+            .cost_partial
+        );
+    }
+
+    /// A copied reply (#s683) is the answer of the session whose request produced it, so a
+    /// session holding only copies has answered nothing itself (#s869). A fork or a moved
+    /// session opens exactly this way, and the byte gate would not hold it.
+    #[test]
+    fn a_session_whose_only_answers_are_copies_has_not_answered() {
+        // A copy is told apart by its OWN id differing from the session whose request produced
+        // the reply, so both keys are needed and they must differ.
+        let copied = r#"{"type":"assistant","sessionId":"22222222-2222-4222-8222-222222222222",
+               "requestSessionId":"11111111-1111-4111-8111-111111111111",
+               "message":{"role":"assistant","id":"msg_x","model":"claude-opus-5-5"},
+               "timestamp":"2026-12-06T10:00:00Z"}"#;
+        assert!(!fold(&[copied]).finish().cost_partial);
+        // Its own answer, reporting nothing, still fires — the copy neither arms nor disarms it.
+        assert!(
+            fold(&[copied, &answer_with("claude-opus-5-5", None)])
+                .finish()
+                .cost_partial
+        );
+    }
+
+    /// One answer that reported counts covers the whole session, wherever it sits (#s869): the
+    /// rule asks whether NOT ONE answer gave the cost anything, not whether the last did.
+    #[test]
+    fn one_reporting_answer_keeps_a_session_priced() {
+        let silent = answer_with("claude-opus-5-5", None);
+        let reported = answer_with(
+            "claude-opus-5-5",
+            Some(r#"{"input_tokens":5,"output_tokens":2}"#),
+        );
+        for order in [[&silent, &reported], [&reported, &silent]] {
+            let m = fold(&[order[0], order[1]]).finish();
+            assert!(!m.cost_partial, "a reporting answer must keep it priced");
+            assert!(m.cost_usd.is_some(), "and keep its figure");
+        }
+    }
+
+    /// A resumed fold must answer exactly as a cold one does (#s869): the two facts the rule
+    /// reads ride in the cursor, so a resume at EVERY line agrees with reading the lot.
+    #[test]
+    fn a_resumed_fold_reads_the_same_verdict_as_a_cold_one() {
+        let silent = answer_with("claude-opus-5-5", None);
+        let reported = answer_with(
+            "claude-opus-5-5",
+            Some(r#"{"input_tokens":5,"output_tokens":2}"#),
+        );
+        let user = r#"{"type":"user","message":{"role":"user","content":"hi"},
+               "timestamp":"2026-12-06T10:00:00Z"}"#
+            .to_string();
+        // The review's shapes (#s869): an advisor iteration alone, a `<synthetic>` zero, and a
+        // nameless record credited to the model before it.
+        let advisor = answer_with(
+            "claude-opus-5-5",
+            Some(
+                r#"{"iterations":[{"type":"advisor_message","model":"claude-opus-5-5",
+                    "input_tokens":10,"output_tokens":5}]}"#,
+            ),
+        );
+        let synthetic_zero = answer_with(
+            "<synthetic>",
+            Some(r#"{"input_tokens":0,"output_tokens":0}"#),
+        );
+        let nameless = r#"{"type":"assistant","message":{"role":"assistant","id":"msg_y",
+               "usage":{"input_tokens":5,"output_tokens":2}},"timestamp":"2026-12-06T10:00:01Z"}"#
+            .to_string();
+        for lines in [
+            vec![&silent],
+            vec![&user, &silent],
+            vec![&silent, &silent],
+            vec![&reported, &silent],
+            vec![&silent, &reported],
+            vec![&silent, &advisor, &advisor],
+            vec![&synthetic_zero, &silent],
+            vec![&silent, &nameless],
+        ] {
+            let refs: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
+            let cold = fold(&refs).finish().cost_partial;
+            for split in 0..=refs.len() {
+                let mut before = MetricsAcc::recording(&["effort", "permission", "client"]);
+                for l in &refs[..split] {
+                    before.push(&serde_json::from_str::<Value>(l).unwrap());
+                }
+                let parked = before.state();
+                let mut after = MetricsAcc::recording(&["effort", "permission", "client"]);
+                after.restore(&parked);
+                for l in &refs[split..] {
+                    after.push(&serde_json::from_str::<Value>(l).unwrap());
+                }
+                assert_eq!(
+                    after.finish().cost_partial,
+                    cold,
+                    "a resume at line {split} of {refs:?} disagreed with the cold fold"
+                );
+            }
+        }
+    }
+
+    /// A cursor from before the rule keeps today's output rather than guessing (#s869). It
+    /// cannot say whether the prefix answered or reported, so it falls back to the one pair
+    /// that cannot fire.
+    #[test]
+    fn a_cursor_from_before_the_rule_does_not_fire_it() {
+        let mut acc = MetricsAcc::recording(&["effort", "permission", "client"]);
+        let mut parked = acc.state();
+        parked
+            .as_object_mut()
+            .unwrap()
+            .remove("saw_model_answer")
+            .expect("the key the fallback is about");
+        parked.as_object_mut().unwrap().remove("saw_readable_usage");
+        acc.restore(&parked);
+        // Even an answer that reports nothing after the resume leaves it priced, because the
+        // prefix may have reported and the cursor cannot say.
+        acc.push(&serde_json::from_str::<Value>(&answer_with("claude-opus-5-5", None)).unwrap());
+        assert!(!acc.finish().cost_partial);
+    }
+
+    /// A compaction carrying `compactUsage`, after the answers before it (#s869).
+    fn compaction(usage: &str) -> String {
+        format!(
+            r#"{{"type":"system","subtype":"compact_boundary","uuid":"c1",
+               "compactUsage":{usage},"timestamp":"2026-12-06T10:00:01Z"}}"#
+        )
+    }
+
+    /// An advisor call is usage the cost prices (#s361), so it is usage reported (#s869 review):
+    /// a usage object whose only counts sit in a `usage.iterations` `advisor_message` entry gives
+    /// the cost a figure, and the session must read priced, not unpriced with a figure beside it.
+    /// Before reported usage was what the fold credits, this answer tripped `finish`'s
+    /// `debug_assert` and, in a release build, marked a priced session unpriced.
+    #[test]
+    fn reported_usage_includes_an_advisor_iteration_alone() {
+        let usage = r#"{"iterations":[{"type":"message"},
+            {"type":"advisor_message","model":"claude-opus-5-5","input_tokens":10,"output_tokens":5}]}"#;
+        let m = fold(&[&answer_with("claude-opus-5-5", Some(usage))]).finish();
+        assert!(m.cost_usd.is_some(), "the advisor's tokens are priced");
+        assert!(!m.cost_partial, "and a priced session is not unpriced");
+        // At zero too: the entry's keys are present, which is what reported means.
+        let zeros = r#"{"iterations":[{"type":"advisor_message","model":"claude-opus-5-5",
+            "input_tokens":0,"output_tokens":0}]}"#;
+        assert!(
+            !fold(&[&answer_with("claude-opus-5-5", Some(zeros))])
+                .finish()
+                .cost_partial
+        );
+        // An entry naming no model is passed over by the cost, so it reports nothing.
+        let nameless = r#"{"iterations":[{"type":"advisor_message","input_tokens":10}]}"#;
+        let m = fold(&[&answer_with("claude-opus-5-5", Some(nameless))]).finish();
+        assert!(m.cost_partial && m.cost_usd.is_none());
+    }
+
+    /// `<synthetic>` and an empty name are no model (#s869 review): no price table names them, so
+    /// counts credited under them can never give a figure, and they are not usage reported. A
+    /// native session whose only usage-bearing record is the client's `<synthetic>` API error,
+    /// with zero counts, beside a silent answer naming a model, is unpriced, as it would be
+    /// without the error record. A nameless record that resolves to a real model's bucket IS
+    /// reported, since its counts are priced there.
+    #[test]
+    fn reported_usage_is_counts_credited_to_a_real_model() {
+        let silent = answer_with("claude-opus-5-5", None);
+        let zeros = Some(r#"{"input_tokens":0,"output_tokens":0}"#);
+        let counts = Some(r#"{"input_tokens":5,"output_tokens":2}"#);
+        let synthetic_zero = answer_with("<synthetic>", zeros);
+        for lines in [[&synthetic_zero, &silent], [&silent, &synthetic_zero]] {
+            let m = fold(&[lines[0], lines[1]]).finish();
+            assert!(m.cost_partial, "a <synthetic> zero reports nothing");
+            assert_eq!(m.cost_usd, None);
+        }
+        // Counts under either non-name give no figure, whatever their size, which is what makes
+        // leaving them out of "reported" safe for `finish`'s invariant.
+        for name in ["<synthetic>", ""] {
+            let m = fold(&[&silent, &answer_with(name, counts)]).finish();
+            assert_eq!(m.cost_usd, None, "{name:?} is priced by no table");
+            assert!(m.cost_partial, "{name:?}");
+        }
+        // A record naming no model after a real answer is credited to that answer's model.
+        let nameless = r#"{"type":"assistant","message":{"role":"assistant","id":"msg_y",
+               "usage":{"input_tokens":5,"output_tokens":2}},"timestamp":"2026-12-06T10:00:01Z"}"#;
+        let m = fold(&[&silent, nameless]).finish();
+        assert!(m.cost_usd.is_some() && !m.cost_partial);
+        // Credits on a `<synthetic>` record are money whatever the model: reported.
+        let credited = answer_with("<synthetic>", Some(r#"{"credits":0}"#));
+        assert!(!fold(&[&silent, &credited]).finish().cost_partial);
+    }
+
+    /// A compaction's `compactUsage` is reported where the fold reads it (#s869): its counts,
+    /// even at zero, once a real model is there to take them, and its `credits`. A `cost_usd`
+    /// there is read by no one, so it reports nothing.
+    #[test]
+    fn reported_usage_in_a_compaction_is_what_the_fold_reads_there() {
+        let silent = answer_with("claude-opus-5-5", None);
+        let cases: &[(&str, &str, bool)] = &[
+            ("counts", r#"{"input_tokens":5,"output_tokens":2}"#, false),
+            ("zeros", r#"{"input_tokens":0,"output_tokens":0}"#, false),
+            ("credits", r#"{"credits":0,"billable":false}"#, false),
+            ("empty", "{}", true),
+            ("stated cost", r#"{"cost_usd":1.5}"#, true),
+        ];
+        for (name, usage, want_unpriced) in cases {
+            let m = fold(&[&silent, &compaction(usage)]).finish();
+            assert_eq!(m.cost_partial, *want_unpriced, "{name}");
+        }
+        // With no real model before it (only a `<synthetic>` one), the counts land nowhere.
+        let synthetic = answer_with("<synthetic>", None);
+        let counts = compaction(r#"{"input_tokens":5,"output_tokens":2}"#);
+        let m = fold(&[&synthetic, &counts, &silent]).finish();
+        assert!(m.cost_partial && m.cost_usd.is_none());
     }
 }
 

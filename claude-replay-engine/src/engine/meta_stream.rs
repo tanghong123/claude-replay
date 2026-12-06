@@ -535,7 +535,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v116: #s883 — a Claude answer whose usage reports `inference_geo` "us" keeps its tokens in
 /// `TokenCounts::us_inference`, which the catalog's data-residency rule prices at 1.1x. A v115
 /// stream or cursor holds those tokens with no such subset, priced at the standard rates.
-pub const FOLD_VERSION: u16 = 116;
+///
+/// v117: #s869 — a session that produced an answer naming a model and whose answers reported no
+/// usage at all is `cost_partial` (unpriced) rather than a measured zero; `cost_usd` is unchanged
+/// everywhere. The fold carries two new facts for it, so a v116 cursor cannot answer the question
+/// and is re-folded rather than guessed at.
+pub const FOLD_VERSION: u16 = 117;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

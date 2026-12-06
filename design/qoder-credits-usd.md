@@ -30,9 +30,24 @@ figure the agent *measured* (credits deducted) rather than one we estimate (toke
 - **INV-1**: `credits_micro` present and > 0 ⟹ `cost_usd == Some(credits × 0.01)`, exactly
   (`credits = credits_micro / 1e6`). Violation makes the reported money a different number from
   what Qoder deducted.
-- **INV-2**: `credits_micro` absent ⟹ `cost_usd` and `cost_partial` are bit-for-bit what
-  `total_cost(per_model)` returns today. Violation changes every Claude/Codex/QoderWork session's
+- **INV-2**: `credits_micro` absent ⟹ `cost_usd` is bit-for-bit what `total_cost(per_model)`
+  returns today, and so is `cost_partial`, EXCEPT for a session that produced an answer naming a
+  model and from which the cost fold read no usage key at all, where `cost_partial` is true and
+  `cost_usd` stays absent (#s869, Hong's decision on #s864). "Read" is the fold's own reads, at
+  key presence: a token count, even zero, read under a name that names a model (an answer's usage,
+  an advisor iteration in it, or a compaction's), a `credits` key (an answer's or a compaction's),
+  or an answer's stated `cost_usd` key (a compaction's is not read). Counts
+  under no model or the client's `<synthetic>` placeholder are priced by nothing, so they do not
+  count. So `cost_usd` never moves; only the marker does,
+  and only in that one case. A violation outside it changes every Claude/Codex/QoderWork session's
   cost — the byte gate's whole corpus.
+
+  The narrowing exists because a native Qoder or Qwenwork client computes its four token counts
+  per answer and writes them only into its own log segments, never into the transcript: such a
+  session showed `0 in · 0 out` and no cost, which is a measured zero where it is a lower bound,
+  and the monitor's ledger gave it no entry at all — so a project total that omits a whole agent's
+  spend read as complete. The trigger is narrow by Hong's own words: no usage reported, full stop.
+  A reported zero stays priced, and usage that merely looks implausible is not this case.
 - **INV-3**: The credits-derived cost never *adds* to the token-derived one. A session's money is
   one figure from one currency; summing an agent's own deduction with an estimate of the tokens
   it reported as zero double-counts on the day Qoder starts reporting both.
