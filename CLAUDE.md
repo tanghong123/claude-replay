@@ -1887,7 +1887,9 @@ row reading full while the cost gets nothing, or the row at 0% while the cost qu
 goes red instead of drifting. For the one direction no record can show — a second money path the
 fold learned while the row stayed on this one — `the_fold_reads_one_usage_path_in_its_source`
 reads the fold's own source, and what it reads is stated rather than implied: a `pointer` literal,
-on one line, in `metrics.rs`, by one of seven money-ish names, so `/message/tokenUsage` fails it
+on one line, in `metrics.rs`, whose path begins `/message/` (so the fold's own
+`/cache_creation/ephemeral_1h_input_tokens` is outside it) and carries one of seven money-ish
+names, so `/message/tokenUsage` fails it
 and `/message/content` does not, while a `get` chain, another file, a line rustfmt broke, a
 `const` and a money name outside the seven go unseen (a deeper read of the same object is the same
 path). Where they are MEANT to differ is asserted with each reason, since the row asks what the
@@ -1916,7 +1918,8 @@ that definition stated, because it moves with what you count — 2,488 at depth 
 2,486 at depth 3 or 4, 4,971 directories holding files — while the files-with-counts figure
 reproduced identically under every walk, and it is what carries the argument. It holds across
 every extension, not just the `.jsonl` segments: the 4,970 `.log` and `.json` files beside them in
-Qwenwork's log tree (403 MB in all, the largest file 209 MB) carry no count key, nor do Qoder's 8.
+Qwenwork's log tree (388 MB in all, the largest file 209 MB; 403 MB with that tree's segments
+counted in) carry no count key, nor do Qoder's 8.
 So such a session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way
 of the
 all-zero-bucket guard: a silent answer enters no usage branch, so the per-model map stays EMPTY

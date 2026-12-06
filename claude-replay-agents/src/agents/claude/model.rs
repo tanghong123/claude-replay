@@ -16333,15 +16333,20 @@ mod tests {
     /// it, since no client writes such a key, so the mutated fold credits exactly what the real
     /// one does.
     ///
-    /// What it reads, measured eight ways by the #s860 re-review rather than read off the code:
+    /// What it reads, measured twelve ways by the #s860 re-review rather than read off the code:
     /// a `pointer("…")` literal, on ONE line, in `metrics.rs`, whose path begins `/message/` and
     /// carries one of seven money-ish words. So `/message/tokenUsage` fails it and
     /// `/message/content` does not — the scope is deliberate, since a census that fired on an
-    /// unrelated pointer would be a maintenance tax rather than a guard. Four further ways to
-    /// add a path go UNSEEN, and are the limit to state rather than to widen: a `get("message")`
-    /// chain, the same pointer in another file, a literal rustfmt broke across lines, a path
-    /// built from a `const`, and a money name outside those seven (`/message/spend`). The real
-    /// closure is one shared `const` both this row and the fold read, which is production code.
+    /// unrelated pointer would be a maintenance tax rather than a guard. The normalisation
+    /// swallows a genuine CHILD only, which the review measured where a naive `starts_with`
+    /// would have failed: `/message/usage/credits` and `/message/usage/iterations/0/credits`
+    /// stay green while `/message/usageTokens`, `/message/usage_v2` and `/message/usage2` are
+    /// each caught. FIVE ways to add a path go UNSEEN, and are the limit to state rather than to
+    /// widen: a `get("message")` chain, the same pointer in another file, a literal rustfmt
+    /// broke across lines, a path built from a `const`, and a money name outside those seven
+    /// (`/message/spend`); a money pointer not under `/message/` is outside it too, as the
+    /// fold's own `/cache_creation/ephemeral_1h_input_tokens` is. The real closure is one shared
+    /// `const` both this row and the fold read, which is production code (#s868).
     #[test]
     fn the_fold_reads_one_usage_path_in_its_source() {
         let fold = include_str!("metrics.rs");
