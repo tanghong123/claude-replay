@@ -2095,8 +2095,8 @@ does, and only here. The trigger is narrow, and both of its facts are taken in t
   names no model (41,123 of 41,123 over 400 transcripts), while every native answer names one;
 - and the fold never took a key out of reported usage. That flag is set where the fold itself
   reads, not from a list beside it, so a figure cannot exist without it: a token count (the
-  1-hour split included) `usage_tokens` found, even at zero, credited through `credit_to` to a
-  bucket that names a model, from an answer's `/message/usage` (a record naming no model goes to
+  1-hour split included) `usage_tokens` found, even at zero, credited to a bucket that names a
+  model (through `credit_to`, or `usage_reported_for` for a compaction's counts at zero), from an answer's `/message/usage` (a record naming no model goes to
   the last one named), an `advisor_message` entry of its `usage.iterations`, or a compaction's
   `compactUsage`; or a `credits` key (an answer's or a compaction's) or an answer's stated
   `cost_usd`, whatever the model. Counts under an empty name or `<synthetic>` report nothing,

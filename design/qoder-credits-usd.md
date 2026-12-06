@@ -35,7 +35,8 @@ figure the agent *measured* (credits deducted) rather than one we estimate (toke
   model and from which the cost fold read no usage key at all, where `cost_partial` is true and
   `cost_usd` stays absent (#s869, Hong's decision on #s864). "Read" is the fold's own reads, at
   key presence: a token count, even zero, credited to a bucket naming a model (an answer's usage,
-  an advisor iteration in it, or a compaction's), or a `credits` or stated `cost_usd` key. Counts
+  an advisor iteration in it, or a compaction's), a `credits` key (an answer's or a compaction's),
+  or an answer's stated `cost_usd` key (a compaction's is not read). Counts
   under no model or the client's `<synthetic>` placeholder are priced by nothing, so they do not
   count. So `cost_usd` never moves; only the marker does,
   and only in that one case. A violation outside it changes every Claude/Codex/QoderWork session's
