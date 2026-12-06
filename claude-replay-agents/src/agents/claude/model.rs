@@ -1244,9 +1244,11 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // reports (a resume that loaded another session's messages, or an entry inherited from
     // further up), and whether the monitor should tie those sessions is the owner's RENDER
     // question. REVISIT when one does: the
-    // client's code (read, not measured) also names `branch`, `teleport`, `cloud` and `launch`; a
-    // `branch` naming another session may belong in `fork_origin`. Also REVISIT a first
-    // `derived-from` past the head's 64 KB, which the adapter would not read.
+    // client's code (read, not measured) also names `teleport`, `cloud` and `launch`. Two of
+    // this list's REVISITs were met by #s854 and are closed: a `branch` naming another session
+    // does belong in `fork_origin`, which reads it, and a first `derived-from` past the head's
+    // 64 KB is what a branch has (byte 414,060 measured), answered through `forkedFrom` on an
+    // early copy instead of by reading further.
     "derived-from",
     "file-history-delta",
     "file-history-snapshot",
@@ -1381,6 +1383,15 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
     // session's life: on the branch measured, its records read `[compact, branch]`, then
     // `[compact, branch, fork]`, and after a later compaction `[compact, branch, fork, compact]`.
     // A rule reading "the last entry" rather than the last of a via would drift as it compacts.
+    //
+    // The two are a UNION, which silences one chain more than #s800's wording does: in a fork OF
+    // A BRANCH the last `fork` entry names the fork's own parent B while an inherited `branch`
+    // entry names the grandparent P, so `compact P` is excused here where the pure fork-of-a-fork
+    // analogue still reports it (the case below asserts that one). Measured, not reasoned, on a
+    // constructed list. Nothing is at risk either way — the sweep reports less, never more, and
+    // `fork_origin` is a different path — and an entry naming an ancestor the list itself names
+    // is arguably no news. REVISIT if a real fork of a branch ever shows an inherited entry worth
+    // seeing: the narrower rule is to excuse only the via that named each parent.
     let parent_via = |via: &str| {
         entries
             .iter()
@@ -2426,8 +2437,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // names another session than its `sessionId` is priced there and timed there, never
             // here (the monitor had priced the copies in both sessions and summed them per
             // project). The record is still drawn. `forkedFrom`, written beside it on a fork or
-            // branch, has not been met and is left out of this census, to be judged as its own
-            // row. REVISIT: (1) a value naming a session the transcript does not derive from (no
+            // branch, was met on a branch and is in this census (#s854) under the three record
+            // types measured carrying it — `attachment`, `user` and `system`, not this one, so a
+            // copy marker on a REPLY would still report. That the client writes it on a fork as
+            // well as a branch, read from its code here, is also why `fork_origin` may ask it
+            // before the `derived-from` entries: on a plain fork the two name the same session.
+            // REVISIT: (1) a value naming a session the transcript does not derive from (no
             // `derived-from` or `continued-in` ties them); (2) the key on a reply that is not a
             // copy (its message id absent from the session it names); (3) the key on another
             // record type; (4) a copy whose `sessionId` is not rewritten (equal to the key), which
@@ -14400,6 +14415,51 @@ mod tests {
             judge(&record(s, &[entry("q-s854", "resume"), entry(p, "branch")])),
             vec!["derived-from via resume of another session".to_string()],
             "a branch does not excuse a resume of some third session"
+        );
+        // The two parents are a UNION, so a chain holding both vias excuses an entry naming
+        // EITHER. In a fork of a branch the last `fork` names the fork's own parent and the
+        // inherited `branch` names the grandparent, so `compact P` is excused — where the pure
+        // fork-of-a-fork analogue below still reports it. Asserted so the difference is on
+        // record and a later narrowing is a visible change, not a silent one.
+        let b = "b-s854";
+        assert!(
+            judge(&record(
+                s,
+                &[
+                    entry(p, "compact"),
+                    entry(p, "branch"),
+                    entry(p, "fork"),
+                    entry(b, "fork"),
+                ]
+            ))
+            .is_empty(),
+            "a fork of a branch excuses an entry naming the grandparent its branch entry names"
+        );
+        // And the branch analogues of #s800's own two: a branch of a branch still reports the
+        // grandparent's compaction, since neither parent entry names it...
+        assert_eq!(
+            judge(&record(
+                s,
+                &[
+                    entry("g-s854", "compact"),
+                    entry("g-s854", "branch"),
+                    entry(p, "branch"),
+                ]
+            )),
+            vec!["derived-from via compact of another session".to_string()],
+            "the last branch entry is the parent, so a grandparent's compaction is still news"
+        );
+        // ...and an entry whose id is absent or null vouches for nothing, as `fork`'s did.
+        assert_eq!(
+            judge(&record(
+                s,
+                &[
+                    r#"{"type":"claude_code_session","id":null,"via":"branch"}"#.to_string(),
+                    entry("q-s854", "compact"),
+                ]
+            )),
+            vec!["derived-from via compact of another session".to_string()],
+            "a branch entry naming no session excuses nothing"
         );
     }
 
