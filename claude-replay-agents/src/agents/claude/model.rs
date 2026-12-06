@@ -2640,9 +2640,10 @@ const USAGE_ITERATION_TYPES: &[&str] = &["message", "advisor_message"];
 /// The keys inside an answer's `message.usage` that the cost or a card reads (#s882), the census's
 /// read half, on `TOOL_RESULT_READ`'s pattern. The census of a record's top level stops at
 /// `message`, so a key a client added beside these, a money key above all, reached no sweep.
-/// Measured on denali 2026-12-06, keys and value types only: every one of the 334,432 usage
-/// objects in this box's Claude store (1,273 transcripts with their sub-agents, client 2.1.331 to
-/// 2.1.337) carries these eight, and the gate's frozen transcripts (2.1.170 to 2.1.220) a subset.
+/// Measured on denali 2026-12-06, keys and value types only, over the 334,432 usage objects in
+/// this box's Claude store (1,273 transcripts with their sub-agents, client 2.1.331 to 2.1.337):
+/// the first seven on every one, `iterations` on all but 10. The gate's frozen transcripts (2.1.170
+/// to 2.1.220) write no key outside these lists, `speed` and `iterations` on 7,016 of 7,136.
 const USAGE_KEYS_READ: &[&str] = &[
     "input_tokens",
     "output_tokens",
