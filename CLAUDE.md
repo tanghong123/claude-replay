@@ -1882,27 +1882,40 @@ billed for — an answer reporting tokens, one reporting none, the real anchored
 zeroed counts beside `usage.credits`, which the fold prices and a TOKENS-only reading of it called
 uncredited. So a reader who teaches the cost a nearer path without moving the row — leaving the
 row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
-goes red instead of drifting. The two places they are MEANT to differ are asserted with their
-reasons, since the row asks what the CLIENT WROTE and the fold what THIS SESSION owes: a copied
-reply (#s683) is written here and billed there, and a `usage` object holding nothing the cost
-reads is present for the sweep and worth nothing to the bill.
+goes red instead of drifting — `the_fold_reads_one_usage_path_in_its_source` reads the fold's own
+source for the one direction no record can show, a SECOND money pointer added while the row stays
+on this one, and is scoped to the money-ish names so an unrelated `/message/…` read does not fail
+it. Where they are MEANT to differ is asserted with each reason, since the row asks what the
+CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
+billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
+nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
+published rule that a failed call costs nothing. A fourth is a clause rather than an assert, since
+no single record can carry it: within one call the client repeats a cumulative usage on each line,
+so two lines both count as written while the fold credits only the growth.
 
 **A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
 (#s860): both clients compute the four counts per answer — input, output, cache read, cache
 creation — and write them only into their own log segments (Qwenwork 813
 `model.response.completed` and 16 `turn.finished`; Qoder 3 `turn.finished` and 2
 `fork.agent.completed`), never into the transcript a reader reads, whose one usage-sounding key is
-`requestTokenAnchor` and whose three sub-keys are identifiers. Reading those logs instead is ruled
-out by coverage, not by taste: in the whole of Qwenwork's log tree 6 files in 4 folders carry
-counts, and in Qoder's 2 files in 2 folders, among thousands of folders that hold one segment each
-(2,484 hold exactly one file), so a cost joined from there would exist for a handful of sessions
-and be absent for every other — and the folder tally itself depends on which log root is counted,
-measured three ways here, while the files-with-counts figure reproduced identically each time and
-is what carries the argument. So such a session shows `0 in · 0 out` and NO cost. That is not a
-false `~$0.00`, and not by way of the all-zero-bucket guard: a silent answer enters no usage
-branch, so the per-model map stays EMPTY and `total_cost` returns `(None, false)` from a loop with
-nothing to iterate. (The guard is what protects a bucket an adapter opens WITHOUT usage, as
-Qoder's zeroed counts beside `usage.credits` do.) The monitor's ledger then gives the session no
+`requestTokenAnchor`, whose three sub-keys are the same three on every anchor in both stores
+(`request` and `response`, fixed 64-character hashes, and a uuid `requestId`) and are identifiers
+by measurement: none of the 3,127 parses as JSON or holds a usage word. Reading those logs is ruled
+out by coverage, not by taste. Counting a log session folder as a depth-2 directory under
+`<store>/logs/sessions`, Qwenwork has 2,486 of them and Qoder 8; 4 and 2 name a session that has a
+transcript; and 6 files in 4 folders carry counts under Qwenwork's logs, 2 files in 2 folders
+under Qoder's, with 2,484 of Qwenwork's folders holding exactly one segment. So a cost joined from
+there would exist for a handful of sessions and be absent for every other. The folder tally needs
+that definition stated, because it moves with what you count — 2,488 at depth 2 under `logs`,
+2,486 at depth 3 or 4, 4,971 directories holding files — while the files-with-counts figure
+reproduced identically under every walk, this repository's own `.log` and `.json` files included
+(4,970 of them, 403 MB, none carrying a count key), and it is what carries the argument. So such a
+session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way of the
+all-zero-bucket guard: a silent answer enters no usage branch, so the per-model map stays EMPTY
+and `total_cost` returns `(None, false)` from a loop with nothing to iterate. (The guard is what
+protects a bucket opened from a usage object the cost reads nothing out of, as Qoder's zeroed
+counts beside `usage.credits` are — it is also what keeps `cost_partial` false there.) The
+monitor's ledger then gives the session no
 cost entry at all, which leaves a project total that omits a whole agent's spend reading as
 complete. Whether the cost should say `unpriced` there is #s864, Hong's: the fix would break
 `design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch. On the

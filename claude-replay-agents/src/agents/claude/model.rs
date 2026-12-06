@@ -16214,10 +16214,12 @@ mod tests {
     /// the cost got nothing, or the reverse: the row at 0% while the cost quietly counted. That
     /// is the drift this refuses.
     ///
-    /// What it does NOT catch, since three fixtures cannot stand for a quantifier: a fold that
-    /// learns a SECOND usage path while the row stays on this one. No client writes such a key
-    /// today — in either native store the one usage-ish key is `requestTokenAnchor` — so there
-    /// is no difference for a case to notice, and the day one appears `--unknown` reports it.
+    /// What FIXTURES cannot catch, since a handful of records cannot stand for a quantifier: a
+    /// fold that learns a SECOND usage path while the row stays on this one. No client writes
+    /// such a key today — in either native store the one usage-ish key is `requestTokenAnchor`
+    /// — so the mutated fold would credit exactly what the real one does and there is no
+    /// difference for a record to show. `the_fold_reads_one_usage_path_in_its_source` reads the
+    /// fold's own source for it instead, which is what the day a second path appears looks like.
     #[test]
     fn the_qwork_usage_row_and_the_fold_read_one_path() {
         use claude_replay_engine::seam::TranscriptAdapter as _;
@@ -16234,25 +16236,42 @@ mod tests {
             let mut acc = crate::adapters::QwenworkAdapter.metrics_acc();
             acc.push(rec);
             let m = acc.finish();
+            // Textually `finish()`'s own composition — `credits_cost(extra)`, else
+            // `stated_cost(extra)`, else `total_cost(per_model)` — and not a near-miss of it.
+            // `m.credits()` is the near-miss: `bump` inserts the key even at zero and the fold's
+            // guard is `c > 0.0`, so `credits: 1e-9` leaves `credits_micro: 0`, which
+            // `m.credits()` reports as `Some(0.0)` while the COST reports nothing. That is the
+            // one direction that could hide a divergence rather than invent one.
             m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_creation_tokens > 0
-                || m.credits().is_some()
+                || claude_replay_engine::seam::credits_cost(&m.extra).is_some()
                 || claude_replay_engine::seam::stated_cost(&m.extra).is_some()
         };
         let reporting = serde_json::json!({"type": "assistant", "message": {"id": "m",
             "model": "qwen3-max", "usage": {"input_tokens": 10, "output_tokens": 2}}});
         let silent = serde_json::json!({"type": "assistant",
             "message": {"id": "m", "model": "qwen3-max"}});
-        // The shape a native session really holds: an answer naming its request, with all three
-        // sub-keys a real anchor carries, and nothing of what it spent.
+        // The shape a native session really holds: an answer naming its request, with the three
+        // sub-keys every real anchor carries and no others — `request` and `response` are fixed
+        // 64-character hashes and `requestId` a uuid, on 3,099 of 3,099 anchors in the Qwenwork
+        // store and 28 of 28 in Qoder's, none of them parsing as JSON or holding a usage word —
+        // and nothing of what it spent.
         let anchored = serde_json::json!({"type": "assistant",
             "message": {"id": "m", "model": "qwen3-max"},
-            "requestTokenAnchor": {"requestId": "r1", "messageId": "m1", "sessionId": "s1"}});
+            "requestTokenAnchor": {
+                "requestId": "6f1d7a52-0000-4000-8000-000000000860",
+                "request": "0f4a1c8e2b7d6950a3c1e8f4b2d7069a5c3e1f8b4d2a7069c5e3a1f8b4d2a706",
+                "response": "a7069c5e3a1f8b4d2a7069c5e3a1f8b4d2a7069c5e3a1f8b4d2a7069c5e3a1f8"}});
         // Zeroed counts plus credits: what a Qoder CLI session reports, and the one shape where
-        // a tokens-only reading of the fold disagrees with the row.
+        // a tokens-only reading of the fold disagreed with the row.
         let credits_only = serde_json::json!({"type": "assistant", "message": {"id": "m",
             "model": "qoder-alias",
             "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 2.0}}});
-        for rec in [&reporting, &silent, &anchored, &credits_only] {
+        // The family's OTHER money key (#s662): what the opencode mirror's engine figured a step
+        // cost, in dollars, declared as its own coverage row. Without this record the helper's
+        // `stated_cost` leg holds nothing — a fold that stopped reading `cost_usd` stayed green.
+        let stated = serde_json::json!({"type": "assistant", "message": {"id": "m",
+            "model": "qwen3-max", "usage": {"cost_usd": 0.0123}}});
+        for rec in [&reporting, &silent, &anchored, &credits_only, &stated] {
             assert!(
                 (row.applies)(rec),
                 "each is an answer, so each is asked: {rec:?}"
@@ -16263,8 +16282,8 @@ mod tests {
                 "the row and the cost read one path, or one of them is lying: {rec:?}"
             );
         }
-        // The two places they are MEANT to differ. The row asks what the CLIENT WROTE, which is
-        // what a format sweep is for; the fold asks what THIS SESSION owes. So:
+        // Where they are MEANT to differ, each with its reason. The row asks what the CLIENT
+        // WROTE, which is what a format sweep is for; the fold asks what THIS SESSION owes. So:
         //
         // a copied reply (#s683) carries the other session's usage, and the fold skips it by
         // design (`copied_reply` in metrics.rs) — the row still counts the field as written,
@@ -16276,18 +16295,70 @@ mod tests {
             (row.present)(&copied) && !credited(&copied),
             "a copied reply is written here and billed there"
         );
-        // and a `usage` object holding nothing the cost reads is present for the sweep and
-        // worth nothing to the bill. Neither shape has been seen in either native store.
+        // a `usage` object holding nothing the cost reads is present for the sweep and worth
+        // nothing to the bill (`credits: 0.0`, `original_credits` alone, a cache-split-only or
+        // `service_tier`-only usage all measure as this shape);
         let hollow = serde_json::json!({"type": "assistant",
             "message": {"id": "m", "model": "qwen3-max", "usage": {}}});
         assert!(
             (row.present)(&hollow) && !credited(&hollow),
             "the client wrote the field, so the sweep counts it; there is nothing to bill"
         );
+        // and `billable: false` WITHDRAWS money the cost does read: the published rule is that a
+        // failed call deducts nothing (`metrics.rs`), so the credits are written and not owed.
+        // This one is why the list above is "where", not "the two places": the #s860 re-review
+        // found it by measurement after the first wording claimed completeness.
+        let refused = serde_json::json!({"type": "assistant", "message": {"id": "m",
+            "model": "qoder-alias",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 2.0,
+                      "billable": false}}});
+        assert!(
+            (row.present)(&refused) && !credited(&refused),
+            "a failed call's credits are written and deduct nothing"
+        );
+        // One more that no per-record fixture can express, so it is a clause rather than an
+        // assert: within ONE call the client REPEATS a cumulative usage on each line, so two
+        // lines both count as written while the fold credits the growth (`metrics.rs` measures
+        // 12 across two lines of 12, never 24). The row counts records; the fold counts money.
+        // None of these four has been seen in either native store.
         // And the direction that matters for a reader: the native shapes answer NO, which is
         // the 0% the row reports and the absent cost the viewer shows.
         assert!((row.present)(&reporting));
         assert!(!(row.present)(&silent) && !(row.present)(&anchored));
+    }
+
+    /// #s860: the fold reads ONE usage path, read off its own source, because no record can show
+    /// it. A second path the fold learned while the coverage row stayed on `/message/usage`
+    /// would make the row read 0% while the cost quietly counted — and a fixture cannot catch
+    /// it, since no client writes such a key, so the mutated fold credits exactly what the real
+    /// one does. Scoped to the money-ish pointers on purpose: a `/message/content` added for an
+    /// unrelated reason must not fail this, while `/message/tokenUsage` must.
+    #[test]
+    fn the_fold_reads_one_usage_path_in_its_source() {
+        let fold = include_str!("metrics.rs");
+        let mut money = std::collections::BTreeSet::new();
+        let mut rest = fold;
+        while let Some(at) = rest.find("pointer(\"/message/") {
+            rest = &rest[at + "pointer(\"".len()..];
+            let Some((path, _)) = rest.split_once('"') else {
+                break;
+            };
+            let low = path.to_ascii_lowercase();
+            if [
+                "usage", "token", "credit", "cost", "price", "billing", "quota",
+            ]
+            .iter()
+            .any(|w| low.contains(w))
+            {
+                money.insert(path.to_string());
+            }
+        }
+        assert_eq!(
+            money.into_iter().collect::<Vec<_>>(),
+            vec!["/message/usage".to_string()],
+            "the fold reads one usage path and the coverage row names it; a second one needs \
+             the row moved with it (#s860), not just a new pointer"
+        );
     }
 
     /// #s361: an inference type the cost does not know is a `record.key` row, while the two it
