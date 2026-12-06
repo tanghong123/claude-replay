@@ -16561,13 +16561,21 @@ mod tests {
     /// (`metrics.rs` up to its first `#[cfg(test)]`, comment lines left out) that begins
     /// `"/message/`, in any form (`pointer`, `pointer_mut`, a `const`, a piece of a `concat!`),
     /// must be one of the two non-money paths the fold reads (`/message/model`, `/message/id`)
-    /// or `MESSAGE_USAGE`'s own definition, which appears once. A new `/message/` path is
-    /// therefore a deliberate act whatever its name: `/message/spend`, which the #s860 census's
-    /// seven money words missed, fails it, and so do the same path written out beside the
-    /// accessor and a deeper read (`/message/usage/credits`) that should go through it. The
-    /// #s860 limits it no longer has: a money name outside a word list, a path built from a
-    /// `const` (the const's literal is in the file), a literal broken across lines (rustfmt never
-    /// splits a string literal, and a `concat!` piece still begins `"/message/`).
+    /// or `MESSAGE_USAGE`'s own definition, which appears once. Measured by mutation (#s868):
+    /// red for a second read beside the accessor (`/message/tokenUsage`, `/message/spend`), the
+    /// same path written out again, a deeper read of it (`/message/usage/credits`), a
+    /// `pointer_mut`, a path held in a `const` of its own, a `concat!("/message/", …)` piece, and
+    /// a new non-money read (`/message/content`).
+    ///
+    /// Two choices here reverse #s860's census, each on purpose. It now fires on ANY new
+    /// `/message/` path, not only one carrying a money word: the word list missed
+    /// `/message/spend`, and the fold reads two non-money message paths in all, so the cost of
+    /// the wider net is one line in `NOT_MONEY` on the rare day the fold reads a new field of the
+    /// message. The narrower alternative is #s860's word list, with its known miss. And a deeper
+    /// read of the usage object, which #s860 let through as the same path, now fails with its own
+    /// message: it IS the same object, so the rows need not move, but written out it would keep
+    /// the old path when the const moved, which is the drift #s868 removes; it goes through
+    /// `message_usage` and a key const instead.
     ///
     /// What it still cannot see, stated rather than widened: a `get("message")` chain, a read in
     /// another file, and a path assembled at run time. A money path outside `message` (the
@@ -16589,6 +16597,7 @@ mod tests {
         );
         const NOT_MONEY: &[&str] = &["/message/model", "/message/id"];
         let mut definitions = 0;
+        let mut deeper = Vec::new();
         let mut strays = Vec::new();
         for line in fold.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
@@ -16597,6 +16606,11 @@ mod tests {
                 let path = rest.split_once('"').map_or(rest, |(p, _)| p);
                 if path == MESSAGE_USAGE {
                     definitions += 1;
+                } else if path
+                    .strip_prefix(MESSAGE_USAGE)
+                    .is_some_and(|tail| tail.starts_with('/'))
+                {
+                    deeper.push(path.to_string());
                 } else if !NOT_MONEY.contains(&path) {
                     strays.push(path.to_string());
                 }
@@ -16604,10 +16618,20 @@ mod tests {
             }
         }
         assert_eq!(
-            (definitions, strays),
-            (1, Vec::<String>::new()),
-            "the fold names its money path once, in MESSAGE_USAGE, and reads it through \
-             message_usage; a new /message/ path is either another non-money read (list it in \
+            definitions, 1,
+            "the usage path is written once in the fold, as MESSAGE_USAGE, and read through \
+             message_usage everywhere else"
+        );
+        // A deeper read of the SAME object is no second path (b5b06716): the rows watch the
+        // object, not a leaf. But written out it keeps the old path when the const moves, so
+        // it goes through the accessor and a key, as the credits and cost_usd reads do.
+        assert!(
+            deeper.is_empty(),
+            "read {deeper:?} as message_usage(v) and a key const, not as a path written out"
+        );
+        assert!(
+            strays.is_empty(),
+            "a new /message/ path {strays:?} is either another non-money read (list it in \
              NOT_MONEY) or a second money path, which needs the coverage rows moved with it \
              (#s860, #s868)"
         );
