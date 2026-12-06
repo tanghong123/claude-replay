@@ -1866,15 +1866,15 @@ does report, per session, as `model.unpriced`. An adapter that declares nothing 
 all: before #s850, `--field-coverage` over an agy transcript answered `read 0 transcript(s)`,
 which was the Qoder, QoderWork and Qwenwork families' state until #s851 declared theirs. Those
 three share one list per family, so what each leg rests on differs: Qoder was measured on a real
-store; Qwenwork only on MIRRORS this crate writes, which measure the projector and not the client;
-and QoderWork is DECLARED but unmeasured — neither box has such a store, so its rows are a reading
-of the fold, not of a client. A row there watches the path the COST reads, never a nearer one that
-would read full while the fold got nothing: Qoder's `assistant.requestId` sits at 0 of 28 (0 of
-3,602 over both stores) because the client writes its id at `requestTokenAnchor.requestId`
-instead, and that 0% is the finding — a standing 0 cannot FLAG, since the comparison is against
-earlier versions, so it is a line to read and not an alarm to wait for. The declaration is held by
-`tests/field_coverage.rs`, whose agy case counts the records each row is asked of, since that is
-the whole claim.
+store; Qwenwork on a native store on one box and, on the other, only on the MIRRORS this crate
+writes, which measure the projector and not the client; and QoderWork is DECLARED but unmeasured —
+neither box has such a store, so its rows are a reading of the fold, not of a client. A row there
+watches the path the COST reads, never a nearer one that would read full while the fold got
+nothing: Qoder's `assistant.requestId` sits at 0 of 28 (0 of 3,602 over both stores) because the
+client writes its id at `requestTokenAnchor.requestId` instead, and that 0% is the finding — a
+standing 0 cannot FLAG, since the comparison is against earlier versions, so it is a line to read
+and not an alarm to wait for. The declaration is held by `tests/field_coverage.rs`, whose agy case
+counts the records each row is asked of, since that is the whole claim.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
