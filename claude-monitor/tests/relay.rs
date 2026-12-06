@@ -137,13 +137,15 @@ impl World {
         .unwrap();
 
         // The stand-in herdr, on PATH as `herdr`. A pid in `stop.pid` is stopped at the first
-        // `pane read` (#s880: after the relay's scan, before its last look), once `ps` says so.
+        // `pane read` (#s880: after the relay's scan, before its last look), once `ps` says so,
+        // waiting at most 4 s: the binary gives each herdr step 5 s (`HERDR_STEP`), so a longer
+        // wait under load would read as a herdr that never answered.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
             &stub.join("herdr"),
             &format!(
-                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') if [ -f '{d}/stop.pid' ]; then p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP \"$p\"; i=0; until ps -o stat= -p \"$p\" | grep -q T || [ $i -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi; cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') if [ -f '{d}/stop.pid' ]; then p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP \"$p\"; i=0; until ps -o stat= -p \"$p\" | grep -q T || [ $i -ge 80 ]; do sleep 0.05; i=$((i+1)); done; fi; cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
                 d = dir.display(),
                 t = transcript.display(),
             ),
