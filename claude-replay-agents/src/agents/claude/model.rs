@@ -16199,6 +16199,58 @@ mod tests {
         assert!(!(split.applies)(&failed), "an API failure is not an answer");
     }
 
+    /// #s860: the QoderWork family's usage row watches the path the COST reads, held by the two
+    /// ANSWERING EACH OTHER rather than by a sentence that can go stale.
+    ///
+    /// Why it is worth a case. The native Qoder and Qwenwork clients compute token counts per
+    /// answer and write them only into their own rotating log segments, never into the
+    /// transcript, so every answer of such a session reads 0 and the row reads 0%. The only
+    /// usage-sounding key the transcript does carry is `requestTokenAnchor`, whose three
+    /// sub-keys are identifiers — measured, 3,099 of them on this box's Qoder store, every one
+    /// a string. A later reader who taught the fold to credit from a nearer path without moving
+    /// the row would leave the row reading full while the cost got nothing, or the reverse: the
+    /// row at 0% while the cost quietly counted. That is the drift this refuses.
+    #[test]
+    fn the_qwork_usage_row_answers_exactly_when_the_fold_credits_the_answer() {
+        let row = QWORK_FAMILY_COVERAGE_FIELDS
+            .iter()
+            .find(|f| f.name == "assistant.message.usage")
+            .unwrap();
+        // What the FOLD makes of one answer, through the accumulator the family's adapter hands
+        // out (`metrics_acc` in adapters.rs declares exactly these runtime keys).
+        let credited = |rec: &Value| {
+            let mut acc =
+                crate::agents::claude::metrics::MetricsAcc::recording(&["context", "effort"]);
+            acc.push(rec);
+            let m = acc.finish();
+            m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_creation_tokens > 0
+        };
+        let reporting = serde_json::json!({"type": "assistant", "message": {"id": "m",
+            "model": "qwen3-max", "usage": {"input_tokens": 10, "output_tokens": 2}}});
+        let silent = serde_json::json!({"type": "assistant",
+            "message": {"id": "m", "model": "qwen3-max"}});
+        // The shape a native session really holds: an answer naming its request and nothing of
+        // what it spent.
+        let anchored = serde_json::json!({"type": "assistant",
+            "message": {"id": "m", "model": "qwen3-max"},
+            "requestTokenAnchor": {"requestId": "r1"}});
+        for rec in [&reporting, &silent, &anchored] {
+            assert!(
+                (row.applies)(rec),
+                "each is an answer, so each is asked: {rec:?}"
+            );
+            assert_eq!(
+                (row.present)(rec),
+                credited(rec),
+                "the row and the cost read one path, or one of them is lying: {rec:?}"
+            );
+        }
+        // And the direction that matters for a reader: the native shapes answer NO, which is
+        // the 0% the row reports and the absent cost the viewer shows.
+        assert!((row.present)(&reporting));
+        assert!(!(row.present)(&silent) && !(row.present)(&anchored));
+    }
+
     /// #s361: an inference type the cost does not know is a `record.key` row, while the two it
     /// accounts for are silent, since the census otherwise stops at a record's top level.
     #[test]

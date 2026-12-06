@@ -1874,7 +1874,30 @@ nothing: Qoder's `assistant.requestId` sits at 0 of 28 (0 of 3,602 over both sto
 client writes its id at `requestTokenAnchor.requestId` instead, and that 0% is the finding — a
 standing 0 cannot FLAG, since the comparison is against earlier versions, so it is a line to read
 and not an alarm to wait for. The declaration is held by `tests/field_coverage.rs`, whose agy case
-counts the records each row is asked of, since that is the whole claim.
+counts the records each row is asked of, since that is the whole claim. **The row and the fold are
+held to ONE path** (#s860, `the_qwork_usage_row_answers_exactly_when_the_fold_credits_the_answer`):
+the family's `assistant.message.usage` row and the accumulator its adapter hands out must answer
+the same of every answer, so a reader who teaches the cost a nearer path without moving the row —
+leaving the row reading full while the cost gets nothing, or the row at 0% while the cost quietly
+counts — goes red instead of drifting.
+
+**A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
+(#s860): both clients compute the four counts per answer — input, output, cache read, cache
+creation — and write them only into their own rotating log segments (Qwenwork 813
+`model.response.completed` and 16 `turn.finished`; Qoder 3 `turn.finished` and 2
+`fork.agent.completed`), never into the transcript a reader reads, whose one usage-sounding key is
+`requestTokenAnchor` and whose three sub-keys are identifiers. Reading those logs instead is ruled
+out by coverage, not by taste: of 2,486 log session folders, 4 name a session that has a
+transcript and only 6 segment files carry counts, and they rotate with no format sweep watching
+them. So such a session shows `0 in · 0 out` and NO cost — not a false `~$0.00`, since
+`total_cost` skips an all-zero model bucket on purpose — and the monitor's ledger gives it no cost
+entry, which leaves a project total that omits a whole agent's spend reading as complete. Whether
+the cost should say `unpriced` there is #s864, Hong's: the fix would break
+`design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch — on
+the exact condition (a
+session with answers, not one of them reporting usage) 0 of 273 Claude sessions fire, all
+1,129,098 Claude answers carrying usage, 0 codex, 0 antigravity, and 10 of 10 native-family
+sessions.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
