@@ -1843,7 +1843,32 @@ makes the cost a silent lower bound. Each adapter declares the short list its co
 the report gives each field's fill rate per client version, flagging the newest version that
 writes one clearly (`coverage::DROP`, 20 points) less often than the best version before it. Run
 over a window (`--since 14d`), a drop is the news: a client update stopped writing something the
-cost or a card reads. **Which records a row is asked of decides what it can catch** (#s850): a row
+cost or a card reads. **A version is judged against its own ENGINE LINE alone** (#s855, Hong's
+choice on #s861): reading a version as one client's past holds while one agent means one client,
+and stops holding for a family that pools engines — Qwenwork picks an engine per chat, so a chat
+on its bundled opencode engine is mirrored under the ENGINE's version (45.4% of 4,246 answers
+carry `assistant.message.usage`, engine 1.18.18-beta-26111701) beside native chats under the
+CLIENT's (0 of 1,058, client 1.1.71), two lines of one agent that each read as the other's past.
+No choice of DENOMINATOR fixes it, which is why the fix is not a declaration: the counts never
+pooled, being keyed by version already, so the defect was in the COMPARISON. `TranscriptAdapter::
+coverage_line` answers which line a transcript belongs to (`None`, the default, is the one line
+every other agent has), `Tally::record` keeps its meaning and `record_in_line` carries a line, and
+`rows()` groups by (agent, field, line); `Row` is unchanged and the line is never emitted, so the
+`--json` row keeps its keys and values, and with no line named the grouping is what it always was,
+down to the order. The family answers by PROVENANCE — a transcript under one of the mirrors this
+crate writes — never by the shape of a version string, since the projector writes the family's
+ordinary shapes precisely so every reader takes a mirror as any other transcript. An adapter that
+pools engines without naming them keeps the default and keeps the defect: the report cannot tell
+apart lines the adapter does not. Today the engine line sorts newest (18 beats 1 at the second
+component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
+engine's, which a client 1.19 would, and that is the direction the cases are written in. The
+person's table, which shows one row per agent and field, now prefers a DROPPED row when it must
+choose, or a healthy sibling line would hide a real drop. The cases are
+`two_engine_lines_of_one_agent_are_never_each_others_past` (the lines apart, the same counts
+pooled, and a real drop inside one line),
+`two_engine_lines_of_one_family_are_not_each_others_past` and
+`a_drop_inside_one_engine_line_is_still_shown_to_a_person` (both end-to-end through the binary over
+a store holding both lines). **Which records a row is asked of decides what it can catch** (#s850): a row
 asked only of the records that already carry what it watches has nothing left to count when the
 field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
 Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then
