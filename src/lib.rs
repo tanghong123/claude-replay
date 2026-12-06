@@ -367,21 +367,59 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             Some(_) => {}
         }
     }
-    // The AGENT column holds `agent/line` where a line is named, and widens to fit it — only
-    // then, so a box whose adapters name none prints exactly what it printed before.
+    // The AGENT column holds `agent/line` where a line is named, and its FLOOR is 18 only then,
+    // 8 otherwise. Both floors are the widths this table printed before #s865; neither means the
+    // column stays there, since a cell wider than its floor widens it.
     let named = shown.iter().any(|r| r.line.is_some());
-    let agent_w = if named { 18 } else { 8 };
     let who = |r: &claude_replay_core::coverage::Row| match &r.line {
         Some(line) => format!("{}/{line}", r.agent),
         None => r.agent.to_string(),
     };
+    // Every left column is as wide as the rows actually SHOWN, floored at the width it printed
+    // before, so a longer cell no longer pushes the columns after it out of line with its
+    // neighbours' rows (#s865). TWO overflows are live, and mutating one width at a time says
+    // which case catches each: NEWEST's 12 against an engine version of 21, the row the owner
+    // met (`the_table_columns_line_up_for_a_box_with_two_engine_lines`); and, where no adapter
+    // names a line, AGENT's 8 against `antigravity` at 11 and `qoderwork` at 9, which needs no
+    // engine line at all (`…_for_a_box_whose_agents_are_named_differently`).
+    //
+    // FIELD's widening is the one a case cannot yet reach: the longest name declared is 43, of
+    // 36 entries across the adapters' five `COVERAGE_FIELDS` blocks, 22 of them distinct. So
+    // pinning that width back leaves every case green and only its FLOOR is held, which the pin
+    // case does along with the other three — it compares the whole header byte for byte. The
+    // 18 is likewise a guess that holds rather than a measurement: `qwenwork/opencode` is 17,
+    // and `opencode` is the only line name `coverage_line_for` returns.
+    //
+    // Byte-identity holds exactly where every cell fits its floor, and is NOT universal: an
+    // `antigravity` box's column goes from 8 to 11, because 8 never fitted the name — that box's
+    // old output is the misaligned one. Reachable only since #s850 and #s851 of 2026-12-05 gave
+    // that agent declared fields and `qoderwork` its 9, though the 8-wide column dates from #363:
+    // old code, newly exposed, rather than a defect anyone lived with for long.
+    let agent_w = shown
+        .iter()
+        .map(|r| who(r).chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(if named { 18 } else { 8 });
+    let field_w = shown
+        .iter()
+        .map(|r| r.field.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(46);
+    let version_w = shown
+        .iter()
+        .map(|r| r.version.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(12);
     println!(
-        "{:<agent_w$} {:<46} {:<12} {:>8} {:>7} {:>7}",
+        "{:<agent_w$} {:<field_w$} {:<version_w$} {:>8} {:>7} {:>7}",
         "AGENT", "FIELD", "NEWEST", "RECORDS", "RATE", "USUAL"
     );
     for r in &shown {
         println!(
-            "{:<agent_w$} {:<46} {:<12} {:>8} {:>6.1}% {:>7}{}",
+            "{:<agent_w$} {:<field_w$} {:<version_w$} {:>8} {:>6.1}% {:>7}{}",
             who(r),
             r.field,
             r.version,
