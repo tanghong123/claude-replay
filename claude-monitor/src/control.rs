@@ -2266,7 +2266,7 @@ impl Drop for Answering {
 /// only Enter submits a written answer the pane shows in its choice; a digit picks at once, and an
 /// Enter after one could reach the input box. One answer at a time per pane. Right before its
 /// first key the agent must still hold the pane's foreground (#s880, as the send's last look,
-/// [`agent_holds_foreground`]; `pid` is the process the target resolved to). Later keys are not
+/// `agent_holds_foreground`; `pid` is the process the target resolved to). Later keys are not
 /// checked again: after a Ctrl-Z they may reach the shell's line (more digits, a Tab, a written
 /// answer's text, which carries no newline, `parse_answer`), but never an Enter after text there,
 /// since the `Label` read fails on a frame that no longer changes.
