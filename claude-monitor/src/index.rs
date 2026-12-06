@@ -11018,6 +11018,126 @@ n/Users/x/proj
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
+    /// #s854: a BRANCH joins its parent's family, as a fork does. Client 2.1.337's `/branch`
+    /// opens a session with copies of its parent's records, each keeping the parent's record
+    /// whole with the `sessionId` rewritten and `forkedFrom` added, and writes its own
+    /// `derived-from` only after them — past the 64 KB head on the one branch session measured,
+    /// whose earliest sits at byte 414,060 of 5,084,158 — so `forkedFrom` on an early copy is the
+    /// only name of the parent in reach. This fixture therefore carries no `derived-from` at all.
+    ///
+    /// The byte-level case is held by `a_branch_names_its_parent_through_forked_from` in the
+    /// adapter. What this holds is the monitor's own wiring, which needed NO change: the scan
+    /// already asks the adapter for a fork origin, so the family follows. Before, such a session
+    /// was a family of one.
+    #[test]
+    fn a_claude_branch_joins_its_parents_family() {
+        struct RestoreStores([(&'static str, Option<std::ffi::OsString>); 2]);
+        impl Drop for RestoreStores {
+            fn drop(&mut self) {
+                for (name, previous) in &self.0 {
+                    match previous {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+        let scratch = std::env::temp_dir().join(format!("cm-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let _state_env = StateEnv::set(scratch.join("state"));
+        let variables = ["CLAUDE_PROJECTS_DIR", "CLAUDE_DESKTOP_SESSIONS_DIR"];
+        let _restore = RestoreStores(variables.map(|name| (name, std::env::var_os(name))));
+        let cwd = scratch.join("branch-project");
+        let slug = cwd.display().to_string().replace(['/', '.'], "-");
+        let store = scratch.join("claude/projects");
+        let dir = store.join(&slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(scratch.join("desktop")).unwrap();
+        std::env::set_var("CLAUDE_PROJECTS_DIR", &store);
+        std::env::set_var("CLAUDE_DESKTOP_SESSIONS_DIR", scratch.join("desktop"));
+
+        let parent = "7b6d1f3e-2e75-4c3f-ab62-7640000000a1";
+        let branch = "7b6d1f3e-2e75-4c3f-ab62-7640000000b2";
+        let turn = |sid: &str, prompt: &str, at: u32| {
+            [
+                json!({"type":"user","entrypoint":"cli","sessionId":sid,"cwd":cwd,
+                    "uuid":format!("u-{sid}"),"version":"2.1.337",
+                    "timestamp":format!("2026-12-05T04:{at:02}:01.000Z"),
+                    "message":{"role":"user","content":prompt}}),
+                json!({"type":"assistant","sessionId":sid,"cwd":cwd,"uuid":format!("a-{sid}"),
+                    "parentUuid":format!("u-{sid}"),"version":"2.1.337",
+                    "timestamp":format!("2026-12-05T04:{at:02}:02.000Z"),
+                    "message":{"role":"assistant","model":"claude-opus-5-5",
+                        "content":[{"type":"text","text":"ok"}]}}),
+            ]
+        };
+        let write = |sid: &str, head: Vec<Value>, prompt: &str, at: u32| {
+            let body: String = head
+                .into_iter()
+                .chain(turn(sid, prompt, at))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            std::fs::write(dir.join(format!("{sid}.jsonl")), body).unwrap();
+        };
+        let index = Index::new(
+            scratch.join("cache"),
+            scratch.join("state"),
+            vec![Agent::CLAUDE],
+        );
+        write(parent, vec![], "Plan the release", 0);
+        // The four head records measured ahead of the copies, then one copy: the parent's own
+        // record, its version kept and its id rewritten, with `forkedFrom` naming the parent and
+        // the message it came from.
+        write(
+            branch,
+            vec![
+                json!({"type":"history-suppression","sessionId":branch}),
+                json!({"type":"session-owner","sessionId":branch}),
+                json!({"type":"api-request-route","sessionId":branch}),
+                json!({"type":"api-request-route","sessionId":branch}),
+                json!({"type":"user","sessionId":branch,"cwd":cwd,"uuid":"u-copied",
+                    "version":"2.1.336","timestamp":"2026-12-05T03:59:00.000Z",
+                    "forkedFrom":{"sessionId":parent,"messageUuid":"u-copied"},
+                    "message":{"role":"user","content":"Plan the release"}}),
+            ],
+            "Try the other way",
+            5,
+        );
+        let listed: Value = serde_json::from_str(&index.sessions_json(|_| {})).unwrap();
+        let mut rows = Vec::new();
+        fn walk(v: &Value, out: &mut Vec<Value>) {
+            match v {
+                Value::Object(o) => {
+                    if o.get("id").is_some() && o.get("family").is_some() {
+                        out.push(v.clone());
+                    }
+                    o.values().for_each(|c| walk(c, out));
+                }
+                Value::Array(a) => a.iter().for_each(|c| walk(c, out)),
+                _ => {}
+            }
+        }
+        walk(&listed, &mut rows);
+        let row = |sid: &str| {
+            rows.iter()
+                .find(|r| r["id"] == sid)
+                .unwrap_or_else(|| panic!("{sid} is listed: {rows:?}"))
+                .clone()
+        };
+        assert_eq!(
+            row(branch)["family"],
+            parent,
+            "the branch is in its parent's family"
+        );
+        assert_eq!(
+            row(branch)["isFork"],
+            true,
+            "and is grouped as a fork is, by the one family rule"
+        );
+        assert_eq!(row(parent)["family"], parent);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
     /// #s653 (#s652's correction note): a resume with no prompt after it leaves the client's
     /// ledger, `derived-from` and the data-flow records, as the transcript's newest lines. None of
     /// them carries a timestamp, so the content clock stays where the conversation left it: the
