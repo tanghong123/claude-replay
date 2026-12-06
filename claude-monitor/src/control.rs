@@ -3181,6 +3181,50 @@ mod tests {
         }
     }
 
+    /// #s874 on the raw bytes: two scrolled boxes and one collapsed paste, captured from a real
+    /// Claude Code 2.1.337 in a scratch config for #s872, all read as drafts. Kept outside this
+    /// public repository like the captures above; point `CR_BOX_CAPTURES` at their directory and
+    /// run with `--ignored`. Each file is checked against its digest before it is read.
+    #[test]
+    #[ignore = "needs CR_BOX_CAPTURES: raw pane captures kept outside this public repository"]
+    fn herdr_input_line_reads_real_scrolled_and_collapsed_boxes_as_drafts() {
+        let expected: &[(&str, &str, bool)] = &[
+            (
+                "02-pasted-22x50-400-words.ansi",
+                "5ed2c8a9a560579b93ef6233e396b44acdc3bfcdefa268b973aa75bdc7ac3dce",
+                true,
+            ),
+            (
+                "02-pasted-22x50-700-words.ansi",
+                "b912ba3ec167c41ef2f7d92a6298c2d600322407b8b6b11802d8f61535869131",
+                true,
+            ),
+            (
+                "02-pasted-100x50-2000-words.ansi",
+                "cdf78df58f9758fc001ddba2297d0d09f0ca382d9f96a5617d384d5dc9cc0b71",
+                false,
+            ),
+        ];
+        let dir =
+            std::path::PathBuf::from(std::env::var("CR_BOX_CAPTURES").expect("CR_BOX_CAPTURES"));
+        for (name, digest, scrolled) in expected {
+            let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(&bytes))
+            };
+            assert_eq!(&got, digest, "{name} is not the capture");
+            let screen = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{name} is not UTF-8"));
+            assert_eq!(herdr_input_line(&screen), InputLine::Draft, "{name}");
+            let lines: Vec<&str> = screen.lines().collect();
+            assert_eq!(
+                herdr_box_body(&lines).map(|(_, s)| s),
+                Some(*scrolled),
+                "{name}"
+            );
+        }
+    }
+
     /// A draft taller than the box's visible height is SCROLLED by the client, and the shape it
     /// leaves is measured rather than imagined (2.1.337 in a scratch config, for #s872): the top
     /// rule becomes `─── ↑ N more ───` and the PROMPT LINE goes with the hidden lines, so the
@@ -3276,9 +3320,14 @@ mod tests {
                 .join("\n"),
             ),
         ];
-        for (what, screen) in &missed {
-            assert_eq!(herdr_input_line(screen), InputLine::Missing, "{what}");
-        }
+        // Every miss is read before the verdict, so a mutation's failure names each shape it let
+        // through, not only the first.
+        let read_as_a_box: Vec<&str> = missed
+            .iter()
+            .filter(|(_, screen)| herdr_input_line(screen) != InputLine::Missing)
+            .map(|(what, _)| *what)
+            .collect();
+        assert!(read_as_a_box.is_empty(), "read as a box: {read_as_a_box:?}");
         // The image counter reads a scrolled box by what it shows. The images were pasted first,
         // so they scroll out of sight first, and the count comes out LOW, which holds.
         let images = draft_under(&indicator("\u{2191} 1 more")).replacen(
