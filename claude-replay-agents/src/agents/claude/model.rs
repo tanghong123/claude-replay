@@ -2657,20 +2657,22 @@ const USAGE_KEYS_READ: &[&str] = &[
     "speed",
     // Advisor calls (#s361), whose entry types have a census of their own.
     "iterations",
+    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
+    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
+    // every token category for Claude 4.6 and later (data residency pricing), which the fold
+    // carries apart (`TokenCounts::us_inference`) and `pricing.json`'s `data_residency` rule prices
+    // (#s883). Known only for the words `USAGE_INFERENCE_GEO_KNOWN` lists: any other is a region
+    // nothing prices.
+    USAGE_INFERENCE_GEO,
 ];
 
 /// The keys inside `message.usage` looked at and left unread (#s882), each with what was seen
 /// (the same measurement as `USAGE_KEYS_READ`). Adding one is the deliberate act the
 /// `TOOL_RESULT_KNOWN_IGNORED` list is: it says the key carries nothing the cost or a card uses.
-/// Three of them are known only for the values measured (`usage_value_known`), since another value
-/// would be money the cost does not price: any other is reported under the key's own row.
+/// Two of them, and `inference_geo` among the read keys, are known only for the values measured or
+/// priced (`usage_value_known`), since another value would be money the cost does not price: any
+/// other is reported under the key's own row.
 const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
-    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
-    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
-    // every token category for Claude 4.6 and later (data residency pricing), which the fold
-    // carries apart (`TokenCounts::us_inference`) and `pricing.json`'s `data_residency` rule prices
-    // since #s883, so `us` is known too; any other word is a region nothing prices.
-    USAGE_INFERENCE_GEO,
     // `{thinking_tokens}`, non-zero on 235,823 objects: a breakdown of `output_tokens`, which the
     // cost already counts whole (above `output_tokens` on 4, so not always a strict subset, which
     // changes nothing while the cost reads the total).
