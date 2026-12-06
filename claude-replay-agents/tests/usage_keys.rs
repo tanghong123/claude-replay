@@ -69,14 +69,23 @@ fn a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches() {
         usage_rows(
             &ClaudeAdapter,
             &claude_null_fallback()
-                .replace(r#""inference_geo":"global""#, r#""inference_geo":"us""#)
+                .replace(r#""inference_geo":"global""#, r#""inference_geo":"eu""#)
                 .replace(r#""web_search_requests":0"#, r#""web_search_requests":2"#)
         ),
         claude_rows(&[
             "assistant.usage.inference_geo",
             "assistant.usage.server_tool_use"
         ]),
-        "a US-only request (priced 1.1x) and a web search (unpriced) are news"
+        "a region nothing prices and a web search (unpriced) are news"
+    );
+    assert_eq!(
+        usage_rows(
+            &ClaudeAdapter,
+            &claude_null_fallback()
+                .replace(r#""inference_geo":"global""#, r#""inference_geo":"us""#)
+        ),
+        vec![],
+        "a US-only request is known: the cost prices it 1.1x (#s883)"
     );
     assert_eq!(
         usage_rows(&ClaudeAdapter, CREDITED),
