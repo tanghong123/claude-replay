@@ -2264,11 +2264,14 @@ impl Drop for Answering {
 /// then type the answer's steps (`dialog::steps`) through the socket, reading the pane wherever a
 /// step must be seen to have taken before the next, and at the end until that dialog has gone. The
 /// only Enter submits a written answer the pane shows in its choice; a digit picks at once, and an
-/// Enter after one could reach the input box. One answer at a time per pane.
+/// Enter after one could reach the input box. One answer at a time per pane. Right before its
+/// first key the agent must still hold the pane's foreground (#s880, as the send's last look,
+/// [`agent_holds_foreground`]; `pid` is the process the target resolved to).
 pub fn herdr_answer(
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     fingerprint: &str,
     answer: &dialog::Answer,
@@ -2278,20 +2281,27 @@ pub fn herdr_answer(
         socket,
         pane,
         sid,
+        pid,
         client_wait,
         fingerprint,
         answer,
+        &read_bounded,
     )
 }
 
+/// [`herdr_answer`] with the herdr program and how the agent's process is read (`read_ps`,
+/// [`read_bounded`] outside tests).
+#[allow(clippy::too_many_arguments)]
 fn herdr_answer_with(
     program: &std::ffi::OsStr,
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     fingerprint: &str,
     answer: &dialog::Answer,
+    read_ps: &dyn Fn(&[&str]) -> String,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
     // Keyed by the server too: two herdr servers' pane ids repeat.
@@ -2325,12 +2335,21 @@ fn herdr_answer_with(
     // where a dialog just like this one stands in its place (two alike permissions in a row).
     let last = steps.len().saturating_sub(1);
     let mut before = String::new();
+    let mut foreground_read = false;
     for (i, step) in steps.into_iter().enumerate() {
         if i == last {
             before = herdr_screen(program, &socket, pane).map_err(|e| match e {
                 HerdrSendError::Failed(e) if typed => part_way(format!("{e:#}")),
                 e => e,
             })?;
+        }
+        // #s880: right before the first key (a digit, or a Tab after ticks already as asked),
+        // after every screen read before it, the agent must still hold the pane's foreground. A
+        // client suspended with Ctrl-Z leaves its last frame drawn, the dialog included, so the
+        // reads above pass, and the shell would take the keys. Nothing has been typed yet.
+        if !foreground_read && matches!(step, dialog::Step::Type(_) | dialog::Step::Key(_)) {
+            agent_holds_foreground(pid, read_ps).map_err(HerdrSendError::Held)?;
+            foreground_read = true;
         }
         match step {
             dialog::Step::Type(text) => {
@@ -2766,6 +2785,7 @@ pub fn answer_route(idx: &index::Index, req: &claude_replay_html::Request) -> Ht
         socket.as_deref(),
         pane,
         &sid,
+        target.pid,
         target.client_wait,
         &fingerprint,
         &answer,
@@ -5422,14 +5442,20 @@ mod tests {
 
     impl HerdrWorld {
         fn answer(&self, fingerprint: &str, answer: dialog::Answer) -> Result<(), HerdrSendError> {
+            let read = |args: &[&str]| {
+                self.ps.borrow_mut().push(args.join(" "));
+                self.stat.borrow().clone()
+            };
             herdr_answer_with(
                 self.fake.as_os_str(),
                 self.socket.to_str(),
                 "w1:p2",
                 SID,
+                PID,
                 false,
                 fingerprint,
                 &answer,
+                &read,
             )
         }
         fn shown(&self) -> Option<dialog::Dialog> {
@@ -5583,6 +5609,75 @@ mod tests {
             "{calls}"
         );
         assert!(!calls.contains("enter"), "{calls}");
+    }
+
+    /// #s880: a client suspended with Ctrl-Z leaves its last frame drawn, the dialog included, and
+    /// herdr's word stays as it was, so the dialog reads as open and unchanged; only `ps` says the
+    /// shell holds the pane. So the answer reads the process right before its first key, after
+    /// every screen read before it, and a stopped or backgrounded agent, or a state it cannot
+    /// read, gets no key: not a permission's digit, nor the Tab after ticks already as asked
+    /// (whose first key comes after the ticks were read off the screen). In the foreground the
+    /// same Tab goes out, the process read once.
+    #[test]
+    fn a_herdr_answer_holds_when_its_agent_left_the_foreground() {
+        let multi = dialog_fixture("question-multi-toggled.txt");
+        for (stat, why) in [
+            ("T", "suspended or in the background"),
+            ("T+", "suspended or in the background"),
+            ("S", "suspended or in the background"),
+            ("", "could not be read"),
+        ] {
+            for (fixture, answer) in [
+                ("permission-bash.txt", dialog::Answer::Choice(1)),
+                (
+                    "question-multi-toggled.txt",
+                    dialog::Answer::Choices(vec![1, 3]),
+                ),
+            ] {
+                let w = HerdrWorld::new("fa");
+                w.set(&blocked(), &dialog_fixture(fixture));
+                let fp = w.shown().expect(fixture).fingerprint();
+                *w.stat.borrow_mut() = stat.into();
+                let server = w.serve((blocked(), screen("\u{276f}\u{a0}")));
+                let held = w.answer(&fp, answer);
+                // The stand-in server waits for a connection: give it an empty one if the answer
+                // made none, then read what it was sent.
+                let _ = std::os::unix::net::UnixStream::connect(&w.socket);
+                let request = server.join().unwrap_or_default();
+                assert!(
+                    matches!(held, Err(HerdrSendError::Held(ref r)) if r.contains(why)),
+                    "{stat:?} {fixture}: {}",
+                    shown(&held)
+                );
+                assert!(request.is_empty(), "{stat:?} {fixture}: typed {request}");
+                let calls = w.calls();
+                assert!(!calls.contains("send-keys"), "{stat:?} {fixture}: {calls}");
+                assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"], "{stat:?} {fixture}");
+            }
+        }
+
+        // In the foreground the ticks already as asked are tabbed past: the read is no wall.
+        let w = HerdrWorld::new("fb");
+        w.set(&blocked(), &multi);
+        let fp = w.shown().unwrap().fingerprint();
+        std::fs::write(
+            w.screen.with_extension("txt.keys"),
+            dialog_fixture("question-second-tab.txt"),
+        )
+        .unwrap();
+        let answered = w.answer(&fp, dialog::Answer::Choices(vec![1, 3]));
+        assert!(answered.is_ok(), "{}", shown(&answered));
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 tab").count(),
+            1,
+            "{calls}"
+        );
+        assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"]);
+        assert!(
+            w.listener.borrow().is_some(),
+            "nothing typed over the socket"
+        );
     }
 
     /// #s298: a plan's text is read only from the plans of a client home whose `sessions/` records

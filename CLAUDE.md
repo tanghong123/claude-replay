@@ -947,7 +947,10 @@ shell tty is not read. The cases are `a_herdr_session_whose_agent_left_the_foreg
 `a_herdr_send_holds_when_its_agent_left_the_foreground`, `a_relay_waits_while_its_agent_is_stopped`
 (the stand-in agent now runs on a pty of `script`'s) and
 `real_suspended_and_stale_box_screens_read_as_they_did` (the suspended screens read Empty, the
-stale box above a dialog Missing, `tests/fixtures/screens/`). Then the
+stale box above a dialog Missing, `tests/fixtures/screens/`). The dialog answer reads it again
+too, right before its first key (#s880, `a_herdr_answer_holds_when_its_agent_left_the_foreground`),
+and `a_relay_waits_for_an_agent_stopped_after_its_scan` stops the stand-in between the relay's scan
+and its paste. Then the
 prompt goes over the socket (`pane.send_text`, one JSON line, its reply's id matched: `pane
 send-text` takes the text only as an argv), with a CR made a newline and every other control
 character dropped (`herdr_text`: tmux's bracketed paste keeps them inert, herdr's was not measured); the pane is read AGAIN (still this session, no dialog,

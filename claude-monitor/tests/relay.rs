@@ -136,13 +136,14 @@ impl World {
         )
         .unwrap();
 
-        // The stand-in herdr, on PATH as `herdr`.
+        // The stand-in herdr, on PATH as `herdr`. A pid in `stop.pid` is stopped at the first
+        // `pane read` (#s880: after the relay's scan, before its last look), once `ps` says so.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
             &stub.join("herdr"),
             &format!(
-                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') if [ -f '{d}/stop.pid' ]; then p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP \"$p\"; i=0; until ps -o stat= -p \"$p\" | grep -q T || [ $i -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi; cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
                 d = dir.display(),
                 t = transcript.display(),
             ),
@@ -424,7 +425,11 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = Command::new("kill").arg(self.pid.to_string()).status();
+        // A case may stop the stand-in (#s877, #s880) and panic before it goes on: go on, then
+        // end it, rather than leave it to the pty's hangup.
+        let pid = self.pid.to_string();
+        let _ = Command::new("kill").args(["-CONT", &pid]).status();
+        let _ = Command::new("kill").args(["-KILL", &pid]).status();
         let _ = self.mux.kill();
         let _ = self.mux.wait();
         if !std::thread::panicking() {
@@ -561,6 +566,31 @@ fn a_relay_waits_while_its_agent_is_stopped() {
     let (line, stderr, code) = w.relay("z1", "ls\nhello", true);
     assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
     assert_eq!(w.sent().len(), 1, "one paste");
+}
+
+/// #s880: stopped AFTER the scan found it in the foreground, in the moment before the paste (the
+/// stand-in herdr stops it at its first `pane read`, the send's own look): the send's last look
+/// reads the process again and holds, so the relay waits, nothing typed and nothing kept. The
+/// scan's own refusal would say the same words, so what proves it is the last look is that herdr
+/// was asked for the pane at all, which the scan never does.
+#[test]
+fn a_relay_waits_for_an_agent_stopped_after_its_scan() {
+    let w = World::new("y");
+    std::fs::write(w.dir.join("stop.pid"), w.pid.to_string()).unwrap();
+    let (line, stderr, code) = w.relay("y1", "ls\nhello", true);
+    assert!(
+        !w.dir.join("stop.pid").exists(),
+        "the stand-in herdr stopped it: {}",
+        w.calls()
+    );
+    assert!(w.calls().contains("pane read w1:p2"), "{}", w.calls());
+    assert_eq!(code, 75, "{line} {stderr}");
+    assert!(
+        line.starts_with("waiting: the agent is suspended or in the background"),
+        "{line}"
+    );
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
 }
 
 /// No session by that name, and no herdr on PATH: failed, nothing typed.
