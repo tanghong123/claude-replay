@@ -5677,10 +5677,17 @@ mod tests {
             "{calls}"
         );
         assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"]);
-        assert!(
-            w.listener.borrow().is_some(),
-            "nothing typed over the socket"
-        );
+        // Nothing typed over the socket: a non-blocking `accept` finds the backlog empty
+        // (`listener.is_some()` could not fail, #s870).
+        {
+            let guard = w.listener.borrow();
+            let listener = guard.as_ref().expect("the world keeps its listener");
+            listener.set_nonblocking(true).unwrap();
+            let err = listener
+                .accept()
+                .expect_err("a Tab alone types nothing over the socket");
+            assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
+        }
     }
 
     /// #s298: a plan's text is read only from the plans of a client home whose `sessions/` records
