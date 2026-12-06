@@ -765,3 +765,214 @@ fn a_qwenwork_transcript_is_read_and_an_unnamed_model_is_not_counted() {
         assert_eq!(r["version"], "1.0.0", "{r}");
     }
 }
+
+/// The start offset of each whitespace-separated token in a line, and the end offset of each,
+/// counted in CHARS because that is the unit `{:<N$}` pads by. The table's cells carry no
+/// spaces, so these ARE its column boundaries: a left column lines up by its tokens' starts, a
+/// right-aligned one by their ends. (Every cell printed today is ASCII, so chars and bytes agree;
+/// counting chars is what keeps that an observation rather than an assumption.)
+fn starts(line: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut inside = false;
+    for (i, c) in line.chars().enumerate() {
+        if c == ' ' {
+            inside = false;
+        } else if !inside {
+            v.push(i);
+            inside = true;
+        }
+    }
+    v
+}
+
+fn ends(line: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut inside = false;
+    for (i, c) in line.chars().enumerate() {
+        if c == ' ' {
+            if inside {
+                v.push(i);
+            }
+            inside = false;
+        } else {
+            inside = true;
+        }
+    }
+    if inside {
+        v.push(line.chars().count());
+    }
+    v
+}
+
+/// #s865: a box holding both of this family's engine lines printed rows that did not line up.
+/// NEWEST is 12 and a mirrored chat carries the ENGINE's version, 21 characters on the owner's
+/// own box, so every mirrored row pushed RECORDS, RATE and USUAL nine characters right of the
+/// native row beside it. The overflow predates #s855; what #s855 changed is that both lines now
+/// print, so the two shapes sit next to each other where only one used to.
+///
+/// The store is `two_engine_lines_with_no_drop_both_reach_a_person`'s, unchanged, because the
+/// defect needs nothing synthetic: it is the real pair of rows.
+#[test]
+fn the_table_columns_line_up_for_a_box_with_two_engine_lines() {
+    let root = scratch("columns-two-lines");
+    qwork_session(
+        &root.join("opencode-mirror").join("-work-mirror"),
+        "0f0e0d0c-0000-4000-8000-000000000865",
+        "1.18.18-beta-26111701",
+        40,
+        true,
+    );
+    qwork_session(
+        &root.join("qwenwork").join("-work-native"),
+        "0f0e0d0c-0000-4000-8000-000000000866",
+        "1.1.71",
+        25,
+        false,
+    );
+    let (table, err, ok) = run(&root, &["--field-coverage", "--agent", "qwenwork"]);
+    assert!(ok, "{err}");
+    let mut lines = table.lines();
+    let head = lines.next().unwrap_or_else(|| panic!("no header: {table}"));
+    let (hs, he) = (starts(head), ends(head));
+    let (mut mirrored, mut native) = (0, 0);
+    for line in lines {
+        let (s, e) = (starts(line), ends(line));
+        assert!(s.len() >= 6, "not a row of the table: {line:?}");
+        for col in [1usize, 2] {
+            assert_eq!(
+                s[col], hs[col],
+                "left column {col} of {line:?} does not start where the header's does, so this \
+                 row is out of line with its neighbours'\n{table}"
+            );
+        }
+        assert_eq!(
+            e[3], he[3],
+            "the RECORDS column of {line:?} does not end where the header's does, so a cell \
+             wider than its column pushed the right-aligned columns out\n{table}"
+        );
+        if line.starts_with("qwenwork/opencode") {
+            mirrored += 1;
+        } else if line.starts_with("qwenwork ") {
+            native += 1;
+        }
+    }
+    // The premise, so this cannot pass by printing nothing of the kind it is about.
+    assert!(
+        mirrored > 0 && native > 0,
+        "both engine lines have to print for the rows to be out of line: {table}"
+    );
+    assert!(
+        table.contains("1.18.18-beta-26111701"),
+        "and the long version is what overflows NEWEST: {table}"
+    );
+}
+
+/// The other half of #s865: the floors ARE the widths this table has always printed, so a box
+/// whose cells all fit is byte-identical. It compares the whole header byte for byte, so it pins
+/// ALL FOUR floors — 8 where no adapter names an engine line, 18 where one does, 12 for NEWEST
+/// and 46 for FIELD, each of which fails this case when removed alone — because a widening that
+/// crept in unasked would be just as wrong as the misalignment, and nothing else would catch it.
+#[test]
+fn a_table_whose_cells_fit_prints_the_width_it_always_did() {
+    let head_of = |root: &Path, args: &[&str]| {
+        let (out, err, ok) = run(root, args);
+        assert!(ok, "{err}");
+        out.lines().next().unwrap_or_default().to_string()
+    };
+
+    let plain = scratch("columns-fit-unnamed");
+    session(&plain, "s1", "2.1.337", 4, true);
+    assert_eq!(
+        head_of(&plain, &["--field-coverage", "--agent", "claude"]),
+        format!(
+            "{:<8} {:<46} {:<12} {:>8} {:>7} {:>7}",
+            "AGENT", "FIELD", "NEWEST", "RECORDS", "RATE", "USUAL"
+        ),
+        "a box whose adapters name no engine line keeps the 8"
+    );
+
+    let named = scratch("columns-fit-named");
+    qwork_session(
+        &named.join("opencode-mirror").join("-work-mirror"),
+        "0f0e0d0c-0000-4000-8000-000000000867",
+        "1.1.71",
+        40,
+        true,
+    );
+    assert_eq!(
+        head_of(&named, &["--field-coverage", "--agent", "qwenwork"]),
+        format!(
+            "{:<18} {:<46} {:<12} {:>8} {:>7} {:>7}",
+            "AGENT", "FIELD", "NEWEST", "RECORDS", "RATE", "USUAL"
+        ),
+        "and one that names a line keeps the 18, since qwenwork/opencode fits it"
+    );
+}
+
+/// The other overflow, and the one that needs no engine line at all: where no adapter names a
+/// line the AGENT column is 8, and `antigravity` is 11 with `qoderwork` at 9 behind it. So a box
+/// running two agents of different name lengths printed rows out of line with each other, which
+/// is #s865's other example. The task names `qoderwork` at 9; this builds `antigravity` at 11,
+/// because QoderWork is declared but unmeasured here — neither box holds such a store — so a
+/// qoderwork row is not a row any case can print. Reachable only since #s850 and #s851 of
+/// 2026-12-05 gave these agents declared fields, though the 8-wide column dates from #363.
+///
+/// It also records what this change does NOT keep: such a box's table is not byte-identical, and
+/// cannot be. Its column goes from 8 to 11, because 8 never fitted `antigravity` — the old output
+/// was the misaligned one. Byte-identity holds exactly where every cell fits its floor, which
+/// `a_table_whose_cells_fit_prints_the_width_it_always_did` is the pin for.
+#[test]
+fn the_table_columns_line_up_for_a_box_whose_agents_are_named_differently() {
+    let root = scratch("columns-two-agents");
+    session(&root, "s1", "2.1.337", 4, true);
+    let logs = root
+        .join("antigravity/brain")
+        .join("1d2f3a4b-0000-4000-8000-000000000865")
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("transcript_full.jsonl"),
+        concat!(
+            r#"{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-11-23T01:43:40Z","content":"hi"}"#,
+            "\n",
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T01:43:41Z","model":"gemini-3.8-flash-medium","input_tokens":9689,"output_tokens":1,"cache_read_tokens":0}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+
+    let (table, err, ok) = run(&root, &["--field-coverage"]);
+    assert!(ok, "{err}");
+    let mut lines = table.lines();
+    let head = lines.next().unwrap_or_else(|| panic!("no header: {table}"));
+    let (hs, he) = (starts(head), ends(head));
+    let (mut long, mut short) = (0, 0);
+    for line in lines {
+        let (s, e) = (starts(line), ends(line));
+        assert!(s.len() >= 6, "not a row of the table: {line:?}");
+        for col in [1usize, 2] {
+            assert_eq!(
+                s[col], hs[col],
+                "left column {col} of {line:?} does not start where the header's does, so this \
+                 row is out of line with its neighbours'\n{table}"
+            );
+        }
+        assert_eq!(
+            e[3], he[3],
+            "the RECORDS column of {line:?} does not end where the header's does\n{table}"
+        );
+        if line.starts_with("antigravity") {
+            long += 1;
+        } else if line.starts_with("claude") {
+            short += 1;
+        }
+    }
+    assert!(
+        long > 0 && short > 0,
+        "the premise is two agents whose names are not the same length: {table}"
+    );
+    assert_eq!(
+        hs[1], 12,
+        "and the column is as wide as `antigravity`, not the 8 it used to be: {table}"
+    );
+}

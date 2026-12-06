@@ -1896,9 +1896,23 @@ apart lines the adapter does not. Today the engine line sorts newest (18 beats 1
 component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
 engine's, which a client 1.19 would, and that is the direction the cases are written in. **The
 person's table shows one row per agent, field and LINE**, the line named beside the agent
-(`qwenwork/opencode`) and that column widened only where one is, so a box whose adapters name
-none prints what it always printed. Per line because the table's NEWEST column names a version
-and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
+(`qwenwork/opencode`). **Every left column is as wide as the rows actually shown**, floored at the
+width it printed before (#s865): AGENT at 18 where a line is named and 8 where none is, FIELD at 46,
+NEWEST at 12. So a box whose cells all fit prints byte-identically — which is NOT every box, and the
+exception is the point: an `antigravity` box's AGENT column goes from 8 to 11, because 8 never fitted
+that name and the old output was the misaligned one. That one needs no engine line at all, and is
+old code newly exposed rather than a defect anyone lived with: the 8-wide column dates from #363,
+but #s850 and #s851 of 2026-12-05 are what gave that agent declared fields and `qoderwork` its 9.
+Two of the three widenings are load-bearing and each is named by the case that catches it when
+mutated alone (`the_table_columns_line_up_for_a_box_with_two_engine_lines` for NEWEST's 12 against
+an engine version of 21, `…_for_a_box_whose_agents_are_named_differently` for AGENT's 8 against 11).
+FIELD's is the one no case reaches, since the longest name the adapters declare is 43 — of 36
+entries across their five `COVERAGE_FIELDS` blocks, 22 of them distinct — so its WIDENING is
+prophylactic and is not claimed as more. Its floor is held like the other three:
+`a_table_whose_cells_fit_prints_the_width_it_always_did` compares the whole header byte for byte, so
+all four fail it when removed alone, because a widening that crept in unasked would be as wrong as
+the misalignment and nothing else would catch it. Per line because the table's NEWEST column names
+a version and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
 by map order, which with no drop anywhere showed the native line's 0.0% of 1,058 while the same
 field was written 45.4% of 4,246 on the mirrored one. Within a line the row shown is always the
 version JUDGED, every row ahead of it being thin, so no preference beyond thin-gives-way-to-
