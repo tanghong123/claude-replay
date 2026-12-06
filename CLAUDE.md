@@ -789,7 +789,30 @@ than sinking behind "Show N more"; a starter the session filter leaves out, or o
 project, leaves its side session listed on its own
 (`the_app_shell_nests_a_desktop_side_session_under_its_starter`). A Claude fork's own `derived-from` names its parent `via: fork` (Claude Code 2.1.329+,
 #s653), read by the adapter's `fork_origin`; for an older fork its engine (`--fork-session --resume
-<parent.jsonl>`) is the only marker, and `note_forks_from_argv` is how one joins its #142 family. Diagnose against the
+<parent.jsonl>`) is the only marker, and `note_forks_from_argv` is how one joins its #142 family.
+**A BRANCH joins that family through its copies** (#s854, client 2.1.337's `/branch`): the new
+session opens holding copies of the parent's records, each the parent's record whole with its
+`sessionId` rewritten and `forkedFrom` (`{sessionId, messageUuid}`) added, and its own
+`derived-from` records sit PAST the 64 KB head (the first at byte 414,060 of the one branch session
+measured), so `forkedFrom` is the only name of the parent in reach. `fork_origin` asks three
+questions of that head, which it reads ONCE since an ordinary session answers `None` to all three:
+`forkedFrom` on a copy, then a `derived-from` entry via `fork`, then one via `branch` — in that
+order, because a branch OF a fork inherits its parent's `fork` entry, which names the GRANDparent.
+A branch's inherited entries are known as a fork's are (#s800): the rule takes the last entry via
+`branch` as a second parent beside the last via `fork`, and both read a via and never a position,
+since the list grows as the session compacts again (`[compact, branch]`, then `[compact, branch,
+fork]`, then those and a second `compact`). The two parents are a UNION, which excuses one chain
+more than #s800's wording: a fork OF a branch excuses an entry naming the grandparent its inherited
+`branch` entry names, where a fork of a fork still reports it. The copy marker is in the record-key
+census under `attachment`, `user` and `system` alone, so one on a record type nobody has seen carry
+it still reports. The cases are `a_branch_names_its_parent_through_forked_from` (the measured
+shape, a carrier past the head, a mention in text),
+`a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry` (the order, which both
+reorderings fail, plus a copy whose `sessionId` was never rewritten, which still names its
+parent, and a marker naming the file itself, which names nothing), `the_2_1_337_branch_entries_are_known` (the inherited entries, the union and its
+two branch analogues), `a_branch_copy_marker_is_known`,
+`a_claude_branch_joins_its_parents_family` and
+`the_session_list_draws_a_branch_in_its_parents_family`. Diagnose against the
 machine, not the API: `term`/`injectable` describe the process the row was LINKED to, so a false
 link reads exactly like a correct refusal — `tmux -L <sock> list-panes -a` and `ps -axww` first.
 **The scan's probes are bounded and read paths whole** (#s266, from collab #s298): each `ps` and
