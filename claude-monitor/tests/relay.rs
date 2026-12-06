@@ -16,8 +16,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const RULE: &str =
-    "\u{1b}[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500} herdr-probe \u{2500}\u{1b}[0m";
+/// The box's rule as the client draws it: a run of `─` at column 0 the width of the pane, wearing
+/// a colour. Measured 119 of 119 columns on Claude Code 2.1.337 (#s867), which is why a rule is
+/// read as a RUN — four dashes around a label, as this said before, is a line no client draws and
+/// one the guard no longer takes for the box's rule.
+const RULE: &str = concat!(
+    "\u{1b}[38;2;136;136;136m",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{1b}[0m"
+);
 
 /// A Claude pane's screen with `input` in its box.
 fn screen(input: &str) -> String {

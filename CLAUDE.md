@@ -867,13 +867,54 @@ the client's own wait (#s76) holds it; and so does the input box read from `herd
 — the LAST pair of `─` rules with `❯`+NO-BREAK SPACE on its first line — unless everything in it after
 the prompt is blank or DIM (the suggestion an empty input shows; a draft, its second line included,
 is not dim, and a colour is not dim: `sgr_dim` skips `38;2;r;g;b` and its kin whole; a permission
-dialog replaces the box, so no box holds too). The agent AND the pane are read once more right
-before typing (#s866: that look read `agent get` alone and passed an empty input box as a literal,
-so it declined only what herdr labels `blocked`, while the tmux path has always read a fresh screen
-at the same point — and a dialog opening in the gap takes the pasted text itself, since a leading
-digit picks a choice with no Enter, after which the read below finds no draft and calls the send
-held; the screen is read at the last point before the write, and the gate, the ledger hook and the
-image saves remain after it, as they do for tmux); the
+dialog replaces the box, so no box holds too). **Each of the box's marks is read where the client
+draws it** (#s867, `herdr_box_body`, the one finder every reader of the box goes through, the image
+counter included — it kept a looser copy): the rules at COLUMN 0, each a RUN of 8 or more (the real
+rule is the pane's width, measured 119 of 119 columns and tracking the width down to 22), and the
+prompt OPENING the line between them. Those three refuse all 19 of the real dialog screens
+`dialog.rs` is built on, and measurement says which does it: at least 9 draw two full-width rules at
+column 0 of their own, so their geometry is accepted and the PROMPT refuses them — and letting the
+prompt open any body line rather than the first leaves every one of those verdicts unchanged, so
+what keeps them out is carrying no prompt pair at all. The opening refinement earns its place on the
+shape this task was filed for, an indented pointed row drawn inside the rules, which is not
+hypothetical: the `/` command menu's own selected row is one, drawn just above the box's top rule
+while the box's prompt stays at column 0.
+**How far the box sits above the foot decides NOTHING** (#s871, which carries the defect it leaves
+open): what sits below a live box is the client's own footer, and its height is the reader's, not the
+client's. The status line sets most of it — the box moves up one line per status line, so the gap is
+its height plus one for the mode line (measured 2, 3, 4 and 5 for status lines of 1 to 4 lines; the
+familiar 2 is one line of `agent-metrics statusline --agent claude`, the status line these machines
+configure, so what read as a "usage line" of Claude's own was that tool's output, and a blank line in
+its place the same tool printing nothing) — and a session running background work draws an agent
+panel below the mode line, measured once on a pane running ONE review subagent as a blank row, `main`
+and one agent row, 5 below the bottom rule where that pane read 2 before that subagent started.
+**How tall that panel can get is NOT measured** (#s873: one agent drawing one row settles nothing
+about more, and the mode line's own counter is no help, since it reported 3 background tasks beside
+that single row). So what is settled is that a bound of 4 was wrong — a 4-line
+status line and a one-agent panel each put a HEALTHY box at 5, and a hold there comes AFTER the paste
+on the send path, answering `failed: typed and left in the input, not sent`, which an earlier draft
+of #s867 would have shipped. Whether a LARGER bound could separate a footer from a dialog, every
+measured dialog being far taller, turns on that unmeasured maximum; until it is measured the honest
+position is no bound, since guessing low costs a healthy session that cannot be written to at all.
+No MENU a draft triggers moves the box: the `/`, `/compact` and `@` menus are all drawn ABOVE it. A
+long draft does move it, though (measured on 2.1.337 for #s872). Over the COLLAPSE threshold — between
+800 and 850 characters, the same at 40, 60, 80 and 100 columns — a paste becomes the one-line
+`[Pasted text #1]`, so the relay's 2,000-character envelope leaves a 3-line box at any width. Below it
+the draft wraps, and one taller than the box's visible height is SCROLLED: the top rule is drawn as
+`─── ↑ N more ───` and the prompt line is hidden with the scrolled-off lines, so the first visible body
+line is the draft. Both the old finder and this one read that screen as `Missing`, since the prompt is
+not in the body; a bigger capture cannot change it, because what is missing is drawn nowhere. **That
+band is on the relay's own path:** the visible height scales with the pane (about 21 body lines at 50
+rows, between 6 and 9 at 24), so an ordinary 80x24 terminal scrolled at 700 characters where 400 left
+an 8-line box intact — a body of roughly 500 to 849 characters into a standard pane lands and then
+reads `Missing`, which after a paste answers `typed and left in the input, not sent`. The gap is
+recorded in the cases as a measurement and read by nothing (#s874 carries the fix). The agent AND
+the pane are read once more right before typing (#s866: that look read `agent get` alone and passed
+an empty input box as a literal, so it declined only what herdr labels `blocked`, while the tmux path
+has always read a fresh screen at the same point — and a dialog opening in the gap takes the pasted
+text itself, since a leading digit picks a choice with no Enter, after which the read below finds no
+draft and calls the send held; the screen is read at the last point before the write, and the gate,
+the ledger hook and the image saves remain after it, as they do for tmux); the
 prompt goes over the socket (`pane.send_text`, one JSON line, its reply's id matched: `pane
 send-text` takes the text only as an argv), with a CR made a newline and every other control
 character dropped (`herdr_text`: tmux's bracketed paste keeps them inert, herdr's was not measured); the pane is read AGAIN (still this session, no dialog,
