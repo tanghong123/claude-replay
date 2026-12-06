@@ -441,23 +441,26 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
 
 /// #s876: every read of the viewer's text, in the order it was ASKED: the document and revision it
 /// names, the `If-None-Match` it sent, and its answer (status, `ETag`, body length), with the times
-/// asked and answered, the mount it came from (each `.mdrev-host` the pane draws is numbered as it
-/// appears, and `window.__hosts` lists them), and the three frames below the read in mdrev's
-/// bundle.
+/// asked and answered, the mount it came from, and the three frames below the read in mdrev's
+/// bundle. A mount is the viewer's own root node inside `.mdrev-host`: a remount into the same host
+/// (a theme change, `mountAt`) keeps the host and draws a new root, so each root is numbered as it
+/// appears, and `window.__hosts` lists them, with when each went.
 const READS: &str = r#"(function () {
   window.__reads = []; window.__hosts = [];
   const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
   let hosts = 0;
+  const roots = () => [...document.querySelectorAll('#previewBody .mdrev-host > *')];
   const stamp = () => {
-    for (const h of document.querySelectorAll('#previewBody .mdrev-host')) {
+    const live = roots();
+    for (const h of live) {
       if (!h.__n) { h.__n = ++hosts; window.__hosts.push({ n: h.__n, at: now() }); }
     }
     for (const h of window.__hosts) {
-      if (h.gone === undefined && ![...document.querySelectorAll('#previewBody .mdrev-host')].some(e => e.__n === h.n)) h.gone = now();
+      if (h.gone === undefined && !live.some(e => e.__n === h.n)) h.gone = now();
     }
   };
   new MutationObserver(stamp).observe(document.body, { childList: true, subtree: true });
-  const host = () => { stamp(); const h = document.querySelector('#previewBody .mdrev-host'); return h ? h.__n : 0; };
+  const host = () => { stamp(); const h = roots()[0]; return h ? h.__n : 0; };
   const sentTag = (u, init) => {
     const h = init && init.headers;
     if (h && typeof h.get === 'function') return h.get('if-none-match');
@@ -524,11 +527,12 @@ fn a_preview_whose_history_answers_after_the_first_poll_still_polls_for_nothing(
 }
 
 /// How many reads of the text one mount of the viewer makes with no tag (the pinned 1.1.95's
-/// client, read off its bundle): the document twice (its view and its clean view), the history
-/// check twice (the head commit's text, once per page, and the file's), the watch's first look,
-/// and the poll loop's first look when it goes out before that one has answered. Every other read
-/// is a poll with the tag. A viewer that re-read the whole body in a loop goes past it within one
-/// poll.
+/// client, measured by the frames each read came from and read off its bundle): the client's `doc`
+/// twice, the history check twice (the head commit's text, once per page, and the file's), the
+/// watch's first look, and the poll loop's first look when it goes out before that one has
+/// answered. Every other read is a poll with the tag. A viewer that re-read the whole body in a
+/// loop goes past it within one poll. No slack: a re-pin that adds a read without a tag moves it,
+/// as a stated change.
 const UNTAGGED_PER_MOUNT: usize = 6;
 
 /// #s832 and #s876: open the guide, wait until the viewer is polling in a steady state (every read
@@ -622,9 +626,23 @@ fn polls_for_nothing(name: &str, port: u16, slow: Option<(u64, u64)>) {
             >= 2,
         "two tagged polls after the last untagged read: {seen}"
     );
+    if slow.is_some() {
+        // The trigger took: the history check's reads went out after a tagged poll was answered.
+        let first_304 = tagged
+            .iter()
+            .filter_map(|r| r["done"].as_i64())
+            .min()
+            .unwrap();
+        assert!(
+            free.iter().any(|r| r["asked"].as_i64() > Some(first_304)),
+            "an untagged read asked after the first 304, as on a loaded machine: {seen}"
+        );
+    }
 
+    // Whole, by a rename: a write that truncates first could be read empty by a poll.
     let edited = "# The guide, edited\n\nSome **bold** prose.\n";
-    std::fs::write(repo.join("docs/guide.md"), edited).unwrap();
+    std::fs::write(repo.join("docs/guide.md.new"), edited).unwrap();
+    std::fs::rename(repo.join("docs/guide.md.new"), repo.join("docs/guide.md")).unwrap();
     // The poll that carried the old tag is answered 200 with the new text and a new tag.
     let changed = format!(
         "window.__reads.some(x => x.sent === {tag} && x.status === 200 && x.etag !== {tag} && x.len === {len})",
