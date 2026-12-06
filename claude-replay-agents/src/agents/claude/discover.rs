@@ -369,8 +369,14 @@ pub fn continued_in(transcript: &Path) -> Option<claude_replay_engine::seam::Con
 
 /// How much of a transcript's head holds its first `derived-from` record (#s653): the client
 /// writes it as the session is made, before the first prompt (measured on 2.1.330: line 1 of a
-/// one-shot an agent's Bash started, line 3 of a fork, after `mode` and `atis-latch`), so it
-/// sits well inside the 64 KB every head probe reads.
+/// one-shot an agent's Bash started, line 3 of a fork, after `mode` and `atis-latch`), so for
+/// those it sits well inside this bound.
+///
+/// A BRANCH is the exception, and the reason `fork_origin` does not rely on that record (#s854):
+/// `/branch` writes copies of the parent's records FIRST, so on the one branch session measured
+/// the first `derived-from` is at byte 414,060 — far past this — and the five of them run to byte
+/// 2,743,500. Raising the bound to reach it was never the trade, since this probe runs for every
+/// session in a scan; the branch's parent is read from `forkedFrom` on an early copy instead.
 const DERIVED_FROM_HEAD: u64 = 64 * 1024;
 
 /// The other session a Claude session derives from by `via` (#s653): the first entry of the
@@ -441,16 +447,25 @@ fn derived_from_in(head: &str, stem: &str, via: &str) -> Option<String> {
 /// 1. `forkedFrom` on a copied record, which names the parent DIRECTLY. Asked first because a
 ///    direct name beats an inherited one: a branch OF A FORK carries its parent's `fork` entry,
 ///    which names the GRANDparent, so asking `fork` first would answer the wrong session.
+///    The client writes `forkedFrom` on a FORK's copies as well (read from its code, recorded in
+///    the census beside `requestSessionId`), so on a plain fork 1 and 2 name the same session and
+///    asking 1 first changes nothing there. The order is load-bearing only for the inherited
+///    cases, which is what `a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry`
+///    holds.
 /// 2. a `fork` entry — a plain fork's measured answer, unchanged by this.
-/// 3. a `branch` entry, for a branch whose copies are small enough to leave a `derived-from`
-///    record inside the head.
+/// 3. a `branch` entry, last, and defence in depth rather than a path anything measured takes:
+///    on a real branch the copies come BEFORE the `derived-from` record, so a head holding that
+///    record holds `forkedFrom`-bearing copies too and 1 has already answered. What is left for
+///    3 is a client that writes a `branch` entry without `forkedFrom` on its copies, which
+///    nobody has seen — and the branch of a branch below, where it answers the wrong session if
+///    asked before 1.
 ///
 /// Why 1 is not just a tidier 3. The copies are large (at least 80,000 bytes on the branch
 /// measured: 11 lines over 4,000 characters, one over 32,000), so the first `derived-from` record
 /// sits PAST the 64 KB head and neither 2 nor 3 can see it; only `forkedFrom`, on the small first
-/// copy, is inside. And 3 would not answer even inside the head, because `derived_from` reads
-/// the FIRST `derived-from` record, whose list was measured as `[compact P, branch P]` — an entry
-/// via `fork` naming the parent appears only on the later records, at lines 33 and 55.
+/// copy, is inside. And 2 would not answer even inside the head, because `derived_from` reads the
+/// FIRST `derived-from` record, whose list was measured as `[compact P, branch P]` — no `fork`
+/// entry at all, one naming the parent appearing only on the later records.
 ///
 /// REVISIT, each predicted from the shape and NOT measured: a branch of a fork (1 should answer
 /// its own parent, as above); a branch of a branch (each copy is rewritten as it is copied, so
@@ -485,7 +500,16 @@ fn forked_from_in(head: &str, stem: &str) -> Option<String> {
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find_map(|v| {
             let id = v.get("forkedFrom")?.get("sessionId")?.as_str()?.to_string();
-            (!id.is_empty() && id != stem).then_some(id)
+            // Against the record's OWN id as well as the file's, as `derived_from_in` reads its
+            // record: a copy's `sessionId` is rewritten to the branch's, so a marker naming that
+            // is the session itself and no edge. The two differ only where a transcript's name
+            // is not its id, and a self-edge would otherwise reach `family_root`, which turns it
+            // into a family of one — the right answer by accident rather than by a rule.
+            let own = v
+                .get("sessionId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            (!id.is_empty() && id != stem && id != own).then_some(id)
         })
 }
 
@@ -1112,6 +1136,87 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #s854: the ORDER of `fork_origin`'s three questions, which is the decision in it.
+    ///
+    /// A branch OF A FORK inherits its parent's `fork` entry, which names the GRANDparent, and a
+    /// branch of a branch inherits a `branch` entry doing the same — so either entry asked before
+    /// `forkedFrom` answers the wrong session. The first head here carries both inherited
+    /// entries, so BOTH reorderings fail it: `fork` first answers the grandparent, and `branch`
+    /// first answers it too, since `derived_from_in` takes the first matching entry.
+    ///
+    /// The whole shape is PREDICTED from the client's code and the entry lists measured, not
+    /// measured as a session — no branch of a fork has been seen — as the fork-of-a-fork case in
+    /// `model.rs` is labelled. Each PIECE of it is measured: that a fork's list carries `fork`
+    /// naming its own parent, that a branch's carries `branch`, and that a session copied from
+    /// either inherits its entries (#s800).
+    #[test]
+    fn a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry() {
+        let dir = std::env::temp_dir().join(format!("cr-order-s854-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = "aaaaaaaa-0000-4000-8000-000000000860";
+        let g = "ffffffff-0000-4000-8000-000000000860";
+        let derived = |sid: &str, vias: &[(&str, &str)]| {
+            let entries: Vec<String> = vias
+                .iter()
+                .map(|(id, via)| {
+                    format!(r#"{{"type":"claude_code_session","id":"{id}","via":"{via}"}}"#)
+                })
+                .collect();
+            format!(
+                r#"{{"type":"derived-from","v":1,"sessionId":"{sid}","sessions":[{}]}}"#,
+                entries.join(",")
+            )
+        };
+        let copy = |sid: &str| {
+            format!(
+                r#"{{"type":"system","sessionId":"{sid}","forkedFrom":{{"sessionId":"{p}","messageUuid":"eeeeeeee-0000-4000-8000-000000000001"}}}}"#
+            )
+        };
+        let write = |sid: &str, lines: Vec<String>| {
+            let path = dir.join(format!("{sid}.jsonl"));
+            std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+            path
+        };
+
+        // A branch of a fork that had itself compacted: the copy names P directly, while the
+        // inherited entries name G by both `fork` and `branch`.
+        let child = "11111111-0000-4000-8000-000000000860";
+        let inherited = &[(g, "compact"), (g, "branch"), (g, "fork"), (p, "branch")];
+        let both = write(child, vec![copy(child), derived(child, inherited)]);
+        assert_eq!(
+            fork_origin(&both).as_deref(),
+            Some(p),
+            "forkedFrom names the direct parent; either entry asked first answers the grandparent"
+        );
+        // The same head WITHOUT the copy: the inherited entry answers, which is what proves the
+        // entries above are reachable — otherwise a `derived-from` record nobody could read would
+        // leave the case green with no contest in it at all.
+        let alone = "22222222-0000-4000-8000-000000000860";
+        let entries_only = write(alone, vec![derived(alone, inherited)]);
+        assert_eq!(
+            fork_origin(&entries_only).as_deref(),
+            Some(g),
+            "with no copy the inherited fork entry answers, so this head's entries are read"
+        );
+
+        // A branch of a branch, where only `branch` entries are inherited.
+        let grandchild = "33333333-0000-4000-8000-000000000860";
+        let branch_chain = write(
+            grandchild,
+            vec![
+                copy(grandchild),
+                derived(grandchild, &[(g, "compact"), (g, "branch"), (p, "branch")]),
+            ],
+        );
+        assert_eq!(
+            fork_origin(&branch_chain).as_deref(),
+            Some(p),
+            "each copy is rewritten as it is copied, so forkedFrom names the nearest parent"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #s854, the shape measured on denali with client 2.1.337, one branch session of 5,084,158
     /// bytes: a `/branch` opens with copies of its parent's records — 17 of them, each keeping
     /// the parent's record whole with the `sessionId` rewritten and one key added, `forkedFrom:
@@ -1121,10 +1226,10 @@ mod tests {
     ///
     /// The copies are large, so all FIVE of that session's `derived-from` records sit far past
     /// the 64 KB head, the earliest at byte 414,060 — the derived-from path cannot answer for
-    /// such a session at all, and `forkedFrom` on the small first copy (line 5, its line ending
-    /// at byte 2,017) is the only name of the parent inside the head. 11 of the 17 carriers end
-    /// inside it; the 12th is a 32 KB line crossing the boundary, so a reader must take the first
-    /// PARSABLE carrier rather than assume the Nth parses.
+    /// such a session at all, and `forkedFrom` on the small first copy is the only name of the
+    /// parent inside the head. 11 of the 17 carriers end inside it; the 12th is a 32 KB line
+    /// crossing the boundary, so a reader must take the first PARSABLE carrier rather than
+    /// assume the Nth parses.
     ///
     /// Red before the change: `fork_origin` asked only for an entry via `fork`, and the first
     /// `derived-from` record's list was measured as `[compact P, branch P]` — a `fork` entry
