@@ -850,13 +850,6 @@ impl MetricsAcc {
     }
 }
 
-/// The tokens of a usage block, or of an `advisor_message` entry, which has the same keys. The
-/// aggregate `cache_creation_input_tokens` stays the count of what was written; `cache_creation`
-/// says how much of it went to the 1-hour cache (#s359), which costs more. That is what was BILLED,
-/// not `promptCacheRequested`, what the client asked for. Measured 2026-11-05 over 851.4M written:
-/// 428.4M at 1 hour, 413.0M at 5 minutes, summing to the aggregate, and 10.0M on records with no
-/// `cache_creation`, which price at the 5-minute rate as every other family's do. A split larger
-/// than its aggregate, none seen, is held to it, so the count stays a subset.
 /// Whether the cost could read ANY key out of a usage object (#s869) — a token count, the 1h
 /// cache split, `credits`, or a stated `cost_usd`.
 ///
@@ -894,6 +887,13 @@ fn cost_reads_a_key(usage: &Value) -> bool {
         || usage.get("cost_usd").and_then(Value::as_f64).is_some()
 }
 
+/// The tokens of a usage block, or of an `advisor_message` entry, which has the same keys. The
+/// aggregate `cache_creation_input_tokens` stays the count of what was written; `cache_creation`
+/// says how much of it went to the 1-hour cache (#s359), which costs more. That is what was BILLED,
+/// not `promptCacheRequested`, what the client asked for. Measured 2026-11-05 over 851.4M written:
+/// 428.4M at 1 hour, 413.0M at 5 minutes, summing to the aggregate, and 10.0M on records with no
+/// `cache_creation`, which price at the 5-minute rate as every other family's do. A split larger
+/// than its aggregate, none seen, is held to it, so the count stays a subset.
 fn usage_tokens(usage: &Value) -> TokenCounts {
     let field = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
     let cache_creation = field("cache_creation_input_tokens");

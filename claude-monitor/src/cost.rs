@@ -474,6 +474,125 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// An answer as a native Qoder or Qwenwork client writes it (#s869): it names a model and
+    /// carries no `usage` at all, since those clients keep their counts in their own logs.
+    fn silent_answer(model: &str) -> String {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"model\":\"{model}\",\"content\":[]}},\"timestamp\":\"2026-08-27T01:00:00Z\"}}\n"
+        )
+    }
+
+    /// A session that answered and reported no usage at all reaches the ledger as UNPRICED, and
+    /// so a total holding it is a lower bound (#s869, Hong's decision on #s864). Before the rule
+    /// the fold said `(None, false)`, which `from_parts` makes no summary of: the session had no
+    /// entry, and a project total that left out a whole agent's spend read as complete.
+    ///
+    /// The ledger itself did not change for this; the case pins that the fold's marker reaches it,
+    /// survives a restart, merges into a total as a lower bound, and replaces an entry the 1.616.0
+    /// ledger wrote for the same unchanged file.
+    #[test]
+    fn a_session_that_answered_and_reported_nothing_is_a_lower_bound() {
+        let d = scratch("reported-nothing");
+        let unpriced = CostSummary {
+            known_usd: None,
+            partial: true,
+        };
+        let silent = [
+            (Agent::QODER, "qoder-silent.jsonl", "auto"),
+            (
+                Agent::QWENWORK,
+                "qwenwork-silent.jsonl",
+                "mode-0123456789abcdef0123456789abcdef",
+            ),
+        ];
+        let mut ledger = CostLedger::new(&d.join("cache"));
+        for (agent, name, model) in silent {
+            let t = d.join(name);
+            std::fs::write(&t, silent_answer(model)).unwrap();
+            let mut budget = COST_BUDGET_BYTES;
+            assert_eq!(
+                ledger.cost(agent, &t, &mut budget),
+                CostUpdate::Replace(Some(unpriced)),
+                "{agent:?}: an answer that reported nothing is unpriced, not a measured zero"
+            );
+            let mut restarted = CostLedger::new(&d.join("cache"));
+            assert_eq!(
+                restarted.cost(agent, &t, &mut 0),
+                CostUpdate::Replace(Some(unpriced)),
+                "{agent:?}: the persisted entry keeps the marker on the quiet-file fast path"
+            );
+        }
+
+        // A total over a priced session and a silent one is the priced figure as a lower bound.
+        let priced = d.join("qoder-credit-session.jsonl");
+        std::fs::write(&priced, credits(2.0)).unwrap();
+        let mut budget = COST_BUDGET_BYTES;
+        let mut total = summary(ledger.cost(Agent::QODER, &priced, &mut budget)).unwrap();
+        assert!(!total.partial, "the control: credits alone are priced");
+        total.merge(
+            summary(ledger.cost(Agent::QODER, &d.join("qoder-silent.jsonl"), &mut budget)).unwrap(),
+        );
+        assert!((total.known_usd.unwrap() - 0.02).abs() < 1e-12, "{total:?}");
+        assert!(
+            total.partial,
+            "the silent session makes the total a lower bound"
+        );
+
+        // The control the other way: a record naming no model is not a priced answer, so a
+        // session of nothing else stays the authoritative no-cost state.
+        let nameless = d.join("qoder-nameless.jsonl");
+        std::fs::write(
+            &nameless,
+            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]},\"timestamp\":\"2026-08-27T01:00:00Z\"}\n",
+        )
+        .unwrap();
+        let mut budget = COST_BUDGET_BYTES;
+        assert_eq!(
+            ledger.cost(Agent::QODER, &nameless, &mut budget),
+            CostUpdate::Replace(None)
+        );
+
+        // An entry as the 1.616.0 ledger wrote it for a silent session whose file has not moved
+        // since: fold version 115, no cost, no marker, file facts matching. The fold version is in
+        // the ledger's version, so the entry is refused and the file re-folded under the rule;
+        // otherwise the quiet-file fast path would serve "no cost" for good.
+        const FOLD_VERSION_1_616_0: u16 = 115;
+        const _: () =
+            assert!(FOLD_VERSION_1_616_0 < claude_replay_core::engine::meta_stream::FOLD_VERSION);
+        let t = d.join("qoder-silent-from-1-616-0.jsonl");
+        std::fs::write(&t, silent_answer("auto")).unwrap();
+        let meta = std::fs::metadata(&t).unwrap();
+        let old = d.join("old-cache");
+        let costs = old.join("costs");
+        std::fs::create_dir_all(&costs).unwrap();
+        std::fs::write(
+            costs.join("qoder-silent-from-1-616-0.json"),
+            serde_json::json!({
+                "v": (u64::from(LEDGER_SHAPE) << 48)
+                    | (u64::from(claude_replay_core::metrics::PRICING_FINGERPRINT) << 16)
+                    | u64::from(FOLD_VERSION_1_616_0),
+                "len": meta.len(),
+                "mtime": epoch(meta.modified().ok()),
+                "complete": true,
+                "publish_unpriced": false,
+                "cost": Value::Null,
+                "partial": false,
+                "cursor": Value::Null,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut upgraded = CostLedger::new(&old);
+        let mut budget = COST_BUDGET_BYTES;
+        assert_eq!(
+            upgraded.cost(Agent::QODER, &t, &mut budget),
+            CostUpdate::Replace(Some(unpriced)),
+            "the old entry is re-folded, not served"
+        );
+        assert!(budget < COST_BUDGET_BYTES, "a real re-fold spent bytes");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Priced without any visit (no durable entry anywhere near this test), resumed
     /// incrementally on append, and served from the mtime/len fast path when quiet.
     #[test]
