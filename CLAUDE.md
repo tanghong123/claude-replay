@@ -940,8 +940,9 @@ Ctrl-Z then `bg`, herdr's `live_prompt_box` rule matching the drawn box; `S+` id
 one started with `&` reads `TN` and herdr names no agent). So the scan refuses `PaneNotForeground` for a
 herdr pane too (`pane_process_refusal`), and the last look reads `ps -o stat=` for the pid again
 (`agent_holds_foreground`), before the gate and the ledger hook, typing nothing on a state that is
-not the foreground or cannot be read: the shell would take the text, and an unbracketed page send
-runs each line but the last as a command. The other terminal (#s337) stays tmux's: a herdr pane's
+not the foreground or cannot be read: the shell would take the text (the old send pasted it and
+pressed no Enter, the drawn box reading empty again; that a shell runs each line but the last of an
+unbracketed page send is reasoned, not measured). The other terminal (#s337) stays tmux's: a herdr pane's
 shell tty is not read. The cases are `a_herdr_session_whose_agent_left_the_foreground_takes_no_send`,
 `a_herdr_send_holds_when_its_agent_left_the_foreground`, `a_relay_waits_while_its_agent_is_stopped`
 (the stand-in agent now runs on a pty of `script`'s) and

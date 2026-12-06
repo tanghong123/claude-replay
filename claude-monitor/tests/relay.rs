@@ -238,7 +238,7 @@ impl World {
         // stand between the test and the stand-in herdr.
         let pid = loop {
             let out = Command::new("ps")
-                .args(["-axo", "pid=,command="])
+                .args(["-axwwo", "pid=,command="])
                 .output()
                 .unwrap();
             let own = format!("{} -c ", claude_exe.display());
