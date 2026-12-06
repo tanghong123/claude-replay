@@ -1300,7 +1300,7 @@ fn herdr_box_body(lines: &[&str]) -> Option<std::ops::Range<usize>> {
     // that screen, `Missing`, because the prompt is not in the body — no regression here, and
     // no capture size can mend it, since the prompt is drawn nowhere.
     //
-    // That band is reachable on the relay's own path, which is why #s872 is open rather than a
+    // That band is reachable on the relay's own path, which is why #s874 is open rather than a
     // curiosity: the visible height scales with the PANE, measured about 21 body lines at 50
     // rows but between 6 and 9 at 24 — so an ordinary 80x24 terminal scrolled at 700
     // characters while 400 left an 8-line box intact. A body of roughly 500 to 849 characters
@@ -3714,6 +3714,53 @@ mod tests {
         assert!(
             !calls.contains("migration"),
             "the prompt is never an argv: {calls}"
+        );
+    }
+
+    /// #s867 through #s866's look: a HEALTHY box under the agent panel a session running a
+    /// subagent draws (a status line, the mode line, then a blank row, `main` and an agent row,
+    /// 5 lines below the bottom rule, as measured) passes the first look AND the one right
+    /// before typing, and the draft the paste leaves under the same panel is what the look
+    /// after it reads. A finder that judged the box by its distance from the foot would hold
+    /// here, before the paste at the earlier look and after it at the later one.
+    #[test]
+    fn a_box_under_the_agent_panel_passes_every_look_and_sends() {
+        let w = HerdrWorld::new("panel");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let wide: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        let rule = format!("\u{1b}[38;2;136;136;136m{wide}\u{1b}[0m");
+        let under_panel = |body: &str| {
+            [
+                "a reply".to_string(),
+                rule.clone(),
+                body.to_string(),
+                rule.clone(),
+                "  week 42%".to_string(),
+                "  \u{23f5}\u{23f5} bypass permissions on \u{b7} 3 background tasks".to_string(),
+                String::new(),
+                "  \u{23fa} main".to_string(),
+                "  \u{25ef} general-purpose".to_string(),
+            ]
+            .join("\n")
+        };
+        w.set(
+            &idle,
+            &under_panel("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        let server = w.serve((idle.clone(), under_panel("\u{276f}\u{a0}hello")));
+        let sent = w.send("hello");
+        assert!(sent.is_ok(), "{}", shown(&sent));
+        server.join().unwrap();
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            3,
+            "the first look, the one right before typing (#s866) and the one after it: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 enter").count(),
+            1,
+            "{calls}"
         );
     }
 
