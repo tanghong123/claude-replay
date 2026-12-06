@@ -1878,14 +1878,19 @@ counts the records each row is asked of, since that is the whole claim. **The ro
 held to ONE path** (#s860, `the_qwork_usage_row_and_the_fold_read_one_path`): the family's
 `assistant.message.usage` row and the accumulator its adapter hands out both read
 `/message/usage` and nothing nearer, and they answer the same of every answer this session is
-billed for — an answer reporting tokens, one reporting none, the real anchored shape, and Qoder's
+billed for — an answer reporting tokens, one reporting none, the real anchored shape, Qoder's
 zeroed counts beside `usage.credits`, which the fold prices and a TOKENS-only reading of it called
-uncredited. So a reader who teaches the cost a nearer path without moving the row — leaving the
+uncredited, and the mirror's `usage.cost_usd`, the family's other declared money row, whose
+absence had left the helper's stated-cost leg holding nothing. So a reader who teaches the cost a
+nearer path without moving the row — leaving the
 row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
-goes red instead of drifting — `the_fold_reads_one_usage_path_in_its_source` reads the fold's own
-source for the one direction no record can show, a SECOND money pointer added while the row stays
-on this one, and is scoped to the money-ish names so an unrelated `/message/…` read does not fail
-it. Where they are MEANT to differ is asserted with each reason, since the row asks what the
+goes red instead of drifting. For the one direction no record can show — a second money path the
+fold learned while the row stayed on this one — `the_fold_reads_one_usage_path_in_its_source`
+reads the fold's own source, and what it reads is stated rather than implied: a `pointer` literal,
+on one line, in `metrics.rs`, by one of seven money-ish names, so `/message/tokenUsage` fails it
+and `/message/content` does not, while a `get` chain, another file, a line rustfmt broke, a
+`const` and a money name outside the seven go unseen (a deeper read of the same object is the same
+path). Where they are MEANT to differ is asserted with each reason, since the row asks what the
 CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
 billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
 nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
@@ -1900,7 +1905,8 @@ creation — and write them only into their own log segments (Qwenwork 813
 `fork.agent.completed`), never into the transcript a reader reads, whose one usage-sounding key is
 `requestTokenAnchor`, whose three sub-keys are the same three on every anchor in both stores
 (`request` and `response`, fixed 64-character hashes, and a uuid `requestId`) and are identifiers
-by measurement: none of the 3,127 parses as JSON or holds a usage word. Reading those logs is ruled
+by measurement: of the 9,381 values those 3,127 anchors carry, none parses as JSON or holds a
+usage word. Reading those logs is ruled
 out by coverage, not by taste. Counting a log session folder as a depth-2 directory under
 `<store>/logs/sessions`, Qwenwork has 2,486 of them and Qoder 8; 4 and 2 name a session that has a
 transcript; and 6 files in 4 folders carry counts under Qwenwork's logs, 2 files in 2 folders
@@ -1908,9 +1914,11 @@ under Qoder's, with 2,484 of Qwenwork's folders holding exactly one segment. So 
 there would exist for a handful of sessions and be absent for every other. The folder tally needs
 that definition stated, because it moves with what you count — 2,488 at depth 2 under `logs`,
 2,486 at depth 3 or 4, 4,971 directories holding files — while the files-with-counts figure
-reproduced identically under every walk, this repository's own `.log` and `.json` files included
-(4,970 of them, 403 MB, none carrying a count key), and it is what carries the argument. So such a
-session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way of the
+reproduced identically under every walk, and it is what carries the argument. It holds across
+every extension, not just the `.jsonl` segments: the 4,970 `.log` and `.json` files beside them in
+Qwenwork's log tree (403 MB in all, the largest file 209 MB) carry no count key, nor do Qoder's 8.
+So such a session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way
+of the
 all-zero-bucket guard: a silent answer enters no usage branch, so the per-model map stays EMPTY
 and `total_cost` returns `(None, false)` from a loop with nothing to iterate. (The guard is what
 protects a bucket opened from a usage object the cost reads nothing out of, as Qoder's zeroed

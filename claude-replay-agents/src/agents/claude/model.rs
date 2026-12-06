@@ -16331,8 +16331,17 @@ mod tests {
     /// it. A second path the fold learned while the coverage row stayed on `/message/usage`
     /// would make the row read 0% while the cost quietly counted — and a fixture cannot catch
     /// it, since no client writes such a key, so the mutated fold credits exactly what the real
-    /// one does. Scoped to the money-ish pointers on purpose: a `/message/content` added for an
-    /// unrelated reason must not fail this, while `/message/tokenUsage` must.
+    /// one does.
+    ///
+    /// What it reads, measured eight ways by the #s860 re-review rather than read off the code:
+    /// a `pointer("…")` literal, on ONE line, in `metrics.rs`, whose path begins `/message/` and
+    /// carries one of seven money-ish words. So `/message/tokenUsage` fails it and
+    /// `/message/content` does not — the scope is deliberate, since a census that fired on an
+    /// unrelated pointer would be a maintenance tax rather than a guard. Four further ways to
+    /// add a path go UNSEEN, and are the limit to state rather than to widen: a `get("message")`
+    /// chain, the same pointer in another file, a literal rustfmt broke across lines, a path
+    /// built from a `const`, and a money name outside those seven (`/message/spend`). The real
+    /// closure is one shared `const` both this row and the fold read, which is production code.
     #[test]
     fn the_fold_reads_one_usage_path_in_its_source() {
         let fold = include_str!("metrics.rs");
@@ -16342,6 +16351,14 @@ mod tests {
             rest = &rest[at + "pointer(\"".len()..];
             let Some((path, _)) = rest.split_once('"') else {
                 break;
+            };
+            // A DEEPER read of the same object is the SAME path, not a second one: `model.rs`
+            // already reads `/message/usage/credits`, so a fold that reached further into the
+            // usage object must not fail this case telling its reader to move the coverage row,
+            // which watches that object and not a leaf of it.
+            let path = match path.strip_prefix("/message/usage") {
+                Some(rest) if rest.is_empty() || rest.starts_with('/') => "/message/usage",
+                _ => path,
             };
             let low = path.to_ascii_lowercase();
             if [
