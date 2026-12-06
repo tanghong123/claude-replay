@@ -1818,12 +1818,25 @@ pub(crate) fn herdr_send_with(
     };
     let (agent, input) = look()?;
     herdr_send_verdict(sid, pane, &agent, input, client_wait).map_err(HerdrSendError::Held)?;
-    // Once more right before typing: a dialog that opened since would take the text itself (a
-    // leading digit picks a choice). A window remains, as it does for tmux.
-    let agent = parse_herdr_agent(
-        &herdr_cli(program, &socket, &["agent", "get", pane]).map_err(HerdrSendError::Failed)?,
-    );
-    herdr_send_verdict(sid, pane, &agent, InputLine::Empty, false).map_err(HerdrSendError::Held)?;
+    // Once more right before typing, reading the SCREEN as well as herdr's status (#s866): a
+    // dialog that opened since the first look takes the pasted text itself, since a leading
+    // digit picks a choice AT ONCE with no Enter (#s298) — so the paste can ANSWER such a
+    // dialog, and the read after it then finds no draft and reports the send held, which is the
+    // one failure here that is worse than a refusal. This look used to read `agent get` alone
+    // and pass `InputLine::Empty` as a literal, so it declined exactly the shapes herdr labels
+    // `blocked` and no others, while the tmux path has always read a fresh screen at the same
+    // point (`tmux_before_typing`). One `pane read` buys the parser's whole vocabulary here.
+    //
+    // `client_wait` stays false, as it was, and for a plainer reason than this comment first
+    // gave: it is a PARAMETER, a snapshot the caller took, which this function never re-reads —
+    // so passing it here could only repeat what the first look already applied, never ask the
+    // client again. What this look adds is the screen, which is current. A window remains
+    // between it and the paste, as it does for tmux (`tmux_before_typing` reads its own screen
+    // and then the same steps follow): the gate, the caller's `before_first_byte` hook and up
+    // to four image saves. What this look takes out of that window is the `agent get` round
+    // trip that used to be the only thing standing where the screen is read now.
+    let (agent, input) = look()?;
+    herdr_send_verdict(sid, pane, &agent, input, false).map_err(HerdrSendError::Held)?;
     // #s819: the caller's own check, at this last look.
     (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")))
         .map_err(HerdrSendError::Held)?;
@@ -2867,6 +2880,13 @@ mod tests {
     /// A stand-in herdr world for one send: a `herdr` script that logs its calls and answers
     /// `agent get` and `pane read` from files, and a socket server that takes one `pane.send_text`
     /// and then changes what those files say, as the pane would.
+    ///
+    /// Either answer can also CHANGE between looks, which is what a dialog opening mid-send is:
+    /// write `<agent>.json.later` or `<screen>.txt.later` and the second and later reads of that
+    /// one get it (the first read leaves a `.seen` marker beside it). The two are independent.
+    /// A `.later` wins over anything written to the base file afterwards — `serve`'s own rewrite
+    /// and `<screen>.txt.keys` both write `screen`, which a `screen.txt.later` then masks — so a
+    /// case wanting both a changing screen and a key-driven rewrite must not use `.later` for it.
     struct HerdrWorld {
         dir: std::path::PathBuf,
         socket: std::path::PathBuf,
@@ -2904,7 +2924,7 @@ mod tests {
             crate::write_script(
                 &w.fake,
                 &format!(
-                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') cat '{screen}' ;;\n  'pane send-keys') if [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
+                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') if [ -f '{screen}.later' ] && [ -f '{screen}.seen' ]; then cat '{screen}.later'; else touch '{screen}.seen'; cat '{screen}'; fi ;;\n  'pane send-keys') if [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
                     log = w.log.display(),
                     agent = w.agent.display(),
                     screen = w.screen.display(),
@@ -3070,8 +3090,9 @@ mod tests {
         );
         assert_eq!(
             calls.matches("pane read w1:p2").count(),
-            3,
-            "the held send's look, then before and after typing: {calls}"
+            4,
+            "the held send's look, then the first look, the one right before typing (#s866) \
+             and the one after it: {calls}"
         );
         assert_eq!(
             calls.matches("agent get w1:p2").count(),
@@ -3085,6 +3106,77 @@ mod tests {
         );
         assert!(
             !calls.contains("line one"),
+            "the prompt is never an argv: {calls}"
+        );
+    }
+
+    /// #s866: a dialog that opens between the first look and the paste is caught by the look
+    /// right before typing, which reads the SCREEN and not herdr's status alone. What that look
+    /// removes from the screen-to-paste window is one `agent get` round trip; the gate, the
+    /// caller's `before_first_byte` hook and up to four image saves come AFTER it and are the
+    /// residual window, as they are for tmux. So the gain is not that the window is now small
+    /// — it is that the screen is read at the last point this transport has before it writes.
+    /// And what it prevents is worse than a refusal — a leading digit picks a dialog's choice
+    /// at once with no Enter (#s298), so the paste ANSWERS the dialog, and the read after it
+    /// then finds no draft and calls the send held. herdr's own status is not the backstop: it
+    /// reads `idle` here throughout, which is exactly the case Aries measured for the two
+    /// full-screen prompts (#s819).
+    ///
+    /// The screen is a real one, `permission-bash.txt`, so the case rests on what the client
+    /// draws rather than on a hand-built box.
+    #[test]
+    fn a_dialog_opening_before_the_paste_holds_the_send() {
+        let w = HerdrWorld::new("prepaste");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        // The first look sees an empty box; by the look right before typing, a permission
+        // prompt has replaced it, and herdr still says `idle`.
+        w.set(
+            &idle,
+            &screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        std::fs::write(
+            w.screen.with_extension("txt.later"),
+            dialog_fixture("permission-bash.txt"),
+        )
+        .unwrap();
+        let held = w.send("run the migration");
+        assert!(
+            matches!(held, Err(HerdrSendError::Held(ref why)) if why == INPUT_MISSING),
+            "{}",
+            shown(&held)
+        );
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            2,
+            "both looks read the screen, and the second is the one that held: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys").count(),
+            0,
+            "no Enter: {calls}"
+        );
+        // Nothing CONNECTED to the socket — the claim that matters, since the old code got as far
+        // as WRITING the paste request. `w.listener.borrow().is_some()` cannot show it: the
+        // listener is taken only by `serve`, which this case never calls, so a connection would
+        // sit in the backlog and leave it `Some` either way (measured in the reverted tree, where
+        // it passed in the very run that wrote the paste). A non-blocking `accept` is the real
+        // reading: `WouldBlock` is an empty backlog.
+        {
+            let guard = w.listener.borrow();
+            let listener = guard.as_ref().expect("the world keeps its listener");
+            listener.set_nonblocking(true).unwrap();
+            let err = listener
+                .accept()
+                .expect_err("nothing was typed, so nothing connected to the socket");
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::WouldBlock,
+                "the socket's backlog should be empty, got {err}"
+            );
+        }
+        assert!(
+            !calls.contains("migration"),
             "the prompt is never an argv: {calls}"
         );
     }

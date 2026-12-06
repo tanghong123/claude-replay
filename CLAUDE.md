@@ -867,7 +867,13 @@ the client's own wait (#s76) holds it; and so does the input box read from `herd
 — the LAST pair of `─` rules with `❯`+NO-BREAK SPACE on its first line — unless everything in it after
 the prompt is blank or DIM (the suggestion an empty input shows; a draft, its second line included,
 is not dim, and a colour is not dim: `sgr_dim` skips `38;2;r;g;b` and its kin whole; a permission
-dialog replaces the box, so no box holds too). The agent is asked once more right before typing; the
+dialog replaces the box, so no box holds too). The agent AND the pane are read once more right
+before typing (#s866: that look read `agent get` alone and passed an empty input box as a literal,
+so it declined only what herdr labels `blocked`, while the tmux path has always read a fresh screen
+at the same point — and a dialog opening in the gap takes the pasted text itself, since a leading
+digit picks a choice with no Enter, after which the read below finds no draft and calls the send
+held; the screen is read at the last point before the write, and the gate, the ledger hook and the
+image saves remain after it, as they do for tmux); the
 prompt goes over the socket (`pane.send_text`, one JSON line, its reply's id matched: `pane
 send-text` takes the text only as an argv), with a CR made a newline and every other control
 character dropped (`herdr_text`: tmux's bracketed paste keeps them inert, herdr's was not measured); the pane is read AGAIN (still this session, no dialog,
