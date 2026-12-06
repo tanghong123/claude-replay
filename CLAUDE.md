@@ -908,13 +908,23 @@ long draft does move it, though (measured on 2.1.337 for #s872). Over the COLLAP
 `[Pasted text #1]`, so the relay's 2,000-character envelope leaves a 3-line box at any width. Below it
 the draft wraps, and one taller than the box's visible height is SCROLLED: the top rule is drawn as
 `─── ↑ N more ───` and the prompt line is hidden with the scrolled-off lines, so the first visible body
-line is the draft. Both the old finder and this one read that screen as `Missing`, since the prompt is
-not in the body; a bigger capture cannot change it, because what is missing is drawn nowhere. **That
-band is on the relay's own path:** the visible height scales with the pane (about 21 body lines at 50
-rows, between 6 and 9 at 24), so an ordinary 80x24 terminal scrolled at 700 characters where 400 left
-an 8-line box intact — a body of roughly 500 to 849 characters into a standard pane lands and then
-reads `Missing`, which after a paste answers `typed and left in the input, not sent`. The gap is
-recorded in the cases as a measurement and read by nothing (#s874 carries the fix). The agent AND
+line is the draft. **That band is on the relay's own path:** the visible height scales with the pane
+(about 21 body lines at 50 rows, between 6 and 9 at 24), so an ordinary 80x24 terminal scrolled at 700
+characters where 400 left an 8-line box intact. Until #s874 a body of roughly 500 to 849 characters
+into a standard pane landed and then read `Missing`, which after a paste answers `typed and left in the
+input, not sent`. **The scroll indicator now reads as a draft** (#s874): the client draws it on the
+input box only, when the box holds more than it shows, so it is positive evidence of a draft. The box's
+TOP line may be that indicator instead of a strict rule, matched as a WHOLE line (the rule glyph at
+column 0, `↑`, a decimal count, `more`, rule glyphs to the end), and the bottom must still be a strict
+rule; the screen then reads `Draft` where the body shows text that is not dim. Before typing that holds
+as any draft does; after the paste it is the confirmation the one Enter waits for. It is never keyed on
+the arrow alone: six of the 19 real dialog screens draw `↑` in a hint line ("↑/↓ to navigate"), none on
+a line that opens with the rule glyph, and a reader keyed on the arrow would press Enter into such a
+dialog. An indented indicator, one with no count or another arrow, and one as the bottom line are no
+box. The image counter counts what a scrolled box shows, which can only come out low and hold
+(`a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft`,
+`a_paste_that_scrolls_the_box_is_confirmed_and_sends`, `a_tmux_send_reads_a_scrolled_box_as_a_draft`).
+The agent AND
 the pane are read once more right before typing (#s866: that look read `agent get` alone and passed
 an empty input box as a literal, so it declined only what herdr labels `blocked`, while the tmux path
 has always read a fresh screen at the same point — and a dialog opening in the gap takes the pasted
