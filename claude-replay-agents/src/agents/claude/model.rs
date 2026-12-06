@@ -16577,8 +16577,11 @@ mod tests {
     /// the old path when the const moved, which is the drift #s868 removes; it goes through
     /// `message_usage` and a key const instead.
     ///
-    /// What it still cannot see, stated rather than widened: a `get("message")` chain, a read in
-    /// another file, and a path assembled at run time. A money path outside `message` (the
+    /// What it still cannot see, stated rather than widened: a `get("message")` chain, a
+    /// `pointer("/message")` followed by `.get(…)`, a read in another file, non-test code placed
+    /// below the test module, and a path assembled at run time. It does fail, rather than pass
+    /// on less, where the cut moves up: the first `#[cfg(test)]` must open the test module, and
+    /// the scanned code must hold the fold's last reader and each listed non-money path. A money path outside `message` (the
     /// compaction's `compactUsage`) takes its key from a shared const too, and is held by the
     /// rows' end-to-end cases (`tests/field_coverage.rs`) rather than by this census.
     ///
@@ -16588,14 +16591,23 @@ mod tests {
     fn the_fold_names_its_money_path_in_one_place() {
         use crate::agents::claude::metrics::MESSAGE_USAGE;
         let source = include_str!("metrics.rs");
-        let fold = source
+        let (fold, after) = source
             .split_once("#[cfg(test)]")
-            .map_or(source, |(code, _)| code);
+            .expect("metrics.rs keeps its tests below the fold");
+        // The cut must fall where the fold's code ends, or this case reads part of it and
+        // passes on what it never saw: the first `#[cfg(test)]` opens the test module, and the
+        // slice holds the fold's last reader and each non-money path it reads (seen below).
         assert!(
-            fold.contains("const MESSAGE_USAGE"),
+            after.starts_with("\nmod "),
+            "the first #[cfg(test)] in metrics.rs must open its test module: a test-only item \
+             above the fold's last reader would cut this scan short"
+        );
+        assert!(
+            fold.contains("const MESSAGE_USAGE") && fold.contains("fn usage_tokens"),
             "the cut must hold the fold's code, or this case reads nothing"
         );
         const NOT_MONEY: &[&str] = &["/message/model", "/message/id"];
+        let mut seen_not_money = std::collections::BTreeSet::new();
         let mut definitions = 0;
         let mut deeper = Vec::new();
         let mut strays = Vec::new();
@@ -16611,7 +16623,9 @@ mod tests {
                     .is_some_and(|tail| tail.starts_with('/'))
                 {
                     deeper.push(path.to_string());
-                } else if !NOT_MONEY.contains(&path) {
+                } else if NOT_MONEY.contains(&path) {
+                    seen_not_money.insert(path);
+                } else {
                     strays.push(path.to_string());
                 }
                 rest = &rest[path.len()..];
@@ -16621,6 +16635,12 @@ mod tests {
             definitions, 1,
             "the usage path is written once in the fold, as MESSAGE_USAGE, and read through \
              message_usage everywhere else"
+        );
+        assert_eq!(
+            seen_not_money.len(),
+            NOT_MONEY.len(),
+            "each listed non-money path is read in the scanned code: a missing one means the \
+             scan stopped short or the list is stale (saw {seen_not_money:?})"
         );
         // A deeper read of the SAME object is no second path (b5b06716): the rows watch the
         // object, not a leaf. But written out it keeps the old path when the const moves, so

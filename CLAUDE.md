@@ -2052,7 +2052,9 @@ against the const: every `"/message/…` string literal there, in any form, must
 `/message/id` or the const's one definition, so a new path of any name fails it (the #s860 word
 list missed `/message/spend`), and so does a deeper read of the usage object written out, which
 belongs on the accessor; both reverse #s860's census on purpose, and its doc comment says why. A
-`get("message")` chain, another file and a path built at run time still go unseen. It also ties
+`get("message")` chain, a `pointer("/message")` then `.get(…)`, another file, non-test code below
+the test module and a path built at run time still go unseen; a cut that moved up fails it, since
+the scan must reach the fold's last reader and both non-money paths. It also ties
 the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
 CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
 billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
