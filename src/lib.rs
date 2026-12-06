@@ -293,6 +293,9 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             continue;
         };
         scanned += 1;
+        // Which comparison line this whole file belongs to (#s855), asked once: a file is one
+        // engine's, and `None` is the one line every agent but Qwenwork answers.
+        let line_name = adapter.coverage_line(&e.1);
         // The last version the file stated: Codex states it once, in its head.
         let mut version: Option<String> = None;
         for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
@@ -302,7 +305,13 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             if let Some(ver) = adapter.record_version(&v) {
                 version = Some(ver);
             }
-            tally.record(e.0.label(), version.as_deref(), fields, &v);
+            tally.record_in_line(
+                e.0.label(),
+                line_name.as_deref(),
+                version.as_deref(),
+                fields,
+                &v,
+            );
         }
     }
     eprintln!("read {scanned} transcript(s)…");
@@ -333,9 +342,16 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             |s: &&claude_replay_core::coverage::Row| s.agent == r.agent && s.field == r.field;
         match shown.iter().position(same) {
             None => shown.push(r),
+            // A thin row gives way to a well-counted one — and a row that is NOT dropped gives
+            // way to one that is (#s855). Since the comparison is grouped by engine line, a
+            // mixed box can hold one JUDGED row per line for the same agent and field, and this
+            // table shows one of them: picking the healthy sibling would hide a real drop, which
+            // is the one thing the table is read for. A dropped row is always well-counted, since
+            // the flag is only set on the version judged, so this can never prefer a thin row.
             Some(i)
-                if shown[i].records < claude_replay_core::coverage::MIN_RECORDS
-                    && r.records >= claude_replay_core::coverage::MIN_RECORDS =>
+                if (shown[i].records < claude_replay_core::coverage::MIN_RECORDS
+                    && r.records >= claude_replay_core::coverage::MIN_RECORDS)
+                    || (!shown[i].dropped && r.dropped) =>
             {
                 shown[i] = r
             }

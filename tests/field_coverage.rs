@@ -34,6 +34,152 @@ fn run(root: &Path, args: &[&str]) -> (String, String, bool) {
     )
 }
 
+/// A Qwenwork session of `n` answers at `version`, with or without their usage block, written
+/// into `dir` — the app's own store, or one of the opencode mirrors this crate writes (#s657) —
+/// and padded past the family's 4 KiB floor with `system` records no row is asked of.
+fn qwork_session(dir: &Path, sid: &str, version: &str, n: usize, usage: bool) {
+    std::fs::create_dir_all(dir).unwrap();
+    // The family's own head row: no message, so no answer is asked of it.
+    let mut body = format!(
+        r#"{{"type":"runtime-config","sessionId":"{sid}","timestamp":"2026-12-05T00:00:00Z","model":"qwen-mode","reasoningEffort":null,"contextWindow":null}}"#
+    );
+    body.push('\n');
+    for i in 0..n {
+        let usage = if usage {
+            r#","usage":{"input_tokens":4,"output_tokens":6}"#
+        } else {
+            ""
+        };
+        body += &format!(
+            r#"{{"type":"assistant","cwd":"/work","sessionId":"{sid}","version":"{version}","timestamp":"2026-12-05T00:01:{:02}Z","message":{{"id":"q{i}","model":"qwen3-max","role":"assistant","content":[{{"type":"text","text":"ok"}}]{usage}}}}}"#,
+            i % 60
+        );
+        body.push('\n');
+    }
+    while body.len() < 5 * 1024 {
+        body += &format!(
+            r#"{{"type":"system","sessionId":"{sid}","version":"{version}","timestamp":"2026-12-05T00:00:04Z","content":"padding past the family 4 KiB floor"}}"#
+        );
+        body.push('\n');
+    }
+    std::fs::write(dir.join(format!("{sid}.jsonl")), body).unwrap();
+}
+
+/// #s855: a box holding BOTH of this family's engine lines — a native chat and one of our
+/// opencode mirrors — reports no drop whose whole meaning is that two engines are pooled.
+///
+/// Qwenwork picks an engine per chat, so a mirrored chat carries the ENGINE's version and a
+/// native chat the CLIENT's: two version lines of one agent with very different field rates.
+/// The direction written here is the one that fires. Today the engine line sorts newest (18
+/// beats 1 at the second component) so the pooled comparison runs harmlessly; it flips the
+/// moment a native line outranks the engine's, which a client 1.19 does.
+///
+/// The `--json` row's keys are asserted whole, because the decision this implements required
+/// that they not change.
+#[test]
+fn two_engine_lines_of_one_family_are_not_each_others_past() {
+    let root = scratch("engine-lines");
+    // A mirror of ours, at the engine's version, writing usage on every answer.
+    qwork_session(
+        &root.join("opencode-mirror").join("-work-mirror"),
+        "0f0e0d0c-0000-4000-8000-000000000855",
+        "1.18.18-beta-26111701",
+        40,
+        true,
+    );
+    // The app's own store, at a client version that outranks the engine's, writing none.
+    qwork_session(
+        &root.join("qwenwork").join("-work-native"),
+        "0f0e0d0c-0000-4000-8000-000000000856",
+        "1.19.0",
+        40,
+        false,
+    );
+    let (out, err, ok) = run(
+        &root,
+        &["--field-coverage", "--json", "--agent", "qwenwork"],
+    );
+    assert!(ok, "{err}");
+    assert!(
+        err.contains("read 2 transcript"),
+        "both lines are read, or this case proves nothing: {err}"
+    );
+    let rows = rows(&out);
+    let usage: Vec<_> = rows
+        .iter()
+        .filter(|r| r["field"] == "assistant.message.usage")
+        .collect();
+    assert!(
+        !usage.iter().any(|r| r["dropped"] == true),
+        "a native line at 0% is not the engine line's successor: {usage:?}"
+    );
+    for v in ["1.18.18-beta-26111701", "1.19.0"] {
+        assert!(
+            usage.iter().any(|r| r["version"] == v),
+            "both version lines are still reported, {v} among them: {usage:?}"
+        );
+    }
+    let keys: Vec<&str> = usage[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        ["agent", "dropped", "field", "present", "rate", "records", "usual", "version"],
+        "the line groups the comparison and is not reported: {:?}",
+        usage[0]
+    );
+}
+
+/// #s855: and the table a person reads still shows a REAL drop inside one line, even when the
+/// other line's row for that field is healthy and sorts ahead of it.
+///
+/// That table shows one row per agent and field. Grouping the comparison by line means a mixed
+/// box can hold one judged row per line for the same field, so without a preference the healthy
+/// sibling wins by sort order alone and the drop is invisible — the one thing the table is read
+/// for. Here the drop is in the MIRROR line, which sorts after the native line, so the
+/// preference is what makes it visible.
+#[test]
+fn a_drop_inside_one_engine_line_is_still_shown_to_a_person() {
+    let root = scratch("engine-lines-drop");
+    let mirror = root.join("opencode-mirror").join("-work-mirror");
+    // The mirror line's own past, then the engine version that stopped writing usage.
+    qwork_session(
+        &mirror,
+        "0f0e0d0c-0000-4000-8000-000000000857",
+        "1.18.18-beta-26111701",
+        40,
+        true,
+    );
+    qwork_session(
+        &mirror,
+        "0f0e0d0c-0000-4000-8000-000000000858",
+        "1.19.0-beta-26120101",
+        40,
+        false,
+    );
+    // A healthy native line, which sorts ahead of the mirror's.
+    qwork_session(
+        &root.join("qwenwork").join("-work-native"),
+        "0f0e0d0c-0000-4000-8000-000000000859",
+        "1.1.71",
+        40,
+        true,
+    );
+    let (out, err, ok) = run(&root, &["--field-coverage", "--agent", "qwenwork"]);
+    assert!(ok, "{err}");
+    let usage_row = out
+        .lines()
+        .find(|l| l.contains("assistant.message.usage"))
+        .unwrap_or_default();
+    assert!(
+        usage_row.contains("DROPPED") && usage_row.contains("1.19.0-beta-26120101"),
+        "the engine version that stopped writing usage is the row shown: {out}"
+    );
+}
+
 /// A session of `n` replies written by `version`, each with or without its usage block.
 fn session(root: &Path, sid: &str, version: &str, n: usize, usage: bool) {
     let project = root.join("claude").join("-work-coverage");
