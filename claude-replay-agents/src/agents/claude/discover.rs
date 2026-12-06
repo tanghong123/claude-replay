@@ -1234,16 +1234,34 @@ mod tests {
 
         // A copy the client left UNREWRITTEN: its own `sessionId` is still the parent's, so the
         // record's two ids agree while the FILE's name is the branch's. The parent is named
-        // perfectly well and must still answer. This is the shape that made the #s854 review
-        // reject a symmetric "ignore an id equal to the record's own `sessionId`" guard, which
-        // `derived_from_in` rightly has for its own record: measured, it turned this answer from
-        // the parent into `None` — a family of one. Red if that guard comes back.
+        // perfectly well and must still answer. A CONSTRUCTED shape, as the three above are —
+        // no session has shown it, and it is the same one `requestSessionId`'s REVISIT (4) in
+        // `model.rs` already names. What was measured is the EFFECT: a symmetric "ignore an id
+        // equal to the record's own `sessionId`" guard, which `derived_from_in` rightly has for
+        // its own record, turned this answer from the parent into `None` — a family of one — so
+        // the #s854 review rejected it. Red if that guard comes back.
         let unrewritten = "44444444-0000-4000-8000-000000000860";
         let kept_id = write(unrewritten, vec![copy(p)]);
         assert_eq!(
             fork_origin(&kept_id).as_deref(),
             Some(p),
             "a copy whose sessionId was not rewritten still names its parent"
+        );
+        // And the check that IS deliberate here: a marker naming the FILE is a self-edge and
+        // names no parent. It had no case anywhere — dropping it left every target green — and
+        // the comment over it claims it is the considered one, so it gets the assertion the
+        // rejected guard never had.
+        let itself = "55555555-0000-4000-8000-000000000860";
+        let self_edge = write(
+            itself,
+            vec![format!(
+                r#"{{"type":"system","sessionId":"{itself}","forkedFrom":{{"sessionId":"{itself}","messageUuid":"eeeeeeee-0000-4000-8000-000000000002"}}}}"#
+            )],
+        );
+        assert_eq!(
+            fork_origin(&self_edge),
+            None,
+            "a marker naming the file itself is no edge"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1356,11 +1374,13 @@ mod tests {
             "a carrier whose line crosses the head does not parse, so nothing names the parent"
         );
 
-        // A branch with NO copies, so its `derived-from` is the first record and inside the
-        // head: the `branch` entry answers, where `fork` alone would not. Not "a small branch":
-        // the copies come FIRST on a real one, so a head holding that record holds `forkedFrom`
-        // carriers too and question 1 has already answered. This shape is what reaches question
-        // 3 — a client that writes the entry and no copy marker — and nothing has shown one.
+        // A branch with NO copies, so its `derived-from` is inside the head (after this
+        // fixture's four bookkeeping records, as on a real session it follows `mode` and
+        // `atis-latch`): the `branch` entry answers, where `fork` alone would not. Not "a small
+        // branch": the copies come FIRST on a real one, so a head holding that record holds
+        // `forkedFrom` carriers too and question 1 has already answered. This shape is what
+        // reaches question 3 — a client that writes the entry and no copy marker, or one whose
+        // head holds the record and no PARSABLE carrier — and nothing has shown either.
         let small = "dddddddd-0000-4000-8000-000000000854";
         let mut lines = bookkeeping(small);
         lines.push(derived(small, &[(p, "compact"), (p, "branch")]));

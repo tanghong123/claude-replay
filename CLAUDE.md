@@ -808,7 +808,8 @@ census under `attachment`, `user` and `system` alone, so one on a record type no
 it still reports. The cases are `a_branch_names_its_parent_through_forked_from` (the measured
 shape, a carrier past the head, a mention in text),
 `a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry` (the order, which both
-reorderings fail), `the_2_1_337_branch_entries_are_known` (the inherited entries, the union and its
+reorderings fail, plus a copy whose `sessionId` was never rewritten, which still names its
+parent, and a marker naming the file itself, which names nothing), `the_2_1_337_branch_entries_are_known` (the inherited entries, the union and its
 two branch analogues), `a_branch_copy_marker_is_known`,
 `a_claude_branch_joins_its_parents_family` and
 `the_session_list_draws_a_branch_in_its_parents_family`. Diagnose against the
