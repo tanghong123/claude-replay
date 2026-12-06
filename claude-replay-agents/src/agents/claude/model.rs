@@ -1300,11 +1300,13 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
 
 /// The `via` values a `derived-from` entry of type `claude_code_session` has been measured with
 /// (#s653; see `RECORD_TYPES_KNOWN`): `resume` and `compact` name the session itself (or, in a
-/// fork, its parent, inherited: #s800), `fork` a fork's parent and `subprocess` the session whose
+/// fork or a branch, its parent, inherited: #s800, #s854), `fork` a fork's parent, `branch` a
+/// branch's (#s854: the `/branch` command of client 2.1.337, measured on the one branch session
+/// there is, where all five `derived-from` records carry one) and `subprocess` the session whose
 /// tools started this one. Any other entry is
 /// reported by the `derived-from` arm, but for the one entry of type `unknown` that
 /// `derived_from_unknown` knows (#s718: via `subprocess`, no id).
-const DERIVED_FROM_VIA_KNOWN: &[&str] = &["compact", "fork", "resume", "subprocess"];
+const DERIVED_FROM_VIA_KNOWN: &[&str] = &["branch", "compact", "fork", "resume", "subprocess"];
 
 /// What a `derived-from` record holds outside what was measured (#s653), one sweep name each: a
 /// version other than 1, no `sessionId` (its entries are then not judged: nothing says whose they
@@ -1343,6 +1345,15 @@ const DERIVED_FROM_VIA_KNOWN: &[&str] = &["compact", "fork", "resume", "subproce
 /// client's code and not measured: its parent P's list comes first, so `[resume G, compact G,
 /// fork G, fork P]`, whose entries naming the grandparent G via `resume` and `compact` keep
 /// reporting (an inherited `fork G` is not reported, as no fork entry ever was).
+///
+/// A BRANCH's inherited entries are known the same way (#s854): a `resume` or `compact` entry
+/// naming the session that the record's last entry via `branch` names. Measured on the one branch
+/// session there is, client 2.1.337, whose five records read `[compact P, branch P]`, then
+/// `[compact P, branch P, fork P]` twice, then `[compact P, branch P, fork P, compact]` twice —
+/// so the inherited `compact P` of the first record was reported as a compaction of another
+/// session until this, the `fork P` of the later ones was already known to the #s800 rule, and
+/// the list GROWS as the session compacts again, which is why both rules read a via and never a
+/// position.
 fn derived_from_unknown(v: &Value) -> Vec<String> {
     let mut out = Vec::new();
     // The version as a number only, never the value as the record spells it.
@@ -1364,14 +1375,24 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
     // #s800: the fork's parent, named by the record's LAST entry via `fork`. A fork writes its
     // parent's list and then its own fork entry, so an earlier fork entry is inherited too and
     // names a session further up, whose resume and compaction entries keep reporting.
-    let fork_parent = entries
-        .iter()
-        .rev()
-        .find(|e| {
-            e.get("type").and_then(Value::as_str) == Some("claude_code_session")
-                && e.get("via").and_then(Value::as_str) == Some("fork")
-        })
-        .and_then(|e| e.get("id").and_then(Value::as_str));
+    //
+    // #s854: a branch inherits the same way, so its parent is the last entry via `branch`. The
+    // list is read by `via` and never by position, which matters because it GROWS over a
+    // session's life: on the branch measured, its records read `[compact, branch]`, then
+    // `[compact, branch, fork]`, and after a later compaction `[compact, branch, fork, compact]`.
+    // A rule reading "the last entry" rather than the last of a via would drift as it compacts.
+    let parent_via = |via: &str| {
+        entries
+            .iter()
+            .rev()
+            .find(|e| {
+                e.get("type").and_then(Value::as_str) == Some("claude_code_session")
+                    && e.get("via").and_then(Value::as_str) == Some(via)
+            })
+            .and_then(|e| e.get("id").and_then(Value::as_str))
+    };
+    let fork_parent = parent_via("fork");
+    let branch_parent = parent_via("branch");
     for e in entries {
         let kind = e.get("type").and_then(Value::as_str).unwrap_or("(absent)");
         let via = e.get("via").and_then(Value::as_str).unwrap_or("(absent)");
@@ -1386,7 +1407,7 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
             out.push(format!("derived-from {kind} via {via}"));
         } else if matches!(via, "resume" | "compact")
             && id != own
-            && !id.is_some_and(|i| fork_parent == Some(i))
+            && !id.is_some_and(|i| fork_parent == Some(i) || branch_parent == Some(i))
         {
             out.push(format!("derived-from via {via} of another session"));
         }
@@ -14131,14 +14152,18 @@ mod tests {
                 .collect()
         };
         assert!(mine("s-s653").is_empty(), "the measured vias are known");
-        let branch = r#"{"type":"derived-from","v":1,"sessionId":"s-s653b","sessions":[{"type":"claude_code_session","id":"p-s653","via":"branch"},{"type":"unknown","via":"launch"},{"type":"claude_code_session","id":"s-s653b","via":"resume"}]}"#;
-        let _ = parse(branch);
+        // This case's example of an unmeasured via WAS `branch`, until #s854 found the client
+        // writing one and made it known. `graft` is a word no client writes, so the case keeps
+        // checking what it was written to check: an entry outside the measured set is reported,
+        // and if `graft` ever becomes real too, it moves again.
+        let unmeasured = r#"{"type":"derived-from","v":1,"sessionId":"s-s653b","sessions":[{"type":"claude_code_session","id":"p-s653","via":"graft"},{"type":"unknown","via":"launch"},{"type":"claude_code_session","id":"s-s653b","via":"resume"}]}"#;
+        let _ = parse(unmeasured);
         let mut got = mine("s-s653b");
         got.sort();
         assert_eq!(
             got,
             vec![
-                "derived-from claude_code_session via branch".to_string(),
+                "derived-from claude_code_session via graft".to_string(),
                 "derived-from unknown via launch".to_string()
             ],
             "an entry outside the measured set is reported, the known one beside it is not"
@@ -14260,6 +14285,69 @@ mod tests {
             format!("{:?}", parse(&with.join("\n"))),
             format!("{:?}", parse(prompt)),
             "derived-from draws nothing"
+        );
+    }
+
+    /// #s854: a BRANCH's entries are known. Measured on the one branch session there is, client
+    /// 2.1.337, whose five `derived-from` records read `[compact P, branch P]`, then `[compact P,
+    /// branch P, fork P]` twice, then those three and a second `compact` twice. Two things
+    /// reported before this: the `branch` entry itself, by an unknown via, and the inherited
+    /// `compact P` of the first record, as a compaction of another session.
+    ///
+    /// Which session that fourth entry names was not reported to me, so both readings are
+    /// asserted here rather than one invented: a second compaction of the session ITSELF, and one
+    /// naming P. Both are known, by different halves of the rule, so the test does not rest on
+    /// the answer. A `resume` or `compact` naming a session that NEITHER the last `fork` entry
+    /// nor the last `branch` entry names still reports.
+    #[test]
+    fn the_2_1_337_branch_entries_are_known() {
+        let judge = |line: &str| -> Vec<String> {
+            let mut got = derived_from_unknown(&serde_json::from_str::<Value>(line).unwrap());
+            got.sort();
+            got
+        };
+        let entry = |id: &str, via: &str| {
+            format!(r#"{{"type":"claude_code_session","id":"{id}","via":"{via}"}}"#)
+        };
+        let record = |sid: &str, entries: &[String]| {
+            format!(
+                r#"{{"type":"derived-from","v":1,"sessionId":"{sid}","sessions":[{}]}}"#,
+                entries.join(",")
+            )
+        };
+        let (s, p) = ("s-s854", "p-s854");
+        let measured = [
+            vec![entry(p, "compact"), entry(p, "branch")],
+            vec![entry(p, "compact"), entry(p, "branch"), entry(p, "fork")],
+            // The fourth entry read both ways, neither invented.
+            vec![
+                entry(p, "compact"),
+                entry(p, "branch"),
+                entry(p, "fork"),
+                entry(s, "compact"),
+            ],
+            vec![
+                entry(p, "compact"),
+                entry(p, "branch"),
+                entry(p, "fork"),
+                entry(p, "compact"),
+            ],
+        ];
+        for entries in &measured {
+            let line = record(s, entries);
+            assert!(
+                judge(&line).is_empty(),
+                "a branch's entries naming its parent are known: {line}"
+            );
+        }
+        // A branch entry alone, as a fork's `fork` alone was measured.
+        assert!(judge(&record(s, &[entry(p, "branch")])).is_empty());
+        // Still reported: a resume of a session neither entry names. The branch entry does not
+        // excuse it, which is the whole point of naming the parent rather than clearing the arm.
+        assert_eq!(
+            judge(&record(s, &[entry("q-s854", "resume"), entry(p, "branch")])),
+            vec!["derived-from via resume of another session".to_string()],
+            "a branch does not excuse a resume of some third session"
         );
     }
 
