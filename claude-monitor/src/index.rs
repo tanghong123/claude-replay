@@ -148,8 +148,9 @@ pub enum SendRefusal {
     /// sibling in the same pane (herdr's own check names whichever session started last; tmux has
     /// none, #s333).
     PaneShared,
-    /// (tmux path) the agent does not hold its pane's foreground (#s335): suspended with Ctrl-Z
-    /// or put in the background, so what is typed would reach the shell or whatever runs there.
+    /// (pane path) the agent does not hold its pane's foreground (#s335 tmux, #s877 herdr):
+    /// suspended with Ctrl-Z or put in the background, so what is typed would reach the shell or
+    /// whatever runs there.
     PaneNotForeground,
     /// (tmux path) the agent holds a terminal other than its pane's (#s337): started through a pty
     /// wrapper (`script`, `asciinema rec`) or in an editor's terminal. What sits between the pane
@@ -247,7 +248,7 @@ fn pane_send_target(st: &State, sid: &str) -> Result<(u32, PaneAddr), SendRefusa
     if pane_shared(&st.procs, pid, &addr) {
         return Err(SendRefusal::PaneShared);
     }
-    if let Some(refusal) = tmux_pane_refusal(&st.procs, pid, &addr) {
+    if let Some(refusal) = pane_process_refusal(&st.procs, pid, &addr) {
         return Err(refusal);
     }
     if !pane_send_beside_siblings(&st.procs, pid, sid, &addr)
@@ -354,7 +355,7 @@ impl SendRefusal {
                 "another agent runs in this pane, so a send could reach it instead: send from the pane"
             }
             Self::PaneNotForeground => {
-                "the agent is suspended or in the background in its tmux pane, so a send would reach whatever runs there now: bring it back (fg) first"
+                "the agent is suspended or in the background in its pane, so a send would reach whatever runs there now: bring it back (fg) first"
             }
             Self::PaneOtherTerminal => {
                 "the agent runs on another terminal than its tmux pane (a pty wrapper or an editor's terminal), and what sits between them cannot be checked: send from the pane"
@@ -2531,9 +2532,10 @@ impl Index {
                     l.confirmed
                         && driven
                         && !pane_shared(&st.procs, l.pid, addr)
-                        // #s335, #s337: nor a tmux pane whose agent is suspended, backgrounded
-                        // or on another terminal than the pane's.
-                        && tmux_pane_refusal(&st.procs, l.pid, addr).is_none()
+                        // #s335, #s877: nor a pane whose agent is suspended or backgrounded;
+                        // #s337: nor a tmux pane whose agent is on another terminal than the
+                        // pane's.
+                        && pane_process_refusal(&st.procs, l.pid, addr).is_none()
                         // #s294: nor a pane showing the background-session view.
                         && !pid_parked(&st.procs, l.pid)
                         && (!proj_active || pane_send_beside_siblings(&st.procs, l.pid, sid, addr))
@@ -4397,23 +4399,32 @@ pub fn holds_foreground(stat: &str) -> bool {
     stat.contains('+') && !stat.contains('T')
 }
 
-/// Why a tmux pane's process, as the last scan read it, would not take what a send types there:
-/// it does not hold the pane's foreground (#s335: suspended with Ctrl-Z, or put in the
-/// background, so what is typed reaches the shell, or whatever runs there now), or it holds a
-/// terminal other than the pane's (#s337: the pane shell's, `apply_nesting_ttys`), so a wrapper
-/// or an editor between them takes it. The check before typing (`control::tmux_before_typing`)
-/// refuses both again, so here they only keep the page from offering a send it would refuse; a
-/// state or a tty not read refuses nothing. herdr reads its pane's screen instead.
-fn tmux_pane_refusal(procs: &[Proc], pid: u32, addr: &PaneAddr) -> Option<SendRefusal> {
-    if !matches!(addr, PaneAddr::Tmux { .. }) {
-        return None;
-    }
+/// Why a pane's process, as the last scan read it, would not take what a send types there: it
+/// does not hold the pane's foreground (#s335: suspended with Ctrl-Z, or put in the background,
+/// so what is typed reaches the shell, or whatever runs there now), or, in a tmux pane, it holds
+/// a terminal other than the pane's (#s337: the pane shell's, `apply_nesting_ttys`), so a wrapper
+/// or an editor between them takes it. The check before typing refuses both again
+/// (`control::tmux_before_typing`; the herdr send reads the state alone, `agent_holds_foreground`),
+/// so here they only keep the page from offering a send it would refuse; a state or a tty not
+/// read refuses nothing.
+///
+/// The foreground holds for a herdr pane too (#s877): Claude's plain renderer leaves its last
+/// frame on the screen when suspended, the input box empty and whole above the shell's prompt,
+/// which the screen guard reads as an empty input, and herdr still names the session and calls it
+/// idle (measured, herdr 0.9.5 and Claude Code 2.1.337: `T` suspended and after Ctrl-Z then `bg`,
+/// `S+` idle and after `fg`), so only the process says the shell holds the pane. The other
+/// terminal stays tmux's: a herdr pane's shell tty is not read (`pane_tty` is set with tmux
+/// nearest only), and the herdr send has no `#{pane_tty}` to read it again by.
+fn pane_process_refusal(procs: &[Proc], pid: u32, addr: &PaneAddr) -> Option<SendRefusal> {
     let p = procs.iter().find(|p| p.pid == pid)?;
     if p.stat
         .as_deref()
         .is_some_and(|stat| !holds_foreground(stat))
     {
         return Some(SendRefusal::PaneNotForeground);
+    }
+    if !matches!(addr, PaneAddr::Tmux { .. }) {
+        return None;
     }
     match (p.tty.as_deref(), p.pane_tty.as_deref()) {
         (Some(tty), Some(pane)) if tty != pane => Some(SendRefusal::PaneOtherTerminal),
@@ -12055,6 +12066,80 @@ n/Users/x/proj
                     "{stat:?}"
                 );
                 assert!(!injectable, "{stat:?}");
+            }
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    /// #s877: the same in a herdr pane. Suspended in the plain renderer, Claude leaves its input
+    /// box drawn above the shell's prompt, the screen guard reads it as an empty input, and herdr
+    /// still names the session and says `idle` (measured: herdr 0.9.5, Claude Code 2.1.337, `T`
+    /// suspended and after Ctrl-Z then `bg`, `S+` idle and after `fg`), so the process is what
+    /// says the shell holds the pane. Not offered the send, nor images, and a send is refused; in
+    /// the foreground it sends, and a state not read refuses nothing here (the send reads it
+    /// again before typing).
+    #[test]
+    fn a_herdr_session_whose_agent_left_the_foreground_takes_no_send() {
+        let scratch = std::env::temp_dir().join(format!("cm-herdr-fg-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let _env = StateEnv::set(scratch.join("state"));
+        let idx = Index::new(scratch.join("cache"), scratch.join("state"), Vec::new());
+        let s1 = "11111111-2222-4333-8444-555555555555";
+        for (stat, sends) in [
+            (Some("S+"), true),
+            (Some("Ss+"), true),
+            (Some("T"), false),
+            (Some("TN"), false),
+            (Some("S"), false),
+            (None, true),
+        ] {
+            let mut procs = parse_ps("700 claude\n");
+            apply_lsof(&mut procs, "p700\nfcwd\nn/w/harbor\n");
+            apply_env(
+                &mut procs,
+                "700 claude HERDR_ENV=1 HERDR_PANE_ID=w1:p2 HERDR_SOCKET_PATH=/fixture/herdr.sock\n",
+            );
+            apply_nesting(
+                &mut procs,
+                "1 0 launchd\n60 1 herdr\n61 60 zsh\n700 61 claude\n",
+            );
+            let line = match stat {
+                Some(stat) => format!("700 ttys022 01:00 {stat}\n"),
+                None => "700 ttys022 01:00\n".to_string(),
+            };
+            apply_tty(&mut procs, &line, 3600);
+            procs[0].native_session = Identity::Verified(s1.into());
+            let mut st = State {
+                procs,
+                ..State::default()
+            };
+            st.rows.insert(s1.into(), growth_row("/w/harbor", false));
+            idx.prove_by_growth(&mut st);
+            let mut facts = Vec::new();
+            idx.assemble(&st, &mut facts);
+            st.send_links = send_links_of(&facts);
+            let mut snapshot = idx.assemble(&st, &mut Vec::new());
+            annotate_send_blocks(&mut snapshot, &st);
+            assert_eq!(st.send_links[s1].pid, Some(700), "{stat:?}");
+            assert!(st.send_links[s1].confirmed, "{stat:?}");
+            let row = registry_row(&snapshot, s1);
+            assert_eq!(row["term"], "herdr", "{stat:?}");
+            if sends {
+                assert!(
+                    matches!(pane_send_target(&st, s1), Ok((700, PaneAddr::Herdr { .. }))),
+                    "{stat:?}"
+                );
+                assert_eq!(row["injectable"], true, "{stat:?}");
+                assert_eq!(row["sendsImages"], true, "{stat:?}");
+            } else {
+                assert_eq!(
+                    pane_send_target(&st, s1),
+                    Err(SendRefusal::PaneNotForeground),
+                    "{stat:?}"
+                );
+                assert!(row.get("injectable").is_none(), "{stat:?}");
+                assert!(row.get("sendsImages").is_none(), "{stat:?}");
+                assert_eq!(row["sendBlock"], "not-foreground", "{stat:?}");
             }
         }
         std::fs::remove_dir_all(scratch).unwrap();

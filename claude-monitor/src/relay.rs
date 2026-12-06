@@ -841,6 +841,7 @@ fn attempt(
             socket.as_deref(),
             pane,
             &target.pane.sid,
+            target.pane.pid,
             target.pane.client_wait,
             &text,
             &control::SentImages {
@@ -848,6 +849,7 @@ fn attempt(
                 dir: PathBuf::new(),
             },
             &hooks,
+            &control::read_bounded,
         ),
         PaneAddr::Tmux { .. } => control::tmux_send_checked(&target.pane, &text, &hooks),
     };

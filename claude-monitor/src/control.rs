@@ -1030,6 +1030,35 @@ fn pane_held_verdict(ps: &str, pane_tty: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// One command's output for a check right before typing, empty when it failed or took over 5 s.
+pub(crate) fn read_bounded(args: &[&str]) -> String {
+    index::run_bounded_env(args, &[], std::time::Duration::from_secs(5))
+}
+
+/// Right before typing into a herdr pane (#s877): the agent must still hold its terminal's
+/// foreground, read again by `ps -o stat=` for its pid (`read` runs it, as for
+/// [`tmux_before_typing`]). A Claude client in the plain renderer suspended with Ctrl-Z leaves
+/// its input box drawn, empty, above the shell's prompt, which [`herdr_input_line`] reads as an
+/// empty input, and herdr still names the session and calls it idle (measured, herdr 0.9.5 and
+/// Claude Code 2.1.337); the scan's reading may be seconds old. So a stopped or backgrounded
+/// agent, or a state that cannot be read, types nothing: the shell would take the text, and run
+/// each line of it as a command.
+pub(crate) fn agent_holds_foreground(
+    pid: u32,
+    read: &dyn Fn(&[&str]) -> String,
+) -> Result<(), String> {
+    let pid = pid.to_string();
+    let stat = read(&["ps", "-o", "stat=", "-p", &pid]);
+    let stat = stat.trim();
+    if stat.is_empty() {
+        return Err("the agent's process could not be read, so nothing was typed".into());
+    }
+    if !index::holds_foreground(stat) {
+        return Err(index::SendRefusal::PaneNotForeground.as_str().into());
+    }
+    Ok(())
+}
+
 /// What `herdr agent get <pane>` says, reduced to the two facts a send needs (#s226): the
 /// agent's state (`idle`, `working`, `blocked`, `done`, `unknown`) and the Claude session herdr's
 /// hook reported for the pane (`agent_session.value`). Read at the reply's top level or under
@@ -1956,6 +1985,7 @@ pub fn herdr_send(
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     prompt: &str,
     images: &SentImages,
@@ -1965,23 +1995,29 @@ pub fn herdr_send(
         socket,
         pane,
         sid,
+        pid,
         client_wait,
         prompt,
         images,
         &TypeHooks::NONE,
+        &read_bounded,
     )
 }
 
+/// [`herdr_send`] with the herdr program, the caller's hooks (#s819) and how the agent's process
+/// is read (`read`, [`read_bounded`] outside tests; `pid` is the process the target resolved to).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn herdr_send_with(
     program: &std::ffi::OsStr,
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     prompt: &str,
     images: &SentImages,
     hooks: &TypeHooks,
+    read: &dyn Fn(&[&str]) -> String,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
     let look = || -> Result<(HerdrAgent, InputLine), HerdrSendError> {
@@ -2018,6 +2054,10 @@ pub(crate) fn herdr_send_with(
     // trip that used to be the only thing standing where the screen is read now.
     let (agent, input) = look()?;
     herdr_send_verdict(sid, pane, &agent, input, false).map_err(HerdrSendError::Held)?;
+    // #s877: and the agent still holds the pane's foreground. A client suspended in the plain
+    // renderer passes both reads above (its box stays drawn, herdr still says idle), and the
+    // shell under it would take the text.
+    agent_holds_foreground(pid, read).map_err(HerdrSendError::Held)?;
     // #s819: the caller's own check, at this last look.
     (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")))
         .map_err(HerdrSendError::Held)?;
@@ -2476,6 +2516,7 @@ fn send_tmux_checked(
                 socket.as_deref(),
                 pane,
                 sid,
+                target.pid,
                 target.client_wait,
                 prompt,
                 &images,
@@ -3696,7 +3737,14 @@ mod tests {
         log: std::path::PathBuf,
         agent: std::path::PathBuf,
         screen: std::path::PathBuf,
+        /// What `ps -o stat=` says of the agent's process (#s877), `S+` unless a case says
+        /// otherwise; and every command the send ran to read it.
+        stat: std::cell::RefCell<String>,
+        ps: std::cell::RefCell<Vec<String>>,
     }
+
+    /// The pid every stand-in herdr send resolves to.
+    const PID: u32 = 700;
 
     impl HerdrWorld {
         fn new(name: &str) -> HerdrWorld {
@@ -3719,6 +3767,8 @@ mod tests {
                 agent: dir.join("agent.json"),
                 screen: dir.join("screen.txt"),
                 dir,
+                stat: std::cell::RefCell::new("S+".into()),
+                ps: std::cell::RefCell::new(Vec::new()),
             };
             // Through a `cp` child (#s241): written here and run at once, Linux refused it
             // (ETXTBSY) whenever another test thread forked mid-write.
@@ -3776,15 +3826,21 @@ mod tests {
             images: &SentImages,
             hooks: &TypeHooks,
         ) -> Result<(), HerdrSendError> {
+            let read = |args: &[&str]| {
+                self.ps.borrow_mut().push(args.join(" "));
+                self.stat.borrow().clone()
+            };
             herdr_send_with(
                 self.fake.as_os_str(),
                 self.socket.to_str(),
                 "w1:p2",
                 SID,
+                PID,
                 false,
                 prompt,
                 images,
                 hooks,
+                &read,
             )
         }
         /// Serve one `pane.send_text` per entry, in turn; after each, the pane shows that entry's
@@ -4471,15 +4527,18 @@ mod tests {
         );
 
         let before = w.calls().lines().count();
+        let foreground = |_: &[&str]| "S+".to_string();
         let bad = herdr_send_with(
             w.fake.as_os_str(),
             w.socket.to_str(),
             "--help",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(
             matches!(bad, Err(HerdrSendError::Held(ref why)) if why.contains("not a herdr pane id"))
@@ -4490,10 +4549,12 @@ mod tests {
             elsewhere.to_str(),
             "w1:p2",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(matches!(not_a_socket, Err(HerdrSendError::Failed(_))));
         let none = herdr_send_with(
@@ -4501,16 +4562,128 @@ mod tests {
             None,
             "w1:p2",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(matches!(none, Err(HerdrSendError::Failed(_))));
         assert_eq!(
             w.calls().lines().count(),
             before,
             "the CLI was never run for them"
+        );
+    }
+
+    /// A real screen from `tests/fixtures/screens/` (#s877), as captured with its SGR codes, its
+    /// paths and names scrubbed.
+    fn screen_fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/screens")
+            .join(name);
+        std::fs::read_to_string(&path).expect(name)
+    }
+
+    /// #s877: four real screens of Claude Code 2.1.337 in the plain renderer (the default; the
+    /// fullscreen one leaves the alternate screen on Ctrl-Z, and the shell's screen reads
+    /// Missing), from the s871 probe's scratch rig. Suspended with Ctrl-Z, the client leaves its
+    /// last frame drawn: the input box whole and empty, then "Claude Code is suspended", the
+    /// shell's job line and its prompt. The screen guard reads that as an EMPTY input, which is
+    /// why the herdr send reads the process too (`agent_holds_foreground`): read off a herdr pane
+    /// (`suspended-herdr`) and a tmux one (`suspended-tmux`, 80 columns, a transcript above).
+    /// After `fg` and a question, the stale box stays above the dialog, and both read Missing:
+    /// the dialog's own rules are the last pair, and no prompt opens the line between them.
+    #[test]
+    fn real_suspended_and_stale_box_screens_read_as_they_did() {
+        for (name, want) in [
+            ("suspended-herdr-119x40.ansi", InputLine::Empty),
+            ("suspended-tmux-80x24.ansi", InputLine::Empty),
+            (
+                "stale-box-above-question-herdr-119x40.ansi",
+                InputLine::Missing,
+            ),
+            (
+                "stale-box-above-question-tmux-120x50.ansi",
+                InputLine::Missing,
+            ),
+        ] {
+            let screen = screen_fixture(name);
+            assert!(
+                screen.contains("Claude Code is suspended"),
+                "{name}: the client's note"
+            );
+            assert_eq!(herdr_input_line(&screen), want, "{name}");
+            assert_eq!(
+                tmux_input_line(claude_replay_core::Agent::CLAUDE, &screen),
+                want,
+                "{name}, read as the tmux send reads it"
+            );
+        }
+    }
+
+    /// #s877: a Claude client suspended in a herdr pane, measured on the scratch rig (herdr
+    /// 0.9.5, Claude Code 2.1.337, plain renderer): herdr still names the session and says
+    /// `idle` (its `live_prompt_box` rule matches the box the client left drawn), the screen
+    /// guard reads that box as an empty input, and only `ps` says `T`. So the send reads the
+    /// process at its last look and types nothing, the caller's `before_first_byte` never run and
+    /// no connection carrying text; a backgrounded agent (no `+`) and a state it cannot read hold
+    /// too. With the agent in the foreground the same screen lets the paste go out, which is what
+    /// the old send did with a stopped one: the shell took the text.
+    #[test]
+    fn a_herdr_send_holds_when_its_agent_left_the_foreground() {
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let suspended = screen_fixture("suspended-herdr-119x40.ansi");
+        for (stat, why) in [
+            ("T", "suspended or in the background"),
+            ("T+", "suspended or in the background"),
+            ("S", "suspended or in the background"),
+            ("Ss", "suspended or in the background"),
+            ("", "could not be read"),
+        ] {
+            let w = HerdrWorld::new("f");
+            w.set(&idle, &suspended);
+            *w.stat.borrow_mut() = stat.into();
+            let firsts = std::cell::Cell::new(0);
+            let first = || {
+                firsts.set(firsts.get() + 1);
+                Ok(())
+            };
+            let hooks = TypeHooks {
+                gate: &no_gate,
+                before_first_byte: &first,
+                bracketed: true,
+                leave_copy_mode: false,
+            };
+            let server = w.serve((idle.clone(), suspended.clone()));
+            let held = w.send_with("ls\nrm -i x", &no_images(), &hooks);
+            // The stand-in server waits for a connection: give it an empty one if the send
+            // made none, then read what it was sent.
+            let _ = std::os::unix::net::UnixStream::connect(&w.socket);
+            let request = server.join().unwrap_or_default();
+            assert!(
+                matches!(held, Err(HerdrSendError::Held(ref r)) if r.contains(why)),
+                "{stat:?}: {}",
+                shown(&held)
+            );
+            assert!(request.is_empty(), "{stat:?}: nothing was typed: {request}");
+            assert_eq!(firsts.get(), 0, "{stat:?}: nothing was about to be typed");
+            assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"], "{stat:?}");
+            assert!(!w.calls().contains("send-keys"), "{stat:?}: no Enter");
+        }
+
+        // In the foreground, nothing else stops it: the screen and herdr both pass.
+        let w = HerdrWorld::new("g");
+        w.set(&idle, &suspended);
+        let server = w.serve((idle.clone(), suspended.clone()));
+        let sent = w.send("ls");
+        let request = server.join().unwrap_or_default();
+        assert!(request.contains("pane.send_text"), "{request}");
+        assert!(
+            matches!(sent, Err(HerdrSendError::Held(ref r)) if r == TYPED_NOT_SENT),
+            "{}",
+            shown(&sent)
         );
     }
 
