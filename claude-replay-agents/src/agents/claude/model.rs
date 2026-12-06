@@ -6,6 +6,9 @@
 //! `Replayer` / `replay` fold, the `SessionAccumulator` driver, and the shared message-handling
 //! helpers — lives in the engine's `model`. `parse_main` is the frozen `#[cfg(test)]` reference parser.
 
+use super::metrics::{
+    message_usage, COMPACT_USAGE, USAGE_CACHE_CREATION, USAGE_COST_USD, USAGE_CREDITS,
+};
 use claude_replay_engine::seam::*;
 use serde_json::Value;
 #[cfg(test)]
@@ -2645,8 +2648,8 @@ fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
             v.get("sessionId").and_then(|x| x.as_str()),
         );
     }
-    let iterations = v
-        .pointer("/message/usage/iterations")
+    let iterations = message_usage(v)
+        .and_then(|u| u.get("iterations"))
         .and_then(Value::as_array);
     for kind in iterations
         .into_iter()
@@ -3045,14 +3048,16 @@ fn has_model_named(v: &Value) -> bool {
         .is_some_and(|m| !m.is_empty())
 }
 fn has_usage_credits(v: &Value) -> bool {
-    v.pointer("/message/usage/credits")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_CREDITS))
         .is_some_and(Value::is_number)
 }
 /// What the agent itself figured a call cost (#s662), which is the qwork family's own money:
 /// the Qwenwork mirror writes it only where it is above zero, so an absent one is a call that
 /// reported no cost rather than a key that moved.
 fn has_usage_cost_usd(v: &Value) -> bool {
-    v.pointer("/message/usage/cost_usd")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_COST_USD))
         .is_some_and(Value::is_number)
 }
 /// A COMPACTION, named by the fold's own gate rather than by the field being watched: `metrics.rs`
@@ -3069,7 +3074,8 @@ fn is_compact_boundary(v: &Value) -> bool {
     v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
 }
 fn has_compact_credits(v: &Value) -> bool {
-    v.pointer("/compactUsage/credits")
+    v.get(COMPACT_USAGE)
+        .and_then(|u| u.get(USAGE_CREDITS))
         .is_some_and(Value::is_number)
 }
 
@@ -3103,8 +3109,10 @@ fn has_model(v: &Value) -> bool {
         .and_then(Value::as_str)
         .is_some()
 }
+/// Read through the fold's own accessor (`metrics::message_usage`, #s868), as every usage row
+/// below is, so the row cannot stay on a path the cost has left.
 fn has_usage(v: &Value) -> bool {
-    v.pointer("/message/usage").is_some_and(Value::is_object)
+    message_usage(v).is_some_and(Value::is_object)
 }
 /// An answer that reports what it spent: the population of every row that watches a part of
 /// `usage`, so none of them reads its own denominator out of the thing it is watching (#s857).
@@ -3112,7 +3120,8 @@ fn answer_reports_usage(v: &Value) -> bool {
     is_answer(v) && has_usage(v)
 }
 fn has_cache_split(v: &Value) -> bool {
-    v.pointer("/message/usage/cache_creation")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_CACHE_CREATION))
         .is_some_and(Value::is_object)
 }
 fn has_message_id(v: &Value) -> bool {
@@ -16428,8 +16437,10 @@ mod tests {
     /// fold that learns a SECOND usage path while the row stays on this one. No client writes
     /// such a key today — in either native store the one usage-ish key is `requestTokenAnchor`
     /// — so the mutated fold would credit exactly what the real one does and there is no
-    /// difference for a record to show. `the_fold_reads_one_usage_path_in_its_source` reads the
+    /// difference for a record to show. `the_fold_names_its_money_path_in_one_place` reads the
     /// fold's own source for it instead, which is what the day a second path appears looks like.
+    /// Since #s868 both sides take the path from `metrics::message_usage`, so the case below no
+    /// longer holds two copies of one string together: it holds the reading of that one path.
     #[test]
     fn the_qwork_usage_row_and_the_fold_read_one_path() {
         use claude_replay_engine::seam::TranscriptAdapter as _;
@@ -16537,60 +16548,99 @@ mod tests {
         assert!(!(row.present)(&silent) && !(row.present)(&anchored));
     }
 
-    /// #s860: the fold reads ONE usage path, read off its own source, because no record can show
-    /// it. A second path the fold learned while the coverage row stayed on `/message/usage`
-    /// would make the row read 0% while the cost quietly counted — and a fixture cannot catch
-    /// it, since no client writes such a key, so the mutated fold credits exactly what the real
-    /// one does.
+    /// #s860, #s868: the fold names its money path in ONE place, `metrics::MESSAGE_USAGE`, and
+    /// every coverage row that watches usage reads it through the same accessor
+    /// (`metrics::message_usage`). So CHANGING the path moves the rows by construction, and the
+    /// record-level case above holds the two readings of it to each other.
     ///
-    /// What it reads, measured twelve ways by the #s860 re-review rather than read off the code:
-    /// a `pointer("…")` literal, on ONE line, in `metrics.rs`, whose path begins `/message/` and
-    /// carries one of seven money-ish words. So `/message/tokenUsage` fails it and
-    /// `/message/content` does not — the scope is deliberate, since a census that fired on an
-    /// unrelated pointer would be a maintenance tax rather than a guard. The normalisation
-    /// swallows a genuine CHILD only, which the review measured where a naive `starts_with`
-    /// would have failed: `/message/usage/credits` and `/message/usage/iterations/0/credits`
-    /// stay green while `/message/usageTokens`, `/message/usage_v2` and `/message/usage2` are
-    /// each caught. FIVE ways to add a path go UNSEEN, and are the limit to state rather than to
-    /// widen: a `get("message")` chain, the same pointer in another file, a literal rustfmt
-    /// broke across lines, a path built from a `const`, and a money name outside those seven
-    /// (`/message/spend`); a money pointer not under `/message/` is outside it too, as the
-    /// fold's own `/cache_creation/ephemeral_1h_input_tokens` is. The real closure is one shared
-    /// `const` both this row and the fold read, which is production code (#s868).
+    /// What a shared const does NOT stop is the fold ADDING a second read beside it: a new
+    /// `pointer("/message/tokenUsage")` would make the cost count money the rows never ask
+    /// about, and no fixture can show it, since no client writes such a key. That is what this
+    /// case still reads the fold's source for, and since #s868 it reads it against the const
+    /// rather than a list of money words. Every string literal in the fold's own code
+    /// (`metrics.rs` up to its first `#[cfg(test)]`, comment lines left out) that begins
+    /// `"/message/`, in any form (`pointer`, `pointer_mut`, a `const`, a piece of a `concat!`),
+    /// must be one of the two non-money paths the fold reads (`/message/model`, `/message/id`)
+    /// or `MESSAGE_USAGE`'s own definition, which appears once. A new `/message/` path is
+    /// therefore a deliberate act whatever its name: `/message/spend`, which the #s860 census's
+    /// seven money words missed, fails it, and so do the same path written out beside the
+    /// accessor and a deeper read (`/message/usage/credits`) that should go through it. The
+    /// #s860 limits it no longer has: a money name outside a word list, a path built from a
+    /// `const` (the const's literal is in the file), a literal broken across lines (rustfmt never
+    /// splits a string literal, and a `concat!` piece still begins `"/message/`).
+    ///
+    /// What it still cannot see, stated rather than widened: a `get("message")` chain, a read in
+    /// another file, and a path assembled at run time. A money path outside `message` (the
+    /// compaction's `compactUsage`) takes its key from a shared const too, and is held by the
+    /// rows' end-to-end cases (`tests/field_coverage.rs`) rather than by this census.
+    ///
+    /// And the row NAMES, which are `--json` output and cannot be built from a const, are tied
+    /// to the consts here: a path moved for the cost must not leave a row named for the old one.
     #[test]
-    fn the_fold_reads_one_usage_path_in_its_source() {
-        let fold = include_str!("metrics.rs");
-        let mut money = std::collections::BTreeSet::new();
-        let mut rest = fold;
-        while let Some(at) = rest.find("pointer(\"/message/") {
-            rest = &rest[at + "pointer(\"".len()..];
-            let Some((path, _)) = rest.split_once('"') else {
-                break;
-            };
-            // A DEEPER read of the same object is the SAME path, not a second one: `model.rs`
-            // already reads `/message/usage/credits`, so a fold that reached further into the
-            // usage object must not fail this case telling its reader to move the coverage row,
-            // which watches that object and not a leaf of it.
-            let path = match path.strip_prefix("/message/usage") {
-                Some(rest) if rest.is_empty() || rest.starts_with('/') => "/message/usage",
-                _ => path,
-            };
-            let low = path.to_ascii_lowercase();
-            if [
-                "usage", "token", "credit", "cost", "price", "billing", "quota",
-            ]
-            .iter()
-            .any(|w| low.contains(w))
-            {
-                money.insert(path.to_string());
+    fn the_fold_names_its_money_path_in_one_place() {
+        use crate::agents::claude::metrics::MESSAGE_USAGE;
+        let source = include_str!("metrics.rs");
+        let fold = source
+            .split_once("#[cfg(test)]")
+            .map_or(source, |(code, _)| code);
+        assert!(
+            fold.contains("const MESSAGE_USAGE"),
+            "the cut must hold the fold's code, or this case reads nothing"
+        );
+        const NOT_MONEY: &[&str] = &["/message/model", "/message/id"];
+        let mut definitions = 0;
+        let mut strays = Vec::new();
+        for line in fold.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            let mut rest = line;
+            while let Some(at) = rest.find("\"/message/") {
+                rest = &rest[at + 1..];
+                let path = rest.split_once('"').map_or(rest, |(p, _)| p);
+                if path == MESSAGE_USAGE {
+                    definitions += 1;
+                } else if !NOT_MONEY.contains(&path) {
+                    strays.push(path.to_string());
+                }
+                rest = &rest[path.len()..];
             }
         }
         assert_eq!(
-            money.into_iter().collect::<Vec<_>>(),
-            vec!["/message/usage".to_string()],
-            "the fold reads one usage path and the coverage row names it; a second one needs \
-             the row moved with it (#s860), not just a new pointer"
+            (definitions, strays),
+            (1, Vec::<String>::new()),
+            "the fold names its money path once, in MESSAGE_USAGE, and reads it through \
+             message_usage; a new /message/ path is either another non-money read (list it in \
+             NOT_MONEY) or a second money path, which needs the coverage rows moved with it \
+             (#s860, #s868)"
         );
+
+        // The row names. `assistant` + the pointer as dots is how every usage row is named.
+        let usage_row = format!("assistant{}", MESSAGE_USAGE.replace('/', "."));
+        let named = |list: &[CoverageField], name: &str| list.iter().any(|f| f.name == name);
+        for list in [
+            COVERAGE_FIELDS,
+            QODER_COVERAGE_FIELDS,
+            QWORK_FAMILY_COVERAGE_FIELDS,
+        ] {
+            assert!(
+                named(list, &usage_row),
+                "{usage_row} is a row of every list"
+            );
+        }
+        assert!(named(
+            QODER_COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_CREDITS}")
+        ));
+        assert!(named(
+            QODER_COVERAGE_FIELDS,
+            &format!("system.{COMPACT_USAGE}.{USAGE_CREDITS}")
+        ));
+        assert!(named(
+            QWORK_FAMILY_COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_COST_USD}")
+        ));
+        assert!(named(
+            COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_CACHE_CREATION}")
+        ));
     }
 
     /// #s361: an inference type the cost does not know is a `record.key` row, while the two it
