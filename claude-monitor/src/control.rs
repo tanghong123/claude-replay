@@ -3899,6 +3899,45 @@ mod tests {
         fn calls(&self) -> String {
             std::fs::read_to_string(&self.log).unwrap_or_default()
         }
+        /// Asserts that nothing has connected to the socket since the world was made, `why`
+        /// saying what the case expects. The ONE way a case says so (#s870):
+        /// `self.listener.borrow().is_some()` cannot fail, since only `serve` takes the listener
+        /// and a connection otherwise waits in the backlog, leaving it `Some` (measured in #s866:
+        /// that check passed in the very run that wrote the paste request). A non-blocking
+        /// `accept` reads the backlog itself, `WouldBlock` being an empty one. The listener goes
+        /// back to blocking after, so a later `serve` in the same case still waits for its client.
+        fn assert_nothing_connected(&self, why: &str) {
+            let guard = self.listener.borrow();
+            let listener = guard
+                .as_ref()
+                .expect("the listener is still the world's: no `serve` has taken it");
+            listener.set_nonblocking(true).unwrap();
+            let accepted = listener.accept();
+            listener.set_nonblocking(false).unwrap();
+            match accepted {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => panic!("{why}: reading the socket's backlog failed: {e}"),
+                Ok(_) => panic!("{why}: but a client connected to the socket"),
+            }
+        }
+    }
+
+    /// #s870: the check that cannot fail stays gone. Three cases had written it, each reading as
+    /// proof that nothing connected; `HerdrWorld::assert_nothing_connected` is the one that can.
+    #[test]
+    fn no_case_reads_the_listener_being_there_as_nothing_connected() {
+        let needle = concat!("listener.borrow()", ".is_some()");
+        let found: Vec<usize> = include_str!("control.rs")
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//") && line.contains(needle))
+            .map(|(n, _)| n + 1)
+            .collect();
+        assert!(
+            found.is_empty(),
+            "control.rs lines {found:?} read the listener being there as nothing connected; \
+             use HerdrWorld::assert_nothing_connected"
+        );
     }
 
     /// What a send came to, for an assertion's message: `HerdrSendError` is not `Debug`.
@@ -4037,24 +4076,8 @@ mod tests {
             "no Enter: {calls}"
         );
         // Nothing CONNECTED to the socket — the claim that matters, since the old code got as far
-        // as WRITING the paste request. `w.listener.borrow().is_some()` cannot show it: the
-        // listener is taken only by `serve`, which this case never calls, so a connection would
-        // sit in the backlog and leave it `Some` either way (measured in the reverted tree, where
-        // it passed in the very run that wrote the paste). A non-blocking `accept` is the real
-        // reading: `WouldBlock` is an empty backlog.
-        {
-            let guard = w.listener.borrow();
-            let listener = guard.as_ref().expect("the world keeps its listener");
-            listener.set_nonblocking(true).unwrap();
-            let err = listener
-                .accept()
-                .expect_err("nothing was typed, so nothing connected to the socket");
-            assert_eq!(
-                err.kind(),
-                std::io::ErrorKind::WouldBlock,
-                "the socket's backlog should be empty, got {err}"
-            );
-        }
+        // as WRITING the paste request.
+        w.assert_nothing_connected("nothing was typed, so nothing connected to the socket");
         assert!(
             !calls.contains("migration"),
             "the prompt is never an argv: {calls}"
@@ -4225,7 +4248,7 @@ mod tests {
         );
         assert_eq!(*seen.borrow(), ["idle"]);
         assert_eq!(firsts.get(), 0, "nothing was about to be typed");
-        assert!(w.listener.borrow().is_some(), "no one connected");
+        w.assert_nothing_connected("the gate said no before typing, so no one connected");
 
         // A last word that says no: connected, nothing typed.
         let done = format!(r#"{{"agent_status":"done","agent_session":{{"value":"{SID}"}}}}"#);
@@ -4544,10 +4567,7 @@ mod tests {
             shown(&held)
         );
         assert_eq!(w.calls().matches("agent get").count(), 2, "{}", w.calls());
-        assert!(
-            w.listener.borrow().is_some(),
-            "nothing was typed: no one connected"
-        );
+        w.assert_nothing_connected("nothing was typed, so no one connected");
 
         let before = w.calls().lines().count();
         let foreground = |_: &[&str]| "S+".to_string();
@@ -5539,7 +5559,7 @@ mod tests {
         held(w.answer(&fp, dialog::Answer::Choice(1)), "no dialog");
         w.set(&blocked(), &dialog_fixture("no-dialog.txt"));
         held(w.answer(&fp, dialog::Answer::Choice(1)), "no dialog");
-        assert!(w.listener.borrow().is_some(), "nothing reached the socket");
+        w.assert_nothing_connected("every answer was refused, so nothing reached the socket");
     }
 
     /// #s298: a written answer picks its choice, waits for the field, types the text, waits to see
@@ -5677,17 +5697,7 @@ mod tests {
             "{calls}"
         );
         assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"]);
-        // Nothing typed over the socket: a non-blocking `accept` finds the backlog empty
-        // (`listener.is_some()` could not fail, #s870).
-        {
-            let guard = w.listener.borrow();
-            let listener = guard.as_ref().expect("the world keeps its listener");
-            listener.set_nonblocking(true).unwrap();
-            let err = listener
-                .accept()
-                .expect_err("a Tab alone types nothing over the socket");
-            assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
-        }
+        w.assert_nothing_connected("a Tab alone types nothing over the socket");
     }
 
     /// #s298: a plan's text is read only from the plans of a client home whose `sessions/` records
