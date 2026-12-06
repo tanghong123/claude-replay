@@ -2097,7 +2097,18 @@ And every FILE a store holds that no reader can
 open (`where: store.unread`, #s385, Hong's choice on #s384): a Codex rollout with an ending nothing
 reads, named by that ending, or a `.jsonl.zst` that does not decode, counted in files, the example
 its path. Codex compressed 3,416 of one machine's sessions to `.jsonl.zst` (#s383), and discovery
-passed over every one for a month without a word.
+passed over every one for a month without a word. **The person's table lines up as
+`--field-coverage`'s does** (#s875): the agent, name and version columns are as wide as the rows
+shown, floored at the 10, 28 and 10 they always printed, so a box whose cells fit prints what it
+printed before; WHERE keeps its 18, a closed set whose longest word is 17. Three cells overflowed:
+`antigravity` (11), that adapter's own names (up to 46) and an opencode mirror's engine version
+(21). No program parses that text (the daily review and the canary read `--json`, which this left
+byte-identical; the byte gate renders no sweep; the two older cases that read it use `contains`), so
+the floors are kept for the reader, and they also keep each header word in its column over a column
+of `-`. Mutated one at a time, in `tests/unknown_sweep.rs`:
+`the_table_columns_line_up_for_a_box_whose_agents_are_named_differently` catches the agent and name
+widenings, `…_for_an_engine_version_longer_than_its_column` the version's, and
+`a_table_whose_cells_fit_prints_what_it_always_did` every floor.
 
 An internal daily review reads both sweeps and queues what it finds; it is part of the owner's
 process, not of this repository (its notes are imported at the end of *Releasing*).
