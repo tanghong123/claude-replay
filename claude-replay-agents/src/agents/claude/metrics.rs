@@ -6,7 +6,7 @@
 use claude_replay_engine::seam::{
     credits_cost, epoch_secs, long_prompt_over, parse_ts, prices_fast, stated_cost, total_cost,
     AnswerClock, AnswerLine, AnswerTiming, Metrics, ReportedCost, RequestPricing, RuntimeInfo,
-    ServiceTier, TimeSpan, TokenCounts,
+    ServiceTier, TimeSpan, TokenCounts, UsInference,
 };
 use serde_json::Value;
 
@@ -24,6 +24,11 @@ pub(crate) const USAGE_COST_USD: &str = "cost_usd";
 /// Claude's 1-hour/5-minute cache-write split inside an answer's usage (#s359), which prices the
 /// 1-hour writes at their own rate.
 pub(crate) const USAGE_CACHE_CREATION: &str = "cache_creation";
+/// Where an answer ran, inside its usage (#s883): `us` is US-only inference, which Anthropic bills
+/// at the catalog's data-residency factor on the models its rule lists (`TokenCounts::us_inference`).
+pub(crate) const USAGE_INFERENCE_GEO: &str = "inference_geo";
+/// The `inference_geo` word for US-only inference (#s883).
+pub(crate) const INFERENCE_GEO_US: &str = "us";
 /// A compaction's own usage, on its `compact_boundary` line: where Qoder CLI >= 1.1.86 keeps the
 /// summarization call's credits, and the only place it keeps them.
 pub(crate) const COMPACT_USAGE: &str = "compactUsage";
@@ -213,7 +218,13 @@ impl MetricsAcc {
                             .unwrap_or_default()
                     };
                     if !m.is_empty() {
-                        *self.per_model.entry(m).or_default() += tokens;
+                        let bucket = self.per_model.entry(m).or_default();
+                        *bucket += tokens;
+                        // #s883: the summarization is a call of its own, US-only only where its
+                        // own usage says so.
+                        if us_inference(cu) {
+                            bucket.us_inference += tokens.into();
+                        }
                     }
                 }
                 let billable = cu.get("billable").and_then(Value::as_bool).unwrap_or(true);
@@ -387,6 +398,17 @@ impl MetricsAcc {
             if let Some(long) = long {
                 bucket.long_prompt += long.into();
             }
+            // #s883: an answer that ran US-only keeps its tokens, and their long part, in the
+            // subset the catalog's data-residency rule prices. Recorded whatever the model: the
+            // rule decides which models pay it. A repeat that moved the call's earlier credit into
+            // the long part moves it in this subset too.
+            let us = us_inference(u);
+            if us {
+                bucket.us_inference += UsInference {
+                    long_prompt: long.map(Into::into).unwrap_or_default(),
+                    ..credit.into()
+                };
+            }
             // #s447: an advisor call credited here is a second request in this push's delta. A
             // consumer prices every model of the push in its class (agent-metrics does), so the
             // class goes wherever it would change an advisor's price: a Fast class over an
@@ -395,7 +417,7 @@ impl MetricsAcc {
             // default does, and the main call keeps its exact class (the advisor call's first line
             // carries most of the main call's tokens). Where it goes, both price at the default
             // class, each flagged as an estimate where its price depends on the request.
-            let advisors = self.credit_advisors(u);
+            let advisors = self.credit_advisors(u, us);
             if let Some(class) = self.request_pricing {
                 let scales = |advisor: &String| {
                     (class.tier == ServiceTier::Fast && prices_fast(advisor))
@@ -537,7 +559,10 @@ impl MetricsAcc {
     /// An entry that names no model cannot be priced and is passed over. A type this fold does not
     /// know reports to `--unknown` (`note_unknown_record_keys`).
     /// The advisor models it credited tokens to: the new advisor calls that rode in this push.
-    fn credit_advisors(&mut self, usage: &Value) -> Vec<String> {
+    /// An entry is US-only where it says so itself, else where the call around it ran US-only
+    /// (`call_us`, #s883): the page bills the residency factor on every token of a request that
+    /// names `us`, and the entries measured carry no `inference_geo` of their own.
+    fn credit_advisors(&mut self, usage: &Value, call_us: bool) -> Vec<String> {
         let Some(entries) = usage.get("iterations").and_then(Value::as_array) else {
             return Vec::new();
         };
@@ -556,8 +581,23 @@ impl MetricsAcc {
             }
             let bucket = self.per_model.entry(model.to_string()).or_default();
             *bucket += tokens;
-            if long_prompt_over(model).is_some_and(|over| tokens.prompt() > over) {
+            let long = long_prompt_over(model).is_some_and(|over| tokens.prompt() > over);
+            if long {
                 bucket.long_prompt += tokens.into();
+            }
+            let us = match entry.get(USAGE_INFERENCE_GEO) {
+                Some(_) => us_inference(entry),
+                None => call_us,
+            };
+            if us {
+                bucket.us_inference += UsInference {
+                    long_prompt: if long {
+                        tokens.into()
+                    } else {
+                        Default::default()
+                    },
+                    ..tokens.into()
+                };
             }
         }
         self.credited_advisors = self.credited_advisors.max(advisors.len());
@@ -804,6 +844,13 @@ impl MetricsAcc {
 /// 428.4M at 1 hour, 413.0M at 5 minutes, summing to the aggregate, and 10.0M on records with no
 /// `cache_creation`, which price at the 5-minute rate as every other family's do. A split larger
 /// than its aggregate, none seen, is held to it, so the count stays a subset.
+/// Whether a usage object says its call ran US-only (#s883). Any other word (`global`,
+/// `not_available`, a region not yet seen) or none is priced at the standard rates; the census
+/// reports a word it has not seen (`usage_value_known` in `model.rs`).
+fn us_inference(usage: &Value) -> bool {
+    usage.get(USAGE_INFERENCE_GEO).and_then(Value::as_str) == Some(INFERENCE_GEO_US)
+}
+
 fn usage_tokens(usage: &Value) -> TokenCounts {
     let field = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
     let cache_creation = field("cache_creation_input_tokens");
@@ -3090,5 +3137,202 @@ mod answer_tests {
         assert_eq!(got[0].last, secs("2026-10-30T10:00:01Z"));
         assert_eq!(got[1].sent, secs("2026-10-30T10:00:02Z"));
         assert_eq!(got[1].first, secs("2026-10-30T10:00:03Z"));
+    }
+}
+
+/// #s883: an answer whose usage reports `inference_geo` "us" keeps its tokens apart, in
+/// `TokenCounts::us_inference`, and the catalog's data-residency rule prices them at 1.1x on the
+/// models it lists (the engine's `residency_tests` hold the arithmetic). Synthetic lines in the
+/// shape Claude Code 2.1.337 writes, the region the only thing changed.
+#[cfg(test)]
+mod residency_tests {
+    use super::*;
+
+    const MILLION: u64 = 1_000_000;
+
+    /// One line of an answer: a million of every class (a 5-minute and a 1-hour write each),
+    /// `output` its output, and `geo` its `inference_geo` (left out where `None`).
+    fn answer(id: &str, model: &str, geo: Option<&str>, output: u64) -> Value {
+        let mut usage = serde_json::json!({
+            "input_tokens": MILLION, "output_tokens": output,
+            "cache_creation_input_tokens": 2 * MILLION, "cache_read_input_tokens": MILLION,
+            "cache_creation": {"ephemeral_1h_input_tokens": MILLION,
+                "ephemeral_5m_input_tokens": MILLION},
+            "service_tier": "standard", "speed": "standard"});
+        if let Some(geo) = geo {
+            usage[USAGE_INFERENCE_GEO] = geo.into();
+        }
+        serde_json::json!({"type": "assistant", "requestId": format!("req_{id}"),
+            "message": {"role": "assistant", "id": id, "model": model, "usage": usage},
+            "timestamp": "2026-12-06T10:00:00Z"})
+    }
+
+    fn fold(lines: &[Value]) -> Metrics {
+        let mut acc = MetricsAcc::default();
+        for line in lines {
+            acc.push(line);
+        }
+        acc.finish()
+    }
+
+    fn close(got: f64, want: f64) -> bool {
+        (got - want).abs() < 1e-9
+    }
+
+    /// Opus 5.5 at the page's rates, a million each: $4 input, $5 a 5-minute write, $8 a 1-hour
+    /// write, $0.20 a cache read and $20 output, $37.20 an answer; US-only, 1.1x of it, $40.92.
+    #[test]
+    fn a_us_only_answer_pays_eleven_tenths_and_a_global_one_does_not() {
+        let m = fold(&[
+            answer("msg_us", "claude-opus-5-5", Some("us"), MILLION),
+            answer("msg_global", "claude-opus-5-5", Some("global"), MILLION),
+        ]);
+        let opus = m.per_model["claude-opus-5-5"];
+        let one = TokenCounts {
+            input: MILLION,
+            cache_creation: 2 * MILLION,
+            cache_creation_1h: MILLION,
+            cache_read: MILLION,
+            output: MILLION,
+            ..Default::default()
+        };
+        assert_eq!(
+            opus.us_inference,
+            UsInference::from(one),
+            "the US-only answer alone"
+        );
+        assert_eq!((opus.input, opus.output), (2 * MILLION, 2 * MILLION));
+        let got = m.cost_usd.unwrap();
+        assert!(close(got, 37.2 + 40.92), "{got}");
+        assert!(!m.cost_partial);
+
+        let global = fold(&[
+            answer("msg_a", "claude-opus-5-5", Some("global"), MILLION),
+            answer("msg_b", "claude-opus-5-5", Some("global"), MILLION),
+        ]);
+        assert!(close(global.cost_usd.unwrap(), 2.0 * 37.2));
+        assert!(global.per_model["claude-opus-5-5"].us_inference.is_empty());
+    }
+
+    /// Only the word `us` is US-only: `global` (the default), `not_available` (older clients), a
+    /// null, no key and a region the page does not price are all the standard rates.
+    #[test]
+    fn only_us_is_us_only() {
+        for geo in [
+            Some("global"),
+            Some("not_available"),
+            None,
+            Some("eu"),
+            Some("US"),
+        ] {
+            let m = fold(&[answer("msg_01", "claude-opus-5-5", geo, MILLION)]);
+            assert!(
+                m.per_model["claude-opus-5-5"].us_inference.is_empty(),
+                "{geo:?}"
+            );
+            assert!(close(m.cost_usd.unwrap(), 37.2), "{geo:?}");
+        }
+        let mut null = answer("msg_01", "claude-opus-5-5", None, MILLION);
+        null["message"]["usage"][USAGE_INFERENCE_GEO] = Value::Null;
+        assert!(close(fold(&[null]).cost_usd.unwrap(), 37.2));
+    }
+
+    /// The page's earlier models refuse the parameter and bill standard, so a US-only answer on one
+    /// keeps its tokens apart and pays nothing more: Opus 4.5 is $5 / $6.25 / $10 / $0.50 / $25.
+    #[test]
+    fn a_us_only_answer_on_a_model_before_4_6_is_priced_as_before() {
+        let m = fold(&[answer("msg_01", "claude-opus-4-5", Some("us"), MILLION)]);
+        assert!(!m.per_model["claude-opus-4-5"].us_inference.is_empty());
+        let got = m.cost_usd.unwrap();
+        assert!(close(got, 5.0 + 6.25 + 10.0 + 0.5 + 25.0), "{got}");
+    }
+
+    /// One call written as several lines carries its usage on each: the subset takes the growth,
+    /// as the counts do, and a resume inside the call keeps it.
+    #[test]
+    fn a_call_s_repeat_lines_and_a_resume_count_its_us_only_tokens_once() {
+        let lines = [
+            answer("msg_01", "claude-sonnet-4-6", Some("us"), 10),
+            answer("msg_01", "claude-sonnet-4-6", Some("us"), 10),
+            answer("msg_01", "claude-sonnet-4-6", Some("us"), 400),
+            answer("msg_02", "claude-sonnet-4-6", Some("global"), 7),
+        ];
+        let whole = fold(&lines);
+        let sonnet = whole.per_model["claude-sonnet-4-6"];
+        assert_eq!(sonnet.us_inference.output, 400);
+        assert_eq!(sonnet.us_inference.input, MILLION);
+        assert_eq!(sonnet.output, 407);
+        for parked_after in 1..lines.len() {
+            let mut acc = MetricsAcc::default();
+            for line in &lines[..parked_after] {
+                acc.push(line);
+            }
+            let mut after = MetricsAcc::default();
+            after.restore(&acc.state());
+            for line in &lines[parked_after..] {
+                after.push(line);
+            }
+            let m = after.finish();
+            assert_eq!(m.per_model, whole.per_model, "parked at {parked_after}");
+            assert_eq!(m.cost_usd, whole.cost_usd, "parked at {parked_after}");
+        }
+        // Sonnet 4.6: $3 / $3.75 / $6 / $0.30 / $15; the US-only call's 400 output and its
+        // million of the rest at 1.1x, the global call's 7 output and its million at 1x.
+        let rest = 3.0 + 3.75 + 6.0 + 0.3;
+        let want = 1.1 * (rest + 400.0 * 15.0 / 1e6) + rest + 7.0 * 15.0 / 1e6;
+        assert!(close(whole.cost_usd.unwrap(), want), "{:?}", whole.cost_usd);
+    }
+
+    /// Haiku 5.5 over 100,000 prompt tokens pays 5x, and US-only 1.1x of that (the page names it):
+    /// a call whose prompt crosses the line on a repeat moves its earlier credit into the long
+    /// part of the subset as well as the counts'.
+    #[test]
+    fn a_haiku_5_5_call_over_the_line_carries_its_us_only_tokens_into_the_long_part() {
+        let haiku = |input: u64, geo: &str| {
+            serde_json::json!({"type": "assistant", "requestId": "req_h",
+                "message": {"role": "assistant", "id": "msg_h", "model": "claude-haiku-5-5",
+                    "usage": {"input_tokens": input, "output_tokens": 0,
+                        "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                        "inference_geo": geo}},
+                "timestamp": "2026-12-06T10:00:00Z"})
+        };
+        let m = fold(&[haiku(60_000, "us"), haiku(120_000, "us")]);
+        let h = m.per_model["claude-haiku-5-5"];
+        assert_eq!(h.long_prompt.input, 120_000);
+        assert_eq!(h.us_inference.input, 120_000);
+        assert_eq!(h.us_inference.long_prompt.input, 120_000);
+        // 120,000 at $0.50 a million (5x $0.10), and 1.1x of it.
+        let got = m.cost_usd.unwrap();
+        assert!(close(got, 0.066), "{got}");
+    }
+
+    /// An advisor's entry names no region (none measured carries one), so it is US-only where the
+    /// call around it is: the page bills the factor on every token of a request that names `us`.
+    #[test]
+    fn an_advisor_inside_a_us_only_call_is_us_only_too() {
+        let advised = |geo: &str| {
+            serde_json::json!({"type": "assistant", "requestId": "req_a",
+                "message": {"role": "assistant", "id": "msg_a", "model": "claude-opus-5-5",
+                    "usage": {"input_tokens": 0, "output_tokens": 0,
+                        "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                        "inference_geo": geo, "iterations": [
+                        {"type": "message", "input_tokens": 0, "output_tokens": 0},
+                        {"type": "advisor_message", "model": "claude-fable-5-2",
+                         "input_tokens": MILLION, "output_tokens": MILLION}]}},
+                "timestamp": "2026-12-06T10:00:00Z"})
+        };
+        // Fable 5.2: $8 in and $40 out a million.
+        let us = fold(&[advised("us")]);
+        assert_eq!(
+            us.per_model["claude-fable-5-2"].us_inference.output,
+            MILLION
+        );
+        assert!(close(us.cost_usd.unwrap(), 1.1 * 48.0), "{:?}", us.cost_usd);
+        let global = fold(&[advised("global")]);
+        assert!(
+            close(global.cost_usd.unwrap(), 48.0),
+            "{:?}",
+            global.cost_usd
+        );
     }
 }
