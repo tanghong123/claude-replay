@@ -389,6 +389,17 @@ const DERIVED_FROM_HEAD: u64 = 64 * 1024;
 /// client's code and not measured: its parent's own fork entry comes first in the list (`[...,
 /// fork G, fork P]`), so this, taking the first, would answer the grandparent G, not P.
 ///
+/// That REVISIT has its evidence now, and the two readers of this one list deliberately run in
+/// OPPOSITE directions: `derived_from_unknown`'s `parent_via` (`model.rs`) takes the LAST entry
+/// of a via, because #s800 measured that a derived session writes its parent's list and then its
+/// own entry — so the last of a via is its own parent, and the fix for the REVISIT above is to
+/// read the last here too. Not done in #s854, on purpose: it would change which session an
+/// existing fork of a fork is linked to, which is the monitor's family wiring and not this
+/// task's subject, and no fork of a fork has been measured. #s854 also narrows what it can
+/// reach — `forkedFrom` is asked first and names the direct parent, so for any client writing
+/// the copy marker this path no longer decides. Settled in its own task with its own
+/// measurement; until then neither direction is an accident.
+///
 /// Measured 2026-11-22 in a throwaway Claude home with client 2.1.330: a fork
 /// (`--resume A --fork-session`) writes `{id: A, via: "fork"}`; a one-shot started with A's id in
 /// `CLAUDE_CODE_SESSION_ID` (as an agent's Bash starts it) writes `{id: A, via: "subprocess",
@@ -1148,7 +1159,10 @@ mod tests {
     /// measured as a session — no branch of a fork has been seen — as the fork-of-a-fork case in
     /// `model.rs` is labelled. Each PIECE of it is measured: that a fork's list carries `fork`
     /// naming its own parent, that a branch's carries `branch`, and that a session copied from
-    /// either inherits its entries (#s800).
+    /// either inherits its entries (#s800). What no session shows is the two naming DIFFERENT
+    /// sessions: on the one real branch, `fork` and `branch` name the same parent, so nothing
+    /// measured exercises the ordering this holds. That is the gap the fixture fills, and the
+    /// reason it is labelled rather than presented as a reading.
     #[test]
     fn a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry() {
         let dir = std::env::temp_dir().join(format!("cr-order-s854-{}", std::process::id()));
@@ -1217,8 +1231,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #s854, the shape measured on denali with client 2.1.337, one branch session of 5,084,158
-    /// bytes: a `/branch` opens with copies of its parent's records — 17 of them, each keeping
+    /// #s854, the shape measured on denali with client 2.1.337, one multi-megabyte branch
+    /// session (its size is not recorded: it was live, and grew 27% in the hour the measurement
+    /// was checked in, so any figure here would read as stale fact. The byte OFFSET below cannot
+    /// move, a transcript being append-only, which is why it is the number kept):
+    /// a `/branch` opens with copies of its parent's records — 17 of them, each keeping
     /// the parent's record whole with the `sessionId` rewritten and one key added, `forkedFrom:
     /// {sessionId, messageUuid}`, on types `system`, `user` and `attachment`. `sessionId` had
     /// exactly one distinct value over all 17 (the parent), `messageUuid` seventeen (the message

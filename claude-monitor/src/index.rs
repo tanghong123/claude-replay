@@ -11022,7 +11022,7 @@ n/Users/x/proj
     /// opens a session with copies of its parent's records, each keeping the parent's record
     /// whole with the `sessionId` rewritten and `forkedFrom` added, and writes its own
     /// `derived-from` only after them — past the 64 KB head on the one branch session measured,
-    /// whose earliest sits at byte 414,060 of 5,084,158 — so `forkedFrom` on an early copy is the
+    /// whose earliest sits at byte 414,060 — so `forkedFrom` on an early copy is the
     /// only name of the parent in reach. This fixture therefore carries no `derived-from` at all.
     ///
     /// The byte-level case is held by `a_branch_names_its_parent_through_forked_from` in the

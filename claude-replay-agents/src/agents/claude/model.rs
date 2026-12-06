@@ -1384,6 +1384,13 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
     // `[compact, branch, fork]`, and after a later compaction `[compact, branch, fork, compact]`.
     // A rule reading "the last entry" rather than the last of a via would drift as it compacts.
     //
+    // LAST here, FIRST in `discover.rs`'s `derived_from_in`, and both on purpose: the last of a
+    // via is the session's OWN parent, which is what this needs, while that helper's first-match
+    // is #s653 behaviour whose consequence for a fork of a fork is the REVISIT written over it.
+    // The directions are observable only where a via repeats, which `compact` does once a
+    // derived session compacts again — so the divergence is real, documented at both ends, and
+    // settled in its own task rather than harmonised by whoever reads the two next.
+    //
     // The two are a UNION, which silences one chain more than #s800's wording does: in a fork OF
     // A BRANCH the last `fork` entry names the fork's own parent B while an inherited `branch`
     // entry names the grandparent P, so `compact P` is excused here where the pure fork-of-a-fork
