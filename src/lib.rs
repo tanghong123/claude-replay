@@ -564,30 +564,67 @@ fn print_unknown_shapes(args: &Args) -> anyhow::Result<()> {
         println!("nothing unrecognised in {} transcript(s).", paths.len());
         return Ok(());
     }
+    // The rows as a person reads them: count, agent, where, name, version, example.
+    let rows: Vec<(u64, &str, &str, &str, &str, &str)> = seen
+        .iter()
+        .map(|s| {
+            (
+                s.count,
+                s.agent,
+                s.at.as_str(),
+                s.name.as_str(),
+                s.version.as_deref().unwrap_or("-"),
+                s.example.as_deref().unwrap_or("-"),
+            )
+        })
+        .chain(
+            unpriced
+                .iter()
+                .map(|((agent, model), (sessions, example))| {
+                    (
+                        sessions.len() as u64,
+                        *agent,
+                        "model.unpriced",
+                        model.as_str(),
+                        "-",
+                        example.as_deref().unwrap_or("-"),
+                    )
+                }),
+        )
+        .collect();
+    // Each left column a cell can overflow is as wide as the rows shown, floored at the width it
+    // printed before (#s875, as `--field-coverage`'s table since #s865), so a box whose cells fit
+    // prints what it always did. Three overflow: `antigravity` is 11 against an agent column of
+    // 10, that adapter's names run to 46 against 28, and a Qwenwork opencode mirror carries its
+    // engine's version, 21 against 10. WHERE stays 18: its words are a closed set, the longest
+    // `toolUseResult.key` at 17. The floors also keep each header word inside its column, which
+    // a column of `-` (every version on an Antigravity box) would otherwise be narrower than.
+    let agent_w = rows
+        .iter()
+        .map(|r| r.1.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(10);
+    let name_w = rows
+        .iter()
+        .map(|r| r.3.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(28);
+    let version_w = rows
+        .iter()
+        .map(|r| r.4.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(10);
     println!(
-        "{:>8}  {:<10} {:<18} {:<28} {:<10} example",
+        "{:>8}  {:<agent_w$} {:<18} {:<name_w$} {:<version_w$} example",
         "count", "agent", "where", "name", "version"
     );
-    for s in &seen {
+    for (count, agent, at, name, version, example) in &rows {
         println!(
-            "{:>8}  {:<10} {:<18} {:<28} {:<10} {}",
-            s.count,
-            s.agent,
-            s.at.as_str(),
-            s.name,
-            s.version.as_deref().unwrap_or("-"),
-            s.example.as_deref().unwrap_or("-")
-        );
-    }
-    for ((agent, model), (sessions, example)) in &unpriced {
-        println!(
-            "{:>8}  {:<10} {:<18} {:<28} {:<10} {}",
-            sessions.len(),
-            agent,
-            "model.unpriced",
-            model,
-            "-",
-            example.as_deref().unwrap_or("-")
+            "{:>8}  {:<agent_w$} {:<18} {:<name_w$} {:<version_w$} {}",
+            count, agent, at, name, version, example
         );
     }
     Ok(())

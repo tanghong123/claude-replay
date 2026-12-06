@@ -867,7 +867,90 @@ the client's own wait (#s76) holds it; and so does the input box read from `herd
 — the LAST pair of `─` rules with `❯`+NO-BREAK SPACE on its first line — unless everything in it after
 the prompt is blank or DIM (the suggestion an empty input shows; a draft, its second line included,
 is not dim, and a colour is not dim: `sgr_dim` skips `38;2;r;g;b` and its kin whole; a permission
-dialog replaces the box, so no box holds too). The agent is asked once more right before typing; the
+dialog replaces the box, so no box holds too). **Each of the box's marks is read where the client
+draws it** (#s867, `herdr_box_body`, the one finder every reader of the box goes through, the image
+counter included — it kept a looser copy): the rules at COLUMN 0, each a RUN of 8 or more (the real
+rule is the pane's width, measured 119 of 119 columns and tracking the width down to 22), and the
+prompt OPENING the line between them. The PAIR is still chosen the old finder's way, the last two
+lines whose first visible non-blank character is `─`, and then both must be rules in that strict
+sense or there is no box, so every box it accepts the old finder accepted too: choosing by the
+strict test stepped over the one indented `─` line the four plan approvals draw, and under a stale
+box still on screen above such a dialog paired that box's own rules and read it as a live empty box
+(found in review; `a_stale_box_above_a_real_dialog_is_never_read_as_live` puts each of the 18 real
+screens that are no box under one). Those marks refuse all 18 of the screens `dialog.rs` is built
+on that are no box (the 19th, `no-dialog.txt`, is one), and measurement says which does it: at
+least 9 draw two full-width rules at column 0 of their own, so their geometry is accepted and the
+PROMPT refuses them — and letting the prompt open any body line rather than the first leaves every
+one of those verdicts unchanged, so what keeps them out is carrying no prompt pair at all. The
+opening refinement earns its place on the shape this task was filed for, an indented pointed row
+drawn between the rules, which the case holds by hand: the client's own indented pointed rows, the
+`/` command menu's selected row among them, are drawn above the box's top rule, outside it.
+**How far the box sits above the foot decides NOTHING** (#s871, which carries the defect it leaves
+open): what sits below a live box is the client's own footer, and its height is the reader's, not the
+client's. The status line sets most of it — the box moves up one line per status line, so the gap is
+its height plus one for the mode line (measured 2, 3, 4 and 5 for status lines of 1 to 4 lines; the
+familiar 2 is one line of `agent-metrics statusline --agent claude`, the status line these machines
+configure, so what read as a "usage line" of Claude's own was that tool's output, and a blank line in
+its place the same tool printing nothing) — and a session running background AGENTS draws an agent
+panel below the mode line: a blank row, `main`, and ONE ROW PER RUNNING AGENT, up to five, the most
+measured, with no sign of a cap (#s873, measured on 2.1.337 on a live pane with a 1-line status line:
+5, 4, 3, 2 and 1 agents put the bottom rule 9, 8, 7, 6 and 5 lines above the foot, and none 2; a
+finished agent's row went within 10 s, an agent whose own command had been moved to the background
+kept its row, and a background shell task drew none). So the gap is the status line's height, plus
+one for the mode line, plus two and one per agent once any agent runs, and no bound can be trusted to
+sit between a footer and a dialog: a 4-line status line and 5 agents give 12 against the 13 or 14
+lines measured for dialogs, a sixth agent reaches 13 and an eighth passes 14. A
+bound of 4 was wrong already: a 4-line status line and a one-agent panel each put a HEALTHY box at 5,
+and a hold there comes AFTER the paste on the send path, answering `failed: typed and left in the
+input, not sent`, which an earlier draft of #s867 would have shipped.
+No MENU a draft triggers moves the box: the `/`, `/compact` and `@` menus are all drawn ABOVE it. A
+long draft does move it, though (measured on 2.1.337 for #s872). Over the COLLAPSE threshold — between
+800 and 850 characters, the same at 40, 60, 80 and 100 columns — a paste becomes the one-line
+`[Pasted text #1]`, so the relay's 2,000-character envelope leaves a 3-line box at any width. Below it
+the draft wraps, and one taller than the box's visible height is SCROLLED: the top rule is drawn as
+`─── ↑ N more ───` and the prompt line is hidden with the scrolled-off lines, so the first visible body
+line is the draft. **That band is on the relay's own path:** the visible height scales with the pane
+(about 21 body lines at 50 rows, between 6 and 9 at 24), so an ordinary 80x24 terminal scrolled at 700
+characters where 400 left an 8-line box intact. Until #s874 a body of roughly 500 to 849 characters
+into a standard pane landed and then read `Missing`, which after a paste answers `typed and left in the
+input, not sent`. **The scroll indicator now reads as a draft** (#s874): the client draws it on the
+input box only, when the box holds more than it shows, so it is positive evidence of a draft. The box's
+TOP line may be that indicator instead of a strict rule, matched as a WHOLE line (the rule glyph at
+column 0, `↑`, a decimal count, `more`, rule glyphs to the end), and the bottom must still be a strict
+rule; the screen then reads `Draft` where the body shows text that is not dim. Before typing that holds
+as any draft does; after the paste it is the confirmation the one Enter waits for. It is never keyed on
+the arrow alone: six of the 19 real dialog screens draw `↑` in a hint line ("↑/↓ to navigate"), none on
+a line that opens with the rule glyph, and a reader keyed on the arrow would press Enter into such a
+dialog. An indented indicator, one with no count or another arrow, and one as the bottom line are no
+box. The image counter counts what a scrolled box shows, which can only come out low and hold
+(`a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft`,
+`a_paste_that_scrolls_the_box_is_confirmed_and_sends`, `a_tmux_send_reads_a_scrolled_box_as_a_draft`).
+The agent AND
+the pane are read once more right before typing (#s866: that look read `agent get` alone and passed
+an empty input box as a literal, so it declined only what herdr labels `blocked`, while the tmux path
+has always read a fresh screen at the same point — and a dialog opening in the gap takes the pasted
+text itself, since a leading digit picks a choice with no Enter, after which the read below finds no
+draft and calls the send held; the screen is read at the last point before the write, and the gate,
+the ledger hook and the image saves remain after it, as they do for tmux). **And the agent must hold
+its terminal's foreground, as in a tmux pane** (#s877): Claude's plain renderer, suspended with
+Ctrl-Z, leaves its last frame drawn, the input box whole and empty above the shell's job line and
+prompt, which the box reader takes for an empty input, and herdr still names the session and says
+`idle` (measured on a scratch herdr, herdr 0.9.5 and Claude Code 2.1.337: `T` suspended and after
+Ctrl-Z then `bg`, herdr's `live_prompt_box` rule matching the drawn box; `S+` idle and after `fg`;
+one started with `&` reads `TN` and herdr names no agent). So the scan refuses `PaneNotForeground` for a
+herdr pane too (`pane_process_refusal`), and the last look reads `ps -o stat=` for the pid again
+(`agent_holds_foreground`), before the gate and the ledger hook, typing nothing on a state that is
+not the foreground or cannot be read: the shell would take the text (the old send pasted it and
+pressed no Enter, the drawn box reading empty again; that a shell runs each line but the last of an
+unbracketed page send is reasoned, not measured). The other terminal (#s337) stays tmux's: a herdr pane's
+shell tty is not read. The cases are `a_herdr_session_whose_agent_left_the_foreground_takes_no_send`,
+`a_herdr_send_holds_when_its_agent_left_the_foreground`, `a_relay_waits_while_its_agent_is_stopped`
+(the stand-in agent now runs on a pty of `script`'s) and
+`real_suspended_and_stale_box_screens_read_as_they_did` (the suspended screens read Empty, the
+stale box above a dialog Missing, `tests/fixtures/screens/`). The dialog answer reads it again
+too, right before its first key (#s880, `a_herdr_answer_holds_when_its_agent_left_the_foreground`),
+and `a_relay_waits_for_an_agent_stopped_after_its_scan` stops the stand-in between the relay's scan
+and its paste. Then the
 prompt goes over the socket (`pane.send_text`, one JSON line, its reply's id matched: `pane
 send-text` takes the text only as an argv), with a CR made a newline and every other control
 character dropped (`herdr_text`: tmux's bracketed paste keeps them inert, herdr's was not measured); the pane is read AGAIN (still this session, no dialog,
@@ -2033,7 +2116,18 @@ And every FILE a store holds that no reader can
 open (`where: store.unread`, #s385, Hong's choice on #s384): a Codex rollout with an ending nothing
 reads, named by that ending, or a `.jsonl.zst` that does not decode, counted in files, the example
 its path. Codex compressed 3,416 of one machine's sessions to `.jsonl.zst` (#s383), and discovery
-passed over every one for a month without a word.
+passed over every one for a month without a word. **The person's table lines up as
+`--field-coverage`'s does** (#s875): the agent, name and version columns are as wide as the rows
+shown, floored at the 10, 28 and 10 they always printed, so a box whose cells fit prints what it
+printed before; WHERE keeps its 18, a closed set whose longest word is 17. Three cells overflowed:
+`antigravity` (11), that adapter's own names (up to 46) and an opencode mirror's engine version
+(21). No program parses that text (the daily review and the canary read `--json`, which this left
+byte-identical; the byte gate renders no sweep; the two older cases that read it use `contains`), so
+the floors are kept for the reader, and they also keep each header word in its column over a column
+of `-`. Mutated one at a time, in `tests/unknown_sweep.rs`:
+`the_table_columns_line_up_for_a_box_whose_agents_are_named_differently` catches the agent and name
+widenings, `…_for_an_engine_version_longer_than_its_column` the version's, and
+`a_table_whose_cells_fit_prints_what_it_always_did` every floor.
 
 An internal daily review reads both sweeps and queues what it finds; it is part of the owner's
 process, not of this repository (its notes are imported at the end of *Releasing*).

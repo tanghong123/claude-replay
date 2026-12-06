@@ -16,8 +16,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const RULE: &str =
-    "\u{1b}[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500} herdr-probe \u{2500}\u{1b}[0m";
+/// The box's rule as the client draws it: a run of `─` at column 0 the width of the pane, wearing
+/// a colour. Measured 119 of 119 columns on Claude Code 2.1.337 (#s867), which is why a rule is
+/// read as a RUN — four dashes around a label, as this said before, is a line no client draws and
+/// one the guard no longer takes for the box's rule.
+const RULE: &str = concat!(
+    "\u{1b}[38;2;136;136;136m",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+    "\u{1b}[0m"
+);
 
 /// A Claude pane's screen with `input` in its box.
 fn screen(input: &str) -> String {
@@ -127,13 +136,16 @@ impl World {
         )
         .unwrap();
 
-        // The stand-in herdr, on PATH as `herdr`.
+        // The stand-in herdr, on PATH as `herdr`. A pid in `stop.pid` is stopped at the first
+        // `pane read` (#s880: after the relay's scan, before its last look), once `ps` says so,
+        // waiting at most 4 s: the binary gives each herdr step 5 s (`HERDR_STEP`), so a longer
+        // wait under load would read as a herdr that never answered.
         let stub = dir.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         write_script(
             &stub.join("herdr"),
             &format!(
-                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> '{d}/calls.log'\ncase \"$1 $2\" in\n  'agent get') cat '{d}/agent.json' ;;\n  'pane read') if [ -f '{d}/stop.pid' ]; then p=$(cat '{d}/stop.pid'); rm -f '{d}/stop.pid'; kill -STOP \"$p\"; i=0; until ps -o stat= -p \"$p\" | grep -q T || [ $i -ge 80 ]; do sleep 0.05; i=$((i+1)); done; fi; cat '{d}/screen.txt' ;;\n  'pane send-keys') if [ -f '{d}/append.jsonl' ]; then cat '{d}/append.jsonl' >> '{t}'; fi ;;\nesac\n",
                 d = dir.display(),
                 t = transcript.display(),
             ),
@@ -183,13 +195,33 @@ impl World {
             .status()
             .unwrap()
             .success());
-        let mux = Command::new(&mux_exe)
-            .arg("-c")
-            .arg(format!(
-                "'{}' -c 'read -t 600 _ <> \"$0\"' '{}'; :",
-                claude_exe.display(),
-                fifo.display()
-            ))
+        // On a terminal of its own, in its foreground, as a pane's agent is (#s877: the relay
+        // types only into an agent that holds its terminal's foreground): `script` runs the
+        // stand-in herdr on a pty, its stdin a pipe the `Child` holds open.
+        let inner = format!(
+            "'{}' -c 'read -t 600 _ <> \"$0\"' '{}'; :",
+            claude_exe.display(),
+            fifo.display()
+        );
+        let mut mux = Command::new("script");
+        if cfg!(target_os = "macos") {
+            mux.arg("-q")
+                .arg("/dev/null")
+                .arg(&mux_exe)
+                .arg("-c")
+                .arg(&inner);
+        } else {
+            let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+            mux.arg("-q")
+                .arg("-c")
+                .arg(format!(
+                    "{} -c {}",
+                    quote(&mux_exe.display().to_string()),
+                    quote(&inner)
+                ))
+                .arg("/dev/null");
+        }
+        let mux = mux
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", dir.join("home"))
@@ -197,23 +229,28 @@ impl World {
             .env("HERDR_SOCKET_PATH", &socket)
             .env("CLAUDE_CONFIG_DIR", &home)
             .current_dir(&proj)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            // Kept, so a stand-in that cannot start says why in the assertion below.
+            // Kept, so a `script` that cannot start says why in the assertion below (what the
+            // stand-ins say goes to the pty, whose output is dropped).
             .stderr(std::fs::File::create(dir.join("mux.stderr")).unwrap())
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
+        // Found by its own command, which names this world's copy: `script` and a Linux shell
+        // stand between the test and the stand-in herdr.
         let pid = loop {
             let out = Command::new("ps")
-                .args(["-axo", "pid=,ppid="])
+                .args(["-axwwo", "pid=,command="])
                 .output()
                 .unwrap();
+            let own = format!("{} -c ", claude_exe.display());
             let found = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
-                let mut w = l.split_whitespace();
-                let pid: u32 = w.next()?.parse().ok()?;
-                let ppid: u32 = w.next()?.parse().ok()?;
-                (ppid == mux.id()).then_some(pid)
+                let (pid, command) = l.trim_start().split_once(' ')?;
+                command
+                    .starts_with(&own)
+                    .then(|| pid.parse().ok())
+                    .flatten()
             });
             if let Some(pid) = found {
                 break pid;
@@ -390,7 +427,11 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = Command::new("kill").arg(self.pid.to_string()).status();
+        // A case may stop the stand-in (#s877, #s880) and panic before it goes on: go on, then
+        // end it, rather than leave it to the pty's hangup.
+        let pid = self.pid.to_string();
+        let _ = Command::new("kill").args(["-CONT", &pid]).status();
+        let _ = Command::new("kill").args(["-KILL", &pid]).status();
         let _ = self.mux.kill();
         let _ = self.mux.wait();
         if !std::thread::panicking() {
@@ -482,6 +523,76 @@ fn a_relay_waits_for_a_busy_agent_and_a_draft() {
     assert!(w.sent().is_empty(), "nothing typed");
     assert!(w.ledger().is_empty(), "nothing kept");
     w.cache_untouched();
+}
+
+/// #s877: an agent stopped as Ctrl-Z stops it (`T`) leaves its pane to the shell, whose screen
+/// still shows the box empty and whose herdr still says idle (the stand-in herdr says both here,
+/// as the real one did, measured): the relay waits, nothing typed and nothing kept. Back in the
+/// foreground, the same id is delivered.
+#[test]
+fn a_relay_waits_while_its_agent_is_stopped() {
+    let w = World::new("z");
+    let stop = |sig: &str| {
+        assert!(Command::new("kill")
+            .args([sig, &w.pid.to_string()])
+            .status()
+            .unwrap()
+            .success());
+        // Until `ps` reads the new state.
+        let want_stopped = sig == "-STOP";
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", &w.pid.to_string()])
+                .output()
+                .unwrap();
+            if String::from_utf8_lossy(&out.stdout).contains('T') == want_stopped {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{sig} never took");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    stop("-STOP");
+    let (line, stderr, code) = w.relay("z1", "ls\nhello", true);
+    assert_eq!(code, 75, "{line} {stderr}");
+    assert!(
+        line.starts_with("waiting: the agent is suspended or in the background"),
+        "{line}"
+    );
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
+
+    stop("-CONT");
+    w.starts_on_enter("z1");
+    let (line, stderr, code) = w.relay("z1", "ls\nhello", true);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    assert_eq!(w.sent().len(), 1, "one paste");
+}
+
+/// #s880: stopped AFTER the scan found it in the foreground, in the moment before the paste (the
+/// stand-in herdr stops it at its first `pane read`, the send's own look): the send's last look
+/// reads the process again and holds, so the relay waits, nothing typed and nothing kept. The
+/// scan's own refusal would say the same words, so what proves it is the last look is that herdr
+/// was asked for the pane at all, which the scan never does.
+#[test]
+fn a_relay_waits_for_an_agent_stopped_after_its_scan() {
+    let w = World::new("y");
+    std::fs::write(w.dir.join("stop.pid"), w.pid.to_string()).unwrap();
+    let (line, stderr, code) = w.relay("y1", "ls\nhello", true);
+    assert!(
+        !w.dir.join("stop.pid").exists(),
+        "the stand-in herdr stopped it: {}",
+        w.calls()
+    );
+    assert!(w.calls().contains("pane read w1:p2"), "{}", w.calls());
+    assert_eq!(code, 75, "{line} {stderr}");
+    assert!(
+        line.starts_with("waiting: the agent is suspended or in the background"),
+        "{line}"
+    );
+    assert!(w.sent().is_empty(), "nothing typed");
+    assert!(w.ledger().is_empty(), "nothing kept");
 }
 
 /// No session by that name, and no herdr on PATH: failed, nothing typed.

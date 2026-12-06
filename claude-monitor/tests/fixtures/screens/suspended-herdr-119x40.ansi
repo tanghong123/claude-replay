@@ -1,0 +1,20 @@
+
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+laptop:~ user$ claude --permission-mode default
+[0m[38;5;174m ▐[0m[38;5;174m[48;5;16m▛███▛█   [0m[1mClaude Code [0m[38;5;246mv2.1.337[0m
+[0m[38;5;174m▝▜[0m[38;5;174m[48;5;16m█████[0m[38;5;174m█▀  [0m[38;5;246mOpus 5.5 · API Usage Billing[0m
+[0m[38;5;174m ▝▝   ▝▝   [0m[38;5;246m~/work                                                         [0m
+
+
+[0m[38;5;244m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❯ [0m[7m [0m
+[0m[38;5;244m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[38;5;246m⏸ manual mode on · ? for shortcuts · ← for agents                                                ◐ medium · /effort[0m
+
+Claude Code is suspended. Run `fg` to bring it back.
+To undo typing, press ctrl+_.
+
+[1]+  Stopped                 claude --permission-mode default
+laptop:~ user$ 

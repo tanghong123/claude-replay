@@ -584,6 +584,226 @@ fn antigravity_reports_projection_drift_from_its_isolated_store() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Where each token of a header starts and ends, counted in CHARS because that is the unit
+/// `{:<N$}` pads by (as `tests/field_coverage.rs` reads its own table). The header's cells carry
+/// no spaces, so these are its column boundaries; a ROW's name may carry spaces (`GENERIC outside
+/// expected tool result positions`), so rows are read against the header, never tokenised.
+fn starts(line: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut inside = false;
+    for (i, c) in line.chars().enumerate() {
+        if c == ' ' {
+            inside = false;
+        } else if !inside {
+            v.push(i);
+            inside = true;
+        }
+    }
+    v
+}
+
+fn ends(line: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut inside = false;
+    for (i, c) in line.chars().enumerate() {
+        if c == ' ' {
+            if inside {
+                v.push(i);
+            }
+            inside = false;
+        } else {
+            inside = true;
+        }
+    }
+    if inside {
+        v.push(line.chars().count());
+    }
+    v
+}
+
+/// #s875: every cell of `--unknown`'s table sits where its header's column does. Each row is
+/// checked against the `--json` row it prints (the same rows in the same order), so a cell is
+/// found by its own value, spaces and all: the count ends where `count` ends, and each other cell
+/// starts where its header word starts, after a space, and is followed by one. Returns the rows.
+fn assert_cells_line_up(table: &str, json: &str) -> Vec<serde_json::Value> {
+    let rows = rows(json);
+    let mut lines = table.lines();
+    let head = lines.next().unwrap_or_else(|| panic!("no header: {table}"));
+    let (hs, he) = (starts(head), ends(head));
+    assert_eq!(hs.len(), 6, "six header words: {head:?}");
+    let lines: Vec<&str> = lines.collect();
+    assert_eq!(
+        lines.len(),
+        rows.len(),
+        "one table row per --json row\n{table}\n{json}"
+    );
+    for (line, row) in lines.iter().zip(&rows) {
+        let chars: Vec<char> = line.chars().collect();
+        let count = row["count"].to_string();
+        let before: String = chars.iter().take(he[0]).collect();
+        assert!(
+            before.trim_start() == count && chars.get(he[0]) == Some(&' '),
+            "the count of {line:?} does not end where the header's does\n{table}"
+        );
+        for (col, key) in [
+            (1, "agent"),
+            (2, "where"),
+            (3, "name"),
+            (4, "version"),
+            (5, "example"),
+        ] {
+            let want = row[key].as_str().unwrap_or("-");
+            let at: String = chars.iter().skip(hs[col]).collect();
+            let rest = at.strip_prefix(want);
+            let ends_right = match rest {
+                Some(rest) if col == 5 => rest.is_empty(),
+                Some(rest) => rest.starts_with(' '),
+                None => false,
+            };
+            assert!(
+                chars.get(hs[col] - 1) == Some(&' ') && ends_right,
+                "the {key} {want:?} of {line:?} does not start where the header's does, so \
+                 this row is out of line with its neighbours'\n{table}"
+            );
+        }
+    }
+    rows
+}
+
+/// The Antigravity transcript `antigravity_reports_projection_drift_from_its_isolated_store`
+/// sweeps: its names are the adapter's own, the longest 46 characters.
+fn antigravity_store(root: &Path) {
+    let path = root
+        .join("antigravity/brain")
+        .join("1d2f3a4b-0000-4000-8000-000000000875")
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(
+        path.join("transcript.jsonl"),
+        concat!(
+            r#"{"step_index":0,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:00Z","truncated_fields":["thinking"],"input_tokens":7,"model":42,"tool_calls":[{"name":"read_file","args":{"Path":"notes.md"}}]}"#, "\n",
+            r#"{"step_index":1,"type":"GENERIC","source":"SYSTEM","status":"DONE","created_at":"2026-10-07T10:00:01Z"}"#, "\n",
+            r#"{"step_index":2,"type":"GENERIC","source":"MODEL","created_at":"2026-10-07T10:00:02Z"}"#, "\n",
+            r#"{"step_index":3,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:03Z","content":"Unpaired result text"}"#, "\n",
+        ),
+    )
+    .unwrap();
+}
+
+/// #s875: the agent column was a fixed 10 and `antigravity` is 11, reportable since #s850; and
+/// the name column a fixed 28, while that adapter's own names run to 46
+/// (`GENERIC outside expected tool result positions`). So a box holding an Antigravity store
+/// beside a Claude one printed rows out of line with each other and with the header.
+#[test]
+fn the_table_columns_line_up_for_a_box_whose_agents_are_named_differently() {
+    let root = scratch("columns-two-agents");
+    store_with_a_new_shape(&root);
+    antigravity_store(&root);
+    let (table, err, ok) = run(&root, &root, &["--unknown"]);
+    assert!(ok, "{err}");
+    let (json, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    let rows = assert_cells_line_up(&table, &json);
+    // The premise, so this cannot pass by printing nothing of the kind it is about.
+    let agent = |r: &serde_json::Value| r["agent"].as_str().unwrap_or_default().to_string();
+    assert!(
+        rows.iter().any(|r| agent(r) == "antigravity") && rows.iter().any(|r| agent(r) == "claude"),
+        "two agents whose names are not the same length: {table}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["name"].as_str().unwrap_or_default().chars().count() > 28),
+        "and a name longer than the 28 the column used to be: {table}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// #s875: the version column was a fixed 10, and a Qwenwork chat on its opencode engine is
+/// mirrored at the ENGINE's version (#s657), 21 characters on the owner's box. The mirror here is
+/// one of ours as `tests/field_coverage.rs` writes them, beside a Claude session at a version
+/// that fits.
+#[test]
+fn the_table_columns_line_up_for_an_engine_version_longer_than_its_column() {
+    const ENGINE: &str = "1.18.18-beta-26111701";
+    let root = scratch("columns-engine-version");
+    store_with_a_new_shape(&root);
+    let mirror = root.join("opencode-mirror").join("-work-mirror");
+    std::fs::create_dir_all(&mirror).unwrap();
+    let msid = "0f0e0d0c-0000-4000-8000-000000000875";
+    let mut body = format!(
+        r#"{{"type":"runtime-config","sessionId":"{msid}","timestamp":"2026-12-05T00:00:00Z","model":"qwen-mode","reasoningEffort":null,"contextWindow":null}}"#
+    ) + "\n";
+    // A prompt over the family's 4 KiB floor, so the store lists the mirror as a session.
+    body += &format!(
+        r#"{{"type":"user","cwd":"/work","sessionId":"{msid}","version":"{ENGINE}","message":{{"role":"user","content":[{{"type":"text","text":"{}"}}]}},"timestamp":"2026-12-05T00:00:01Z"}}"#,
+        "count the terns ".repeat(300)
+    );
+    body.push('\n');
+    body += &format!(
+        r#"{{"type":"a_record_the_engine_wrote","cwd":"/work","sessionId":"{msid}","version":"{ENGINE}","timestamp":"2026-12-05T00:00:02Z"}}"#
+    );
+    body.push('\n');
+    std::fs::write(mirror.join(format!("{msid}.jsonl")), body).unwrap();
+    let (table, err, ok) = run(&root, &root, &["--unknown"]);
+    assert!(ok, "{err}");
+    let (json, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    let rows = assert_cells_line_up(&table, &json);
+    let version = |r: &serde_json::Value| r["version"].as_str().unwrap_or_default().to_string();
+    assert!(
+        rows.iter().any(|r| version(r) == ENGINE) && rows.iter().any(|r| version(r) == "9.9.9"),
+        "the engine's version beside one that fits: {table}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The other half of #s875: the floors ARE the widths this table always printed, so a box whose
+/// cells all fit prints exactly what it printed before. The whole table is compared byte for
+/// byte against the old format strings, a new shape's row and an unpriced model's both, so each
+/// floor (10, 28 and 10) fails this case when removed alone.
+#[test]
+fn a_table_whose_cells_fit_prints_what_it_always_did() {
+    let root = scratch("columns-fit");
+    let project = root.join("claude").join("-work-elsewhere");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join(format!("{SID}.jsonl")),
+        format!(
+            "{}\n{}\n{}\n",
+            r#"{"type":"user","cwd":"/work/elsewhere","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-09-25T00:00:00Z"}"#,
+            r#"{"type":"a_record_nobody_has_seen","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","timestamp":"2026-09-25T00:00:01Z"}"#,
+            r#"{"type":"assistant","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"assistant","model":"claude-imaginary-9","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}},"timestamp":"2026-09-25T00:00:02Z"}"#,
+        ),
+    )
+    .unwrap();
+    let (table, err, ok) = run(&root, &root, &["--unknown"]);
+    assert!(ok, "{err}");
+    let want = format!(
+        "{:>8}  {:<10} {:<18} {:<28} {:<10} example\n\
+         {:>8}  {:<10} {:<18} {:<28} {:<10} {}\n\
+         {:>8}  {:<10} {:<18} {:<28} {:<10} {}\n",
+        "count",
+        "agent",
+        "where",
+        "name",
+        "version",
+        1,
+        "claude",
+        "record.type",
+        "a_record_nobody_has_seen",
+        "9.9.9",
+        SID,
+        1,
+        "claude",
+        "model.unpriced",
+        "claude-imaginary-9",
+        "-",
+        SID,
+    );
+    assert_eq!(table, want, "a box whose cells all fit keeps its widths");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn codex_still_reports_unpriced_usage_with_an_empty_model_name() {
     let root = scratch("codex-empty-model");

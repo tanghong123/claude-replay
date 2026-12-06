@@ -1030,6 +1030,35 @@ fn pane_held_verdict(ps: &str, pane_tty: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// One command's output for a check right before typing, empty when it failed or took over 5 s.
+pub(crate) fn read_bounded(args: &[&str]) -> String {
+    index::run_bounded_env(args, &[], std::time::Duration::from_secs(5))
+}
+
+/// Right before typing into a herdr pane (#s877): the agent must still hold its terminal's
+/// foreground, read again by `ps -o stat=` for its pid (`read` runs it, as for
+/// [`tmux_before_typing`]). A Claude client in the plain renderer suspended with Ctrl-Z leaves
+/// its input box drawn, empty, above the shell's prompt, which [`herdr_input_line`] reads as an
+/// empty input, and herdr still names the session and calls it idle (measured, herdr 0.9.5 and
+/// Claude Code 2.1.337); the scan's reading may be seconds old. So a stopped or backgrounded
+/// agent, or a state that cannot be read, types nothing: the shell would take the text, and run
+/// each line of it as a command.
+pub(crate) fn agent_holds_foreground(
+    pid: u32,
+    read: &dyn Fn(&[&str]) -> String,
+) -> Result<(), String> {
+    let pid = pid.to_string();
+    let stat = read(&["ps", "-o", "stat=", "-p", &pid]);
+    let stat = stat.trim();
+    if stat.is_empty() {
+        return Err("the agent's process could not be read, so nothing was typed".into());
+    }
+    if !index::holds_foreground(stat) {
+        return Err(index::SendRefusal::PaneNotForeground.as_str().into());
+    }
+    Ok(())
+}
+
 /// What `herdr agent get <pane>` says, reduced to the two facts a send needs (#s226): the
 /// agent's state (`idle`, `working`, `blocked`, `done`, `unknown`) and the Claude session herdr's
 /// hook reported for the pane (`agent_session.value`). Read at the reply's top level or under
@@ -1113,6 +1142,38 @@ pub fn herdr_agent_list(socket: &str) -> Result<Vec<HerdrPane>> {
 /// input shows a DIM suggestion (`ESC[2m`); a typed draft is not dim, and a second line of it
 /// continues below, indented; a permission dialog REPLACES the box. So the box is found by its
 /// rules, everything in it after the prompt counts, and only text drawn wholly dim is empty.
+///
+/// Each of those marks is read at the POSITION the real box draws it (#s867), because position is
+/// what no styling choice moves and no reader rewrites: the rules at column 0 as a run the width
+/// of the pane, and the prompt opening the line between them (`herdr_box_body`, which every reader
+/// of the box goes through). Measured 2026-12-05 on Claude Code 2.1.337, over 19 boxes: ten raw
+/// captures (an empty box of 1515 bytes, sha256 8d4a7f89…, rules 119 of 119 columns at lines 35
+/// and 37 of 40 with the prompt at column 0 of 36; panes of 22 and 52 lines; widths of 22, 39 and
+/// 64 columns; the four permission modes; a draft wrapped to three lines, which grows the box
+/// upward) and nine live panes of 49 lines.
+///
+/// HOW FAR the box sits above the foot is read by nothing, because the client's own footer has no
+/// bounded height: see `herdr_box_body`, which records what that cost, and #s871 for the defect it
+/// leaves open.
+///
+/// A box whose draft is taller than it can show is SCROLLED (#s874): its top rule is drawn as
+/// `─── ↑ N more ───` and the prompt line is hidden with the lines above. That screen reads
+/// `Draft` when the body under it shows text that is not dim, since a scrolled box always holds
+/// a draft. `herdr_box_body` says exactly which line counts as that top.
+///
+/// Before this, an indented rule counted as a rule and the prompt was found anywhere on its line,
+/// so a screen that is no box could satisfy the lot. Three things it does NOT decide, each
+/// measured rather than assumed. A draft is still told from a suggestion by how it is PAINTED.
+/// The prompt and its no-break space are NOT box-exclusive: #s226's own fixture records a
+/// permission dialog whose choices carry the same pair, and the pair is composed at render time
+/// and written nowhere in the client's bundle (#s819). And it is NOT what keeps the real dialog
+/// screens out: at least 9 of the 19 `dialog.rs` is built on draw two full-width rules at column 0,
+/// so their geometry is accepted and the prompt refuses them — and letting the prompt open any
+/// body line rather than the first leaves every one of those verdicts unchanged, so what refuses
+/// them is carrying no prompt pair at all. The opening refinement earns its place on the shape
+/// this task was filed for, an indented pointed row drawn inside the rules
+/// (`no_dialog_screen_in_the_fixtures_is_read_as_an_input_box` pins the first,
+/// `herdr_input_line_wants_the_boxs_rules_and_prompt_where_the_box_draws_them` the second).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputLine {
     Empty,
@@ -1214,32 +1275,182 @@ fn visible_cells(line: &str, dim: &mut bool) -> Vec<(char, bool)> {
     out
 }
 
-pub fn herdr_input_line(screen: &str) -> InputLine {
-    const PROMPT: &str = "\u{276f}\u{a0}";
-    let lines: Vec<&str> = screen.lines().collect();
+/// WHERE the Claude pane's input box is: the lines between its rules, or none where the screen
+/// draws no box. One finder, because there were two and they could drift (#s867): this one and
+/// `herdr_input_images`, whose own comment claimed it found the box "as `herdr_input_line` finds
+/// it" while keeping a looser copy of the search. A screen the box's marks do not fit is no box,
+/// and every caller reads that as nothing may be typed or nothing attached. With the lines it
+/// says whether the box is SCROLLED (#s874): its top is the client's `─── ↑ N more ───` and its
+/// prompt line is out of sight.
+fn herdr_box_body(lines: &[&str]) -> Option<(std::ops::Range<usize>, bool)> {
+    const RULE: char = '\u{2500}';
+    // The real rule spans the pane: measured 119 of 119 visible columns on both of the box's
+    // rules, in a raw 2.1.337 capture (`control-empty-input-2.1.337.ansi`, sha256 8d4a7f89…) and
+    // on live panes of denali and diablo. A line that merely BEGINS with `─` is not a rule — a
+    // table a tool drew, a rendered `---`, a diff separator — and taking one for a rule is a way
+    // to form a pair around a line that is no box at all. 8 is far below every rule measured and
+    // far above such a line's run.
+    const RULE_MIN: usize = 8;
+    // NOT CHECKED HERE: how far above the foot of the screen the box sits. A box further up has
+    // SCROLLED and is not the one a key would reach, so reading a stale one as live is how a
+    // dialog could be typed into (#s871, still open) — but no distance measured so far tells the
+    // two apart, on 2.1.337, by measurement rather than argument. What sits below a LIVE box is
+    // the client's own footer, whose height is the READER's and not the client's: the status
+    // line, whose height is a documented
+    // setting (1, 2, 3 and 4 lines give gaps of 2, 3, 4 and 5 — the box moves up one line per
+    // status line, so the gap is its height plus one for the mode line), and then a
+    // background-agent panel drawn while the session runs background AGENTS: a blank line,
+    // `main`, and one row per RUNNING agent, up to five, the most measured, with no sign of a
+    // cap (#s873, 2.1.337, a live pane with a 1-line status line: 5, 4, 3, 2 and 1 agents put
+    // the bottom rule 9, 8, 7, 6 and 5 above the foot, none 2; a finished agent's row went
+    // within 10 s, and a background shell task drew no row). So no bound can be trusted to sit
+    // between the footer and a dialog: a 4-line status line and 5 agents give 12, against 13 or
+    // 14 for every dialog measured, a sixth agent reaches 13 and an eighth passes 14. A hold on
+    // a healthy box is worse than a refusal, too, since it comes AFTER the paste on the send
+    // path, answering `failed: typed and left in the input, not sent` (a bound of 4 did that to
+    // a 4-line status line and to a one-agent panel alike). The gap is recorded as a
+    // measurement in the cases and decides nothing.
+    // #s871 carries what else the mechanism cannot be (the footer's own wording, the dialog
+    // parser, herdr's status) so the next attempt does not re-derive it.
+    //
+    // THE RULE FOR WHOEVER TIGHTENS THIS NEXT, which is the general lesson and not this fix:
+    // what a false `Missing` costs depends on WHICH look asks. Before anything is typed — the
+    // send's verdict, the pre-paste look — it is a refusal with a clean pane, recoverable and
+    // saying so. After the paste it is `failed: typed and left in the input, not sent`, with the
+    // text sitting in someone's input, because the Enter waits for a DRAFT and anything else by
+    // its deadline holds (`paste_then_enter`). So a mark may be tightened on evidence from an
+    // idle screen only if it still reads a BUSY one — the two sides of this were found
+    // independently, a reader too strict where strictness costs most and a look too loose where
+    // it costs least (#s866), and the cases hold a draft and an image count under the tall
+    // footer for exactly that reason.
+    //
+    // A LONG DRAFT reshapes the box, measured on 2.1.337 for #s872, and neither shape is a
+    // dialog. Over the client's COLLAPSE threshold — between 800 and 850 characters, the same
+    // at 40, 60, 80 and 100 columns — a paste becomes the one-line `[Pasted text #1]`, so the
+    // relay's 2,000-character envelope leaves a 3-line box at any width. BELOW it the draft
+    // wraps, and a draft taller than the box's visible height is SCROLLED: the top rule is
+    // drawn as `─── ↑ N more ───` and the PROMPT LINE is hidden with the scrolled-off lines,
+    // so the first visible body line is the draft itself. Looking for the prompt cannot mend
+    // that, since the prompt is drawn nowhere, and loosening RULE_MIN would not either.
+    //
+    // That band is on the relay's own path: the visible height scales with the PANE, measured
+    // about 21 body lines at 50 rows but between 6 and 9 at 24, so an ordinary 80x24 terminal
+    // scrolled at 700 characters while 400 left an 8-line box intact. A body of roughly 500 to
+    // 849 characters lands there. Until #s874 that screen read `Missing`, and after a paste
+    // that answers `typed and left in the input, not sent`.
+    //
+    // So the scroll indicator is read as what it is: positive evidence of a draft. The client
+    // draws it on the input box only, and only when the box holds more text than it shows. The
+    // chosen TOP line may be that indicator instead of a strict rule, and then the box is
+    // SCROLLED and its reader answers `Draft`. It is matched as a WHOLE line, never by its
+    // arrow: the rule glyph at column 0, a space, `↑`, a space, a decimal count, ` more`, a
+    // space, rule glyphs to the end. Six of the 19 real dialog screens draw `↑` in a hint line
+    // ("Enter to select · ↑/↓ to navigate"), and a reader keyed on the arrow would take such a
+    // screen for a box holding a draft and press Enter into the dialog. None of them draws the
+    // arrow on a line that opens with the rule glyph. The BOTTOM must still be a strict rule:
+    // the bottom rule stays full width in every scrolled box measured, and a `↓ N more` there
+    // was never seen. An indented indicator, one with no count, and one whose arrow is not
+    // U+2191 are no box. `a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft` holds the
+    // shapes, from the bytes of a real capture.
+    //
+    // Two tests, and which one does what matters. The PAIR is chosen by the old finder's test,
+    // a line whose first visible non-blank cell is the rule glyph, however indented or short;
+    // then BOTH lines chosen must be rules in the strict sense, at COLUMN 0 (as every measured
+    // rule is) and a run of RULE_MIN or more, or there is no box. So every box this finder
+    // accepts the old one accepted too, and it only ever refuses more. (The one widening, the
+    // scroll indicator as the top, is a line the old test accepted as well, and the old reader
+    // then refused it for want of a prompt.) Choosing the pair by the
+    // strict test instead would STEP OVER a line that is rule-like and not a rule, and that is
+    // a hole the review of #s867 found: the four plan approvals draw one indented `─` line and
+    // no other, so under a stale box still on screen above one (#s871's shape) the search went
+    // past the dialog's line and paired the stale box's own rules, which read as a live empty
+    // box. Here that indented line stops the search and the pair it forms is refused.
+    // What it costs is a draft whose wrapped line begins with `─`, which reads `Missing` rather
+    // than `Draft`, as it did under the old finder: a hold, never a send into the wrong place.
+    let rule_like = |line: &&str| {
+        visible_cells(line, &mut false)
+            .iter()
+            .find(|(c, _)| !c.is_whitespace())
+            .is_some_and(|(c, _)| *c == RULE)
+    };
     let is_rule = |line: &str| {
+        let cells = visible_cells(line, &mut false);
+        cells.first().is_some_and(|(c, _)| *c == RULE)
+            && cells.iter().take_while(|(c, _)| *c == RULE).count() >= RULE_MIN
+    };
+    // The client's scroll indicator, `─── ↑ N more ───`, as a whole line (#s874).
+    let is_scroll_indicator = |line: &str| {
         let text: String = visible_cells(line, &mut false)
             .into_iter()
             .map(|(c, _)| c)
             .collect();
-        text.trim_start().starts_with('\u{2500}')
+        let text = text.trim_end();
+        // The rule glyph opens the line at column 0 and closes it, as on a rule.
+        let Some(middle) = text.strip_prefix(RULE) else {
+            return false;
+        };
+        let Some(middle) = middle.trim_start_matches(RULE).strip_suffix(RULE) else {
+            return false;
+        };
+        let middle = middle.trim_end_matches(RULE);
+        let Some(count) = middle
+            .strip_prefix(" \u{2191} ")
+            .and_then(|m| m.strip_suffix(" more "))
+        else {
+            return false;
+        };
+        !count.is_empty() && count.chars().all(|c| c.is_ascii_digit())
     };
-    // The box: the last rule, the rule above it, and the prompt on the first line between them.
-    let Some(bottom) = lines.iter().rposition(|l| is_rule(l)) else {
+    // The box: the last rule-like line and the one above it. The bottom is a rule; the top is a
+    // rule, or the scroll indicator of a box holding more than it shows.
+    let bottom = lines.iter().rposition(rule_like)?;
+    let top = lines[..bottom].iter().rposition(rule_like)?;
+    let scrolled = is_scroll_indicator(lines[top]);
+    (is_rule(lines[bottom]) && (is_rule(lines[top]) || scrolled))
+        .then(|| (top + 1..bottom, scrolled))
+}
+
+pub fn herdr_input_line(screen: &str) -> InputLine {
+    const GLYPH: char = '\u{276f}';
+    const NBSP: char = '\u{a0}';
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some((at, scrolled)) = herdr_box_body(&lines) else {
         return InputLine::Missing;
     };
-    let Some(top) = lines[..bottom].iter().rposition(|l| is_rule(l)) else {
+    let body = &lines[at];
+    if scrolled {
+        // A scrolled box (#s874): the prompt line is out of sight, and what shows is the draft
+        // the client scrolled. It reads as one only where the body shows text that is not dim;
+        // a scrolled box with nothing to show is no shape the client was seen to draw.
+        let mut dim = false;
+        for line in body {
+            if visible_cells(line, &mut dim)
+                .iter()
+                .any(|(c, dim)| !c.is_whitespace() && !dim)
+            {
+                return InputLine::Draft;
+            }
+        }
+        return InputLine::Missing;
+    }
+    let Some(first) = body.first() else {
         return InputLine::Missing;
     };
-    let body = &lines[top + 1..bottom];
-    let Some((_, after)) = body.first().and_then(|l| l.split_once(PROMPT)) else {
-        return InputLine::Missing;
-    };
+    // The prompt OPENS that line, measured at column 0 wherever a real box was read. It used to
+    // be found anywhere on the line, so a pointed row that a dialog indents satisfied it. The
+    // line's own escapes come first, so the column is counted in VISIBLE cells, never bytes.
     let mut dim = false;
-    let drafted = std::iter::once(after)
-        .chain(body[1..].iter().copied())
-        .flat_map(|line| visible_cells(line, &mut dim))
-        .any(|(c, dim)| !c.is_whitespace() && !dim);
+    let opening = visible_cells(first, &mut dim);
+    if !matches!(opening.first(), Some((c, _)) if *c == GLYPH)
+        || !matches!(opening.get(1), Some((c, _)) if *c == NBSP)
+    {
+        return InputLine::Missing;
+    }
+    let mut after: Vec<(char, bool)> = opening[2..].to_vec();
+    for line in &body[1..] {
+        after.extend(visible_cells(line, &mut dim));
+    }
+    let drafted = after.iter().any(|(c, dim)| !c.is_whitespace() && !dim);
     if drafted {
         InputLine::Draft
     } else {
@@ -1294,26 +1505,25 @@ pub fn codex_input_line(screen: &str) -> InputLine {
 /// How many images the Claude pane's input box holds (#s237): each pasted image shows there as
 /// `[Image #N]` (measured, Claude Code 2.1.310), counted in the LAST box on screen, as
 /// `herdr_input_line` finds it. The box was empty before the paste (`herdr_send_verdict`), so
-/// every one there is ours.
+/// every one there is ours. A SCROLLED box (#s874) is counted by what it shows: the images were
+/// pasted first, so they are the lines that scroll out of sight, and the count can only come out
+/// LOW, which holds the send with nothing typed after them. It never counts one that is not there.
 pub fn herdr_input_images(screen: &str) -> usize {
     let lines: Vec<&str> = screen.lines().collect();
-    let text = |line: &str| -> String {
-        visible_cells(line, &mut false)
-            .into_iter()
-            .map(|(c, _)| c)
-            .collect()
-    };
-    let is_rule = |line: &str| text(line).trim_start().starts_with('\u{2500}');
-    let Some(bottom) = lines.iter().rposition(|l| is_rule(l)) else {
-        return 0;
-    };
-    let Some(top) = lines[..bottom].iter().rposition(|l| is_rule(l)) else {
+    let Some((at, _)) = herdr_box_body(&lines) else {
         return 0;
     };
     // The box's lines joined, so a token the box wrapped (`[Image` / `#2]`) still counts.
-    let joined: String = lines[top + 1..bottom]
+    let joined: String = lines[at]
         .iter()
-        .map(|l| text(l).trim().to_string())
+        .map(|l| {
+            visible_cells(l, &mut false)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
         .collect();
     joined.matches("[Image").count()
 }
@@ -1775,6 +1985,7 @@ pub fn herdr_send(
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     prompt: &str,
     images: &SentImages,
@@ -1784,23 +1995,29 @@ pub fn herdr_send(
         socket,
         pane,
         sid,
+        pid,
         client_wait,
         prompt,
         images,
         &TypeHooks::NONE,
+        &read_bounded,
     )
 }
 
+/// [`herdr_send`] with the herdr program, the caller's hooks (#s819) and how the agent's process
+/// is read (`read`, [`read_bounded`] outside tests; `pid` is the process the target resolved to).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn herdr_send_with(
     program: &std::ffi::OsStr,
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     prompt: &str,
     images: &SentImages,
     hooks: &TypeHooks,
+    read: &dyn Fn(&[&str]) -> String,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
     let look = || -> Result<(HerdrAgent, InputLine), HerdrSendError> {
@@ -1818,12 +2035,29 @@ pub(crate) fn herdr_send_with(
     };
     let (agent, input) = look()?;
     herdr_send_verdict(sid, pane, &agent, input, client_wait).map_err(HerdrSendError::Held)?;
-    // Once more right before typing: a dialog that opened since would take the text itself (a
-    // leading digit picks a choice). A window remains, as it does for tmux.
-    let agent = parse_herdr_agent(
-        &herdr_cli(program, &socket, &["agent", "get", pane]).map_err(HerdrSendError::Failed)?,
-    );
-    herdr_send_verdict(sid, pane, &agent, InputLine::Empty, false).map_err(HerdrSendError::Held)?;
+    // Once more right before typing, reading the SCREEN as well as herdr's status (#s866): a
+    // dialog that opened since the first look takes the pasted text itself, since a leading
+    // digit picks a choice AT ONCE with no Enter (#s298) — so the paste can ANSWER such a
+    // dialog, and the read after it then finds no draft and reports the send held, which is the
+    // one failure here that is worse than a refusal. This look used to read `agent get` alone
+    // and pass `InputLine::Empty` as a literal, so it declined exactly the shapes herdr labels
+    // `blocked` and no others, while the tmux path has always read a fresh screen at the same
+    // point (`tmux_before_typing`). One `pane read` buys the parser's whole vocabulary here.
+    //
+    // `client_wait` stays false, as it was, and for a plainer reason than this comment first
+    // gave: it is a PARAMETER, a snapshot the caller took, which this function never re-reads —
+    // so passing it here could only repeat what the first look already applied, never ask the
+    // client again. What this look adds is the screen, which is current. A window remains
+    // between it and the paste, as it does for tmux (`tmux_before_typing` reads its own screen
+    // and then the same steps follow): the gate, the caller's `before_first_byte` hook and up
+    // to four image saves. What this look takes out of that window is the `agent get` round
+    // trip that used to be the only thing standing where the screen is read now.
+    let (agent, input) = look()?;
+    herdr_send_verdict(sid, pane, &agent, input, false).map_err(HerdrSendError::Held)?;
+    // #s877: and the agent still holds the pane's foreground. A client suspended in the plain
+    // renderer passes both reads above (its box stays drawn, herdr still says idle), and the
+    // shell under it would take the text.
+    agent_holds_foreground(pid, read).map_err(HerdrSendError::Held)?;
     // #s819: the caller's own check, at this last look.
     (hooks.gate)(Some(agent.status.as_deref().unwrap_or("unknown")))
         .map_err(HerdrSendError::Held)?;
@@ -2030,11 +2264,17 @@ impl Drop for Answering {
 /// then type the answer's steps (`dialog::steps`) through the socket, reading the pane wherever a
 /// step must be seen to have taken before the next, and at the end until that dialog has gone. The
 /// only Enter submits a written answer the pane shows in its choice; a digit picks at once, and an
-/// Enter after one could reach the input box. One answer at a time per pane.
+/// Enter after one could reach the input box. One answer at a time per pane. Right before its
+/// first key the agent must still hold the pane's foreground (#s880, as the send's last look,
+/// `agent_holds_foreground`; `pid` is the process the target resolved to). Later keys are not
+/// checked again: after a Ctrl-Z they may reach the shell's line (more digits, a Tab, a written
+/// answer's text, which carries no newline, `parse_answer`), but never an Enter after text there,
+/// since the `Label` read fails on a frame that no longer changes.
 pub fn herdr_answer(
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     fingerprint: &str,
     answer: &dialog::Answer,
@@ -2044,20 +2284,27 @@ pub fn herdr_answer(
         socket,
         pane,
         sid,
+        pid,
         client_wait,
         fingerprint,
         answer,
+        &read_bounded,
     )
 }
 
+/// [`herdr_answer`] with the herdr program and how the agent's process is read (`read_ps`,
+/// [`read_bounded`] outside tests).
+#[allow(clippy::too_many_arguments)]
 fn herdr_answer_with(
     program: &std::ffi::OsStr,
     socket: Option<&str>,
     pane: &str,
     sid: &str,
+    pid: u32,
     client_wait: bool,
     fingerprint: &str,
     answer: &dialog::Answer,
+    read_ps: &dyn Fn(&[&str]) -> String,
 ) -> Result<(), HerdrSendError> {
     let socket = herdr_pane_socket(socket, pane)?;
     // Keyed by the server too: two herdr servers' pane ids repeat.
@@ -2091,12 +2338,21 @@ fn herdr_answer_with(
     // where a dialog just like this one stands in its place (two alike permissions in a row).
     let last = steps.len().saturating_sub(1);
     let mut before = String::new();
+    let mut foreground_read = false;
     for (i, step) in steps.into_iter().enumerate() {
         if i == last {
             before = herdr_screen(program, &socket, pane).map_err(|e| match e {
                 HerdrSendError::Failed(e) if typed => part_way(format!("{e:#}")),
                 e => e,
             })?;
+        }
+        // #s880: right before the first key (a digit, or a Tab after ticks already as asked),
+        // after every screen read before it, the agent must still hold the pane's foreground. A
+        // client suspended with Ctrl-Z leaves its last frame drawn, the dialog included, so the
+        // reads above pass, and the shell would take the keys. Nothing has been typed yet.
+        if !foreground_read && matches!(step, dialog::Step::Type(_) | dialog::Step::Key(_)) {
+            agent_holds_foreground(pid, read_ps).map_err(HerdrSendError::Held)?;
+            foreground_read = true;
         }
         match step {
             dialog::Step::Type(text) => {
@@ -2282,6 +2538,7 @@ fn send_tmux_checked(
                 socket.as_deref(),
                 pane,
                 sid,
+                target.pid,
                 target.client_wait,
                 prompt,
                 &images,
@@ -2531,6 +2788,7 @@ pub fn answer_route(idx: &index::Index, req: &claude_replay_html::Request) -> Ht
         socket.as_deref(),
         pane,
         &sid,
+        target.pid,
         target.client_wait,
         &fingerprint,
         &answer,
@@ -2680,8 +2938,17 @@ mod tests {
         assert_eq!(parse_herdr_agent(&sibling), HerdrAgent::default());
     }
 
-    const RULE: &str =
-        "\u{1b}[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500} herdr-probe \u{2500}\u{1b}[0m";
+    /// The box's rule as the client draws it: a run of `─` at column 0 the width of the pane,
+    /// wearing a colour. Measured 119 of 119 columns on 2.1.337 (#s867) — it used to be four
+    /// dashes around the word `herdr-probe`, which no client draws and which a rule's measured
+    /// width now excludes.
+    const RULE: &str = concat!(
+        "\u{1b}[38;2;136;136;136m",
+        "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+        "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+        "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}",
+        "\u{1b}[0m"
+    );
 
     /// A Claude pane's screen with `input` in its box, as aries-black showed it.
     fn screen(input: &str) -> String {
@@ -2796,6 +3063,617 @@ mod tests {
         );
     }
 
+    /// #s867: each of the box's three marks is read where the real box draws it, so a screen that
+    /// is no box cannot satisfy them. Measured on Claude Code 2.1.337 (2026-12-05): the rules are
+    /// a run the width of the pane at column 0, and the prompt opens the line between them.
+    #[test]
+    fn herdr_input_line_wants_the_boxs_rules_and_prompt_where_the_box_draws_them() {
+        // An INDENTED rule is not a rule: a dialog's own frame, or a quoted box in output, used to
+        // stand in for the box's.
+        let indented =
+            format!("Some reply\n  {RULE}\n\u{276f}\u{a0}\n  {RULE}\n  \u{23f8} manual mode on\n");
+        assert_eq!(herdr_input_line(&indented), InputLine::Missing);
+        // A line that merely BEGINS with `─` is not a rule either — a table a tool drew.
+        let short_runs =
+            "x\n\u{2500}\u{2500}\u{2500} output\n\u{276f}\u{a0}\n\u{2500}\u{2500} more\n";
+        assert_eq!(herdr_input_line(short_runs), InputLine::Missing);
+        // The prompt must OPEN its line. A dialog indents its pointed row, and #s226's fixture
+        // records that such a row carries the same `❯` and no-break space.
+        let pointed_row = format!("{RULE}\n  \u{276f}\u{a0}1. Yes\n{RULE}\n");
+        assert_eq!(herdr_input_line(&pointed_row), InputLine::Missing);
+        // A box whose line the prompt opens is still read, escapes before it and all.
+        let dressed = format!("{RULE}\n\u{1b}[0m\u{1b}[38;2;1;2;3m\u{276f}\u{a0}\n{RULE}\n");
+        assert_eq!(herdr_input_line(&dressed), InputLine::Empty);
+        // And the rule test counts VISIBLE cells, so a rule wearing a colour is a rule.
+        let coloured_rule = format!(
+            "\u{1b}[38;2;136;136;136m{RULE}\u{1b}[0m\n\u{276f}\u{a0}\n\u{1b}[2m{RULE}\u{1b}[0m\n"
+        );
+        assert_eq!(herdr_input_line(&coloured_rule), InputLine::Empty);
+    }
+
+    /// #s867: the guard over the RAW BYTES of real screens, which no other case here does — every
+    /// other reading of those captures was taken by a separate script, and one of those misread
+    /// `38;2;r;g;b` as dim before it was caught, so a script agreeing with the guard proves
+    /// nothing about the guard. These are the bytes `herdr pane read --source visible --ansi`
+    /// gives, so this is the one case that would catch `visible_cells` leaving a stray cell on a
+    /// real line, which would hold every send with no gated test to show it.
+    ///
+    /// Ignored, and the captures live OUTSIDE this repository: they carry a pane's own words and
+    /// the reader's account, and this is a public repository. Point `CR_HERDR_CAPTURES` at a
+    /// directory holding them and run with `--ignored`; each file is checked against the digest
+    /// below before it is read, so a replaced or re-typed capture fails rather than quietly
+    /// standing in for something else — one of these was lost to re-typing once already. Taken on
+    /// Claude Code 2.1.337 with herdr 0.9.5, 2026-12-05.
+    #[test]
+    #[ignore = "needs CR_HERDR_CAPTURES: raw pane captures kept outside this public repository"]
+    fn herdr_input_line_reads_the_raw_bytes_of_real_screens() {
+        let expected: &[(&str, &str, InputLine, usize)] = &[
+            (
+                "control-empty-input-2.1.337.ansi",
+                "8d4a7f894a05477436407a2b3faeae7a6449cb39962bafb2f58e58e58a607679",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-short-pane-22-lines.ansi",
+                "a186d1644ab800048e2502e4cd79cc5672515e22e368f0c69d2aade13337ff9c",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-mode-acceptEdits.ansi",
+                "25aae57cac981a8cb4ad2ad9d44ba378e8ba0bbfeb0f4cda212ea8111822e603",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-mode-plan.ansi",
+                "36942e462e20cca1ef488d9f6e6cf428ef3013e658993def9ca9d46f4e5215b1",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-mode-bypassPermissions.ansi",
+                "4c3377c3d22e423c8c40ab77fe63bfd492a4276b1b8230c4f8aed90577d27c92",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                // 292 characters typed and not submitted, wrapping to three lines.
+                "control-draft-wrapped-3-lines.ansi",
+                "21a1f385a64930d9691ec07472b61c49bdbe5208778c35c3369af781aa674031",
+                InputLine::Draft,
+                2,
+            ),
+            // Narrow panes, where a footer that WRAPPED would push the bottom rule off the foot
+            // and hold every send into a healthy pane. These two lines do not: the mode line and
+            // this status line are CUT, not wrapped (at 39 columns the mode line loses
+            // "(shift+tab to cycle)", at 22 it is `⏵⏵ bypass` padded), and only the header ABOVE
+            // the box reflows, which pushes nothing below it. The rule tracks the pane's width,
+            // so these also hold the rule's minimum run against the narrowest pane measured.
+            (
+                "control-narrow-64col-bypass.ansi",
+                "18fc804bd7dc6e6c857062292a424a39ad2225d17ecc8b2536babd24f637f88b",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-narrow-39col-bypass.ansi",
+                "4a3dd804aadd50bdbb46633fdf5ce2899cad7e605d21e4f94966b977b644e568",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-narrow-22col-bypass.ansi",
+                "305b6e77ce591352aa122e25f64f532c014f3c2750bc155a961a4068bb5aec61",
+                InputLine::Empty,
+                2,
+            ),
+            (
+                "control-narrow-64col-default.ansi",
+                "a0f15c9ea55562321ddb9e8b23c17bf854d1cc46f960b5690c712e7b88895145",
+                InputLine::Empty,
+                2,
+            ),
+            // What actually sets the gap: the reader's STATUS LINE, plus the mode line. The box
+            // moves up one line per status line and nothing else changes, so the gap is the
+            // status line's height plus one — measured 3, 4 and 5 for status lines of 2, 3 and 4
+            // lines (each set for one scratch session alone, by `--settings`). The gap of 2 on
+            // every other capture here is one line of `agent-metrics statusline --agent claude`,
+            // the status line these machines configure, plus the mode line.
+            (
+                "control-statusline-two-lines.ansi",
+                "a58251a71f9ef4efaf21101a5e994f3d2b004feb7b93b932807ad782c318557d",
+                InputLine::Empty,
+                3,
+            ),
+            (
+                "control-statusline-three-lines.ansi",
+                "e3791f2c1d375706640a00dd28a230ba191ee83725f4ec5123e2f18f0839ffe9",
+                InputLine::Empty,
+                4,
+            ),
+            // A 4-line status line puts the bottom rule 5 lines off the foot, and this is a
+            // healthy empty box: reading it as anything else would hold every send that reader
+            // makes. An earlier draft of #s867 bounded the gap at 4 and refused exactly this,
+            // which is what retired the bound (with the agent panel, which draws a row per
+            // running agent, up to five measured with no sign of a cap, #s873).
+            (
+                "control-statusline-four-lines.ansi",
+                "3e3a88268c43030707ff864039a6c42200c7a2158780004db7cac331c6c8c6d1",
+                InputLine::Empty,
+                5,
+            ),
+        ];
+        let dir = std::path::PathBuf::from(
+            std::env::var("CR_HERDR_CAPTURES").expect("CR_HERDR_CAPTURES"),
+        );
+        for (name, digest, want, gap) in expected {
+            let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(&bytes))
+            };
+            assert_eq!(&got, digest, "{name} is not the capture");
+            let screen = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{name} is not UTF-8"));
+            assert_eq!(herdr_input_line(&screen), *want, "{name}");
+            // And each screen's own gap, which is the measurement this bound rests on: the
+            // status line's height plus one for the mode line, whatever the pane's size.
+            let lines: Vec<&str> = screen.lines().collect();
+            let rules: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    visible_cells(l, &mut false)
+                        .first()
+                        .is_some_and(|(c, _)| *c == '\u{2500}')
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let last = lines
+                .iter()
+                .rposition(|l| {
+                    visible_cells(l, &mut false)
+                        .iter()
+                        .any(|(c, _)| !c.is_whitespace())
+                })
+                .unwrap();
+            let bottom = *rules.last().unwrap_or_else(|| panic!("{name}: no rule"));
+            assert_eq!(last - bottom, *gap, "{name}: the gap from the foot");
+        }
+    }
+
+    /// #s874 on the raw bytes: two scrolled boxes and one collapsed paste, captured from a real
+    /// Claude Code 2.1.337 in a scratch config for #s872, all read as drafts. Kept outside this
+    /// public repository like the captures above; point `CR_BOX_CAPTURES` at their directory and
+    /// run with `--ignored`. Each file is checked against its digest before it is read.
+    #[test]
+    #[ignore = "needs CR_BOX_CAPTURES: raw pane captures kept outside this public repository"]
+    fn herdr_input_line_reads_real_scrolled_and_collapsed_boxes_as_drafts() {
+        let expected: &[(&str, &str, bool)] = &[
+            (
+                "02-pasted-22x50-400-words.ansi",
+                "5ed2c8a9a560579b93ef6233e396b44acdc3bfcdefa268b973aa75bdc7ac3dce",
+                true,
+            ),
+            (
+                "02-pasted-22x50-700-words.ansi",
+                "b912ba3ec167c41ef2f7d92a6298c2d600322407b8b6b11802d8f61535869131",
+                true,
+            ),
+            (
+                "02-pasted-100x50-2000-words.ansi",
+                "cdf78df58f9758fc001ddba2297d0d09f0ca382d9f96a5617d384d5dc9cc0b71",
+                false,
+            ),
+        ];
+        let dir =
+            std::path::PathBuf::from(std::env::var("CR_BOX_CAPTURES").expect("CR_BOX_CAPTURES"));
+        for (name, digest, scrolled) in expected {
+            let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(&bytes))
+            };
+            assert_eq!(&got, digest, "{name} is not the capture");
+            let screen = String::from_utf8(bytes).unwrap_or_else(|_| panic!("{name} is not UTF-8"));
+            assert_eq!(herdr_input_line(&screen), InputLine::Draft, "{name}");
+            let lines: Vec<&str> = screen.lines().collect();
+            assert_eq!(
+                herdr_box_body(&lines).map(|(_, s)| s),
+                Some(*scrolled),
+                "{name}"
+            );
+        }
+    }
+
+    /// A draft taller than the box's visible height is SCROLLED by the client, and the shape it
+    /// leaves is measured rather than imagined (2.1.337 in a scratch config, for #s872): the top
+    /// rule becomes `─── ↑ N more ───` and the PROMPT LINE goes with the hidden lines, so the
+    /// box's first visible body line is the draft itself. Seen at 22 columns with 400 characters,
+    /// at 40 with 800, and — the one that matters — at an ordinary 80x24 with 700, where 400 left
+    /// an 8-line box intact: the cap scales with the pane, so a standard terminal reaches it with
+    /// an ordinary relay body.
+    ///
+    /// Until #s874 this screen read `Missing`: no prompt is drawn, so no reading of the prompt
+    /// could find one, and after a paste that answered `typed and left in the input, not sent`.
+    /// Now the indicator itself is the evidence. The client draws it on the input box only, when
+    /// the box holds more draft than it shows, so the screen reads `Draft`: before typing that
+    /// holds as any draft does, and after the paste it is the confirmation the single Enter
+    /// waits for. The screens are built from the bytes of a real 2.1.337 capture (the rule's
+    /// colour, the dim `↑ N more`, the reverse-video cursor cell ending the draft), with the
+    /// draft's words made up.
+    ///
+    /// Every shape that differs from the real one in a single mark stays `Missing`, each one the
+    /// target of a mutation that turns it red: no count, a count that is not a number, another
+    /// arrow, the indicator indented, the indicator as the BOTTOM of the pair, and a hint line
+    /// with an up-arrow between two real rules (a dialog's "↑/↓ to navigate", which a reader
+    /// keyed on the arrow would take for a box holding a draft and press Enter into).
+    #[test]
+    fn a_scrolled_draft_hides_its_prompt_and_reads_as_a_draft() {
+        let wide = "\u{2500}".repeat(22);
+        let rule = format!("\u{1b}[38;5;244m{wide}");
+        // The indicator as the capture draws it: three rule glyphs, the dim `↑ N more`, and rule
+        // glyphs to the pane's edge.
+        let indicator = |words: &str| {
+            let tail = 22 - 5 - words.chars().count();
+            format!(
+                "\u{1b}[38;5;244m\u{2500}\u{2500}\u{2500}\u{1b}[39m \u{1b}[2m{words}\u{1b}[0m \
+                 \u{1b}[38;5;244m{}",
+                "\u{2500}".repeat(tail)
+            )
+        };
+        let mode = " \u{1b}[39m  \u{1b}[38;5;220m\u{23f5}\u{23f5} auto mode on\u{1b}[39m";
+        let draft_under = |top: &str| {
+            [
+                "a reply above",
+                top,
+                "  relay relay relay",
+                "  relay relay relay",
+                "  relay relay rela\u{1b}[7m \u{1b}[0m",
+                rule.as_str(),
+                mode,
+            ]
+            .join("\n")
+        };
+        for words in ["\u{2191} 3 more", "\u{2191} 19 more"] {
+            let scrolled = draft_under(&indicator(words));
+            assert_eq!(
+                herdr_input_line(&scrolled),
+                InputLine::Draft,
+                "{words}: a scrolled box holds a draft"
+            );
+            let lines: Vec<&str> = scrolled.lines().collect();
+            assert_eq!(herdr_box_body(&lines), Some((2..5, true)), "{words}");
+        }
+        // Each mark, missed once.
+        let missed = [
+            ("no count", draft_under(&indicator("\u{2191} more"))),
+            (
+                "a count that is not a number",
+                draft_under(&indicator("\u{2191} N more")),
+            ),
+            ("another arrow", draft_under(&indicator("\u{2193} 3 more"))),
+            (
+                "the indicator indented",
+                draft_under(&format!("  {}", indicator("\u{2191} 3 more"))),
+            ),
+            (
+                "the indicator as the bottom",
+                [
+                    "a reply above",
+                    rule.as_str(),
+                    "\u{276f}\u{a0}relay relay relay",
+                    "  relay relay relay",
+                    indicator("\u{2191} 3 more").as_str(),
+                    mode,
+                ]
+                .join("\n"),
+            ),
+            (
+                "a hint line with an up-arrow between two rules",
+                [
+                    "a reply above",
+                    rule.as_str(),
+                    "Enter to select \u{b7} \u{2191}/\u{2193} to navigate \u{b7} Esc to cancel",
+                    rule.as_str(),
+                    mode,
+                ]
+                .join("\n"),
+            ),
+        ];
+        // Every miss is read before the verdict, so a mutation's failure names each shape it let
+        // through, not only the first.
+        let read_as_a_box: Vec<&str> = missed
+            .iter()
+            .filter(|(_, screen)| herdr_input_line(screen) != InputLine::Missing)
+            .map(|(what, _)| *what)
+            .collect();
+        assert!(read_as_a_box.is_empty(), "read as a box: {read_as_a_box:?}");
+        // The image counter reads a scrolled box by what it shows. The images were pasted first,
+        // so they scroll out of sight first, and the count comes out LOW, which holds.
+        let images = draft_under(&indicator("\u{2191} 1 more")).replacen(
+            "  relay relay relay",
+            "  [Image #2] relay",
+            1,
+        );
+        assert_eq!(
+            herdr_input_images(&images),
+            1,
+            "two pasted, one scrolled off: the count is low and the send holds"
+        );
+        // A paste over the client's collapse threshold never reaches that shape: it becomes a
+        // one-line placeholder, so the box stays 3 lines tall at any width (measured at 100
+        // columns with 2,000 characters, the relay's own cap).
+        let collapsed = [
+            wide.as_str(),
+            "\u{276f}\u{a0}[Pasted text #1]",
+            wide.as_str(),
+            "  paste again to expand",
+        ]
+        .join("\n");
+        assert_eq!(
+            herdr_input_line(&collapsed),
+            InputLine::Draft,
+            "a collapsed paste is a draft, which is what the relay's own send reads"
+        );
+    }
+
+    /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
+    /// is. These are the 19 real screens `dialog.rs` is built on (18 that are no box, and
+    /// `no-dialog.txt`, which is one), so this is the dialog leg of the guard answered from
+    /// measured screens rather than from shapes I invented.
+    ///
+    /// It also pins WHICH test does the refusing, because that turned out not to be the one the
+    /// comments assumed. At least 9 of these draw TWO rules at column 0, full width, so the
+    /// box-finder accepts their geometry and the PROMPT is what refuses them — and measurement
+    /// narrows that further: allowing the prompt to open any line of the body, not just the
+    /// first, leaves every verdict here unchanged, so what refuses them is that the lines between
+    /// their rules carry no prompt pair at all. The "opening the line" refinement earns its place
+    /// on the shape this task was filed for — a pointed row drawn inside the rules but indented —
+    /// which `herdr_input_line_wants_the_boxs_rules_and_prompt_where_the_box_draws_them` holds
+    /// and mutation turns red; it is not what keeps these screens out.
+    ///
+    /// That is the thin spot in this guard, and a case that merely asserted `Missing` would hide
+    /// it: if a client ever drew a prompt inside those rules, every one of these would read as a
+    /// box and only this assertion would say so.
+    #[test]
+    fn no_dialog_screen_in_the_fixtures_is_read_as_an_input_box() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dialogs");
+        let mut seen = 0;
+        let mut boxes_found = 0;
+        for entry in std::fs::read_dir(&dir).expect("the dialog fixtures") {
+            let path = entry.expect("an entry").path();
+            if path.extension().is_none_or(|e| e != "txt") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let screen = std::fs::read_to_string(&path).expect(&name);
+            seen += 1;
+            if name == "no-dialog.txt" {
+                // The screen with no dialog: its box is empty, nothing typed.
+                assert_eq!(herdr_input_line(&screen), InputLine::Empty, "{name}");
+                continue;
+            }
+            assert_eq!(
+                herdr_input_line(&screen),
+                InputLine::Missing,
+                "{name} is a dialog, so it is no box"
+            );
+            // Of those, the ones whose geometry the box-finder accepts are refused by the prompt
+            // test. Counted rather than named, so a fixture added later joins in.
+            let lines: Vec<&str> = screen.lines().collect();
+            if let Some((_, scrolled)) = herdr_box_body(&lines) {
+                // And none is a SCROLLED box (#s874), which would read `Draft`: after a paste,
+                // that is the reading the single Enter goes on, so a dialog read so would take
+                // the Enter. Six of these draw `↑` in a hint line, none on a rule.
+                assert!(!scrolled, "{name} reads as a scrolled box");
+                boxes_found += 1;
+            }
+        }
+        assert!(seen >= 19, "expected the fixture set, saw {seen}");
+        assert!(
+            boxes_found >= 9,
+            "these screens' rule pairs are accepted and the PROMPT is what refuses them — if \
+             that changed, the reason they are refused has moved, and the comments above are \
+             stale (saw {boxes_found})"
+        );
+    }
+
+    /// #s867: a whole screen at the geometry the client was measured drawing, under footers of
+    /// every height measured — which is why the distance to the foot decides nothing here.
+    ///
+    /// Built BY HAND from the measurement, as this repo's screen fixtures are, because the raw
+    /// captures carry the pane's own words and the reader's account: 40 lines, the box's rules at
+    /// 35 and 37 as a run the width of the pane, the prompt opening line 36, a dim placeholder
+    /// after it. Checked against ten raw captures of Claude Code 2.1.337 (panes of 22, 40 and 52
+    /// lines, widths of 22 to 119 columns, the four permission modes, a wrapped draft) and nine
+    /// live panes of 49 lines, all with a two-line footer under a one-line status line; three
+    /// more give 3, 4 and 5 lines under status lines of 2, 3 and 4 lines, and a live pane running
+    /// one background agent gives 5 from its agent panel. Every digest is on #s867, and
+    /// `herdr_input_line_reads_the_raw_bytes_of_real_screens` reads the bytes themselves, so a
+    /// later reader can re-verify against those rather than against this.
+    #[test]
+    fn herdr_input_line_reads_a_box_under_a_footer_of_any_height() {
+        let wide: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        let rule = format!("\u{1b}[38;2;136;136;136m{wide}\u{1b}[0m");
+        let box_at = |above: &[&str], below: &[&str]| {
+            let mut lines: Vec<String> = above.iter().map(|l| (*l).to_string()).collect();
+            lines.push(rule.clone());
+            lines.push("\u{276f}\u{a0}\u{1b}[2mTry \"how does this work?\"\u{1b}[0m".into());
+            lines.push(rule.clone());
+            lines.extend(below.iter().map(|l| (*l).to_string()));
+            lines.join("\n")
+        };
+        // The live box: two lines below its bottom rule, as every box measured had.
+        let live = box_at(&["a reply above"], &["", "  \u{23f8} manual mode on"]);
+        assert_eq!(herdr_input_line(&live), InputLine::Empty);
+        // With the status line printing something, those two lines are its output and the mode
+        // line. Same count: the status line's height is what the gap follows, not the mode.
+        let bypass = box_at(
+            &["a reply"],
+            &["  week 42%", "  \u{23f5}\u{23f5} bypass permissions on"],
+        );
+        assert_eq!(herdr_input_line(&bypass), InputLine::Empty);
+        // A LIVE box under a tall footer, which is why no distance decides this. The footer here
+        // is the one measured on a session running background work: a status line, the mode line,
+        // then the agent panel — a blank row, `main`, and an agent row, as measured on a live
+        // pane running one review subagent: 5 lines below the bottom rule, where the same pane
+        // read 2 before that subagent started. So a guard that refused this would refuse every
+        // send into a healthy session for as long as it ran a subagent — a hold that, on the
+        // paste path, leaves the text in the reader's input. (This is the ONE-agent case, which
+        // alone retires a bound of 4; the panel grows a row per running agent, #s873, held below
+        // with five.)
+        let working = box_at(
+            &["a reply"],
+            &[
+                "  week 42%",
+                "  \u{23f5}\u{23f5} bypass permissions on \u{b7} 3 background tasks",
+                "",
+                "  \u{23fa} main",
+                "  \u{25ef} general-purpose",
+            ],
+        );
+        assert_eq!(
+            herdr_input_line(&working),
+            InputLine::Empty,
+            "a session running background agents draws a panel below the mode line, and its box is live"
+        );
+        // AND THE SAME FOOTER WITH SOMETHING TYPED, which is the reading that decides whether a
+        // send into such a session completes. The paste path presses Enter only once the box
+        // shows a DRAFT (`paste_then_enter`), and anything else by its deadline holds with the
+        // text left in the input — so a footer that confused the draft reading would cost a send
+        // after the paste, not before it. The two readings are separate code paths over the same
+        // body, so an empty box under this footer reading right does not settle the draft.
+        let panel: Vec<&str> = vec![
+            "  week 42%",
+            "  \u{23f5}\u{23f5} bypass permissions on \u{b7} 3 background tasks",
+            "",
+            "  \u{23fa} main",
+            "  \u{25ef} general-purpose",
+        ];
+        let typed = {
+            let mut lines: Vec<String> = vec!["a reply".into(), rule.clone()];
+            lines.push("\u{276f}\u{a0}a message typed and not yet sent".into());
+            lines.push(rule.clone());
+            lines.extend(panel.iter().map(|l| (*l).to_string()));
+            lines.join("\n")
+        };
+        assert_eq!(
+            herdr_input_line(&typed),
+            InputLine::Draft,
+            "a draft under the agent panel is a draft, or every send into a session running a \
+             subagent holds AFTER its paste"
+        );
+        // The image counter shares `herdr_box_body`, so it reads under that footer too: this is
+        // the step the herdr image send waits on before it types the prompt (#s237).
+        let with_images = {
+            let mut lines: Vec<String> = vec!["a reply".into(), rule.clone()];
+            lines.push("\u{276f}\u{a0}[Image #1] [Image #2]".into());
+            lines.push(rule.clone());
+            lines.extend(panel.iter().map(|l| (*l).to_string()));
+            lines.join("\n")
+        };
+        assert_eq!(herdr_input_images(&with_images), 2);
+        // Blank rows below the box change nothing either way.
+        let trailing = box_at(&["a reply"], &["", "  \u{23f8} manual mode on", "", "", ""]);
+        assert_eq!(herdr_input_line(&trailing), InputLine::Empty);
+        // Five agents running, the most measured (#s873): the panel drew a row for each, 9 lines
+        // below the bottom rule with a 1-line status line, and the box is as live as ever.
+        let mut five = vec![
+            "  week 42%",
+            "  \u{23f5}\u{23f5} bypass permissions on",
+            "",
+            "  \u{23fa} main",
+        ];
+        five.extend(std::iter::repeat_n("  \u{25ef} general-purpose", 5));
+        let five_agents = box_at(&["a reply"], &five);
+        let shown: Vec<&str> = five_agents.lines().collect();
+        let bottom = shown
+            .iter()
+            .rposition(|l| l.contains(rule.as_str()))
+            .unwrap();
+        assert_eq!(
+            shown.len() - 1 - bottom,
+            9,
+            "the gap measured with five agents"
+        );
+        assert_eq!(herdr_input_line(&five_agents), InputLine::Empty);
+        // AND THE DEFECT THIS DOES NOT CLOSE (#s871, open): a box that has scrolled up, with a
+        // screen below it that drew no rules of its own — a dialog whose frame is `▔` and whose
+        // pointed row is indented, so nothing below is a rule and nothing below is a prompt. The
+        // last pair on screen is the stale box's, and its body line is a column-0 prompt with
+        // only a dim placeholder after it, so it reads as a live empty box and a send would type
+        // into the dialog. Every mark this task tightened was measured against this screen by
+        // mutation and leaves it reading Empty; a bound on the distance to the foot refused it
+        // and had to go, for the reason the case above records. This assertion holds the CURRENT
+        // behaviour, not the wanted one: when #s871 lands it becomes Missing, and that failure
+        // is the signal, not a regression.
+        let stale = box_at(
+            &["a reply above"],
+            &[
+                "",
+                "\u{2594}\u{2594}\u{2594}\u{2594}\u{2594}\u{2594}\u{2594}\u{2594}",
+                " This session belongs to another account",
+                "",
+                "   Keep this account",
+                "  \u{276f} Something else",
+                "",
+                " Press enter to confirm",
+            ],
+        );
+        assert_eq!(
+            herdr_input_line(&stale),
+            InputLine::Empty,
+            "#s871 is open: a stale box above an unrecognised dialog still reads as live"
+        );
+    }
+
+    /// The screen the review of #s867 found: a box the client drew before a dialog opened,
+    /// still on screen ABOVE that dialog. A finder that steps over a dialog's own rule-like line
+    /// pairs the stale box's rules and reads it as a live empty box, so a send types into the
+    /// dialog, where a leading digit picks a choice. The four plan approvals are the fixtures
+    /// that need it, since their only `─` line is indented; so every real dialog screen is put
+    /// under a stale box here, and none may read Empty. (A dialog that draws no `─` line at all,
+    /// the `▔` one in the footer case, is #s871's and is not among these screens.)
+    #[test]
+    fn a_stale_box_above_a_real_dialog_is_never_read_as_live() {
+        let wide: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        let stale = [
+            "a reply above",
+            wide.as_str(),
+            "\u{276f}\u{a0}\u{1b}[2mTry \"how does this work?\"\u{1b}[0m",
+            wide.as_str(),
+            "",
+            "  \u{23f5}\u{23f5} bypass permissions on",
+        ]
+        .join("\n");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dialogs");
+        let mut dialogs = 0;
+        for entry in std::fs::read_dir(&dir).expect("the dialog fixtures") {
+            let name = entry.expect("a fixture").file_name();
+            let name = name.to_string_lossy();
+            if name == "no-dialog.txt" {
+                continue;
+            }
+            let screen = format!("{stale}\n{}", dialog_fixture(&name));
+            let read = herdr_input_line(&screen);
+            assert_ne!(
+                read,
+                InputLine::Empty,
+                "{name} under a stale box reads as a live empty box"
+            );
+            // Nor as a draft, which after a paste is what lets the Enter go (#s874).
+            assert_ne!(
+                read,
+                InputLine::Draft,
+                "{name} under a stale box reads as a draft"
+            );
+            dialogs += 1;
+        }
+        assert_eq!(dialogs, 18, "every real screen that is no box was read");
+    }
+
     /// #s226: the send's checks, in order — the pane must be PROVEN this session's by herdr's own
     /// hook, no question or permission prompt may be open, and the input must hold no draft.
     #[test]
@@ -2867,6 +3745,13 @@ mod tests {
     /// A stand-in herdr world for one send: a `herdr` script that logs its calls and answers
     /// `agent get` and `pane read` from files, and a socket server that takes one `pane.send_text`
     /// and then changes what those files say, as the pane would.
+    ///
+    /// Either answer can also CHANGE between looks, which is what a dialog opening mid-send is:
+    /// write `<agent>.json.later` or `<screen>.txt.later` and the second and later reads of that
+    /// one get it (the first read leaves a `.seen` marker beside it). The two are independent.
+    /// A `.later` wins over anything written to the base file afterwards — `serve`'s own rewrite
+    /// and `<screen>.txt.keys` both write `screen`, which a `screen.txt.later` then masks — so a
+    /// case wanting both a changing screen and a key-driven rewrite must not use `.later` for it.
     struct HerdrWorld {
         dir: std::path::PathBuf,
         socket: std::path::PathBuf,
@@ -2875,7 +3760,14 @@ mod tests {
         log: std::path::PathBuf,
         agent: std::path::PathBuf,
         screen: std::path::PathBuf,
+        /// What `ps -o stat=` says of the agent's process (#s877), `S+` unless a case says
+        /// otherwise; and every command the send ran to read it.
+        stat: std::cell::RefCell<String>,
+        ps: std::cell::RefCell<Vec<String>>,
     }
+
+    /// The pid every stand-in herdr send resolves to.
+    const PID: u32 = 700;
 
     impl HerdrWorld {
         fn new(name: &str) -> HerdrWorld {
@@ -2898,13 +3790,15 @@ mod tests {
                 agent: dir.join("agent.json"),
                 screen: dir.join("screen.txt"),
                 dir,
+                stat: std::cell::RefCell::new("S+".into()),
+                ps: std::cell::RefCell::new(Vec::new()),
             };
             // Through a `cp` child (#s241): written here and run at once, Linux refused it
             // (ETXTBSY) whenever another test thread forked mid-write.
             crate::write_script(
                 &w.fake,
                 &format!(
-                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') cat '{screen}' ;;\n  'pane send-keys') if [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
+                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') if [ -f '{screen}.later' ] && [ -f '{screen}.seen' ]; then cat '{screen}.later'; else touch '{screen}.seen'; cat '{screen}'; fi ;;\n  'pane send-keys') if [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
                     log = w.log.display(),
                     agent = w.agent.display(),
                     screen = w.screen.display(),
@@ -2955,15 +3849,21 @@ mod tests {
             images: &SentImages,
             hooks: &TypeHooks,
         ) -> Result<(), HerdrSendError> {
+            let read = |args: &[&str]| {
+                self.ps.borrow_mut().push(args.join(" "));
+                self.stat.borrow().clone()
+            };
             herdr_send_with(
                 self.fake.as_os_str(),
                 self.socket.to_str(),
                 "w1:p2",
                 SID,
+                PID,
                 false,
                 prompt,
                 images,
                 hooks,
+                &read,
             )
         }
         /// Serve one `pane.send_text` per entry, in turn; after each, the pane shows that entry's
@@ -3070,8 +3970,9 @@ mod tests {
         );
         assert_eq!(
             calls.matches("pane read w1:p2").count(),
-            3,
-            "the held send's look, then before and after typing: {calls}"
+            4,
+            "the held send's look, then the first look, the one right before typing (#s866) \
+             and the one after it: {calls}"
         );
         assert_eq!(
             calls.matches("agent get w1:p2").count(),
@@ -3086,6 +3987,205 @@ mod tests {
         assert!(
             !calls.contains("line one"),
             "the prompt is never an argv: {calls}"
+        );
+    }
+
+    /// #s866: a dialog that opens between the first look and the paste is caught by the look
+    /// right before typing, which reads the SCREEN and not herdr's status alone. What that look
+    /// removes from the screen-to-paste window is one `agent get` round trip; the gate, the
+    /// caller's `before_first_byte` hook and up to four image saves come AFTER it and are the
+    /// residual window, as they are for tmux. So the gain is not that the window is now small
+    /// — it is that the screen is read at the last point this transport has before it writes.
+    /// And what it prevents is worse than a refusal — a leading digit picks a dialog's choice
+    /// at once with no Enter (#s298), so the paste ANSWERS the dialog, and the read after it
+    /// then finds no draft and calls the send held. herdr's own status is not the backstop: it
+    /// reads `idle` here throughout, which is exactly the case Aries measured for the two
+    /// full-screen prompts (#s819).
+    ///
+    /// The screen is a real one, `permission-bash.txt`, so the case rests on what the client
+    /// draws rather than on a hand-built box.
+    #[test]
+    fn a_dialog_opening_before_the_paste_holds_the_send() {
+        let w = HerdrWorld::new("prepaste");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        // The first look sees an empty box; by the look right before typing, a permission
+        // prompt has replaced it, and herdr still says `idle`.
+        w.set(
+            &idle,
+            &screen("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        std::fs::write(
+            w.screen.with_extension("txt.later"),
+            dialog_fixture("permission-bash.txt"),
+        )
+        .unwrap();
+        let held = w.send("run the migration");
+        assert!(
+            matches!(held, Err(HerdrSendError::Held(ref why)) if why == INPUT_MISSING),
+            "{}",
+            shown(&held)
+        );
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            2,
+            "both looks read the screen, and the second is the one that held: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys").count(),
+            0,
+            "no Enter: {calls}"
+        );
+        // Nothing CONNECTED to the socket — the claim that matters, since the old code got as far
+        // as WRITING the paste request. `w.listener.borrow().is_some()` cannot show it: the
+        // listener is taken only by `serve`, which this case never calls, so a connection would
+        // sit in the backlog and leave it `Some` either way (measured in the reverted tree, where
+        // it passed in the very run that wrote the paste). A non-blocking `accept` is the real
+        // reading: `WouldBlock` is an empty backlog.
+        {
+            let guard = w.listener.borrow();
+            let listener = guard.as_ref().expect("the world keeps its listener");
+            listener.set_nonblocking(true).unwrap();
+            let err = listener
+                .accept()
+                .expect_err("nothing was typed, so nothing connected to the socket");
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::WouldBlock,
+                "the socket's backlog should be empty, got {err}"
+            );
+        }
+        assert!(
+            !calls.contains("migration"),
+            "the prompt is never an argv: {calls}"
+        );
+    }
+
+    /// #s867 through #s866's look: a HEALTHY box under the agent panel a session running a
+    /// subagent draws (a status line, the mode line, then a blank row, `main` and an agent row,
+    /// 5 lines below the bottom rule, as measured) passes the first look AND the one right
+    /// before typing, and the draft the paste leaves under the same panel is what the look
+    /// after it reads. A finder that judged the box by its distance from the foot would hold
+    /// here, before the paste at the earlier look and after it at the later one.
+    #[test]
+    fn a_box_under_the_agent_panel_passes_every_look_and_sends() {
+        let w = HerdrWorld::new("panel");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let wide: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        let rule = format!("\u{1b}[38;2;136;136;136m{wide}\u{1b}[0m");
+        let under_panel = |body: &str| {
+            [
+                "a reply".to_string(),
+                rule.clone(),
+                body.to_string(),
+                rule.clone(),
+                "  week 42%".to_string(),
+                "  \u{23f5}\u{23f5} bypass permissions on \u{b7} 3 background tasks".to_string(),
+                String::new(),
+                "  \u{23fa} main".to_string(),
+                "  \u{25ef} general-purpose".to_string(),
+            ]
+            .join("\n")
+        };
+        w.set(
+            &idle,
+            &under_panel("\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m"),
+        );
+        let server = w.serve((idle.clone(), under_panel("\u{276f}\u{a0}hello")));
+        let sent = w.send("hello");
+        assert!(sent.is_ok(), "{}", shown(&sent));
+        server.join().unwrap();
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            3,
+            "the first look, the one right before typing (#s866) and the one after it: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 enter").count(),
+            1,
+            "{calls}"
+        );
+    }
+
+    /// #s874 on the send path: an empty box passes the first look and the one right before typing,
+    /// and the paste of a body too long for the pane leaves a SCROLLED box, its prompt line out of
+    /// sight. The look after the paste reads that as the draft, and the one Enter goes. Before
+    /// #s874 that look read `Missing` and the send held with the text left in the input.
+    #[test]
+    fn a_paste_that_scrolls_the_box_is_confirmed_and_sends() {
+        let w = HerdrWorld::new("scroll");
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let wide: String = std::iter::repeat_n('\u{2500}', 80).collect();
+        let rule = format!("\u{1b}[38;5;244m{wide}");
+        let empty = [
+            "a reply".to_string(),
+            rule.clone(),
+            "\u{276f}\u{a0}\u{1b}[2mTry \"something\"\u{1b}[0m".to_string(),
+            rule.clone(),
+            "  \u{23f5}\u{23f5} auto mode on".to_string(),
+        ]
+        .join("\n");
+        let tail: String = std::iter::repeat_n('\u{2500}', 80 - 3 - 1 - 9 - 1).collect();
+        let scrolled = [
+            "a reply".to_string(),
+            format!(
+                "\u{1b}[38;5;244m\u{2500}\u{2500}\u{2500}\u{1b}[39m \u{1b}[2m\u{2191} 12 more\u{1b}[0m \
+                 \u{1b}[38;5;244m{tail}"
+            ),
+            "  the middle of a long message".to_string(),
+            "  and its end\u{1b}[7m \u{1b}[0m".to_string(),
+            rule.clone(),
+            "  \u{23f5}\u{23f5} auto mode on".to_string(),
+        ]
+        .join("\n");
+        w.set(&idle, &empty);
+        let server = w.serve((idle.clone(), scrolled));
+        let sent = w.send("a long message");
+        assert!(sent.is_ok(), "{}", shown(&sent));
+        server.join().unwrap();
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane read w1:p2").count(),
+            3,
+            "the first look, the one right before typing and the one after it: {calls}"
+        );
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 enter").count(),
+            1,
+            "{calls}"
+        );
+    }
+
+    /// #s874 on the tmux path, which reads Claude's box with the same reader: a scrolled box is a
+    /// draft, so before typing it holds as a draft does, and after the paste it lets the Enter go.
+    #[test]
+    fn a_tmux_send_reads_a_scrolled_box_as_a_draft() {
+        use claude_replay_core::Agent;
+        let rule = "\u{2500}".repeat(40);
+        let tail = "\u{2500}".repeat(40 - 3 - 1 - 8 - 1);
+        let scrolled = format!(
+            "some output\n\u{2500}\u{2500}\u{2500} \u{2191} 4 more {tail}\n  the long message's \
+             end\n{rule}\n  \u{23f8} manual mode on\n"
+        );
+        assert_eq!(
+            tmux_before_typing(&tmux_target(Agent::CLAUDE, false), pane_reads(&scrolled)),
+            Err(INPUT_DRAFT.into()),
+            "before typing, a scrolled box is somebody's draft"
+        );
+        let entered = std::cell::Cell::new(false);
+        let outcome = paste_then_enter(
+            || Ok(()),
+            || tmux_input_line(Agent::CLAUDE, &scrolled),
+            || {
+                entered.set(true);
+                Ok(())
+            },
+            std::time::Duration::from_millis(1),
+        );
+        assert!(
+            outcome.is_ok() && entered.get(),
+            "after the paste it is ours"
         );
     }
 
@@ -3450,15 +4550,18 @@ mod tests {
         );
 
         let before = w.calls().lines().count();
+        let foreground = |_: &[&str]| "S+".to_string();
         let bad = herdr_send_with(
             w.fake.as_os_str(),
             w.socket.to_str(),
             "--help",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(
             matches!(bad, Err(HerdrSendError::Held(ref why)) if why.contains("not a herdr pane id"))
@@ -3469,10 +4572,12 @@ mod tests {
             elsewhere.to_str(),
             "w1:p2",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(matches!(not_a_socket, Err(HerdrSendError::Failed(_))));
         let none = herdr_send_with(
@@ -3480,16 +4585,128 @@ mod tests {
             None,
             "w1:p2",
             SID,
+            PID,
             false,
             "x",
             &no_images(),
             &TypeHooks::NONE,
+            &foreground,
         );
         assert!(matches!(none, Err(HerdrSendError::Failed(_))));
         assert_eq!(
             w.calls().lines().count(),
             before,
             "the CLI was never run for them"
+        );
+    }
+
+    /// A real screen from `tests/fixtures/screens/` (#s877), as captured with its SGR codes, its
+    /// paths and names scrubbed.
+    fn screen_fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/screens")
+            .join(name);
+        std::fs::read_to_string(&path).expect(name)
+    }
+
+    /// #s877: four real screens of Claude Code 2.1.337 in the plain renderer (the default; the
+    /// fullscreen one leaves the alternate screen on Ctrl-Z, and the shell's screen reads
+    /// Missing), from the s871 probe's scratch rig. Suspended with Ctrl-Z, the client leaves its
+    /// last frame drawn: the input box whole and empty, then "Claude Code is suspended", the
+    /// shell's job line and its prompt. The screen guard reads that as an EMPTY input, which is
+    /// why the herdr send reads the process too (`agent_holds_foreground`): read off a herdr pane
+    /// (`suspended-herdr`) and a tmux one (`suspended-tmux`, 80 columns, a transcript above).
+    /// After `fg` and a question, the stale box stays above the dialog, and both read Missing:
+    /// the dialog's own rules are the last pair, and no prompt opens the line between them.
+    #[test]
+    fn real_suspended_and_stale_box_screens_read_as_they_did() {
+        for (name, want) in [
+            ("suspended-herdr-119x40.ansi", InputLine::Empty),
+            ("suspended-tmux-80x24.ansi", InputLine::Empty),
+            (
+                "stale-box-above-question-herdr-119x40.ansi",
+                InputLine::Missing,
+            ),
+            (
+                "stale-box-above-question-tmux-120x50.ansi",
+                InputLine::Missing,
+            ),
+        ] {
+            let screen = screen_fixture(name);
+            assert!(
+                screen.contains("Claude Code is suspended"),
+                "{name}: the client's note"
+            );
+            assert_eq!(herdr_input_line(&screen), want, "{name}");
+            assert_eq!(
+                tmux_input_line(claude_replay_core::Agent::CLAUDE, &screen),
+                want,
+                "{name}, read as the tmux send reads it"
+            );
+        }
+    }
+
+    /// #s877: a Claude client suspended in a herdr pane, measured on the scratch rig (herdr
+    /// 0.9.5, Claude Code 2.1.337, plain renderer): herdr still names the session and says
+    /// `idle` (its `live_prompt_box` rule matches the box the client left drawn), the screen
+    /// guard reads that box as an empty input, and only `ps` says `T`. So the send reads the
+    /// process at its last look and types nothing, the caller's `before_first_byte` never run and
+    /// no connection carrying text; a backgrounded agent (no `+`) and a state it cannot read hold
+    /// too. With the agent in the foreground the same screen lets the paste go out, which is what
+    /// the old send did with a stopped one: the shell took the text.
+    #[test]
+    fn a_herdr_send_holds_when_its_agent_left_the_foreground() {
+        let idle = format!(r#"{{"agent_status":"idle","agent_session":{{"value":"{SID}"}}}}"#);
+        let suspended = screen_fixture("suspended-herdr-119x40.ansi");
+        for (stat, why) in [
+            ("T", "suspended or in the background"),
+            ("T+", "suspended or in the background"),
+            ("S", "suspended or in the background"),
+            ("Ss", "suspended or in the background"),
+            ("", "could not be read"),
+        ] {
+            let w = HerdrWorld::new("f");
+            w.set(&idle, &suspended);
+            *w.stat.borrow_mut() = stat.into();
+            let firsts = std::cell::Cell::new(0);
+            let first = || {
+                firsts.set(firsts.get() + 1);
+                Ok(())
+            };
+            let hooks = TypeHooks {
+                gate: &no_gate,
+                before_first_byte: &first,
+                bracketed: true,
+                leave_copy_mode: false,
+            };
+            let server = w.serve((idle.clone(), suspended.clone()));
+            let held = w.send_with("ls\nrm -i x", &no_images(), &hooks);
+            // The stand-in server waits for a connection: give it an empty one if the send
+            // made none, then read what it was sent.
+            let _ = std::os::unix::net::UnixStream::connect(&w.socket);
+            let request = server.join().unwrap_or_default();
+            assert!(
+                matches!(held, Err(HerdrSendError::Held(ref r)) if r.contains(why)),
+                "{stat:?}: {}",
+                shown(&held)
+            );
+            assert!(request.is_empty(), "{stat:?}: nothing was typed: {request}");
+            assert_eq!(firsts.get(), 0, "{stat:?}: nothing was about to be typed");
+            assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"], "{stat:?}");
+            assert!(!w.calls().contains("send-keys"), "{stat:?}: no Enter");
+        }
+
+        // In the foreground, nothing else stops it: the screen and herdr both pass.
+        let w = HerdrWorld::new("g");
+        w.set(&idle, &suspended);
+        let server = w.serve((idle.clone(), suspended.clone()));
+        let sent = w.send("ls");
+        let request = server.join().unwrap_or_default();
+        assert!(request.contains("pane.send_text"), "{request}");
+        assert!(
+            matches!(sent, Err(HerdrSendError::Held(ref r)) if r == TYPED_NOT_SENT),
+            "{}",
+            shown(&sent)
         );
     }
 
@@ -4228,14 +5445,20 @@ mod tests {
 
     impl HerdrWorld {
         fn answer(&self, fingerprint: &str, answer: dialog::Answer) -> Result<(), HerdrSendError> {
+            let read = |args: &[&str]| {
+                self.ps.borrow_mut().push(args.join(" "));
+                self.stat.borrow().clone()
+            };
             herdr_answer_with(
                 self.fake.as_os_str(),
                 self.socket.to_str(),
                 "w1:p2",
                 SID,
+                PID,
                 false,
                 fingerprint,
                 &answer,
+                &read,
             )
         }
         fn shown(&self) -> Option<dialog::Dialog> {
@@ -4389,6 +5612,82 @@ mod tests {
             "{calls}"
         );
         assert!(!calls.contains("enter"), "{calls}");
+    }
+
+    /// #s880: a client suspended with Ctrl-Z leaves its last frame drawn, the dialog included, and
+    /// herdr's word stays as it was, so the dialog reads as open and unchanged; only `ps` says the
+    /// shell holds the pane. So the answer reads the process right before its first key, after
+    /// every screen read before it, and a stopped or backgrounded agent, or a state it cannot
+    /// read, gets no key: not a permission's digit, nor the Tab after ticks already as asked
+    /// (whose first key comes after the ticks were read off the screen). In the foreground the
+    /// same Tab goes out, the process read once.
+    #[test]
+    fn a_herdr_answer_holds_when_its_agent_left_the_foreground() {
+        let multi = dialog_fixture("question-multi-toggled.txt");
+        for (stat, why) in [
+            ("T", "suspended or in the background"),
+            ("T+", "suspended or in the background"),
+            ("S", "suspended or in the background"),
+            ("", "could not be read"),
+        ] {
+            for (fixture, answer) in [
+                ("permission-bash.txt", dialog::Answer::Choice(1)),
+                (
+                    "question-multi-toggled.txt",
+                    dialog::Answer::Choices(vec![1, 3]),
+                ),
+            ] {
+                let w = HerdrWorld::new("fa");
+                w.set(&blocked(), &dialog_fixture(fixture));
+                let fp = w.shown().expect(fixture).fingerprint();
+                *w.stat.borrow_mut() = stat.into();
+                let server = w.serve((blocked(), screen("\u{276f}\u{a0}")));
+                let held = w.answer(&fp, answer);
+                // The stand-in server waits for a connection: give it an empty one if the answer
+                // made none, then read what it was sent.
+                let _ = std::os::unix::net::UnixStream::connect(&w.socket);
+                let request = server.join().unwrap_or_default();
+                assert!(
+                    matches!(held, Err(HerdrSendError::Held(ref r)) if r.contains(why)),
+                    "{stat:?} {fixture}: {}",
+                    shown(&held)
+                );
+                assert!(request.is_empty(), "{stat:?} {fixture}: typed {request}");
+                let calls = w.calls();
+                assert!(!calls.contains("send-keys"), "{stat:?} {fixture}: {calls}");
+                assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"], "{stat:?} {fixture}");
+            }
+        }
+
+        // In the foreground the ticks already as asked are tabbed past: the read is no wall.
+        let w = HerdrWorld::new("fb");
+        w.set(&blocked(), &multi);
+        let fp = w.shown().unwrap().fingerprint();
+        std::fs::write(
+            w.screen.with_extension("txt.keys"),
+            dialog_fixture("question-second-tab.txt"),
+        )
+        .unwrap();
+        let answered = w.answer(&fp, dialog::Answer::Choices(vec![1, 3]));
+        assert!(answered.is_ok(), "{}", shown(&answered));
+        let calls = w.calls();
+        assert_eq!(
+            calls.matches("pane send-keys w1:p2 tab").count(),
+            1,
+            "{calls}"
+        );
+        assert_eq!(*w.ps.borrow(), ["ps -o stat= -p 700"]);
+        // Nothing typed over the socket: a non-blocking `accept` finds the backlog empty
+        // (`listener.is_some()` could not fail, #s870).
+        {
+            let guard = w.listener.borrow();
+            let listener = guard.as_ref().expect("the world keeps its listener");
+            listener.set_nonblocking(true).unwrap();
+            let err = listener
+                .accept()
+                .expect_err("a Tab alone types nothing over the socket");
+            assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
+        }
     }
 
     /// #s298: a plan's text is read only from the plans of a client home whose `sessions/` records

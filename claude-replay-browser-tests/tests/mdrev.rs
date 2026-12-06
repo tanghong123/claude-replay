@@ -9,7 +9,8 @@
 //! owner named the right-most pane, which only the app shell has. 2826–2829 are #271: the pane's
 //! document in a tab of its own (`/markdown`). 3070–3071 are #s13:
 //! every text file through mdrev, as source code when it is not Markdown. 3096 is #s352: a page
-//! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304.
+//! older than its monitor. 3832 is #s832: the viewer's poll of an unchanged document is a 304;
+//! 3876 is #s876, the same with the history check answering after the first poll.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -438,6 +439,73 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
     );
 }
 
+/// #s876: every read of the viewer's text, in the order it was ASKED: the document and revision it
+/// names, the `If-None-Match` it sent, and its answer (status, `ETag`, body length), with the times
+/// asked and answered, the mount it came from, and the three frames below the read in mdrev's
+/// bundle. A mount is the viewer's own root node inside `.mdrev-host`: a remount into the same host
+/// (a theme change, `mountAt`) keeps the host and draws a new root, so each root is numbered as it
+/// appears, and `window.__hosts` lists them, with when each went.
+const READS: &str = r#"(function () {
+  window.__reads = []; window.__hosts = [];
+  const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
+  let hosts = 0;
+  const roots = () => [...document.querySelectorAll('#previewBody .mdrev-host > *')];
+  const stamp = () => {
+    const live = roots();
+    for (const h of live) {
+      if (!h.__n) { h.__n = ++hosts; window.__hosts.push({ n: h.__n, at: now() }); }
+    }
+    for (const h of window.__hosts) {
+      if (h.gone === undefined && !live.some(e => e.__n === h.n)) h.gone = now();
+    }
+  };
+  new MutationObserver(stamp).observe(document.body, { childList: true, subtree: true });
+  const host = () => { stamp(); const h = roots()[0]; return h ? h.__n : 0; };
+  const sentTag = (u, init) => {
+    const h = init && init.headers;
+    if (h && typeof h.get === 'function') return h.get('if-none-match');
+    if (h) for (const k of Object.keys(h)) if (k.toLowerCase() === 'if-none-match') return h[k];
+    return u && u.headers && typeof u.headers.get === 'function' ? u.headers.get('if-none-match') : null;
+  };
+  const f = window.fetch;
+  window.fetch = function (u, init) {
+    const url = String(u && u.url || u);
+    if (url.indexOf('/api/mdrev/text?') < 0) return f.apply(this, arguments);
+    const q = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    const from = String(new Error().stack || '').split('\n').filter(l => l.indexOf('mdrev.js') >= 0).slice(0, 3).map(l => l.replace(/^.*mdrev\.js:/, '').replace(/\)$/, ''));
+    const rec = { asked: now(), path: q.get('path'), rev: q.get('rev'), sent: sentTag(u, init) || null, host: host(), from };
+    window.__reads.push(rec);
+    const p = f.apply(this, arguments);
+    p.then(r => { rec.status = r.status; rec.etag = r.headers.get('etag'); return r.clone().text().then(t => { rec.len = t.length; rec.done = now(); }); }, e => { rec.status = 'error'; rec.error = String(e); rec.done = now(); });
+    return p;
+  };
+  return 'ok';
+})()"#;
+
+/// #s876: the viewer as a loaded machine runs it. The history check's `revisions` read (the pinned
+/// CLI under node, then git) answers `history_ms` late, and the `/events` refusal that starts the
+/// poll loop reaches the viewer `events_ms` late. Neither changes what is asked or answered, only
+/// when, so the reads come in another order: the history check's two reads after the first tagged
+/// poll, as on CI.
+fn slow_viewer(history_ms: u64, events_ms: u64) -> String {
+    format!(
+        r#"(function () {{
+  const f = window.fetch;
+  window.fetch = function (u) {{
+    const url = String(u && u.url || u), self = this, args = arguments;
+    if (url.indexOf('/api/mdrev/revisions?') < 0 || url.indexOf('path=') < 0) return f.apply(this, arguments);
+    return new Promise(r => setTimeout(r, {history_ms})).then(() => f.apply(self, args));
+  }};
+  const ES = window.EventSource;
+  window.EventSource = class extends ES {{
+    set onerror(h) {{ super.onerror = h ? (e => setTimeout(() => h.call(this, e), {events_ms})) : null; }}
+    get onerror() {{ return super.onerror; }}
+  }};
+  return 'ok';
+}})()"#
+    )
+}
+
 /// #s832: with no push from the monitor, mdrev's viewer reads the document's text every 6 s with
 /// `If-None-Match`. A poll of a document that has not changed is a 304 with no body, so an open
 /// preview costs a phone nothing while nobody edits; an edit is still on screen within one poll.
@@ -445,17 +513,44 @@ fn mdrev_renders_a_local_markdown_file_with_its_toolbar() {
 #[test]
 #[ignore = "needs a local Chrome, a built agent-monitor and node"]
 fn a_preview_polls_an_unchanged_document_for_nothing_and_still_shows_an_edit() {
+    polls_for_nothing("mdrev-poll", 3832, None);
+}
+
+/// #s876: the same on a loaded machine, where the history check answers after the first tagged
+/// poll (CI's order: `[200, 200, 200, 304, 200, 200, 304]`, every 200 untagged and from the one
+/// mount). Those two reads carry no tag, so a 200 is their right answer; the case holds every read
+/// that DOES carry the tag to a 304.
+#[test]
+#[ignore = "needs a local Chrome, a built agent-monitor and node"]
+fn a_preview_whose_history_answers_after_the_first_poll_still_polls_for_nothing() {
+    polls_for_nothing("mdrev-poll-slow", 3876, Some((8000, 1000)));
+}
+
+/// How many reads of the text one mount of the viewer makes with no tag (the pinned 1.1.95's
+/// client, measured by the frames each read came from and read off its bundle): the client's `doc`
+/// twice, the history check twice (the head commit's text, once per page, and the file's), the
+/// watch's first look, and the poll loop's first look when it goes out before that one has
+/// answered. Every other read is a poll with the tag. A viewer that re-read the whole body in a
+/// loop goes past it within one poll. No slack: a re-pin that adds a read without a tag moves it,
+/// as a stated change.
+const UNTAGGED_PER_MOUNT: usize = 6;
+
+/// #s832 and #s876: open the guide, wait until the viewer is polling in a steady state (every read
+/// answered, the history check among them, and two tagged polls asked after the last untagged read
+/// was answered), then hold each read to what it asked: a read that sent the document's tag is a
+/// 304 with no body, the untagged ones are the one mount's own, within `UNTAGGED_PER_MOUNT`. Then
+/// an edit comes in a 200 to a tagged poll, and is on screen.
+fn polls_for_nothing(name: &str, port: u16, slow: Option<(u64, u64)>) {
     let _serial = serial();
     drop(mdrev_cli());
-    let (base, stores, repo) = fixture("mdrev-poll");
-    let m = Monitor::spawn(Kind::V1, 3832, &base, Some(&stores), true);
+    let (base, stores, repo) = fixture(name);
+    let m = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
     let (_browser, tab) = chrome_tab();
     open_shell(&m, &tab);
-    // Every answer to the viewer's text reads, in order, with the length of its body.
-    eval(
-        &tab,
-        "window.__texts = []; const f = window.fetch; window.fetch = function (u) { const p = f.apply(this, arguments); const url = String(u && u.url || u); if (url.indexOf('/api/mdrev/text?') >= 0) p.then(r => r.clone().text().then(t => window.__texts.push([r.status, t.length]))); return p; }; 'ok'",
-    );
+    eval(&tab, READS);
+    if let Some((history_ms, events_ms)) = slow {
+        eval(&tab, &slow_viewer(history_ms, events_ms));
+    }
     open_guide(&tab, &repo);
     until(
         &tab,
@@ -465,42 +560,103 @@ fn a_preview_polls_an_unchanged_document_for_nothing_and_still_shows_an_edit() {
         PANE,
     );
     assert_eq!(h1(&tab), "The guide");
+    const SEEN: &str = "JSON.stringify({ reads: window.__reads, hosts: window.__hosts })";
+    // Steady, or already wrong: the wait ends as soon as a verdict can be given, so a tagged read
+    // answered 200, or untagged reads past the bound, fail at the assertions below, by name.
+    let steady = format!(
+        "(function () {{ const r = window.__reads; \
+           if (!r.length || r.some(x => x.done === undefined)) return false; \
+           const free = r.filter(x => !x.sent), tagged = r.filter(x => x.sent); \
+           if (tagged.some(x => x.status !== 304) || free.length > {UNTAGGED_PER_MOUNT}) return true; \
+           if (!r.some(x => x.rev !== 'current')) return false; \
+           const last = Math.max(...free.map(x => x.done)); \
+           return tagged.filter(x => x.asked > last).length >= 2; }})()"
+    );
     until(
         &tab,
-        "window.__texts.filter(a => a[0] === 304).length >= 2",
-        "two polls of the unchanged guide answered 304",
-        Duration::from_secs(30),
-        "JSON.stringify(window.__texts)",
+        &steady,
+        "the viewer polling the unchanged guide in a steady state",
+        Duration::from_secs(45),
+        SEEN,
     );
-    let before = eval(&tab, "JSON.stringify(window.__texts)");
-    let polls: Vec<(i64, i64)> = serde_json::from_str(before.as_str().unwrap()).unwrap();
-    assert_eq!(polls[0].0, 200, "the first read is the text: {polls:?}");
-    // The reads that name no tag yet (the mount's, the history check's, the poll's first) are 200s;
-    // from the first 304 on, the viewer polls with the tag, and every poll until the edit is a 304.
-    let first = polls.iter().position(|&(status, _)| status == 304).unwrap();
+    let seen: serde_json::Value = serde_json::from_str(eval(&tab, SEEN).as_str().unwrap()).unwrap();
+    let reads = seen["reads"].as_array().unwrap();
+    let hosts = seen["hosts"].as_array().unwrap();
+    eprintln!("#s876: the reads before the edit: {seen}");
     assert!(
-        polls[first..]
-            .iter()
-            .all(|&(status, len)| status == 304 && len == 0),
-        "every poll with the tag is a 304 with no body: {polls:?}"
+        hosts.len() == 1 && hosts[0].get("gone").is_none(),
+        "one mount of the viewer throughout, never replaced: {seen}"
     );
-    eprintln!("#s832: the reads before the edit: {polls:?}");
-    std::fs::write(
-        repo.join("docs/guide.md"),
-        "# The guide, edited\n\nSome **bold** prose.\n",
-    )
-    .unwrap();
+    assert!(
+        reads.iter().all(|r| r["path"] == "docs/guide.md"),
+        "every read names the guide: {seen}"
+    );
+    let tag = reads[0]["etag"].clone();
+    assert!(
+        tag.is_string() && reads[0]["status"] == 200,
+        "the first read is the text, with its tag: {seen}"
+    );
+    let (tagged, free): (Vec<_>, Vec<_>) = reads.iter().partition(|r| r["sent"].is_string());
+    assert!(
+        tagged
+            .iter()
+            .all(|r| r["sent"] == tag && r["status"] == 304 && r["len"] == 0),
+        "every read that sent the document's tag is a 304 with no body: {seen}"
+    );
+    assert!(
+        free.iter()
+            .all(|r| r["status"] == 200 && r["etag"] == tag && r["host"] == 1),
+        "every read without a tag is the mount's own, of the unchanged text: {seen}"
+    );
+    assert!(
+        free.len() <= UNTAGGED_PER_MOUNT,
+        "at most {UNTAGGED_PER_MOUNT} reads without a tag, the mount's: {} of them: {seen}",
+        free.len()
+    );
+    let last = free
+        .iter()
+        .filter_map(|r| r["done"].as_i64())
+        .max()
+        .unwrap();
+    assert!(
+        tagged
+            .iter()
+            .filter(|r| r["asked"].as_i64() > Some(last))
+            .count()
+            >= 2,
+        "two tagged polls after the last untagged read: {seen}"
+    );
+    if slow.is_some() {
+        // The trigger took: the history check's reads went out after a tagged poll was answered.
+        let first_304 = tagged
+            .iter()
+            .filter_map(|r| r["done"].as_i64())
+            .min()
+            .unwrap();
+        assert!(
+            free.iter().any(|r| r["asked"].as_i64() > Some(first_304)),
+            "an untagged read asked after the first 304, as on a loaded machine: {seen}"
+        );
+    }
+
+    // Whole, by a rename: a write that truncates first could be read empty by a poll.
+    let edited = "# The guide, edited\n\nSome **bold** prose.\n";
+    std::fs::write(repo.join("docs/guide.md.new"), edited).unwrap();
+    std::fs::rename(repo.join("docs/guide.md.new"), repo.join("docs/guide.md")).unwrap();
+    // The poll that carried the old tag is answered 200 with the new text and a new tag.
+    let changed = format!(
+        "window.__reads.some(x => x.sent === {tag} && x.status === 200 && x.etag !== {tag} && x.len === {len})",
+        len = edited.len()
+    );
     until(
         &tab,
-        &format!("{:?} === ((document.querySelector('#previewBody .mdrev-host h1') || {{}}).textContent || '').trim()", "The guide, edited"),
-        "the edit on screen within one poll",
+        &format!(
+            "{changed} && {:?} === ((document.querySelector('#previewBody .mdrev-host h1') || {{}}).textContent || '').trim()",
+            "The guide, edited"
+        ),
+        "the edit, in a 200 to a tagged poll, on screen within one poll",
         Duration::from_secs(15),
-        "JSON.stringify(window.__texts)",
-    );
-    assert_eq!(
-        eval(&tab, "window.__texts[window.__texts.length - 1][0]").as_i64(),
-        Some(200),
-        "the edit came in a 200"
+        SEEN,
     );
 }
 
