@@ -2078,22 +2078,46 @@ reproduced identically under every walk, and it is what carries the argument. It
 every extension, not just the `.jsonl` segments: the 4,970 `.log` and `.json` files beside them in
 Qwenwork's log tree (388 MB in all, the largest file 209 MB; 403 MB with that tree's segments
 counted in) carry no count key, nor do Qoder's 8.
-So such a session shows `0 in · 0 out` and NO cost. That is not a false `~$0.00`, and not by way
-of the
-all-zero-bucket guard: a silent answer enters no usage branch, so the per-model map stays EMPTY
-and `total_cost` returns `(None, false)` from a loop with nothing to iterate. (The guard is what
-protects a bucket opened from a usage object the cost reads nothing out of, as Qoder's zeroed
-counts beside `usage.credits` are — it is also what keeps `cost_partial` false there.) The
-monitor's ledger then gives the session no
-cost entry at all, which leaves a project total that omits a whole agent's spend reading as
-complete. Whether the cost should say `unpriced` there is #s864, Hong's: the fix would break
-`design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch. On the
-exact condition — a session with answers, not one of them reporting usage — over the 301
-sessions `agent-replay --paths --all` lists on this box: 0 of 273 Claude sessions fire, every
-one of that sweep's 1,129,098 Claude answers carrying usage, and 10 of 10 native-family
-sessions (9 Qwenwork, 1 Qoder). Codex and the Antigravity CLI fire 0 of 13 and 0 of 5, but
-VACUOUSLY — neither writes a `type: assistant` record, so the condition cannot reach them for a
-reason that has nothing to do with usage.
+**So such a session reads UNPRICED** (#s869, Hong's decision on #s864: "Mark it unpriced when
+answers reported no usage at all, data-driven, INV-2 narrowed to say so"): still `0 in · 0 out`
+and no figure, but `cost_partial` is set, so the footer says `unpriced`, the page's usage carries
+`cost_partial`, and the monitor's ledger gives the session an entry with no known cost and the
+marker, which makes every project or day total holding it a lower bound (`≥$x`). Before, a silent
+answer entered no usage branch, the per-model map stayed EMPTY, `total_cost` returned `(None,
+false)` from a loop with nothing to iterate, and `CostSummary::from_parts` made no summary of that,
+so the session had no ledger entry and a total that left out a whole agent's spend read as
+complete. `cost_usd` never moves (`design/qoder-credits-usd.md` INV-2, narrowed): only the marker
+does, and only here. The trigger is narrow, and both of its facts are taken in the Claude cost fold
+(`claude/metrics.rs`), which every Claude-format family uses:
+- the session produced an answer that NAMES A MODEL: a record of type `assistant`, not a copied
+  reply (#s683), whose `/message/model` is neither empty nor `<synthetic>`, the client's own
+  API-error record. This is what keeps the rule off Claude: every Claude answer carrying no usage
+  names no model (41,123 of 41,123 over 400 transcripts), while every native answer names one;
+- and not one answer gave the cost a key it reads, on `/message/usage` or a compaction's
+  `compactUsage`: a token count even at zero, the 1-hour split, `credits` or a stated `cost_usd`.
+  It is key PRESENCE, never value, so a reported zero stays priced, and so do credits under
+  `billable: false`. Usage that merely looks implausible is not this case.
+
+Nothing else changed in the cost. Measured with the v1.616.0 fold and this one over all 7,287
+transcripts the format sweeps would read on this box (287 Claude sessions and their 6,949
+sub-agents, 13 Codex, 5 Antigravity, 1 Qoder, 9 Qwenwork and their 23 sub-agents), each fold
+reading every byte, the 8 that grew meanwhile folded again from one snapshot: 33 changed, the
+Qoder session, the 9 Qwenwork sessions and their 23 sub-agents, each from no marker to unpriced
+with no figure on either side, and no other cost, marker or token count moved. Codex and the
+Antigravity CLI are out of reach, as they write no `type: assistant` record. (Antigravity's 5 read
+unpriced under both folds, for a step that names no model, which is older and not this rule.) The
+byte gate's frozen corpus has no session that fires. The two facts ride in the accumulator's
+state, and `FOLD_VERSION` moved to 116 with them, so a metrics cursor, a durable session entry or a
+ledger entry from before (the ledger's version holds the fold's) is folded again rather than
+served. A cursor without the two keys would fall back to the pair that cannot fire. The cases are
+`each_usage_shape_decides_whether_a_session_reported_anything` (absent, counts, zeros, empty and
+no-count usage, each the others' control), `only_a_session_that_answered_reads_unpriced_for_reporting_nothing`,
+`a_session_whose_only_answers_are_copies_has_not_answered`,
+`one_reporting_answer_keeps_a_session_priced`, `tests/reported_nothing.rs` (a metrics cursor at
+every line and a session restored from its own records at every resume point, through the Claude
+and the Qwenwork adapters), and in the ledger
+`a_session_that_answered_and_reported_nothing_is_a_lower_bound`, which also replaces an entry as
+the 1.616.0 ledger wrote it.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
