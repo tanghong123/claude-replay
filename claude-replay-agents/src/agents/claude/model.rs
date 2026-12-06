@@ -2111,6 +2111,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // the record count and client version, never decided here; (2) a `session` value (a
             // remote session); (3) the key on another tool's result or another record type.
             "notificationsRead",
+            // #s854: the same copy marker as on an `attachment`, whose comment there carries the
+            // measurement. On the branch measured, 5 `user` records had it: the parent's compact
+            // summary and four more prompts, copied with the rest.
+            "forkedFrom",
         ],
     ),
     (
@@ -2446,6 +2450,19 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // on an attachment that draws something, where it could order a note against a
             // tool result.
             "renderedBesideToolResult",
+            // #s854 (client 2.1.337): `/branch` copies the parent's records into the new session,
+            // and each copy keeps the parent's record whole with its `sessionId` rewritten and
+            // this key added: `{sessionId, messageUuid}`, the parent and the message the copy came
+            // from. Measured on the one branch session there is: 17 copies, 11 of them
+            // attachments, 5 user records and the parent's compact boundary; `sessionId` had one
+            // distinct value over all 17, `messageUuid` seventeen.
+            //
+            // READ by the head probe: `discover::fork_origin` takes `sessionId` from the first
+            // such record inside the 64 KB head, which on a branch is the only name of the parent
+            // in reach, since its `derived-from` records sit past it. `messageUuid` is unread.
+            // REVISIT if it ever names a session other than the one the record's `derived-from`
+            // calls its branch parent, or if a fork's records carry it too.
+            "forkedFrom",
         ],
     ),
     (
@@ -2549,6 +2566,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `system.tag.<label>` (`note_unknown_record_keys`). REVISIT when a tag on a warning
             // the page draws would word it differently.
             "tag",
+            // #s854: the same copy marker as on an `attachment`, whose comment there carries the
+            // measurement. On the branch measured, one `system` record had it — the parent's
+            // compact boundary, copied with the rest.
+            "forkedFrom",
         ],
     ),
     (
@@ -12173,6 +12194,37 @@ mod tests {
             mine,
             vec!["system.aKeyBesideCommandOutcomeS798".to_string()],
             "commandOutcome and commandRun are known; the made-up key beside them is reported"
+        );
+    }
+
+    /// #s854: the `forkedFrom` copy marker client 2.1.337's `/branch` writes is known on each
+    /// record type measured carrying it — `user`, `system` and `attachment` — and a key the census
+    /// does not hold beside it still is. Removing `forkedFrom` from any of those three arms turns
+    /// this red, which was checked by doing it rather than claimed. The made-up keys are named for
+    /// this case alone, since the report is process-global and other cases filter it.
+    #[test]
+    fn a_branch_copy_marker_is_known() {
+        unknown_watch_keys(true);
+        let jsonl = r##"
+{"type":"user","version":"2.1.337","sessionId":"s-s854k","uuid":"u1","timestamp":"2026-12-05T01:00:01.000Z","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pu1"},"aKeyBesideForkedFromUserS854":1,"message":{"role":"user","content":"look"}}
+{"type":"system","version":"2.1.337","sessionId":"s-s854k","uuid":"c1","subtype":"compact_boundary","isMeta":false,"level":"info","timestamp":"2026-12-05T01:00:02.000Z","content":"x","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pc1"},"aKeyBesideForkedFromSystemS854":1}
+{"type":"attachment","version":"2.1.337","sessionId":"s-s854k","uuid":"t1","timestamp":"2026-12-05T01:00:03.000Z","attachment":{"type":"remote_session_change"},"forkedFrom":{"sessionId":"p-s854k","messageUuid":"pt1"},"aKeyBesideForkedFromAttachmentS854":1}
+"##;
+        parse(jsonl);
+        let mut mine: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.at == UnknownAt::RecordKey && s.example.as_deref() == Some("s-s854k"))
+            .map(|s| s.name)
+            .collect();
+        mine.sort();
+        assert_eq!(
+            mine,
+            vec![
+                "attachment.aKeyBesideForkedFromAttachmentS854".to_string(),
+                "system.aKeyBesideForkedFromSystemS854".to_string(),
+                "user.aKeyBesideForkedFromUserS854".to_string(),
+            ],
+            "forkedFrom is known on each type measured; the made-up keys beside it are reported"
         );
     }
 
