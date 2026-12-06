@@ -1148,6 +1148,26 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // could matter to the cost); the owner asking for the inspector.
     "api-request",
     "api-request-blob",
+    // #s853 (client 2.1.337): a fourth line of that same log — which provider and credential a
+    // request went through. Four keys and no more, `type` first, then `provider`, `credential` and
+    // `sessionId`: no timestamp, uuid or parent, so no reader dates it. Measured 2026-12-05, in a
+    // 26 h window each: 10,960 records on hong-devserver (example agentdev-toolbox 682d1d94) and
+    // 4,322 on denali, never in a sub-agent transcript, and only two value pairs on either box —
+    // `anthropic` with `login`, and `unrecorded` with `unrecorded`. As read in the 2.1.337 bundle,
+    // not measured: the client writes one as it settles the route; `credential` is one of login,
+    // key, token, cloud, gateway, none, and `provider` one of anthropic, customEndpoint, bedrock,
+    // vertex, foundry, anthropicAws, mantle, gateway, anything else written as `other`, with
+    // `unrecorded` for a route it did not record. Nothing drawn: the two pairs are the only ones
+    // measured, and about half the records say the client recorded no route at all (3,148 of
+    // 6,317 here), so the record says nothing a reader wants, and `client_log_line`
+    // (with its mirror in core's `liveness.rs`) already skips the line by its
+    // `{"type":"api-request` prefix — it was reported only because this list lacked the name.
+    // REVISIT: (1) a `provider` other than `anthropic` or `unrecorded` — a bedrock, vertex or
+    // gateway route could belong in the session's Info and could bear on its cost: a RENDER
+    // question for the owner, queued with counts and client version, never decided here; (2) a key
+    // beyond these four, or a timestamp, which the activity clock might then read; (3) a raw-text
+    // reader of a transcript that does not skip on that prefix.
+    "api-request-route",
     "api-request-shape",
     "artifact-autoreact-ledger",
     "artifact-comment-monitor",
@@ -13836,6 +13856,38 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s134"))
             .collect();
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
+    }
+
+    /// #s853: client 2.1.337's `api-request-route`, the fourth line of that log, is known. Both
+    /// measured forms draw nothing — the transcript folds to the same blocks with them as without
+    /// — and neither is reported, while a record type nobody has met beside them still is.
+    /// Removing it from `RECORD_TYPES_KNOWN` turns this red.
+    #[test]
+    fn the_2_1_337_request_route_log_is_known() {
+        unknown_watch_keys(true);
+        let prompt = r#"{"type":"user","version":"2.1.337","sessionId":"s-s853","uuid":"u1","timestamp":"2026-12-05T01:00:00.000Z","message":{"role":"user","content":"list the notes"}}"#;
+        let route = r#"{"type":"api-request-route","provider":"anthropic","credential":"login","sessionId":"s-s853"}"#;
+        let unrecorded = r#"{"type":"api-request-route","provider":"unrecorded","credential":"unrecorded","sessionId":"s-s853"}"#;
+        let answer = r#"{"type":"assistant","version":"2.1.337","sessionId":"s-s853","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-05T01:00:03.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"One note: a.md."}],"stop_reason":"end_turn"}}"#;
+        let future = r#"{"type":"a-record-type-nobody-has-met-s853","sessionId":"s-s853"}"#;
+        let blocks = parse(&[prompt, route, unrecorded, answer].join("\n"));
+        assert_eq!(
+            format!("{blocks:?}"),
+            format!("{:?}", parse(&[prompt, answer].join("\n"))),
+            "the route log draws nothing"
+        );
+        assert_eq!(blocks.len(), 2, "the prompt and the answer: {blocks:?}");
+        let _ = parse(future);
+        let seen: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.at == UnknownAt::RecordType && s.example.as_deref() == Some("s-s853"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            seen,
+            vec!["a-record-type-nobody-has-met-s853".to_string()],
+            "api-request-route is known; a type nobody has met is still reported"
+        );
     }
 
     /// #s282: Claude Code 2.1.311's `tools-used` record is known bookkeeping. It draws nothing and
