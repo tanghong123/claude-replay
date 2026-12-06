@@ -1270,19 +1270,17 @@ fn herdr_box_body(lines: &[&str]) -> Option<(std::ops::Range<usize>, bool)> {
     // line, whose height is a documented
     // setting (1, 2, 3 and 4 lines give gaps of 2, 3, 4 and 5 — the box moves up one line per
     // status line, so the gap is its height plus one for the mode line), and then a
-    // background-agent panel drawn while the session runs background work: measured once, on a
-    // live pane running ONE review subagent, as a blank line, `main` and one agent row — 5 below
-    // the bottom rule, where the same pane had read 2 fifteen seconds before that subagent
-    // started. Whether it grows a row per agent is NOT measured (#s873): one agent drawing one
-    // row is consistent with it and settles nothing, and the mode line's own counter is no help
-    // either, since it reported 3 background tasks beside that single row.
-    // What that settles is that 4 was wrong, not that no number can work: a 4-line status line
-    // and a one-agent panel each put a HEALTHY box at 5, and a hold there comes AFTER the paste
-    // on the send path, answering `failed: typed and left in the input, not sent`. Whether some
-    // LARGER bound separates a footer from a dialog — every dialog measured being far taller —
-    // turns on the panel's maximum height, which #s873 is for; until that is measured the honest
-    // position is no bound, since the cost of guessing low is a healthy session that cannot be
-    // written to at all. The gap is recorded as a measurement in the cases and decides nothing.
+    // background-agent panel drawn while the session runs background AGENTS: a blank line,
+    // `main`, and one row per RUNNING agent, up to five, the most measured, with no sign of a
+    // cap (#s873, 2.1.337, a live pane with a 1-line status line: 5, 4, 3, 2 and 1 agents put
+    // the bottom rule 9, 8, 7, 6 and 5 above the foot, none 2; a finished agent's row went
+    // within 10 s, and a background shell task drew no row). So no bound can be trusted to sit
+    // between the footer and a dialog: a 4-line status line and 5 agents give 12, against 13 or
+    // 14 for every dialog measured, a sixth agent reaches 13 and an eighth passes 14. A hold on
+    // a healthy box is worse than a refusal, too, since it comes AFTER the paste on the send
+    // path, answering `failed: typed and left in the input, not sent` (a bound of 4 did that to
+    // a 4-line status line and to a one-agent panel alike). The gap is recorded as a
+    // measurement in the cases and decides nothing.
     // #s871 carries what else the mechanism cannot be (the footer's own wording, the dialog
     // parser, herdr's status) so the next attempt does not re-derive it.
     //
@@ -3134,8 +3132,8 @@ mod tests {
             // A 4-line status line puts the bottom rule 5 lines off the foot, and this is a
             // healthy empty box: reading it as anything else would hold every send that reader
             // makes. An earlier draft of #s867 bounded the gap at 4 and refused exactly this,
-            // which is what retired the bound (with the agent panel, whose own maximum height is
-            // unmeasured, #s873).
+            // which is what retired the bound (with the agent panel, which draws a row per
+            // running agent, up to five measured with no sign of a cap, #s873).
             (
                 "control-statusline-four-lines.ansi",
                 "3e3a88268c43030707ff864039a6c42200c7a2158780004db7cac331c6c8c6d1",
@@ -3460,7 +3458,8 @@ mod tests {
         // read 2 before that subagent started. So a guard that refused this would refuse every
         // send into a healthy session for as long as it ran a subagent — a hold that, on the
         // paste path, leaves the text in the reader's input. (This is the ONE-agent case, which
-        // alone retires a bound of 4; how tall the panel gets with more is unmeasured, #s873.)
+        // alone retires a bound of 4; the panel grows a row per running agent, #s873, held below
+        // with five.)
         let working = box_at(
             &["a reply"],
             &[
@@ -3515,6 +3514,27 @@ mod tests {
         // Blank rows below the box change nothing either way.
         let trailing = box_at(&["a reply"], &["", "  \u{23f8} manual mode on", "", "", ""]);
         assert_eq!(herdr_input_line(&trailing), InputLine::Empty);
+        // Five agents running, the most measured (#s873): the panel drew a row for each, 9 lines
+        // below the bottom rule with a 1-line status line, and the box is as live as ever.
+        let mut five = vec![
+            "  week 42%",
+            "  \u{23f5}\u{23f5} bypass permissions on",
+            "",
+            "  \u{23fa} main",
+        ];
+        five.extend(std::iter::repeat_n("  \u{25ef} general-purpose", 5));
+        let five_agents = box_at(&["a reply"], &five);
+        let shown: Vec<&str> = five_agents.lines().collect();
+        let bottom = shown
+            .iter()
+            .rposition(|l| l.contains(rule.as_str()))
+            .unwrap();
+        assert_eq!(
+            shown.len() - 1 - bottom,
+            9,
+            "the gap measured with five agents"
+        );
+        assert_eq!(herdr_input_line(&five_agents), InputLine::Empty);
         // AND THE DEFECT THIS DOES NOT CLOSE (#s871, open): a box that has scrolled up, with a
         // screen below it that drew no rules of its own — a dialog whose frame is `▔` and whose
         // pointed row is indented, so nothing below is a rule and nothing below is a prompt. The

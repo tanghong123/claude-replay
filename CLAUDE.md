@@ -891,17 +891,18 @@ client's. The status line sets most of it — the box moves up one line per stat
 its height plus one for the mode line (measured 2, 3, 4 and 5 for status lines of 1 to 4 lines; the
 familiar 2 is one line of `agent-metrics statusline --agent claude`, the status line these machines
 configure, so what read as a "usage line" of Claude's own was that tool's output, and a blank line in
-its place the same tool printing nothing) — and a session running background work draws an agent
-panel below the mode line, measured once on a pane running ONE review subagent as a blank row, `main`
-and one agent row, 5 below the bottom rule where that pane read 2 before that subagent started.
-**How tall that panel can get is NOT measured** (#s873: one agent drawing one row settles nothing
-about more, and the mode line's own counter is no help, since it reported 3 background tasks beside
-that single row). So what is settled is that a bound of 4 was wrong — a 4-line
-status line and a one-agent panel each put a HEALTHY box at 5, and a hold there comes AFTER the paste
-on the send path, answering `failed: typed and left in the input, not sent`, which an earlier draft
-of #s867 would have shipped. Whether a LARGER bound could separate a footer from a dialog, every
-measured dialog being far taller, turns on that unmeasured maximum; until it is measured the honest
-position is no bound, since guessing low costs a healthy session that cannot be written to at all.
+its place the same tool printing nothing) — and a session running background AGENTS draws an agent
+panel below the mode line: a blank row, `main`, and ONE ROW PER RUNNING AGENT, up to five, the most
+measured, with no sign of a cap (#s873, measured on 2.1.337 on a live pane with a 1-line status line:
+5, 4, 3, 2 and 1 agents put the bottom rule 9, 8, 7, 6 and 5 lines above the foot, and none 2; a
+finished agent's row went within 10 s, an agent whose own command had been moved to the background
+kept its row, and a background shell task drew none). So the gap is the status line's height, plus
+one for the mode line, plus two and one per agent once any agent runs, and no bound can be trusted to
+sit between a footer and a dialog: a 4-line status line and 5 agents give 12 against the 13 or 14
+lines measured for dialogs, a sixth agent reaches 13 and an eighth passes 14. A
+bound of 4 was wrong already: a 4-line status line and a one-agent panel each put a HEALTHY box at 5,
+and a hold there comes AFTER the paste on the send path, answering `failed: typed and left in the
+input, not sent`, which an earlier draft of #s867 would have shipped.
 No MENU a draft triggers moves the box: the `/`, `/compact` and `@` menus are all drawn ABOVE it. A
 long draft does move it, though (measured on 2.1.337 for #s872). Over the COLLAPSE threshold — between
 800 and 850 characters, the same at 40, 60, 80 and 100 columns — a paste becomes the one-line
