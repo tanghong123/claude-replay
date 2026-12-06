@@ -1811,7 +1811,12 @@ per record type (many keys are generic words), and the QoderWork family's own ke
 adapters and the Qoder store's alone (`FAMILY_RECORD_KEYS`). It walks every record's keys, so it
 runs only while the sweep asks (`unknown::watch_keys`): an ordinary parse pays nothing. (`promptId`
 itself was measured as a turn key and refused, #362: it groups the client's prompt cycles, not the
-reader's prompts.)
+reader's prompts.) The keys inside `message.usage` have a census of their own (#s882,
+`USAGE_KEYS_READ`/`USAGE_KEYS_KNOWN_IGNORED`, the family's in `FAMILY_USAGE_KEYS`), reported as
+`<type>.usage.<key>` beside `<type>.usage.iterations.<kind>`, so a money key a client adds is heard
+the day it arrives; `fallback_credit` is known only while null
+(`an_unknown_usage_key_reports_and_the_known_ones_do_not`,
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
 
 **Text the client wraps in tags is read from the record, not shown raw** (#s79, the owner: "claude
 now differentiates messages from another session, or including copy/pasted contents"). A message

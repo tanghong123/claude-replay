@@ -2637,13 +2637,87 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
 /// another inference the session paid for and the cost leaves out.
 const USAGE_ITERATION_TYPES: &[&str] = &["message", "advisor_message"];
 
+/// The keys inside an answer's `message.usage` that the cost or a card reads (#s882), the census's
+/// read half, on `TOOL_RESULT_READ`'s pattern. The census of a record's top level stops at
+/// `message`, so a key a client added beside these, a money key above all, reached no sweep.
+/// Measured on denali 2026-12-06, keys and value types only: every one of the 334,432 usage
+/// objects in this box's Claude store (1,273 transcripts with their sub-agents, client 2.1.331 to
+/// 2.1.337) carries these eight, and the gate's frozen transcripts (2.1.170 to 2.1.220) a subset.
+const USAGE_KEYS_READ: &[&str] = &[
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    // The 1-hour/5-minute split of the cache writes (#s359).
+    USAGE_CACHE_CREATION,
+    // A request's pricing class (#s56, #s78).
+    "service_tier",
+    "speed",
+    // Advisor calls (#s361), whose entry types have a census of their own.
+    "iterations",
+];
+
+/// The keys inside `message.usage` looked at and left unread (#s882), each with what was seen
+/// (the same measurement as `USAGE_KEYS_READ`). Adding one is the deliberate act the
+/// `TOOL_RESULT_KNOWN_IGNORED` list is: it says the key carries nothing the cost or a card uses.
+const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
+    // A string on all but 71 objects (null there), its values not read for this look: where the
+    // request ran. REVISIT if a price is ever published per region.
+    "inference_geo",
+    // `{thinking_tokens}`, non-zero on 235,823 objects: a breakdown of `output_tokens`, which the
+    // cost already counts whole (above `output_tokens` on 4, so not always a strict subset, which
+    // changes nothing while the cost reads the total).
+    "output_tokens_details",
+    // `{web_search_requests, web_fetch_requests}`, both 0 on every object here and in the gate's
+    // transcripts. A non-zero web search count is spend the cost does not price (searches bill per
+    // thousand), which nothing here would say: REVISIT the day one appears.
+    "server_tool_use",
+    // Null on every one of the 334,422 objects that carry it (client 2.1.331 on). By its name a
+    // credit the client spent where it fell back, which the cost would not price, so it is known
+    // only while null: `unknown_usage_keys` reports any other value under the key's own row.
+    USAGE_FALLBACK_CREDIT,
+];
+
+/// `fallback_credit` inside `message.usage` (#s882): known while null, news with any other value.
+const USAGE_FALLBACK_CREDIT: &str = "fallback_credit";
+
+/// The keys inside `v`'s `message.usage` outside the census (#s882).
+/// `also_known` is an adapter's own usage keys (the QoderWork family's and the Qoder store's,
+/// `FAMILY_USAGE_KEYS`), so the same key on a Claude Code record is still reported.
+fn unknown_usage_keys<'a>(v: &'a Value, also_known: &[&str]) -> Vec<&'a str> {
+    let Some(usage) = message_usage(v).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    usage
+        .iter()
+        .filter(|(k, x)| {
+            let k = k.as_str();
+            (k == USAGE_FALLBACK_CREDIT && !x.is_null())
+                || !(USAGE_KEYS_READ.contains(&k)
+                    || USAGE_KEYS_KNOWN_IGNORED.contains(&k)
+                    || also_known.contains(&k))
+        })
+        .map(|(k, _)| k.as_str())
+        .collect()
+}
+
 /// Report each top-level key outside the census (#361), as `<type>.<key>`, while the sweep asks.
-fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
+/// So too each key inside `message.usage` outside its own census, as `<type>.usage.<key>` (#s882).
+fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str], also_known_usage: &[&str]) {
     for k in unknown_record_keys(v, ty, also_known) {
         note_unknown(
             "claude",
             UnknownAt::RecordKey,
             &format!("{ty}.{k}"),
+            v.get("version").and_then(|x| x.as_str()),
+            v.get("sessionId").and_then(|x| x.as_str()),
+        );
+    }
+    for k in unknown_usage_keys(v, also_known_usage) {
+        note_unknown(
+            "claude",
+            UnknownAt::RecordKey,
+            &format!("{ty}.usage.{k}"),
             v.get("version").and_then(|x| x.as_str()),
             v.get("sessionId").and_then(|x| x.as_str()),
         );
@@ -5645,13 +5719,14 @@ fn api_error_texts(v: &Value, content: &[Value]) -> Vec<String> {
 /// reveal action. `tokenize` is this over every line; the streaming driver (M9) calls it one
 /// line at a time so no whole-file `Vec<Message>` is ever built.
 pub(crate) fn decode_line(line: &str, cwd: &mut String, msgs: &mut Vec<Message>) {
-    decode_line_known(line, cwd, msgs, &[], &[], &[])
+    decode_line_known(line, cwd, msgs, &[], &[], &[], &[])
 }
 
 /// [`decode_line`] for an adapter that writes record types — and top-level keys (#361) — of its
 /// OWN on top of Claude's format: the QoderWork family's head rows (#359) and its extra keys, so
 /// they are known for the adapters that pass them alone (the family's, and the Qoder store's,
-/// #s468) and a Claude record that ever takes the same name is still reported.
+/// #s468) and a Claude record that ever takes the same name is still reported. `also_known_usage`
+/// does the same for the keys inside `message.usage` (#s882: the family's credits).
 /// `also_read_subtypes` names the `system` subtypes of its own this decoder folds for it (#s377:
 /// the family's `api_retry`), which through Claude's own decoder draw nothing and are reported as
 /// new.
@@ -5661,6 +5736,7 @@ pub(crate) fn decode_line_known(
     msgs: &mut Vec<Message>,
     also_known: &[&str],
     also_known_keys: &[&str],
+    also_known_usage: &[&str],
     also_read_subtypes: &[&str],
 ) {
     let line = line.trim();
@@ -5677,6 +5753,7 @@ pub(crate) fn decode_line_known(
         msgs,
         also_known,
         also_known_keys,
+        also_known_usage,
         also_read_subtypes,
     );
     // #s836, #s838: the names the person gave after an `@`, at the end of their own record.
@@ -5693,12 +5770,14 @@ fn decode_record(
     msgs: &mut Vec<Message>,
     also_known: &[&str],
     also_known_keys: &[&str],
+    also_known_usage: &[&str],
     also_read_subtypes: &[&str],
 ) {
-    // A new top-level key on a record we read (#361) — only while the `--unknown` sweep asks.
+    // A new top-level key on a record we read (#361), or inside its usage (#s882) — only while
+    // the `--unknown` sweep asks.
     if unknown_watching_keys() {
         if let Some(ty) = v.get("type").and_then(|t| t.as_str()) {
-            note_unknown_record_keys(v, ty, also_known_keys);
+            note_unknown_record_keys(v, ty, also_known_keys, also_known_usage);
         }
     }
     // Running-current (#173): each line that records a non-empty cwd moves the anchor
@@ -7545,7 +7624,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
         // reference takes them from it and checks the fold's use of them.
         names_before = {
             let mut made = Vec::new();
-            decode_record(&v, &mut cwd.clone(), &mut made, &[], &[], &[]);
+            decode_record(&v, &mut cwd.clone(), &mut made, &[], &[], &[], &[]);
             persons_mentions(&v, &made)
         };
         // Running-current (#173) — see `decode_line`; the golden reference mirrors it.
@@ -14849,7 +14928,15 @@ mod tests {
         let row = r#"{"type":"a-family-row-359","sessionId":"s-359","x":1}"#;
         let other = r#"{"type":"another-family-row-359","sessionId":"s-359"}"#;
         let (mut cwd, mut out) = (String::new(), Vec::new());
-        decode_line_known(row, &mut cwd, &mut out, &["a-family-row-359"], &[], &[]);
+        decode_line_known(
+            row,
+            &mut cwd,
+            &mut out,
+            &["a-family-row-359"],
+            &[],
+            &[],
+            &[],
+        );
         decode_line(other, &mut cwd, &mut out);
         let seen: Vec<String> = unknown_shapes()
             .into_iter()
@@ -15711,7 +15798,7 @@ mod tests {
     #[test]
     fn the_family_s_api_retry_is_drawn_as_claude_code_s_api_error_is() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let family = |line: &str| {
             let (mut cwd, mut out) = (String::new(), Vec::new());
@@ -15721,6 +15808,7 @@ mod tests {
                 &mut out,
                 FAMILY_RECORD_TYPES,
                 FAMILY_RECORD_KEYS,
+                FAMILY_USAGE_KEYS,
                 FAMILY_SYSTEM_SUBTYPES,
             );
             out
@@ -15789,7 +15877,7 @@ mod tests {
     #[test]
     fn the_mirror_s_changed_files_are_a_note_for_the_family_alone() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let family = |line: &str| {
             let (mut cwd, mut out) = (String::new(), Vec::new());
@@ -15799,6 +15887,7 @@ mod tests {
                 &mut out,
                 FAMILY_RECORD_TYPES,
                 FAMILY_RECORD_KEYS,
+                FAMILY_USAGE_KEYS,
                 FAMILY_SYSTEM_SUBTYPES,
             );
             out
@@ -16227,7 +16316,7 @@ mod tests {
     #[test]
     fn a_failure_a_retry_cannot_fix_says_so() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let jsonl = r##"
 {"type":"user","version":"2.1.322","sessionId":"s-s484","uuid":"u1","message":{"role":"user","content":"go on"}}
@@ -16280,6 +16369,7 @@ mod tests {
             &mut out,
             FAMILY_RECORD_TYPES,
             FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
             FAMILY_SYSTEM_SUBTYPES,
         );
         assert_eq!(
@@ -16711,6 +16801,80 @@ mod tests {
                     && s.name == "assistant.usage.iterations.reviewer_message"),
             "a new type does: {shapes:?}"
         );
+    }
+
+    /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
+    /// `<type>.usage.<key>`, beside every known one in the same object, so the census provably
+    /// ran on that object. `fallback_credit` is known while null and news with a value. The
+    /// family's credit keys are silent through the family's lists and reported through Claude's
+    /// own decoder, where they would mean Claude Code's format moved.
+    #[test]
+    fn an_unknown_usage_key_reports_and_the_known_ones_do_not() {
+        use crate::agents::qoderwork::discover::{
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
+        };
+        unknown_watch_keys(true);
+        let claude = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882a","uuid":"a1","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"x","speed":"standard","output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"iterations":[{"type":"message"}],"fallback_credit":null,"overage_credit_s882":0},"content":[{"type":"text","text":"known and one new"}]}}"##;
+        let fallback = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882b","uuid":"a2","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1,"fallback_credit":0.25},"content":[{"type":"text","text":"a credit spent"}]}}"##;
+        let qoder = |sid: &str| {
+            format!(
+                r##"{{"type":"assistant","version":"1.1.86","sessionId":"{sid}","uuid":"a3","message":{{"role":"assistant","model":"auto","usage":{{"input_tokens":0,"output_tokens":0,"credits":2.5,"original_credits":2.5,"billable":true,"request_id":"r1","cost_usd":0.5}},"content":[{{"type":"text","text":"credits"}}]}}}}"##
+            )
+        };
+        let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+        // The census itself: the registry is the process's, and a key another case reported first
+        // keeps that case's example, so the keys every case may meet are read off the function.
+        assert_eq!(
+            unknown_usage_keys(&parse(claude), &[]),
+            vec!["overage_credit_s882"]
+        );
+        assert_eq!(
+            unknown_usage_keys(&parse(fallback), &[]),
+            vec![USAGE_FALLBACK_CREDIT]
+        );
+        let credited = parse(&qoder("s-s882c"));
+        let mut through_claude = unknown_usage_keys(&credited, &[]);
+        through_claude.sort_unstable();
+        assert_eq!(
+            through_claude,
+            vec![
+                "billable",
+                "cost_usd",
+                "credits",
+                "original_credits",
+                "request_id"
+            ]
+        );
+        assert!(unknown_usage_keys(&parse(&qoder("s-s882d")), FAMILY_USAGE_KEYS).is_empty());
+        // The wiring, by a key no other case writes: Claude's decoder reports it under `record.key`
+        // as `<type>.usage.<key>`, and the family's lists pass through to the same census.
+        let mut cwd = String::new();
+        let mut out = Vec::new();
+        decode_line(claude, &mut cwd, &mut out);
+        decode_line_known(
+            &claude.replace("s-s882a", "s-s882e"),
+            &mut cwd,
+            &mut out,
+            FAMILY_RECORD_TYPES,
+            FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
+            FAMILY_SYSTEM_SUBTYPES,
+        );
+        let row = unknown_shapes()
+            .into_iter()
+            .find(|s| s.name == "assistant.usage.overage_credit_s882")
+            .expect("the new usage key is reported");
+        assert_eq!(row.at.as_str(), "record.key");
+        assert_eq!(
+            row.count, 2,
+            "once per record, through either decoder: {row:?}"
+        );
+        // The lists hold each key once, and the family's are none of Claude Code's.
+        let claude_lists = [USAGE_KEYS_READ, USAGE_KEYS_KNOWN_IGNORED].concat();
+        assert!(!USAGE_KEYS_READ
+            .iter()
+            .any(|k| USAGE_KEYS_KNOWN_IGNORED.contains(k)));
+        assert!(!FAMILY_USAGE_KEYS.iter().any(|k| claude_lists.contains(k)));
     }
 
     /// #s305: a reply the person cut off with Esc (2.1.311's `isAbortedMidStream`) is the

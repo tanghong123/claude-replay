@@ -458,6 +458,7 @@ impl TranscriptAdapter for QoderAdapter {
             out,
             agents::qoderwork::discover::FAMILY_RECORD_TYPES,
             agents::qoderwork::discover::FAMILY_RECORD_KEYS,
+            agents::qoderwork::discover::FAMILY_USAGE_KEYS,
             agents::qoderwork::discover::FAMILY_SYSTEM_SUBTYPES,
         )
     }
@@ -617,6 +618,7 @@ macro_rules! qwork_family_adapter {
                     out,
                     agents::qoderwork::discover::FAMILY_RECORD_TYPES,
                     agents::qoderwork::discover::FAMILY_RECORD_KEYS,
+                    agents::qoderwork::discover::FAMILY_USAGE_KEYS,
                     agents::qoderwork::discover::FAMILY_SYSTEM_SUBTYPES,
                 )
             }
