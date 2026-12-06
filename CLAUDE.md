@@ -2042,15 +2042,16 @@ uncredited, and the mirror's `usage.cost_usd`, the family's other declared money
 absence had left the helper's stated-cost leg holding nothing. So a reader who teaches the cost a
 nearer path without moving the row — leaving the
 row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
-goes red instead of drifting. For the one direction no record can show — a second money path the
-fold learned while the row stayed on this one — `the_fold_reads_one_usage_path_in_its_source`
-reads the fold's own source, and what it reads is stated rather than implied: a `pointer` literal,
-on one line, in `metrics.rs`, whose path begins `/message/` (so the fold's own
-`/cache_creation/ephemeral_1h_input_tokens` is outside it) and carries one of seven money-ish
-names, so `/message/tokenUsage` fails it
-and `/message/content` does not, while a `get` chain, another file, a line rustfmt broke, a
-`const` and a money name outside the seven go unseen (a deeper read of the same object is the same
-path). Where they are MEANT to differ is asserted with each reason, since the row asks what the
+goes red instead of drifting. **Since #s868 the path is in ONE place**: `MESSAGE_USAGE` and the
+accessor `message_usage` in the Claude `metrics.rs`, with the money leaves beside them as consts
+(`credits`, `cost_usd`, the `cache_creation` split, a compaction's `compactUsage`), and every
+usage coverage row reads through the same accessor and keys, so moving the path for the cost
+moves the rows. What a const cannot stop is the fold ADDING a second read beside it, which no
+record can show; `the_fold_names_its_money_path_in_one_place` reads the fold's own code for that,
+against the const: every `"/message/…` string literal there, in any form, must be `/message/model`,
+`/message/id` or the const's one definition, so a new path of any name fails it (the #s860 word
+list missed `/message/spend`). A `get("message")` chain, another file and a path built at run time
+still go unseen. It also ties the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
 CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
 billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
 nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
