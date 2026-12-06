@@ -1875,29 +1875,43 @@ client writes its id at `requestTokenAnchor.requestId` instead, and that 0% is t
 standing 0 cannot FLAG, since the comparison is against earlier versions, so it is a line to read
 and not an alarm to wait for. The declaration is held by `tests/field_coverage.rs`, whose agy case
 counts the records each row is asked of, since that is the whole claim. **The row and the fold are
-held to ONE path** (#s860, `the_qwork_usage_row_answers_exactly_when_the_fold_credits_the_answer`):
-the family's `assistant.message.usage` row and the accumulator its adapter hands out must answer
-the same of every answer, so a reader who teaches the cost a nearer path without moving the row —
-leaving the row reading full while the cost gets nothing, or the row at 0% while the cost quietly
-counts — goes red instead of drifting.
+held to ONE path** (#s860, `the_qwork_usage_row_and_the_fold_read_one_path`): the family's
+`assistant.message.usage` row and the accumulator its adapter hands out both read
+`/message/usage` and nothing nearer, and they answer the same of every answer this session is
+billed for — an answer reporting tokens, one reporting none, the real anchored shape, and Qoder's
+zeroed counts beside `usage.credits`, which the fold prices and a TOKENS-only reading of it called
+uncredited. So a reader who teaches the cost a nearer path without moving the row — leaving the
+row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
+goes red instead of drifting. The two places they are MEANT to differ are asserted with their
+reasons, since the row asks what the CLIENT WROTE and the fold what THIS SESSION owes: a copied
+reply (#s683) is written here and billed there, and a `usage` object holding nothing the cost
+reads is present for the sweep and worth nothing to the bill.
 
 **A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
 (#s860): both clients compute the four counts per answer — input, output, cache read, cache
-creation — and write them only into their own rotating log segments (Qwenwork 813
+creation — and write them only into their own log segments (Qwenwork 813
 `model.response.completed` and 16 `turn.finished`; Qoder 3 `turn.finished` and 2
 `fork.agent.completed`), never into the transcript a reader reads, whose one usage-sounding key is
 `requestTokenAnchor` and whose three sub-keys are identifiers. Reading those logs instead is ruled
-out by coverage, not by taste: of 2,486 log session folders, 4 name a session that has a
-transcript and only 6 segment files carry counts, and they rotate with no format sweep watching
-them. So such a session shows `0 in · 0 out` and NO cost — not a false `~$0.00`, since
-`total_cost` skips an all-zero model bucket on purpose — and the monitor's ledger gives it no cost
-entry, which leaves a project total that omits a whole agent's spend reading as complete. Whether
-the cost should say `unpriced` there is #s864, Hong's: the fix would break
-`design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch — on
-the exact condition (a
-session with answers, not one of them reporting usage) 0 of 273 Claude sessions fire, all
-1,129,098 Claude answers carrying usage, 0 codex, 0 antigravity, and 10 of 10 native-family
-sessions.
+out by coverage, not by taste: in the whole of Qwenwork's log tree 6 files in 4 folders carry
+counts, and in Qoder's 2 files in 2 folders, among thousands of folders that hold one segment each
+(2,484 hold exactly one file), so a cost joined from there would exist for a handful of sessions
+and be absent for every other — and the folder tally itself depends on which log root is counted,
+measured three ways here, while the files-with-counts figure reproduced identically each time and
+is what carries the argument. So such a session shows `0 in · 0 out` and NO cost. That is not a
+false `~$0.00`, and not by way of the all-zero-bucket guard: a silent answer enters no usage
+branch, so the per-model map stays EMPTY and `total_cost` returns `(None, false)` from a loop with
+nothing to iterate. (The guard is what protects a bucket an adapter opens WITHOUT usage, as
+Qoder's zeroed counts beside `usage.credits` do.) The monitor's ledger then gives the session no
+cost entry at all, which leaves a project total that omits a whole agent's spend reading as
+complete. Whether the cost should say `unpriced` there is #s864, Hong's: the fix would break
+`design/qoder-credits-usd.md` INV-2 as written, and the census bounds what it would touch. On the
+exact condition — a session with answers, not one of them reporting usage — over the 301
+sessions `agent-replay --paths --all` lists on this box: 0 of 273 Claude sessions fire, every
+one of that sweep's 1,129,098 Claude answers carrying usage, and 10 of 10 native-family
+sessions (9 Qwenwork, 1 Qoder). Codex and the Antigravity CLI fire 0 of 13 and 0 of 5, but
+VACUOUSLY — neither writes a `type: assistant` record, so the condition cannot reach them for a
+reason that has nothing to do with usage.
 
 The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
 `note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.

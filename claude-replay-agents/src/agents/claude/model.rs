@@ -16199,42 +16199,60 @@ mod tests {
         assert!(!(split.applies)(&failed), "an API failure is not an answer");
     }
 
-    /// #s860: the QoderWork family's usage row watches the path the COST reads, held by the two
-    /// ANSWERING EACH OTHER rather than by a sentence that can go stale.
+    /// #s860: the QoderWork family's usage row and the COST read one path, `/message/usage`,
+    /// held by the two ANSWERING EACH OTHER rather than by a sentence that can go stale — and
+    /// where they are meant to differ, each difference is asserted with its reason, so a later
+    /// reader cannot mistake one for drift.
     ///
     /// Why it is worth a case. The native Qoder and Qwenwork clients compute token counts per
-    /// answer and write them only into their own rotating log segments, never into the
-    /// transcript, so every answer of such a session reads 0 and the row reads 0%. The only
-    /// usage-sounding key the transcript does carry is `requestTokenAnchor`, whose three
-    /// sub-keys are identifiers — measured, 3,099 of them on this box's Qoder store, every one
-    /// a string. A later reader who taught the fold to credit from a nearer path without moving
-    /// the row would leave the row reading full while the cost got nothing, or the reverse: the
-    /// row at 0% while the cost quietly counted. That is the drift this refuses.
+    /// answer and write them only into their own log segments, never into the transcript, so
+    /// every answer of such a session reads 0 and the row reads 0%. The only usage-sounding key
+    /// the transcript does carry is `requestTokenAnchor`, whose three sub-keys are identifiers
+    /// — measured, 3,099 of them across 31 of the 52 transcripts of this box's QWENWORK store
+    /// (the Qoder store holds 28), every value a string. A later reader who taught the fold to
+    /// credit from a nearer path without moving the row would leave the row reading full while
+    /// the cost got nothing, or the reverse: the row at 0% while the cost quietly counted. That
+    /// is the drift this refuses.
+    ///
+    /// What it does NOT catch, since three fixtures cannot stand for a quantifier: a fold that
+    /// learns a SECOND usage path while the row stays on this one. No client writes such a key
+    /// today — in either native store the one usage-ish key is `requestTokenAnchor` — so there
+    /// is no difference for a case to notice, and the day one appears `--unknown` reports it.
     #[test]
-    fn the_qwork_usage_row_answers_exactly_when_the_fold_credits_the_answer() {
+    fn the_qwork_usage_row_and_the_fold_read_one_path() {
+        use claude_replay_engine::seam::TranscriptAdapter as _;
         let row = QWORK_FAMILY_COVERAGE_FIELDS
             .iter()
             .find(|f| f.name == "assistant.message.usage")
             .unwrap();
-        // What the FOLD makes of one answer, through the accumulator the family's adapter hands
-        // out (`metrics_acc` in adapters.rs declares exactly these runtime keys).
+        // What the FOLD takes from one answer, through the accumulator the family's adapter
+        // really hands out, and read the way the COST reads it: tokens, the credits that ARE
+        // this agent's cost (`design/qoder-credits-usd.md` INV-1), and a cost the client stated.
+        // Tokens alone would miss the credits path — for Qoder the only money path there is, so
+        // a tokens-only helper called an answer the fold prices at two cents "not credited".
         let credited = |rec: &Value| {
-            let mut acc =
-                crate::agents::claude::metrics::MetricsAcc::recording(&["context", "effort"]);
+            let mut acc = crate::adapters::QwenworkAdapter.metrics_acc();
             acc.push(rec);
             let m = acc.finish();
             m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_creation_tokens > 0
+                || m.credits().is_some()
+                || claude_replay_engine::seam::stated_cost(&m.extra).is_some()
         };
         let reporting = serde_json::json!({"type": "assistant", "message": {"id": "m",
             "model": "qwen3-max", "usage": {"input_tokens": 10, "output_tokens": 2}}});
         let silent = serde_json::json!({"type": "assistant",
             "message": {"id": "m", "model": "qwen3-max"}});
-        // The shape a native session really holds: an answer naming its request and nothing of
-        // what it spent.
+        // The shape a native session really holds: an answer naming its request, with all three
+        // sub-keys a real anchor carries, and nothing of what it spent.
         let anchored = serde_json::json!({"type": "assistant",
             "message": {"id": "m", "model": "qwen3-max"},
-            "requestTokenAnchor": {"requestId": "r1"}});
-        for rec in [&reporting, &silent, &anchored] {
+            "requestTokenAnchor": {"requestId": "r1", "messageId": "m1", "sessionId": "s1"}});
+        // Zeroed counts plus credits: what a Qoder CLI session reports, and the one shape where
+        // a tokens-only reading of the fold disagrees with the row.
+        let credits_only = serde_json::json!({"type": "assistant", "message": {"id": "m",
+            "model": "qoder-alias",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 2.0}}});
+        for rec in [&reporting, &silent, &anchored, &credits_only] {
             assert!(
                 (row.applies)(rec),
                 "each is an answer, so each is asked: {rec:?}"
@@ -16245,6 +16263,27 @@ mod tests {
                 "the row and the cost read one path, or one of them is lying: {rec:?}"
             );
         }
+        // The two places they are MEANT to differ. The row asks what the CLIENT WROTE, which is
+        // what a format sweep is for; the fold asks what THIS SESSION owes. So:
+        //
+        // a copied reply (#s683) carries the other session's usage, and the fold skips it by
+        // design (`copied_reply` in metrics.rs) — the row still counts the field as written,
+        // because the client did write it;
+        let copied = serde_json::json!({"type": "assistant", "sessionId": "mine",
+            "requestSessionId": "theirs", "message": {"id": "m", "model": "qwen3-max",
+            "usage": {"input_tokens": 10, "output_tokens": 2}}});
+        assert!(
+            (row.present)(&copied) && !credited(&copied),
+            "a copied reply is written here and billed there"
+        );
+        // and a `usage` object holding nothing the cost reads is present for the sweep and
+        // worth nothing to the bill. Neither shape has been seen in either native store.
+        let hollow = serde_json::json!({"type": "assistant",
+            "message": {"id": "m", "model": "qwen3-max", "usage": {}}});
+        assert!(
+            (row.present)(&hollow) && !credited(&hollow),
+            "the client wrote the field, so the sweep counts it; there is nothing to bill"
+        );
         // And the direction that matters for a reader: the native shapes answer NO, which is
         // the 0% the row reports and the absent cost the viewer shows.
         assert!((row.present)(&reporting));
