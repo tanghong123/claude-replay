@@ -931,7 +931,22 @@ an empty input box as a literal, so it declined only what herdr labels `blocked`
 has always read a fresh screen at the same point — and a dialog opening in the gap takes the pasted
 text itself, since a leading digit picks a choice with no Enter, after which the read below finds no
 draft and calls the send held; the screen is read at the last point before the write, and the gate,
-the ledger hook and the image saves remain after it, as they do for tmux); the
+the ledger hook and the image saves remain after it, as they do for tmux). **And the agent must hold
+its terminal's foreground, as in a tmux pane** (#s877): Claude's plain renderer, suspended with
+Ctrl-Z, leaves its last frame drawn, the input box whole and empty above the shell's job line and
+prompt, which the box reader takes for an empty input, and herdr still names the session and says
+`idle` (measured on a scratch herdr, herdr 0.9.5 and Claude Code 2.1.337: `T` suspended and after
+Ctrl-Z then `bg`, herdr's `live_prompt_box` rule matching the drawn box; `S+` idle and after `fg`;
+one started with `&` reads `TN` and herdr names no agent). So the scan refuses `PaneNotForeground` for a
+herdr pane too (`pane_process_refusal`), and the last look reads `ps -o stat=` for the pid again
+(`agent_holds_foreground`), before the gate and the ledger hook, typing nothing on a state that is
+not the foreground or cannot be read: the shell would take the text, and an unbracketed page send
+runs each line but the last as a command. The other terminal (#s337) stays tmux's: a herdr pane's
+shell tty is not read. The cases are `a_herdr_session_whose_agent_left_the_foreground_takes_no_send`,
+`a_herdr_send_holds_when_its_agent_left_the_foreground`, `a_relay_waits_while_its_agent_is_stopped`
+(the stand-in agent now runs on a pty of `script`'s) and
+`real_suspended_and_stale_box_screens_read_as_they_did` (the suspended screens read Empty, the
+stale box above a dialog Missing, `tests/fixtures/screens/`). Then the
 prompt goes over the socket (`pane.send_text`, one JSON line, its reply's id matched: `pane
 send-text` takes the text only as an argv), with a CR made a newline and every other control
 character dropped (`herdr_text`: tmux's bracketed paste keeps them inert, herdr's was not measured); the pane is read AGAIN (still this session, no dialog,
