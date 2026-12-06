@@ -293,6 +293,9 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             continue;
         };
         scanned += 1;
+        // Which comparison line this whole file belongs to (#s855), asked once: a file is one
+        // engine's, and `None` is the one line every agent but Qwenwork answers.
+        let line_name = adapter.coverage_line(&e.1);
         // The last version the file stated: Codex states it once, in its head.
         let mut version: Option<String> = None;
         for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
@@ -302,7 +305,13 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             if let Some(ver) = adapter.record_version(&v) {
                 version = Some(ver);
             }
-            tally.record(e.0.label(), version.as_deref(), fields, &v);
+            tally.record_in_line(
+                e.0.label(),
+                line_name.as_deref(),
+                version.as_deref(),
+                fields,
+                &v,
+            );
         }
     }
     eprintln!("read {scanned} transcript(s)…");
@@ -325,14 +334,30 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    // For a person, one row per agent and field: the version judged (the newest with enough
-    // records — rows come newest first within a field), its rate, and the usual rate before it.
+    // For a person, one row per agent, field and comparison LINE: the version judged (the newest
+    // with enough records — rows come newest first within a line), its rate, and the usual rate
+    // before it.
+    //
+    // Per LINE, not per (agent, field), because the NEWEST column names a version and across
+    // lines there is no newest (#s855): the two strings come from different clients, which is
+    // the whole reason the comparison is grouped. Deduping across them picked by map order and,
+    // with no drop anywhere, showed the native line's 0.0% of 1,058 records while the mirrored
+    // line's same field was written 45.4% of 4,246 — under a column headed NEWEST, naming a
+    // version that was not the newest on the box. So a field that two clients of one agent both
+    // write gets a row each, and the line is named beside the agent.
     let mut shown: Vec<&claude_replay_core::coverage::Row> = Vec::new();
     for r in &rows {
-        let same =
-            |s: &&claude_replay_core::coverage::Row| s.agent == r.agent && s.field == r.field;
+        let same = |s: &&claude_replay_core::coverage::Row| {
+            s.agent == r.agent && s.field == r.field && s.line == r.line
+        };
         match shown.iter().position(same) {
             None => shown.push(r),
+            // A thin row gives way to a well-counted one, and that is the whole rule: within a
+            // line the row this lands on is always the version JUDGED, since the judged one is
+            // the newest with enough records and every row ahead of it is thin. So no "prefer
+            // the dropped row" clause is needed here — at most one row of a line carries the
+            // flag, and it is that one. Deduping across lines DID need such a clause, and got
+            // the rest wrong anyway, which is why the key above holds the line.
             Some(i)
                 if shown[i].records < claude_replay_core::coverage::MIN_RECORDS
                     && r.records >= claude_replay_core::coverage::MIN_RECORDS =>
@@ -342,14 +367,22 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
             Some(_) => {}
         }
     }
+    // The AGENT column holds `agent/line` where a line is named, and widens to fit it — only
+    // then, so a box whose adapters name none prints exactly what it printed before.
+    let named = shown.iter().any(|r| r.line.is_some());
+    let agent_w = if named { 18 } else { 8 };
+    let who = |r: &claude_replay_core::coverage::Row| match &r.line {
+        Some(line) => format!("{}/{line}", r.agent),
+        None => r.agent.to_string(),
+    };
     println!(
-        "{:<8} {:<46} {:<12} {:>8} {:>7} {:>7}",
+        "{:<agent_w$} {:<46} {:<12} {:>8} {:>7} {:>7}",
         "AGENT", "FIELD", "NEWEST", "RECORDS", "RATE", "USUAL"
     );
     for r in &shown {
         println!(
-            "{:<8} {:<46} {:<12} {:>8} {:>6.1}% {:>7}{}",
-            r.agent,
+            "{:<agent_w$} {:<46} {:<12} {:>8} {:>6.1}% {:>7}{}",
+            who(r),
             r.field,
             r.version,
             r.records,

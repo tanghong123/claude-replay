@@ -789,7 +789,30 @@ than sinking behind "Show N more"; a starter the session filter leaves out, or o
 project, leaves its side session listed on its own
 (`the_app_shell_nests_a_desktop_side_session_under_its_starter`). A Claude fork's own `derived-from` names its parent `via: fork` (Claude Code 2.1.329+,
 #s653), read by the adapter's `fork_origin`; for an older fork its engine (`--fork-session --resume
-<parent.jsonl>`) is the only marker, and `note_forks_from_argv` is how one joins its #142 family. Diagnose against the
+<parent.jsonl>`) is the only marker, and `note_forks_from_argv` is how one joins its #142 family.
+**A BRANCH joins that family through its copies** (#s854, client 2.1.337's `/branch`): the new
+session opens holding copies of the parent's records, each the parent's record whole with its
+`sessionId` rewritten and `forkedFrom` (`{sessionId, messageUuid}`) added, and its own
+`derived-from` records sit PAST the 64 KB head (the first at byte 414,060 of the one branch session
+measured), so `forkedFrom` is the only name of the parent in reach. `fork_origin` asks three
+questions of that head, which it reads ONCE since an ordinary session answers `None` to all three:
+`forkedFrom` on a copy, then a `derived-from` entry via `fork`, then one via `branch` — in that
+order, because a branch OF a fork inherits its parent's `fork` entry, which names the GRANDparent.
+A branch's inherited entries are known as a fork's are (#s800): the rule takes the last entry via
+`branch` as a second parent beside the last via `fork`, and both read a via and never a position,
+since the list grows as the session compacts again (`[compact, branch]`, then `[compact, branch,
+fork]`, then those and a second `compact`). The two parents are a UNION, which excuses one chain
+more than #s800's wording: a fork OF a branch excuses an entry naming the grandparent its inherited
+`branch` entry names, where a fork of a fork still reports it. The copy marker is in the record-key
+census under `attachment`, `user` and `system` alone, so one on a record type nobody has seen carry
+it still reports. The cases are `a_branch_names_its_parent_through_forked_from` (the measured
+shape, a carrier past the head, a mention in text),
+`a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry` (the order, which both
+reorderings fail, plus a copy whose `sessionId` was never rewritten, which still names its
+parent, and a marker naming the file itself, which names nothing), `the_2_1_337_branch_entries_are_known` (the inherited entries, the union and its
+two branch analogues), `a_branch_copy_marker_is_known`,
+`a_claude_branch_joins_its_parents_family` and
+`the_session_list_draws_a_branch_in_its_parents_family`. Diagnose against the
 machine, not the API: `term`/`injectable` describe the process the row was LINKED to, so a false
 link reads exactly like a correct refusal — `tmux -L <sock> list-panes -a` and `ps -axww` first.
 **The scan's probes are bounded and read paths whole** (#s266, from collab #s298): each `ps` and
@@ -1843,7 +1866,45 @@ makes the cost a silent lower bound. Each adapter declares the short list its co
 the report gives each field's fill rate per client version, flagging the newest version that
 writes one clearly (`coverage::DROP`, 20 points) less often than the best version before it. Run
 over a window (`--since 14d`), a drop is the news: a client update stopped writing something the
-cost or a card reads. **Which records a row is asked of decides what it can catch** (#s850): a row
+cost or a card reads. **A version is judged against its own ENGINE LINE alone** (#s855, Hong's
+choice on #s861): reading a version as one client's past holds while one agent means one client,
+and stops holding for a family that pools engines — Qwenwork picks an engine per chat, so a chat
+on its bundled opencode engine is mirrored under the ENGINE's version (45.4% of 4,246 answers
+carry `assistant.message.usage`, engine 1.18.18-beta-26111701) beside native chats under the
+CLIENT's (0 of 1,058, client 1.1.71), two lines of one agent that each read as the other's past.
+No choice of DENOMINATOR fixes it, which is why the fix is not a declaration: the counts never
+pooled, being keyed by version already, so the defect was in the COMPARISON. `TranscriptAdapter::
+coverage_line` answers which line a transcript belongs to (`None`, the default, is the one line
+every other agent has), `Tally::record` keeps its meaning and `record_in_line` carries a line, and
+`rows()` groups by (agent, field, line); the line rides on `Row` but is never emitted, the
+`--json` row being built key by key at its caller, so that stream keeps its keys and values, and
+with no line named the grouping is what it always was, down to the order. Where a line IS named a
+field can have a row per line, so `--json` is no longer unique per (agent, field, version) — two
+lines stating one version string give two rows — and the daily review, which keys a dropped row
+`<field>@<version>`, merges them. The family answers by PROVENANCE — a transcript under one of
+the mirrors this crate writes — never by the shape of a version string, since the projector
+writes the family's ordinary shapes precisely so every reader takes a mirror as any other
+transcript. An adapter that
+pools engines without naming them keeps the default and keeps the defect: the report cannot tell
+apart lines the adapter does not. Today the engine line sorts newest (18 beats 1 at the second
+component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
+engine's, which a client 1.19 would, and that is the direction the cases are written in. **The
+person's table shows one row per agent, field and LINE**, the line named beside the agent
+(`qwenwork/opencode`) and that column widened only where one is, so a box whose adapters name
+none prints what it always printed. Per line because the table's NEWEST column names a version
+and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
+by map order, which with no drop anywhere showed the native line's 0.0% of 1,058 while the same
+field was written 45.4% of 4,246 on the mirrored one. Within a line the row shown is always the
+version JUDGED, every row ahead of it being thin, so no preference beyond thin-gives-way-to-
+well-counted is needed. The cases are
+`two_engine_lines_of_one_agent_are_never_each_others_past` (the lines apart, the same counts
+pooled, and a drop inside one line judged against that line's own past, which is set BELOW the
+other line's rate so the assertion can tell grouped from pooled),
+`two_engine_lines_of_one_family_are_not_each_others_past`,
+`a_drop_inside_one_engine_line_is_still_shown_to_a_person` and
+`two_engine_lines_with_no_drop_both_reach_a_person` (the last three end-to-end through the binary
+over a store holding both lines). **Which records a row is asked of decides what it can catch**
+(#s850): a row
 asked only of the records that already carry what it watches has nothing left to count when the
 field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
 Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then

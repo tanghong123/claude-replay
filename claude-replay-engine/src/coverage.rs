@@ -48,6 +48,13 @@ pub struct Row {
     pub usual: Option<f64>,
     /// The newest version with enough records writes it clearly less often than `usual`.
     pub dropped: bool,
+    /// Which comparison LINE this row belongs to (#s855), as the adapter named it — `None` for
+    /// the one line every agent had before. Two rows of one agent and field that differ here are
+    /// two clients' rates, and neither is the other's past: `version` is the newest WITHIN this
+    /// line, so a reader comparing the two version strings is comparing nothing. Deliberately
+    /// not part of the `--json` row, which is built key by key where it is emitted and whose
+    /// shape the owner ruled on (#s861).
+    pub line: Option<String>,
 }
 
 impl Row {
@@ -63,17 +70,41 @@ impl Row {
 /// One version's counts for a field: the version, the records asked, the records that carried it.
 type VersionCounts = (String, u64, u64);
 
+/// What a count is keyed by: the agent, the comparison LINE its transcript belongs to
+/// (`TranscriptAdapter::coverage_line`, #s855 — `None` is the one line every agent had before),
+/// the version that wrote the record, and the field.
+type CountKey = (&'static str, Option<String>, String, &'static str);
+
+/// What a comparison is grouped by: the agent, the field, and the line, whose versions are each
+/// other's past and nobody else's.
+type GroupKey = (&'static str, &'static str, Option<String>);
+
 /// Counts accumulated over any number of transcripts.
 #[derive(Default)]
 pub struct Tally {
-    counts: BTreeMap<(&'static str, String, &'static str), (u64, u64)>,
+    counts: BTreeMap<CountKey, (u64, u64)>,
 }
 
 impl Tally {
-    /// Count one record of `agent`, written by `version`, against `fields`.
+    /// Count one record of `agent`, written by `version`, against `fields`, in the one line an
+    /// agent has unless its adapter says otherwise. Every caller from before #s855 means this.
     pub fn record(
         &mut self,
         agent: &'static str,
+        version: Option<&str>,
+        fields: &[CoverageField],
+        v: &Value,
+    ) {
+        self.record_in_line(agent, None, version, fields, v);
+    }
+
+    /// [`Tally::record`] in a named comparison line (#s855): a line is only ever judged against
+    /// its own past, so two engines pooled under one agent no longer read as one client that
+    /// lost a field. The name is not reported — it groups, and nothing else.
+    pub fn record_in_line(
+        &mut self,
+        agent: &'static str,
+        line: Option<&str>,
         version: Option<&str>,
         fields: &[CoverageField],
         v: &Value,
@@ -84,7 +115,12 @@ impl Tally {
             }
             let e = self
                 .counts
-                .entry((agent, version.unwrap_or("?").to_string(), f.name))
+                .entry((
+                    agent,
+                    line.map(str::to_string),
+                    version.unwrap_or("?").to_string(),
+                    f.name,
+                ))
                 .or_default();
             e.0 += 1;
             if (f.present)(v) {
@@ -93,20 +129,29 @@ impl Tally {
         }
     }
 
-    /// The report: one row per agent, version and field, newest version first within a field,
-    /// with the newest well-counted version of each field flagged when it fell [`DROP`] below
-    /// the best of the versions before it.
+    /// The report: one row per agent, version, field and LINE, newest version first within each
+    /// (field, line) group, with the newest well-counted version of each group flagged when it
+    /// fell [`DROP`] below the best of the versions before it.
+    ///
+    /// The comparison is grouped by line as well as agent and field (#s855), so a version is
+    /// judged only against its own line's past. The rows keep the keys and values the `--json`
+    /// stream emits, which is built key by key at its caller and does not carry
+    /// [`Row::line`], so a reader of `--json` sees the same fields it always saw; where no
+    /// adapter names a line — every agent but Qwenwork today — there is one group per (agent,
+    /// field) exactly as before, down to the order. Where one does, a field can have one row
+    /// per line, so `--json` is no longer unique per (agent, field, version) — two lines
+    /// stating the same version string give two rows — and a consumer keying on those three
+    /// merges them.
     pub fn rows(&self) -> Vec<Row> {
-        let mut by_field: BTreeMap<(&'static str, &'static str), Vec<VersionCounts>> =
-            BTreeMap::new();
-        for ((agent, version, field), (records, present)) in &self.counts {
+        let mut by_field: BTreeMap<GroupKey, Vec<VersionCounts>> = BTreeMap::new();
+        for ((agent, line, version, field), (records, present)) in &self.counts {
             by_field
-                .entry((agent, field))
+                .entry((agent, field, line.clone()))
                 .or_default()
                 .push((version.clone(), *records, *present));
         }
         let mut out = Vec::new();
-        for ((agent, field), mut versions) in by_field {
+        for ((agent, field, line), mut versions) in by_field {
             versions.sort_by(|a, b| version_order(&b.0, &a.0));
             // The newest version with enough records is the one judged; the rest are its past.
             let judged = versions.iter().position(|(_, n, _)| *n >= MIN_RECORDS);
@@ -128,6 +173,7 @@ impl Tally {
                     present,
                     usual: if is_judged { usual } else { None },
                     dropped: is_judged && usual.is_some_and(|u| u - rate > DROP),
+                    line: line.clone(),
                 });
             }
         }
@@ -192,6 +238,105 @@ mod tests {
                 &json!({"type": "assistant", "message": {}}),
             );
         }
+    }
+
+    fn feed_line(t: &mut Tally, line: Option<&str>, version: &str, with: u64, without: u64) {
+        let fields = usage();
+        for _ in 0..with {
+            t.record_in_line(
+                "qwenwork",
+                line,
+                Some(version),
+                &fields,
+                &json!({"type": "assistant", "message": {"usage": {}}}),
+            );
+        }
+        for _ in 0..without {
+            t.record_in_line(
+                "qwenwork",
+                line,
+                Some(version),
+                &fields,
+                &json!({"type": "assistant", "message": {}}),
+            );
+        }
+    }
+
+    /// #s855: two ENGINES pooled under one agent name are two comparison lines, and a version is
+    /// judged against its own line's past alone.
+    ///
+    /// The numbers are the two boxes measured for the task. Qwenwork's opencode mirrors carry
+    /// `assistant.message.usage` on 45.4% of 4,246 answers (engine 1.18.18-beta-26111701); its
+    /// native chats on 0 of 1,058 (client 1.1.71). Today the ENGINE line sorts newest — 18 beats
+    /// 1 at the second component — so the pooled comparison runs the harmless way, 45% judged
+    /// against a 0% past, and nothing fires. It flips the moment a native line outranks the
+    /// engine's, which a client 1.19 would, so that is the direction written here: the case this
+    /// task exists to prevent, not the one that happens to be safe.
+    ///
+    /// Three facts, because the absence of a flag is not on its own evidence of grouping: the
+    /// lines apart do not flag; the SAME counts pooled into one line do; and a real drop inside
+    /// one line still does, so grouping narrows the comparison without disabling it.
+    #[test]
+    fn two_engine_lines_of_one_agent_are_never_each_others_past() {
+        let mut apart = Tally::default();
+        feed_line(
+            &mut apart,
+            Some("opencode"),
+            "1.18.18-beta-26111701",
+            1928,
+            2318,
+        );
+        feed_line(&mut apart, None, "1.19.0", 0, 1058);
+        let rows = apart.rows();
+        assert!(
+            !rows.iter().any(|r| r.dropped),
+            "a native line at 0% is not the engine line's successor: {rows:?}"
+        );
+        for v in ["1.18.18-beta-26111701", "1.19.0"] {
+            assert!(
+                rows.iter().any(|r| r.version == v),
+                "both version lines are still reported, {v} among them: {rows:?}"
+            );
+        }
+
+        let mut pooled = Tally::default();
+        feed_line(&mut pooled, None, "1.18.18-beta-26111701", 1928, 2318);
+        feed_line(&mut pooled, None, "1.19.0", 0, 1058);
+        let fired: Vec<_> = pooled.rows().into_iter().filter(|r| r.dropped).collect();
+        assert_eq!(fired.len(), 1, "pooled, the flag fires: {fired:?}");
+        assert_eq!(
+            (fired[0].version.as_str(), fired[0].usual),
+            ("1.19.0", Some(1928.0 / 4246.0)),
+            "and this is the morning task the grouping prevents: {fired:?}"
+        );
+
+        let mut within = Tally::default();
+        feed_line(
+            &mut within,
+            Some("opencode"),
+            "1.18.18-beta-26111701",
+            1928,
+            2318,
+        );
+        // The native line's past is deliberately BELOW the engine line's 45.4%: at 100% the
+        // `usual` of a pooled run would be 100% too (pooling takes the best of both pasts), so
+        // the assertion below could not tell grouped from pooled and the whole block passed
+        // under either rule — the #s855 review measured exactly that. At 30% the two answers
+        // differ: grouped gives the native line's own 30%, pooled the engine line's 45.4%.
+        feed_line(&mut within, None, "1.1.71", 300, 700);
+        feed_line(&mut within, None, "1.19.0", 0, 1058);
+        let fired: Vec<_> = within.rows().into_iter().filter(|r| r.dropped).collect();
+        assert_eq!(
+            fired.len(),
+            1,
+            "a drop inside the native line still fires: {fired:?}"
+        );
+        assert_eq!(
+            (fired[0].version.as_str(), fired[0].usual),
+            ("1.19.0", Some(0.3)),
+            "judged against its OWN past, 1.1.71 at 30%, and not against the engine line's \
+             45.4%, which is what a pooled run would answer here: {fired:?}"
+        );
     }
 
     #[test]

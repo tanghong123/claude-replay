@@ -3370,6 +3370,97 @@ fn the_session_list_hands_the_page_its_keys_after_a_fork_chip_click() {
     );
 }
 
+/// #s854: a BRANCH is drawn in its parent's family, as a fork is. Client 2.1.337's `/branch`
+/// opens a session with copies of its parent's records, each carrying `forkedFrom`, and writes its
+/// own `derived-from` only after them — past the 64 KB head on the one branch session measured, so
+/// this fixture carries none and the parent is named by `forkedFrom` alone. Before, such a session
+/// was a family of one: two rows at the top level, no ⑂ chip, and a reader comparing a branch with
+/// what it was branched from had no sign the two were related.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_session_list_draws_a_branch_in_its_parents_family() {
+    let _serial = serial();
+    let base = base("list-branch-family");
+    let stores = Stores::new(&base);
+    let (parent, branch) = (
+        "aaaa1111-0000-4000-8000-000000000854",
+        "aaaa1111-0000-4000-8000-000000000855",
+    );
+    stores.claude_session(parent, &harness::long_session(6, harness::Shape::default()));
+    // The four head records measured ahead of the copies, then one copy: the parent's own record,
+    // its version kept and its id rewritten, with `forkedFrom` naming the parent.
+    let book: String = [
+        "history-suppression",
+        "session-owner",
+        "api-request-route",
+        "api-request-route",
+    ]
+    .iter()
+    .map(|t| format!("{{\"type\":\"{t}\",\"sessionId\":\"{branch}\"}}\n"))
+    .collect();
+    let copy = format!(
+        "{{\"type\":\"user\",\"sessionId\":\"{branch}\",\"uuid\":\"u-copied\",\"version\":\"2.1.336\",\"timestamp\":\"2026-12-05T03:59:00.000Z\",\"forkedFrom\":{{\"sessionId\":\"{parent}\",\"messageUuid\":\"u-copied\"}},\"message\":{{\"role\":\"user\",\"content\":\"Plan the release\"}}}}\n"
+    );
+    stores.claude_session(
+        branch,
+        &(book + &copy + &harness::long_session(6, harness::Shape::default())),
+    );
+    let monitor = Monitor::spawn(Kind::V1, 3854, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    harness::open_list_host_page_with(&tab, &monitor, "mount=0");
+    harness::eval(
+        &tab,
+        "localStorage.setItem('am-prod-session-filter', '[\"recent\",\"blocked\",\"idle\"]'); 'ok'",
+    );
+    harness::open_list_host_page_with(&tab, &monitor, "");
+    until_list_drawn(&tab);
+    harness::until(
+        &tab,
+        &format!("!!document.querySelector('#tree .tree-row.session[data-session={parent:?}]')"),
+        "the parent's row drawn",
+        Duration::from_secs(10),
+        "(document.getElementById('tree') || {}).innerHTML",
+    );
+    let state = format!(
+        "(function () {{ var chip = document.querySelector('#tree [data-family-toggle]'); return {{ key: chip ? chip.dataset.familyToggle : null, says: chip ? chip.textContent.replace(/\\s+/g, ' ').trim() : null, branchRow: !!document.querySelector('#tree .tree-row.session[data-session={branch:?}]'), rows: document.querySelectorAll('#tree .tree-row.session').length }}; }})()"
+    );
+    let closed = harness::probe(&tab, &state);
+    // Opening the family is what reveals the branch, exactly as it reveals a fork.
+    harness::eval(
+        &tab,
+        "document.querySelector('#tree [data-family-toggle]') && document.querySelector('#tree [data-family-toggle]').click(); 'ok'",
+    );
+    harness::pause("family opened", Duration::from_millis(300));
+    let opened = harness::probe(&tab, &state);
+    drop(monitor);
+    assert_eq!(
+        closed["key"].as_str(),
+        Some(parent),
+        "the family's chip hangs on the PARENT's row, keyed by it: {closed:?}"
+    );
+    assert_eq!(
+        closed["says"].as_str(),
+        Some("⑂ 1"),
+        "and counts the branch as one fork of it: {closed:?}"
+    );
+    assert_eq!(
+        closed["branchRow"].as_bool(),
+        Some(false),
+        "the branch is inside the family, not a row of its own: {closed:?}"
+    );
+    assert_eq!(
+        closed["rows"].as_i64(),
+        Some(1),
+        "so the list shows one row for the family, not two: {closed:?}"
+    );
+    assert_eq!(
+        opened["branchRow"].as_bool(),
+        Some(true),
+        "and opening the family draws the branch's own row: {opened:?}"
+    );
+}
+
 /// The session list unmounts (#s430 stage 4, as the view's stage 7): mounted in a host's element,
 /// arranged like the Claude app, with a section's menu and the filter's sheet opened and closed so
 /// every listener it binds on the page is bound, `unmount()` removes every one of them (as the
