@@ -6,6 +6,9 @@
 //! `Replayer` / `replay` fold, the `SessionAccumulator` driver, and the shared message-handling
 //! helpers — lives in the engine's `model`. `parse_main` is the frozen `#[cfg(test)]` reference parser.
 
+use super::metrics::{
+    message_usage, COMPACT_USAGE, USAGE_CACHE_CREATION, USAGE_COST_USD, USAGE_CREDITS,
+};
 use claude_replay_engine::seam::*;
 use serde_json::Value;
 #[cfg(test)]
@@ -2634,8 +2637,106 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
 /// another inference the session paid for and the cost leaves out.
 const USAGE_ITERATION_TYPES: &[&str] = &["message", "advisor_message"];
 
+/// The keys inside an answer's `message.usage` that the cost or a card reads (#s882), the census's
+/// read half, on `TOOL_RESULT_READ`'s pattern. The census of a record's top level stops at
+/// `message`, so a key a client added beside these, a money key above all, reached no sweep.
+/// Measured on denali 2026-12-06, keys and value types only, over the 334,432 usage objects in
+/// this box's Claude store (1,273 transcripts with their sub-agents, client 2.1.331 to 2.1.337):
+/// the first seven on every one, `iterations` on all but 10. The gate's frozen transcripts (2.1.170
+/// to 2.1.220) write no key outside these lists, `speed` and `iterations` on 7,016 of 7,136.
+const USAGE_KEYS_READ: &[&str] = &[
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    // The 1-hour/5-minute split of the cache writes (#s359).
+    USAGE_CACHE_CREATION,
+    // A request's pricing class (#s56, #s78).
+    "service_tier",
+    "speed",
+    // Advisor calls (#s361), whose entry types have a census of their own.
+    "iterations",
+];
+
+/// The keys inside `message.usage` looked at and left unread (#s882), each with what was seen
+/// (the same measurement as `USAGE_KEYS_READ`). Adding one is the deliberate act the
+/// `TOOL_RESULT_KNOWN_IGNORED` list is: it says the key carries nothing the cost or a card uses.
+/// Three of them are known only for the values measured (`usage_value_known`), since another value
+/// would be money the cost does not price: any other is reported under the key's own row.
+const USAGE_KEYS_KNOWN_IGNORED: &[&str] = &[
+    // Where the request ran, an enumerated word: `global` on 334,539 objects here, null on the
+    // other 71, `not_available` on 7,130 of the gate's (null on 6). Anthropic prices `us` 1.1x on
+    // every token category for its newer models (data residency pricing), which neither the fold
+    // nor `pricing.json` applies, so it is known only as one of those words or null.
+    USAGE_INFERENCE_GEO,
+    // `{thinking_tokens}`, non-zero on 235,823 objects: a breakdown of `output_tokens`, which the
+    // cost already counts whole (above `output_tokens` on 4, so not always a strict subset, which
+    // changes nothing while the cost reads the total).
+    "output_tokens_details",
+    // `{web_search_requests, web_fetch_requests}`, both 0 on every one of the 334,600 objects here
+    // and the 7,016 in the gate's transcripts. Searches bill per thousand and the cost prices none,
+    // so it is known only while every count in it is 0 (or it is empty or null). The names inside
+    // it are not censused themselves: a new one is heard only once its count is above 0.
+    USAGE_SERVER_TOOL_USE,
+    // Null on every one of the 334,600 objects that carry it (client 2.1.331 on). By its name a
+    // credit the client spent where it fell back, which the cost would not price, so it is known
+    // only while null.
+    USAGE_FALLBACK_CREDIT,
+];
+
+/// `fallback_credit` inside `message.usage` (#s882): known while null, news with any other value.
+const USAGE_FALLBACK_CREDIT: &str = "fallback_credit";
+/// `inference_geo` inside `message.usage` (#s882): known while one of `USAGE_INFERENCE_GEO_KNOWN`
+/// or null.
+const USAGE_INFERENCE_GEO: &str = "inference_geo";
+/// The `inference_geo` words measured that carry no surcharge (#s882).
+const USAGE_INFERENCE_GEO_KNOWN: &[&str] = &["global", "not_available"];
+/// `server_tool_use` inside `message.usage` (#s882): known while every count in it is 0.
+const USAGE_SERVER_TOOL_USE: &str = "server_tool_use";
+
+/// Whether a known usage key's VALUE is one the census knows (#s882): only the three keys a value
+/// could turn into unpriced money are judged; every other known key is known whatever it holds.
+fn usage_value_known(k: &str, x: &Value) -> bool {
+    match k {
+        USAGE_FALLBACK_CREDIT => x.is_null(),
+        USAGE_INFERENCE_GEO => {
+            x.is_null()
+                || x.as_str()
+                    .is_some_and(|g| USAGE_INFERENCE_GEO_KNOWN.contains(&g))
+        }
+        USAGE_SERVER_TOOL_USE => {
+            x.is_null()
+                || x.as_object()
+                    .is_some_and(|o| o.values().all(|n| n.as_u64() == Some(0)))
+        }
+        _ => true,
+    }
+}
+
+/// The keys inside `v`'s `message.usage` outside the census (#s882), or known and holding a value
+/// it does not know (`usage_value_known`).
+/// `also_known` is an adapter's own usage keys (the QoderWork family's and the Qoder store's,
+/// `FAMILY_USAGE_KEYS`), so the same key on a Claude Code record is still reported.
+fn unknown_usage_keys<'a>(v: &'a Value, also_known: &[&str]) -> Vec<&'a str> {
+    let Some(usage) = message_usage(v).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    usage
+        .iter()
+        .filter(|(k, x)| {
+            let k = k.as_str();
+            !usage_value_known(k, x)
+                || !(USAGE_KEYS_READ.contains(&k)
+                    || USAGE_KEYS_KNOWN_IGNORED.contains(&k)
+                    || also_known.contains(&k))
+        })
+        .map(|(k, _)| k.as_str())
+        .collect()
+}
+
 /// Report each top-level key outside the census (#361), as `<type>.<key>`, while the sweep asks.
-fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
+/// So too each key inside `message.usage` outside its own census, as `<type>.usage.<key>` (#s882).
+fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str], also_known_usage: &[&str]) {
     for k in unknown_record_keys(v, ty, also_known) {
         note_unknown(
             "claude",
@@ -2645,8 +2746,17 @@ fn note_unknown_record_keys(v: &Value, ty: &str, also_known: &[&str]) {
             v.get("sessionId").and_then(|x| x.as_str()),
         );
     }
-    let iterations = v
-        .pointer("/message/usage/iterations")
+    for k in unknown_usage_keys(v, also_known_usage) {
+        note_unknown(
+            "claude",
+            UnknownAt::RecordKey,
+            &format!("{ty}.usage.{k}"),
+            v.get("version").and_then(|x| x.as_str()),
+            v.get("sessionId").and_then(|x| x.as_str()),
+        );
+    }
+    let iterations = message_usage(v)
+        .and_then(|u| u.get("iterations"))
         .and_then(Value::as_array);
     for kind in iterations
         .into_iter()
@@ -3045,14 +3155,16 @@ fn has_model_named(v: &Value) -> bool {
         .is_some_and(|m| !m.is_empty())
 }
 fn has_usage_credits(v: &Value) -> bool {
-    v.pointer("/message/usage/credits")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_CREDITS))
         .is_some_and(Value::is_number)
 }
 /// What the agent itself figured a call cost (#s662), which is the qwork family's own money:
 /// the Qwenwork mirror writes it only where it is above zero, so an absent one is a call that
 /// reported no cost rather than a key that moved.
 fn has_usage_cost_usd(v: &Value) -> bool {
-    v.pointer("/message/usage/cost_usd")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_COST_USD))
         .is_some_and(Value::is_number)
 }
 /// A COMPACTION, named by the fold's own gate rather than by the field being watched: `metrics.rs`
@@ -3069,7 +3181,8 @@ fn is_compact_boundary(v: &Value) -> bool {
     v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
 }
 fn has_compact_credits(v: &Value) -> bool {
-    v.pointer("/compactUsage/credits")
+    v.get(COMPACT_USAGE)
+        .and_then(|u| u.get(USAGE_CREDITS))
         .is_some_and(Value::is_number)
 }
 
@@ -3103,8 +3216,10 @@ fn has_model(v: &Value) -> bool {
         .and_then(Value::as_str)
         .is_some()
 }
+/// Read through the fold's own accessor (`metrics::message_usage`, #s868), as every usage row
+/// below is, so the row cannot stay on a path the cost has left.
 fn has_usage(v: &Value) -> bool {
-    v.pointer("/message/usage").is_some_and(Value::is_object)
+    message_usage(v).is_some_and(Value::is_object)
 }
 /// An answer that reports what it spent: the population of every row that watches a part of
 /// `usage`, so none of them reads its own denominator out of the thing it is watching (#s857).
@@ -3112,7 +3227,8 @@ fn answer_reports_usage(v: &Value) -> bool {
     is_answer(v) && has_usage(v)
 }
 fn has_cache_split(v: &Value) -> bool {
-    v.pointer("/message/usage/cache_creation")
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_CACHE_CREATION))
         .is_some_and(Value::is_object)
 }
 fn has_message_id(v: &Value) -> bool {
@@ -5636,13 +5752,14 @@ fn api_error_texts(v: &Value, content: &[Value]) -> Vec<String> {
 /// reveal action. `tokenize` is this over every line; the streaming driver (M9) calls it one
 /// line at a time so no whole-file `Vec<Message>` is ever built.
 pub(crate) fn decode_line(line: &str, cwd: &mut String, msgs: &mut Vec<Message>) {
-    decode_line_known(line, cwd, msgs, &[], &[], &[])
+    decode_line_known(line, cwd, msgs, &[], &[], &[], &[])
 }
 
 /// [`decode_line`] for an adapter that writes record types — and top-level keys (#361) — of its
 /// OWN on top of Claude's format: the QoderWork family's head rows (#359) and its extra keys, so
 /// they are known for the adapters that pass them alone (the family's, and the Qoder store's,
-/// #s468) and a Claude record that ever takes the same name is still reported.
+/// #s468) and a Claude record that ever takes the same name is still reported. `also_known_usage`
+/// does the same for the keys inside `message.usage` (#s882: the family's credits).
 /// `also_read_subtypes` names the `system` subtypes of its own this decoder folds for it (#s377:
 /// the family's `api_retry`), which through Claude's own decoder draw nothing and are reported as
 /// new.
@@ -5652,6 +5769,7 @@ pub(crate) fn decode_line_known(
     msgs: &mut Vec<Message>,
     also_known: &[&str],
     also_known_keys: &[&str],
+    also_known_usage: &[&str],
     also_read_subtypes: &[&str],
 ) {
     let line = line.trim();
@@ -5668,6 +5786,7 @@ pub(crate) fn decode_line_known(
         msgs,
         also_known,
         also_known_keys,
+        also_known_usage,
         also_read_subtypes,
     );
     // #s836, #s838: the names the person gave after an `@`, at the end of their own record.
@@ -5684,12 +5803,14 @@ fn decode_record(
     msgs: &mut Vec<Message>,
     also_known: &[&str],
     also_known_keys: &[&str],
+    also_known_usage: &[&str],
     also_read_subtypes: &[&str],
 ) {
-    // A new top-level key on a record we read (#361) — only while the `--unknown` sweep asks.
+    // A new top-level key on a record we read (#361), or inside its usage (#s882) — only while
+    // the `--unknown` sweep asks.
     if unknown_watching_keys() {
         if let Some(ty) = v.get("type").and_then(|t| t.as_str()) {
-            note_unknown_record_keys(v, ty, also_known_keys);
+            note_unknown_record_keys(v, ty, also_known_keys, also_known_usage);
         }
     }
     // Running-current (#173): each line that records a non-empty cwd moves the anchor
@@ -7536,7 +7657,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
         // reference takes them from it and checks the fold's use of them.
         names_before = {
             let mut made = Vec::new();
-            decode_record(&v, &mut cwd.clone(), &mut made, &[], &[], &[]);
+            decode_record(&v, &mut cwd.clone(), &mut made, &[], &[], &[], &[]);
             persons_mentions(&v, &made)
         };
         // Running-current (#173) — see `decode_line`; the golden reference mirrors it.
@@ -14840,7 +14961,15 @@ mod tests {
         let row = r#"{"type":"a-family-row-359","sessionId":"s-359","x":1}"#;
         let other = r#"{"type":"another-family-row-359","sessionId":"s-359"}"#;
         let (mut cwd, mut out) = (String::new(), Vec::new());
-        decode_line_known(row, &mut cwd, &mut out, &["a-family-row-359"], &[], &[]);
+        decode_line_known(
+            row,
+            &mut cwd,
+            &mut out,
+            &["a-family-row-359"],
+            &[],
+            &[],
+            &[],
+        );
         decode_line(other, &mut cwd, &mut out);
         let seen: Vec<String> = unknown_shapes()
             .into_iter()
@@ -15702,7 +15831,7 @@ mod tests {
     #[test]
     fn the_family_s_api_retry_is_drawn_as_claude_code_s_api_error_is() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let family = |line: &str| {
             let (mut cwd, mut out) = (String::new(), Vec::new());
@@ -15712,6 +15841,7 @@ mod tests {
                 &mut out,
                 FAMILY_RECORD_TYPES,
                 FAMILY_RECORD_KEYS,
+                FAMILY_USAGE_KEYS,
                 FAMILY_SYSTEM_SUBTYPES,
             );
             out
@@ -15780,7 +15910,7 @@ mod tests {
     #[test]
     fn the_mirror_s_changed_files_are_a_note_for_the_family_alone() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let family = |line: &str| {
             let (mut cwd, mut out) = (String::new(), Vec::new());
@@ -15790,6 +15920,7 @@ mod tests {
                 &mut out,
                 FAMILY_RECORD_TYPES,
                 FAMILY_RECORD_KEYS,
+                FAMILY_USAGE_KEYS,
                 FAMILY_SYSTEM_SUBTYPES,
             );
             out
@@ -16218,7 +16349,7 @@ mod tests {
     #[test]
     fn a_failure_a_retry_cannot_fix_says_so() {
         use crate::agents::qoderwork::discover::{
-            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES,
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
         };
         let jsonl = r##"
 {"type":"user","version":"2.1.322","sessionId":"s-s484","uuid":"u1","message":{"role":"user","content":"go on"}}
@@ -16271,6 +16402,7 @@ mod tests {
             &mut out,
             FAMILY_RECORD_TYPES,
             FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
             FAMILY_SYSTEM_SUBTYPES,
         );
         assert_eq!(
@@ -16428,8 +16560,10 @@ mod tests {
     /// fold that learns a SECOND usage path while the row stays on this one. No client writes
     /// such a key today — in either native store the one usage-ish key is `requestTokenAnchor`
     /// — so the mutated fold would credit exactly what the real one does and there is no
-    /// difference for a record to show. `the_fold_reads_one_usage_path_in_its_source` reads the
+    /// difference for a record to show. `the_fold_names_its_money_path_in_one_place` reads the
     /// fold's own source for it instead, which is what the day a second path appears looks like.
+    /// Since #s868 both sides take the path from `metrics::message_usage`, so the case below no
+    /// longer holds two copies of one string together: it holds the reading of that one path.
     #[test]
     fn the_qwork_usage_row_and_the_fold_read_one_path() {
         use claude_replay_engine::seam::TranscriptAdapter as _;
@@ -16537,60 +16671,143 @@ mod tests {
         assert!(!(row.present)(&silent) && !(row.present)(&anchored));
     }
 
-    /// #s860: the fold reads ONE usage path, read off its own source, because no record can show
-    /// it. A second path the fold learned while the coverage row stayed on `/message/usage`
-    /// would make the row read 0% while the cost quietly counted — and a fixture cannot catch
-    /// it, since no client writes such a key, so the mutated fold credits exactly what the real
-    /// one does.
+    /// #s860, #s868: the fold names its money path in ONE place, `metrics::MESSAGE_USAGE`, and
+    /// every coverage row that watches usage reads it through the same accessor
+    /// (`metrics::message_usage`). So CHANGING the path moves the rows by construction, and the
+    /// record-level case above holds the two readings of it to each other.
     ///
-    /// What it reads, measured twelve ways by the #s860 re-review rather than read off the code:
-    /// a `pointer("…")` literal, on ONE line, in `metrics.rs`, whose path begins `/message/` and
-    /// carries one of seven money-ish words. So `/message/tokenUsage` fails it and
-    /// `/message/content` does not — the scope is deliberate, since a census that fired on an
-    /// unrelated pointer would be a maintenance tax rather than a guard. The normalisation
-    /// swallows a genuine CHILD only, which the review measured where a naive `starts_with`
-    /// would have failed: `/message/usage/credits` and `/message/usage/iterations/0/credits`
-    /// stay green while `/message/usageTokens`, `/message/usage_v2` and `/message/usage2` are
-    /// each caught. FIVE ways to add a path go UNSEEN, and are the limit to state rather than to
-    /// widen: a `get("message")` chain, the same pointer in another file, a literal rustfmt
-    /// broke across lines, a path built from a `const`, and a money name outside those seven
-    /// (`/message/spend`); a money pointer not under `/message/` is outside it too, as the
-    /// fold's own `/cache_creation/ephemeral_1h_input_tokens` is. The real closure is one shared
-    /// `const` both this row and the fold read, which is production code (#s868).
+    /// What a shared const does NOT stop is the fold ADDING a second read beside it: a new
+    /// `pointer("/message/tokenUsage")` would make the cost count money the rows never ask
+    /// about, and no fixture can show it, since no client writes such a key. That is what this
+    /// case still reads the fold's source for, and since #s868 it reads it against the const
+    /// rather than a list of money words. Every string literal in the fold's own code
+    /// (`metrics.rs` up to its first `#[cfg(test)]`, comment lines left out) that begins
+    /// `"/message/`, in any form (`pointer`, `pointer_mut`, a `const`, a piece of a `concat!`),
+    /// must be one of the two non-money paths the fold reads (`/message/model`, `/message/id`)
+    /// or `MESSAGE_USAGE`'s own definition, which appears once. Measured by mutation (#s868):
+    /// red for a second read beside the accessor (`/message/tokenUsage`, `/message/spend`), the
+    /// same path written out again, a deeper read of it (`/message/usage/credits`), a
+    /// `pointer_mut`, a path held in a `const` of its own, a `concat!("/message/", …)` piece, and
+    /// a new non-money read (`/message/content`).
+    ///
+    /// Two choices here reverse #s860's census, each on purpose. It now fires on ANY new
+    /// `/message/` path, not only one carrying a money word: the word list missed
+    /// `/message/spend`, and the fold reads two non-money message paths in all, so the cost of
+    /// the wider net is one line in `NOT_MONEY` on the rare day the fold reads a new field of the
+    /// message. The narrower alternative is #s860's word list, with its known miss. And a deeper
+    /// read of the usage object, which #s860 let through as the same path, now fails with its own
+    /// message: it IS the same object, so the rows need not move, but written out it would keep
+    /// the old path when the const moved, which is the drift #s868 removes; it goes through
+    /// `message_usage` and a key const instead.
+    ///
+    /// What it still cannot see, stated rather than widened: a `get("message")` chain, a
+    /// `pointer("/message")` followed by `.get(…)`, a read in another file, non-test code placed
+    /// below the test module, and a path assembled at run time. It does fail, rather than pass
+    /// on less, where the cut moves up: the first `#[cfg(test)]` must open the test module, and
+    /// the scanned code must hold the fold's last reader and each listed non-money path. A money path outside `message` (the
+    /// compaction's `compactUsage`) takes its key from a shared const too, and is held by the
+    /// rows' end-to-end cases (`tests/field_coverage.rs`) rather than by this census.
+    ///
+    /// And the row NAMES, which are `--json` output and cannot be built from a const, are tied
+    /// to the consts here: a path moved for the cost must not leave a row named for the old one.
     #[test]
-    fn the_fold_reads_one_usage_path_in_its_source() {
-        let fold = include_str!("metrics.rs");
-        let mut money = std::collections::BTreeSet::new();
-        let mut rest = fold;
-        while let Some(at) = rest.find("pointer(\"/message/") {
-            rest = &rest[at + "pointer(\"".len()..];
-            let Some((path, _)) = rest.split_once('"') else {
-                break;
-            };
-            // A DEEPER read of the same object is the SAME path, not a second one: `model.rs`
-            // already reads `/message/usage/credits`, so a fold that reached further into the
-            // usage object must not fail this case telling its reader to move the coverage row,
-            // which watches that object and not a leaf of it.
-            let path = match path.strip_prefix("/message/usage") {
-                Some(rest) if rest.is_empty() || rest.starts_with('/') => "/message/usage",
-                _ => path,
-            };
-            let low = path.to_ascii_lowercase();
-            if [
-                "usage", "token", "credit", "cost", "price", "billing", "quota",
-            ]
-            .iter()
-            .any(|w| low.contains(w))
-            {
-                money.insert(path.to_string());
+    fn the_fold_names_its_money_path_in_one_place() {
+        use crate::agents::claude::metrics::MESSAGE_USAGE;
+        let source = include_str!("metrics.rs");
+        let (fold, after) = source
+            .split_once("#[cfg(test)]")
+            .expect("metrics.rs keeps its tests below the fold");
+        // The cut must fall where the fold's code ends, or this case reads part of it and
+        // passes on what it never saw: the first `#[cfg(test)]` opens the test module, and the
+        // slice holds the fold's last reader and each non-money path it reads (seen below).
+        assert!(
+            after.starts_with("\nmod "),
+            "the first #[cfg(test)] in metrics.rs must open its test module: a test-only item \
+             above the fold's last reader would cut this scan short"
+        );
+        assert!(
+            fold.contains("const MESSAGE_USAGE") && fold.contains("fn usage_tokens"),
+            "the cut must hold the fold's code, or this case reads nothing"
+        );
+        const NOT_MONEY: &[&str] = &["/message/model", "/message/id"];
+        let mut seen_not_money = std::collections::BTreeSet::new();
+        let mut definitions = 0;
+        let mut deeper = Vec::new();
+        let mut strays = Vec::new();
+        for line in fold.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            let mut rest = line;
+            while let Some(at) = rest.find("\"/message/") {
+                rest = &rest[at + 1..];
+                let path = rest.split_once('"').map_or(rest, |(p, _)| p);
+                if path == MESSAGE_USAGE {
+                    definitions += 1;
+                } else if path
+                    .strip_prefix(MESSAGE_USAGE)
+                    .is_some_and(|tail| tail.starts_with('/'))
+                {
+                    deeper.push(path.to_string());
+                } else if NOT_MONEY.contains(&path) {
+                    seen_not_money.insert(path);
+                } else {
+                    strays.push(path.to_string());
+                }
+                rest = &rest[path.len()..];
             }
         }
         assert_eq!(
-            money.into_iter().collect::<Vec<_>>(),
-            vec!["/message/usage".to_string()],
-            "the fold reads one usage path and the coverage row names it; a second one needs \
-             the row moved with it (#s860), not just a new pointer"
+            definitions, 1,
+            "the usage path is written once in the fold, as MESSAGE_USAGE, and read through \
+             message_usage everywhere else"
         );
+        assert_eq!(
+            seen_not_money.len(),
+            NOT_MONEY.len(),
+            "each listed non-money path is read in the scanned code: a missing one means the \
+             scan stopped short or the list is stale (saw {seen_not_money:?})"
+        );
+        // A deeper read of the SAME object is no second path (b5b06716): the rows watch the
+        // object, not a leaf. But written out it keeps the old path when the const moves, so
+        // it goes through the accessor and a key, as the credits and cost_usd reads do.
+        assert!(
+            deeper.is_empty(),
+            "read {deeper:?} as message_usage(v) and a key const, not as a path written out"
+        );
+        assert!(
+            strays.is_empty(),
+            "a new /message/ path {strays:?} is either another non-money read (list it in \
+             NOT_MONEY) or a second money path, which needs the coverage rows moved with it \
+             (#s860, #s868)"
+        );
+
+        // The row names. `assistant` + the pointer as dots is how every usage row is named.
+        let usage_row = format!("assistant{}", MESSAGE_USAGE.replace('/', "."));
+        let named = |list: &[CoverageField], name: &str| list.iter().any(|f| f.name == name);
+        for list in [
+            COVERAGE_FIELDS,
+            QODER_COVERAGE_FIELDS,
+            QWORK_FAMILY_COVERAGE_FIELDS,
+        ] {
+            assert!(
+                named(list, &usage_row),
+                "{usage_row} is a row of every list"
+            );
+        }
+        assert!(named(
+            QODER_COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_CREDITS}")
+        ));
+        assert!(named(
+            QODER_COVERAGE_FIELDS,
+            &format!("system.{COMPACT_USAGE}.{USAGE_CREDITS}")
+        ));
+        assert!(named(
+            QWORK_FAMILY_COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_COST_USD}")
+        ));
+        assert!(named(
+            COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_CACHE_CREATION}")
+        ));
     }
 
     /// #s361: an inference type the cost does not know is a `record.key` row, while the two it
@@ -16617,6 +16834,112 @@ mod tests {
                     && s.name == "assistant.usage.iterations.reviewer_message"),
             "a new type does: {shapes:?}"
         );
+    }
+
+    /// #s882: a key inside `message.usage` outside its census is a `record.key` row named
+    /// `<type>.usage.<key>`, beside every known one in the same object, so the census provably
+    /// ran on that object. `fallback_credit` is known while null, `inference_geo` for the words
+    /// measured and `server_tool_use` while its counts are 0, and each is news otherwise. The
+    /// family's credit keys are silent through the family's lists and reported through Claude's
+    /// own decoder, where they would mean Claude Code's format moved.
+    #[test]
+    fn an_unknown_usage_key_reports_and_the_known_ones_do_not() {
+        use crate::agents::qoderwork::discover::{
+            FAMILY_RECORD_KEYS, FAMILY_RECORD_TYPES, FAMILY_SYSTEM_SUBTYPES, FAMILY_USAGE_KEYS,
+        };
+        unknown_watch_keys(true);
+        let claude = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882a","uuid":"a1","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"iterations":[{"type":"message"}],"fallback_credit":null,"overage_credit_s882":0},"content":[{"type":"text","text":"known and one new"}]}}"##;
+        let fallback = r##"{"type":"assistant","version":"2.1.337","sessionId":"s-s882b","uuid":"a2","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1,"fallback_credit":0.25},"content":[{"type":"text","text":"a credit spent"}]}}"##;
+        let qoder = |sid: &str| {
+            format!(
+                r##"{{"type":"assistant","version":"1.1.86","sessionId":"{sid}","uuid":"a3","message":{{"role":"assistant","model":"auto","usage":{{"input_tokens":0,"output_tokens":0,"credits":2.5,"original_credits":2.5,"billable":true,"request_id":"r1","cost_usd":0.5}},"content":[{{"type":"text","text":"credits"}}]}}}}"##
+            )
+        };
+        let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+        // The census itself: the registry is the process's, and a key another case reported first
+        // keeps that case's example, so the keys every case may meet are read off the function.
+        assert_eq!(
+            unknown_usage_keys(&parse(claude), &[]),
+            vec!["overage_credit_s882"]
+        );
+        assert_eq!(
+            unknown_usage_keys(&parse(fallback), &[]),
+            vec![USAGE_FALLBACK_CREDIT]
+        );
+        // The two keys a value could make priced money: known for the values measured, reported
+        // for any other (`us` carries a 1.1x surcharge; a search count is unpriced spend).
+        let usage = |u: &str| {
+            parse(&format!(
+                r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":1,{u}}}}}}}"#
+            ))
+        };
+        for known in [
+            r#""inference_geo":"global""#,
+            r#""inference_geo":"not_available""#,
+            r#""inference_geo":null"#,
+            r#""server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}"#,
+            r#""server_tool_use":{}"#,
+            r#""server_tool_use":null"#,
+        ] {
+            assert!(unknown_usage_keys(&usage(known), &[]).is_empty(), "{known}");
+        }
+        for (news, key) in [
+            (r#""inference_geo":"us""#, USAGE_INFERENCE_GEO),
+            (r#""inference_geo":"eu""#, USAGE_INFERENCE_GEO),
+            (
+                r#""server_tool_use":{"web_search_requests":3,"web_fetch_requests":0}"#,
+                USAGE_SERVER_TOOL_USE,
+            ),
+            (
+                r#""server_tool_use":{"web_search_requests":0,"web_fetch_requests":2}"#,
+                USAGE_SERVER_TOOL_USE,
+            ),
+        ] {
+            assert_eq!(unknown_usage_keys(&usage(news), &[]), vec![key], "{news}");
+        }
+        let credited = parse(&qoder("s-s882c"));
+        let mut through_claude = unknown_usage_keys(&credited, &[]);
+        through_claude.sort_unstable();
+        assert_eq!(
+            through_claude,
+            vec![
+                "billable",
+                "cost_usd",
+                "credits",
+                "original_credits",
+                "request_id"
+            ]
+        );
+        assert!(unknown_usage_keys(&parse(&qoder("s-s882d")), FAMILY_USAGE_KEYS).is_empty());
+        // The wiring, by a key no other case writes: Claude's decoder reports it under `record.key`
+        // as `<type>.usage.<key>`, and the family's lists pass through to the same census.
+        let mut cwd = String::new();
+        let mut out = Vec::new();
+        decode_line(claude, &mut cwd, &mut out);
+        decode_line_known(
+            &claude.replace("s-s882a", "s-s882e"),
+            &mut cwd,
+            &mut out,
+            FAMILY_RECORD_TYPES,
+            FAMILY_RECORD_KEYS,
+            FAMILY_USAGE_KEYS,
+            FAMILY_SYSTEM_SUBTYPES,
+        );
+        let row = unknown_shapes()
+            .into_iter()
+            .find(|s| s.name == "assistant.usage.overage_credit_s882")
+            .expect("the new usage key is reported");
+        assert_eq!(row.at.as_str(), "record.key");
+        assert_eq!(
+            row.count, 2,
+            "once per record, through either decoder: {row:?}"
+        );
+        // The lists hold each key once, and the family's are none of Claude Code's.
+        let claude_lists = [USAGE_KEYS_READ, USAGE_KEYS_KNOWN_IGNORED].concat();
+        assert!(!USAGE_KEYS_READ
+            .iter()
+            .any(|k| USAGE_KEYS_KNOWN_IGNORED.contains(k)));
+        assert!(!FAMILY_USAGE_KEYS.iter().any(|k| claude_lists.contains(k)));
     }
 
     /// #s305: a reply the person cut off with Esc (2.1.311's `isAbortedMidStream`) is the

@@ -156,6 +156,28 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     "compactUsage",
 ];
 
+/// The keys the family writes inside an answer's `message.usage` beyond Claude Code's own (#s882),
+/// known to the family's adapters and the Qoder store's alone, as `FAMILY_RECORD_KEYS` are: the
+/// shared decoder reports for them under `claude`, so without this list each would read as a
+/// Claude Code key, and a Claude Code record carrying one is still news. No Qoder or QoderWork
+/// store is on denali (2026-12-06), so the Qoder keys come from the shapes the tests pin; the
+/// Qwenwork mirrors there (24 transcripts with their sub-agents, 1,927 usage objects) carry
+/// Claude's four token counts alone.
+pub(crate) const FAMILY_USAGE_KEYS: &[&str] = &[
+    // Read: Qoder's and QoderWork's money, the deduction (`design/qoder-credits-usd.md` INV-1).
+    crate::agents::claude::metrics::USAGE_CREDITS,
+    // Read: `false` on a failed call, which deducts nothing, so its credits are skipped.
+    "billable",
+    // Ignored: the figure before the client's adjustment; `credits` is the one deducted (A-1).
+    "original_credits",
+    // Ignored: QoderWork's id of the request (the shape pinned 2026-08-27). The fold keys an
+    // answer by `message.id` and the top-level `requestId`.
+    "request_id",
+    // Read: what the opencode engine figured a step cost, as the Qwenwork mirror writes it (#s662),
+    // only where above zero.
+    crate::agents::claude::metrics::USAGE_COST_USD,
+];
+
 /// QoderWork itself.
 pub(crate) const QODERWORK: Home = Home {
     agent: Agent::QODERWORK,

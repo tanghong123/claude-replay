@@ -119,6 +119,35 @@ fn a_new_top_level_key_is_reported_and_a_known_one_is_not() {
     assert_eq!(rows[0]["example"], SID);
 }
 
+/// #s882: a key inside `message.usage` outside its census is a `record.key` row named
+/// `assistant.usage.<key>`; the known keys beside it, and a null `fallback_credit`, are not.
+#[test]
+fn a_new_key_inside_usage_is_reported_and_the_known_ones_are_not() {
+    let root = scratch("usage-key");
+    let project = root.join("claude").join("-work-elsewhere");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join(format!("{SID}.jsonl")),
+        format!(
+            "{}\n{}\n",
+            r#"{"type":"user","cwd":"/work/elsewhere","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-09-25T00:00:00Z"}"#,
+            r#"{"type":"assistant","cwd":"/work/elsewhere","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","uuid":"a1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"iterations":[{"type":"message"}],"fallback_credit":null,"aUsageKeyNobodyHasSeen":0},"content":[{"type":"text","text":"hello"}]},"timestamp":"2026-09-25T00:00:01Z"}"#,
+        ),
+    )
+    .unwrap();
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    let rows: Vec<_> = rows(&out)
+        .into_iter()
+        .filter(|r| r["where"] == "record.key")
+        .collect();
+    assert_eq!(rows.len(), 1, "one new key inside usage: {out}");
+    assert_eq!(rows[0]["agent"], "claude");
+    assert_eq!(rows[0]["name"], "assistant.usage.aUsageKeyNobodyHasSeen");
+    assert_eq!(rows[0]["version"], "9.9.9");
+    assert_eq!(rows[0]["example"], SID);
+}
+
 #[test]
 fn since_trims_by_mtime_and_json_says_nothing_when_nothing_is_new() {
     let root = scratch("since");

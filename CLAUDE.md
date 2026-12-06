@@ -1811,7 +1811,14 @@ per record type (many keys are generic words), and the QoderWork family's own ke
 adapters and the Qoder store's alone (`FAMILY_RECORD_KEYS`). It walks every record's keys, so it
 runs only while the sweep asks (`unknown::watch_keys`): an ordinary parse pays nothing. (`promptId`
 itself was measured as a turn key and refused, #362: it groups the client's prompt cycles, not the
-reader's prompts.)
+reader's prompts.) The keys inside `message.usage` have a census of their own (#s882,
+`USAGE_KEYS_READ`/`USAGE_KEYS_KNOWN_IGNORED`, the family's in `FAMILY_USAGE_KEYS`), reported as
+`<type>.usage.<key>` beside `<type>.usage.iterations.<kind>`, so a money key a client adds is heard
+the day it arrives; three keys are known only for the values measured, since another would be
+money the cost does not price: `fallback_credit` while null, `inference_geo` while `global`,
+`not_available` or null (`us` is priced 1.1x), `server_tool_use` while its counts are 0
+(`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
 
 **Text the client wraps in tags is read from the record, not shown raw** (#s79, the owner: "claude
 now differentiates messages from another session, or including copy/pasted contents"). A message
@@ -2042,15 +2049,20 @@ uncredited, and the mirror's `usage.cost_usd`, the family's other declared money
 absence had left the helper's stated-cost leg holding nothing. So a reader who teaches the cost a
 nearer path without moving the row — leaving the
 row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
-goes red instead of drifting. For the one direction no record can show — a second money path the
-fold learned while the row stayed on this one — `the_fold_reads_one_usage_path_in_its_source`
-reads the fold's own source, and what it reads is stated rather than implied: a `pointer` literal,
-on one line, in `metrics.rs`, whose path begins `/message/` (so the fold's own
-`/cache_creation/ephemeral_1h_input_tokens` is outside it) and carries one of seven money-ish
-names, so `/message/tokenUsage` fails it
-and `/message/content` does not, while a `get` chain, another file, a line rustfmt broke, a
-`const` and a money name outside the seven go unseen (a deeper read of the same object is the same
-path). Where they are MEANT to differ is asserted with each reason, since the row asks what the
+goes red instead of drifting. **Since #s868 the path is in ONE place**: `MESSAGE_USAGE` and the
+accessor `message_usage` in the Claude `metrics.rs`, with the money leaves beside them as consts
+(`credits`, `cost_usd`, the `cache_creation` split, a compaction's `compactUsage`), and every
+usage coverage row reads through the same accessor and keys, so moving the path for the cost
+moves the rows. What a const cannot stop is the fold ADDING a second read beside it, which no
+record can show; `the_fold_names_its_money_path_in_one_place` reads the fold's own code for that,
+against the const: every `"/message/…` string literal there, in any form, must be `/message/model`,
+`/message/id` or the const's one definition, so a new path of any name fails it (the #s860 word
+list missed `/message/spend`), and so does a deeper read of the usage object written out, which
+belongs on the accessor; both reverse #s860's census on purpose, and its doc comment says why. A
+`get("message")` chain, a `pointer("/message")` then `.get(…)`, another file, non-test code below
+the test module and a path built at run time still go unseen; a cut that moved up fails it, since
+the scan must reach the fold's last reader and both non-money paths. It also ties
+the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
 CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
 billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
 nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the

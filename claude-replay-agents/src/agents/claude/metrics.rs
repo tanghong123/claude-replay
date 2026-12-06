@@ -10,6 +10,29 @@ use claude_replay_engine::seam::{
 };
 use serde_json::Value;
 
+/// Where an answer reports what it spent: the fold's ONE money path, and the one place every
+/// reader of it takes the path from (#s868). The coverage rows that watch usage (`has_usage` and
+/// the leaf rows in `model.rs`) go through `message_usage` too, so the path cannot be changed for
+/// the cost without moving the rows that say whether the client still writes it (#s860).
+pub(crate) const MESSAGE_USAGE: &str = "/message/usage";
+/// The credits inside a usage object (Qoder's and QoderWork's money, `design/qoder-credits-usd.md`
+/// INV-1), on an answer's `MESSAGE_USAGE` and on a compaction's `COMPACT_USAGE` alike.
+pub(crate) const USAGE_CREDITS: &str = "credits";
+/// What the agent itself figured a call cost, in dollars, inside an answer's usage (#s662: the
+/// Qwenwork opencode mirror's money).
+pub(crate) const USAGE_COST_USD: &str = "cost_usd";
+/// Claude's 1-hour/5-minute cache-write split inside an answer's usage (#s359), which prices the
+/// 1-hour writes at their own rate.
+pub(crate) const USAGE_CACHE_CREATION: &str = "cache_creation";
+/// A compaction's own usage, on its `compact_boundary` line: where Qoder CLI >= 1.1.86 keeps the
+/// summarization call's credits, and the only place it keeps them.
+pub(crate) const COMPACT_USAGE: &str = "compactUsage";
+
+/// An answer's usage object, read at `MESSAGE_USAGE`, by the fold and by the coverage rows alike.
+pub(crate) fn message_usage(v: &Value) -> Option<&Value> {
+    v.pointer(MESSAGE_USAGE)
+}
+
 /// Claude's per-line token/cost accumulator, folded through the shared
 /// `MetricsAccumulator` seam — so the streaming engine
 /// (`model::parse_stream`, M10) folds metrics in the same pass that builds blocks, and the
@@ -209,7 +232,7 @@ impl MetricsAcc {
             // CLI >= 1.1.86 credits live ONLY here, so without this fold that money is
             // lost entirely. Tokens and counters are the resumable state, so a resumed
             // fold keeps them without re-reading.
-            if let Some(cu) = v.get("compactUsage") {
+            if let Some(cu) = v.get(COMPACT_USAGE) {
                 // The call's own id: the record's uuid, namespaced so it can never collide
                 // with a `message.id/requestId`. A fork or copy carrying the same compaction
                 // line then merges by id instead of counting it twice (UsageKind::Call).
@@ -243,7 +266,7 @@ impl MetricsAcc {
                     }
                 }
                 let billable = cu.get("billable").and_then(Value::as_bool).unwrap_or(true);
-                if let Some(c) = cu.get("credits").and_then(Value::as_f64) {
+                if let Some(c) = cu.get(USAGE_CREDITS).and_then(Value::as_f64) {
                     // Read before the guard: a zero or unbillable credit is reported (#s869). On
                     // Qoder CLI >= 1.1.86 the credits live ONLY here.
                     self.saw_readable_usage = true;
@@ -287,7 +310,7 @@ impl MetricsAcc {
         let recorded = v.pointer("/message/model").and_then(|x| x.as_str());
         let m = self.named_model(recorded.unwrap_or(&self.model));
         // A reply another session's request produced (#s683) is priced in that session alone.
-        if let Some(u) = v.pointer("/message/usage").filter(|_| !copied_reply(v)) {
+        if let Some(u) = message_usage(v).filter(|_| !copied_reply(v)) {
             // Three distinct buckets so the footer can tell them apart: new input,
             // cache writes (new content, cached on first sight), and cache reads
             // (the whole context re-read every turn — the dominant number, kept
@@ -444,7 +467,7 @@ impl MetricsAcc {
             // deduct nothing — and `credits` (the actual deduction) is read over
             // `original_credits` (the pre-adjustment figure).
             let billable = u.get("billable").and_then(|x| x.as_bool()).unwrap_or(true);
-            if let Some(c) = u.get("credits").and_then(|x| x.as_f64()) {
+            if let Some(c) = u.get(USAGE_CREDITS).and_then(|x| x.as_f64()) {
                 // Read before the guard: a zero or unbillable credit is reported (#s869).
                 self.saw_readable_usage = true;
                 if billable && c > 0.0 {
@@ -454,7 +477,7 @@ impl MetricsAcc {
             // #s662: what the agent itself figured a call cost, in US dollars, as the Qwenwork
             // opencode mirror writes it (`cost_usd`, only where above zero), into micro-dollars
             // in `cost_usd_micro`. Claude Code writes no such key.
-            if let Some(c) = u.get("cost_usd").and_then(|x| x.as_f64()) {
+            if let Some(c) = u.get(USAGE_COST_USD).and_then(|x| x.as_f64()) {
                 // Read before the guard, as credits are (#s869).
                 self.saw_readable_usage = true;
                 if billable && c.is_finite() && c > 0.0 {
@@ -532,9 +555,9 @@ impl MetricsAcc {
             (Some("assistant"), Some(id)) if model != "<synthetic>" => AnswerLine::Part {
                 id: id.to_string(),
                 model,
-                output_tokens: v.pointer("/message/usage").and_then(|u| {
+                output_tokens: message_usage(v).and_then(|u| {
                     let n = u.get("output_tokens").and_then(Value::as_u64)?;
-                    (n > 0 || u.get("credits").is_none()).then_some(n)
+                    (n > 0 || u.get(USAGE_CREDITS).is_none()).then_some(n)
                 }),
             },
             (Some("user"), _) => AnswerLine::Request,
@@ -938,8 +961,12 @@ fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
         cache_creation,
         cache_read: count(usage.get("cache_read_input_tokens")),
         output: count(usage.get("output_tokens")),
-        cache_creation_1h: count(usage.pointer("/cache_creation/ephemeral_1h_input_tokens"))
-            .min(cache_creation),
+        cache_creation_1h: count(
+            usage
+                .get(USAGE_CACHE_CREATION)
+                .and_then(|c| c.get("ephemeral_1h_input_tokens")),
+        )
+        .min(cache_creation),
         ..Default::default()
     };
     read.then_some(tokens)
