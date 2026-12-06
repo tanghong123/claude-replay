@@ -48,6 +48,13 @@ pub struct Row {
     pub usual: Option<f64>,
     /// The newest version with enough records writes it clearly less often than `usual`.
     pub dropped: bool,
+    /// Which comparison LINE this row belongs to (#s855), as the adapter named it — `None` for
+    /// the one line every agent had before. Two rows of one agent and field that differ here are
+    /// two clients' rates, and neither is the other's past: `version` is the newest WITHIN this
+    /// line, so a reader comparing the two version strings is comparing nothing. Deliberately
+    /// not part of the `--json` row, which is built key by key where it is emitted and whose
+    /// shape the owner ruled on (#s861).
+    pub line: Option<String>,
 }
 
 impl Row {
@@ -122,15 +129,19 @@ impl Tally {
         }
     }
 
-    /// The report: one row per agent, version and field, newest version first within a field,
-    /// with the newest well-counted version of each field flagged when it fell [`DROP`] below
-    /// the best of the versions before it.
+    /// The report: one row per agent, version, field and LINE, newest version first within each
+    /// (field, line) group, with the newest well-counted version of each group flagged when it
+    /// fell [`DROP`] below the best of the versions before it.
     ///
-    /// The comparison is grouped by LINE as well as agent and field (#s855), so a version is
-    /// judged only against its own line's past. `Row` carries no line and the rows keep their
-    /// keys and values, so a reader of `--json` sees what it always saw; where no adapter names
-    /// a line — every agent but Qwenwork today — there is one group per (agent, field) exactly
-    /// as before, down to the order.
+    /// The comparison is grouped by line as well as agent and field (#s855), so a version is
+    /// judged only against its own line's past. The rows keep the keys and values the `--json`
+    /// stream emits, which is built key by key at its caller and does not carry
+    /// [`Row::line`], so a reader of `--json` sees the same fields it always saw; where no
+    /// adapter names a line — every agent but Qwenwork today — there is one group per (agent,
+    /// field) exactly as before, down to the order. Where one does, a field can have one row
+    /// per line, so `--json` is no longer unique per (agent, field, version) — two lines
+    /// stating the same version string give two rows — and a consumer keying on those three
+    /// merges them.
     pub fn rows(&self) -> Vec<Row> {
         let mut by_field: BTreeMap<GroupKey, Vec<VersionCounts>> = BTreeMap::new();
         for ((agent, line, version, field), (records, present)) in &self.counts {
@@ -140,7 +151,7 @@ impl Tally {
                 .push((version.clone(), *records, *present));
         }
         let mut out = Vec::new();
-        for ((agent, field, _line), mut versions) in by_field {
+        for ((agent, field, line), mut versions) in by_field {
             versions.sort_by(|a, b| version_order(&b.0, &a.0));
             // The newest version with enough records is the one judged; the rest are its past.
             let judged = versions.iter().position(|(_, n, _)| *n >= MIN_RECORDS);
@@ -162,6 +173,7 @@ impl Tally {
                     present,
                     usual: if is_judged { usual } else { None },
                     dropped: is_judged && usual.is_some_and(|u| u - rate > DROP),
+                    line: line.clone(),
                 });
             }
         }
@@ -306,7 +318,12 @@ mod tests {
             1928,
             2318,
         );
-        feed_line(&mut within, None, "1.1.71", 1058, 0);
+        // The native line's past is deliberately BELOW the engine line's 45.4%: at 100% the
+        // `usual` of a pooled run would be 100% too (pooling takes the best of both pasts), so
+        // the assertion below could not tell grouped from pooled and the whole block passed
+        // under either rule — the #s855 review measured exactly that. At 30% the two answers
+        // differ: grouped gives the native line's own 30%, pooled the engine line's 45.4%.
+        feed_line(&mut within, None, "1.1.71", 300, 700);
         feed_line(&mut within, None, "1.19.0", 0, 1058);
         let fired: Vec<_> = within.rows().into_iter().filter(|r| r.dropped).collect();
         assert_eq!(
@@ -316,8 +333,9 @@ mod tests {
         );
         assert_eq!(
             (fired[0].version.as_str(), fired[0].usual),
-            ("1.19.0", Some(1.0)),
-            "judged against its OWN past, 1.1.71, and not against the engine's 45%: {fired:?}"
+            ("1.19.0", Some(0.3)),
+            "judged against its OWN past, 1.1.71 at 30%, and not against the engine line's \
+             45.4%, which is what a pooled run would answer here: {fired:?}"
         );
     }
 

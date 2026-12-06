@@ -334,38 +334,55 @@ fn print_field_coverage(args: &Args) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    // For a person, one row per agent and field: the version judged (the newest with enough
-    // records — rows come newest first within a field), its rate, and the usual rate before it.
+    // For a person, one row per agent, field and comparison LINE: the version judged (the newest
+    // with enough records — rows come newest first within a line), its rate, and the usual rate
+    // before it.
+    //
+    // Per LINE, not per (agent, field), because the NEWEST column names a version and across
+    // lines there is no newest (#s855): the two strings come from different clients, which is
+    // the whole reason the comparison is grouped. Deduping across them picked by map order and,
+    // with no drop anywhere, showed the native line's 0.0% of 1,058 records while the mirrored
+    // line's same field was written 45.4% of 4,246 — under a column headed NEWEST, naming a
+    // version that was not the newest on the box. So a field that two clients of one agent both
+    // write gets a row each, and the line is named beside the agent.
     let mut shown: Vec<&claude_replay_core::coverage::Row> = Vec::new();
     for r in &rows {
-        let same =
-            |s: &&claude_replay_core::coverage::Row| s.agent == r.agent && s.field == r.field;
+        let same = |s: &&claude_replay_core::coverage::Row| {
+            s.agent == r.agent && s.field == r.field && s.line == r.line
+        };
         match shown.iter().position(same) {
             None => shown.push(r),
-            // A thin row gives way to a well-counted one — and a row that is NOT dropped gives
-            // way to one that is (#s855). Since the comparison is grouped by engine line, a
-            // mixed box can hold one JUDGED row per line for the same agent and field, and this
-            // table shows one of them: picking the healthy sibling would hide a real drop, which
-            // is the one thing the table is read for. A dropped row is always well-counted, since
-            // the flag is only set on the version judged, so this can never prefer a thin row.
+            // A thin row gives way to a well-counted one, and that is the whole rule: within a
+            // line the row this lands on is always the version JUDGED, since the judged one is
+            // the newest with enough records and every row ahead of it is thin. So no "prefer
+            // the dropped row" clause is needed here — at most one row of a line carries the
+            // flag, and it is that one. Deduping across lines DID need such a clause, and got
+            // the rest wrong anyway, which is why the key above holds the line.
             Some(i)
-                if (shown[i].records < claude_replay_core::coverage::MIN_RECORDS
-                    && r.records >= claude_replay_core::coverage::MIN_RECORDS)
-                    || (!shown[i].dropped && r.dropped) =>
+                if shown[i].records < claude_replay_core::coverage::MIN_RECORDS
+                    && r.records >= claude_replay_core::coverage::MIN_RECORDS =>
             {
                 shown[i] = r
             }
             Some(_) => {}
         }
     }
+    // The AGENT column holds `agent/line` where a line is named, and widens to fit it — only
+    // then, so a box whose adapters name none prints exactly what it printed before.
+    let named = shown.iter().any(|r| r.line.is_some());
+    let agent_w = if named { 18 } else { 8 };
+    let who = |r: &claude_replay_core::coverage::Row| match &r.line {
+        Some(line) => format!("{}/{line}", r.agent),
+        None => r.agent.to_string(),
+    };
     println!(
-        "{:<8} {:<46} {:<12} {:>8} {:>7} {:>7}",
+        "{:<agent_w$} {:<46} {:<12} {:>8} {:>7} {:>7}",
         "AGENT", "FIELD", "NEWEST", "RECORDS", "RATE", "USUAL"
     );
     for r in &shown {
         println!(
-            "{:<8} {:<46} {:<12} {:>8} {:>6.1}% {:>7}{}",
-            r.agent,
+            "{:<agent_w$} {:<46} {:<12} {:>8} {:>6.1}% {:>7}{}",
+            who(r),
             r.field,
             r.version,
             r.records,

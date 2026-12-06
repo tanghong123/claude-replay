@@ -170,13 +170,74 @@ fn a_drop_inside_one_engine_line_is_still_shown_to_a_person() {
     );
     let (out, err, ok) = run(&root, &["--field-coverage", "--agent", "qwenwork"]);
     assert!(ok, "{err}");
-    let usage_row = out
-        .lines()
-        .find(|l| l.contains("assistant.message.usage"))
-        .unwrap_or_default();
+    // Both lines get a row for the field, and the mirror's carries the drop. Found by its LINE
+    // label rather than by position: the native line sorts first, so a search for the first row
+    // naming the field would answer about the healthy client.
+    let row_of = |line: &str| {
+        out.lines()
+            .find(|l| l.contains("assistant.message.usage ") && l.contains(line))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mirrored = row_of("qwenwork/opencode");
     assert!(
-        usage_row.contains("DROPPED") && usage_row.contains("1.19.0-beta-26120101"),
-        "the engine version that stopped writing usage is the row shown: {out}"
+        mirrored.contains("DROPPED") && mirrored.contains("1.19.0-beta-26120101"),
+        "the engine version that stopped writing usage is shown, and flagged: {out}"
+    );
+    let native = row_of("qwenwork ");
+    assert!(
+        native.contains("1.1.71") && !native.contains("DROPPED"),
+        "and the healthy native line keeps its own row, unflagged: {out}"
+    );
+}
+
+/// With NO drop in either line, a person still sees BOTH (#s855 review).
+///
+/// The regression this holds: one row per (agent, field) picked by map order, so the native
+/// line — `None`, which sorts first — won whatever its version or record count, and on the
+/// owner's own box that printed 0.0% of 1,058 records under a column headed NEWEST while the
+/// same field was written 45.4% of 4,246 on the mirrored line. Neither drop case covers it,
+/// both having a drop to prefer.
+#[test]
+fn two_engine_lines_with_no_drop_both_reach_a_person() {
+    let root = scratch("engine-lines-both");
+    qwork_session(
+        &root.join("opencode-mirror").join("-work-mirror"),
+        "0f0e0d0c-0000-4000-8000-00000000085a",
+        "1.18.18-beta-26111701",
+        40,
+        true,
+    );
+    // The app's own store: a version that sorts FIRST here, fewer records, nothing written.
+    qwork_session(
+        &root.join("qwenwork").join("-work-native"),
+        "0f0e0d0c-0000-4000-8000-00000000085b",
+        "1.1.71",
+        25,
+        false,
+    );
+    let (out, err, ok) = run(&root, &["--field-coverage", "--agent", "qwenwork"]);
+    assert!(ok, "{err}");
+    let usage: Vec<&str> = out
+        .lines()
+        .filter(|l| l.contains("assistant.message.usage "))
+        .collect();
+    assert_eq!(
+        usage.len(),
+        2,
+        "one row per line, neither hiding the other: {out}"
+    );
+    assert!(
+        usage
+            .iter()
+            .any(|l| l.contains("qwenwork/opencode") && l.contains("1.18.18-beta-26111701")),
+        "the mirrored line's own newest version, with its own rate: {out}"
+    );
+    assert!(
+        usage
+            .iter()
+            .any(|l| l.contains("1.1.71") && !l.contains("opencode")),
+        "and the native line's, named apart from it: {out}"
     );
 }
 
@@ -246,7 +307,7 @@ fn a_field_the_newest_version_stopped_writing_is_flagged() {
     assert!(
         table
             .lines()
-            .any(|l| l.contains("assistant.message.usage") && l.contains("DROPPED")),
+            .any(|l| l.contains("assistant.message.usage ") && l.contains("DROPPED")),
         "{table}"
     );
 }

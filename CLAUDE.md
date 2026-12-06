@@ -1853,22 +1853,35 @@ No choice of DENOMINATOR fixes it, which is why the fix is not a declaration: th
 pooled, being keyed by version already, so the defect was in the COMPARISON. `TranscriptAdapter::
 coverage_line` answers which line a transcript belongs to (`None`, the default, is the one line
 every other agent has), `Tally::record` keeps its meaning and `record_in_line` carries a line, and
-`rows()` groups by (agent, field, line); `Row` is unchanged and the line is never emitted, so the
-`--json` row keeps its keys and values, and with no line named the grouping is what it always was,
-down to the order. The family answers by PROVENANCE — a transcript under one of the mirrors this
-crate writes — never by the shape of a version string, since the projector writes the family's
-ordinary shapes precisely so every reader takes a mirror as any other transcript. An adapter that
+`rows()` groups by (agent, field, line); the line rides on `Row` but is never emitted, the
+`--json` row being built key by key at its caller, so that stream keeps its keys and values, and
+with no line named the grouping is what it always was, down to the order. Where a line IS named a
+field can have a row per line, so `--json` is no longer unique per (agent, field, version) — two
+lines stating one version string give two rows — and the daily review, which keys a dropped row
+`<field>@<version>`, merges them. The family answers by PROVENANCE — a transcript under one of
+the mirrors this crate writes — never by the shape of a version string, since the projector
+writes the family's ordinary shapes precisely so every reader takes a mirror as any other
+transcript. An adapter that
 pools engines without naming them keeps the default and keeps the defect: the report cannot tell
 apart lines the adapter does not. Today the engine line sorts newest (18 beats 1 at the second
 component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
-engine's, which a client 1.19 would, and that is the direction the cases are written in. The
-person's table, which shows one row per agent and field, now prefers a DROPPED row when it must
-choose, or a healthy sibling line would hide a real drop. The cases are
+engine's, which a client 1.19 would, and that is the direction the cases are written in. **The
+person's table shows one row per agent, field and LINE**, the line named beside the agent
+(`qwenwork/opencode`) and that column widened only where one is, so a box whose adapters name
+none prints what it always printed. Per line because the table's NEWEST column names a version
+and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
+by map order, which with no drop anywhere showed the native line's 0.0% of 1,058 while the same
+field was written 45.4% of 4,246 on the mirrored one. Within a line the row shown is always the
+version JUDGED, every row ahead of it being thin, so no preference beyond thin-gives-way-to-
+well-counted is needed. The cases are
 `two_engine_lines_of_one_agent_are_never_each_others_past` (the lines apart, the same counts
-pooled, and a real drop inside one line),
-`two_engine_lines_of_one_family_are_not_each_others_past` and
-`a_drop_inside_one_engine_line_is_still_shown_to_a_person` (both end-to-end through the binary over
-a store holding both lines). **Which records a row is asked of decides what it can catch** (#s850): a row
+pooled, and a drop inside one line judged against that line's own past, which is set BELOW the
+other line's rate so the assertion can tell grouped from pooled),
+`two_engine_lines_of_one_family_are_not_each_others_past`,
+`a_drop_inside_one_engine_line_is_still_shown_to_a_person` and
+`two_engine_lines_with_no_drop_both_reach_a_person` (the last three end-to-end through the binary
+over a store holding both lines). **Which records a row is asked of decides what it can catch**
+(#s850): a row
 asked only of the records that already carry what it watches has nothing left to count when the
 field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
 Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then
