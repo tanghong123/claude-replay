@@ -2050,8 +2050,10 @@ moves the rows. What a const cannot stop is the fold ADDING a second read beside
 record can show; `the_fold_names_its_money_path_in_one_place` reads the fold's own code for that,
 against the const: every `"/message/…` string literal there, in any form, must be `/message/model`,
 `/message/id` or the const's one definition, so a new path of any name fails it (the #s860 word
-list missed `/message/spend`). A `get("message")` chain, another file and a path built at run time
-still go unseen. It also ties the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
+list missed `/message/spend`), and so does a deeper read of the usage object written out, which
+belongs on the accessor; both reverse #s860's census on purpose, and its doc comment says why. A
+`get("message")` chain, another file and a path built at run time still go unseen. It also ties
+the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
 CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
 billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
 nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
