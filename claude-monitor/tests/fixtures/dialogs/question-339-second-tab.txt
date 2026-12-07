@@ -1,0 +1,19 @@
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   ~/code/petrel
+
+❯ Ask which plots to count and which tally sheet to use.
+
+⏺ Let me ask.
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Plots ✔   Sheet   Submit
+
+  Which tally sheet should the counts go on?
+  ❯ 1. Paper
+       The waterproof field sheet.
+    2. Tablet
+       The survey app, synced at the hut.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel

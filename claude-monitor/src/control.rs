@@ -1367,11 +1367,16 @@ fn herdr_box_body(lines: &[&str]) -> Option<(std::ops::Range<usize>, bool)> {
     // box. Here that indented line stops the search and the pair it forms is refused.
     // What it costs is a draft whose wrapped line begins with `─`, which reads `Missing` rather
     // than `Draft`, as it did under the old finder: a hold, never a send into the wrong place.
+    // Claude Code 2.1.339's "Exit plan mode?" (#s903) draws no `─` line at all: its top is a
+    // run of `▔` (U+2594), drawn on every plan dialog measured (23 of 216 screens, every one a
+    // plan dialog, none an idle box in plan mode). So that line stops the search too, and the
+    // pair it forms is refused the same way.
+    const PLAN_TOP: char = '\u{2594}';
     let rule_like = |line: &&str| {
         visible_cells(line, &mut false)
             .iter()
             .find(|(c, _)| !c.is_whitespace())
-            .is_some_and(|(c, _)| *c == RULE)
+            .is_some_and(|(c, _)| *c == RULE || *c == PLAN_TOP)
     };
     let is_rule = |line: &str| {
         let cells = visible_cells(line, &mut false);
@@ -3420,9 +3425,9 @@ mod tests {
     }
 
     /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
-    /// is. These are the 19 real screens `dialog.rs` is built on (18 that are no box, and
-    /// `no-dialog.txt`, which is one), so this is the dialog leg of the guard answered from
-    /// measured screens rather than from shapes I invented.
+    /// is. These are the real screens `dialog.rs` is built on (2.1.312's 19: 18 that are no box,
+    /// and `no-dialog.txt`, which is one; and 2.1.339's 8, #s903, none a box), so this is the
+    /// dialog leg of the guard answered from measured screens rather than from shapes I invented.
     ///
     /// It also pins WHICH test does the refusing, because that turned out not to be the one the
     /// comments assumed. At least 9 of these draw TWO rules at column 0, full width, so the
@@ -3471,7 +3476,7 @@ mod tests {
                 boxes_found += 1;
             }
         }
-        assert!(seen >= 19, "expected the fixture set, saw {seen}");
+        assert!(seen >= 27, "expected the fixture set, saw {seen}");
         assert!(
             boxes_found >= 9,
             "these screens' rule pairs are accepted and the PROMPT is what refuses them — if \
@@ -3599,16 +3604,17 @@ mod tests {
             "the gap measured with five agents"
         );
         assert_eq!(herdr_input_line(&five_agents), InputLine::Empty);
-        // AND THE DEFECT THIS DOES NOT CLOSE (#s871, open): a box that has scrolled up, with a
-        // screen below it that drew no rules of its own — a dialog whose frame is `▔` and whose
-        // pointed row is indented, so nothing below is a rule and nothing below is a prompt. The
-        // last pair on screen is the stale box's, and its body line is a column-0 prompt with
-        // only a dim placeholder after it, so it reads as a live empty box and a send would type
-        // into the dialog. Every mark this task tightened was measured against this screen by
-        // mutation and leaves it reading Empty; a bound on the distance to the foot refused it
-        // and had to go, for the reason the case above records. This assertion holds the CURRENT
-        // behaviour, not the wanted one: when #s871 lands it becomes Missing, and that failure
-        // is the signal, not a regression.
+        // A box that has scrolled up, with a screen below it that drew no rules of its own: a
+        // dialog whose frame is `▔` and whose pointed row is indented. #s867's marks all left it
+        // reading as a live empty box, and a bound on the distance to the foot, which refused
+        // it, had to go for the reason the case above records. #s871 found the shape unreachable
+        // on 2.1.337 (a `▔` frame came only from the fullscreen renderer, which clears the
+        // screen). It reads Missing since #s903: 2.1.339's "Exit plan mode?" has a `▔` top and
+        // no `─` line at all, so a line opening with `▔` now stops the finder's search as an
+        // indented `─` does, and the pair it forms is refused. Of 216 captured screens, the 22
+        // that draw a `▔` below the old pair's top are all plan dialogs with fewer than two `─`
+        // lines, no box before and none after. A dialog with no frame mark at all is still read
+        // through the stale box.
         let stale = box_at(
             &["a reply above"],
             &[
@@ -3624,8 +3630,8 @@ mod tests {
         );
         assert_eq!(
             herdr_input_line(&stale),
-            InputLine::Empty,
-            "#s871 is open: a stale box above an unrecognised dialog still reads as live"
+            InputLine::Missing,
+            "a stale box above a dialog framed by `▔` reads as live"
         );
     }
 
@@ -3671,7 +3677,16 @@ mod tests {
             );
             dialogs += 1;
         }
-        assert_eq!(dialogs, 18, "every real screen that is no box was read");
+        // 2.1.312's 18 and 2.1.339's 8 (#s903). 2.1.339's "Exit plan mode?" draws no `─` line,
+        // only a `▔` top, which is what the search must stop at.
+        assert_eq!(dialogs, 26, "every real screen that is no box was read");
+        // And only there: such a line ABOVE a live box, as a dialog that went leaves it in the
+        // scrollback, leaves the box read as it is.
+        let plan_top: String = std::iter::repeat_n('\u{2594}', 119).collect();
+        assert_eq!(
+            herdr_input_line(&format!("{plan_top}\n   Exit plan mode?\n{stale}")),
+            InputLine::Empty
+        );
     }
 
     /// #s226: the send's checks, in order — the pane must be PROVEN this session's by herdr's own

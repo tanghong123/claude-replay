@@ -12,6 +12,14 @@
 //! A layout this does not know is no dialog (`parse` answers `None`): the page then offers
 //! nothing to tap. The fingerprint names the dialog's stable parts, so an answer typed against a
 //! dialog that changed or went is refused rather than read by whatever is there now.
+//!
+//! Claude Code 2.1.339 draws a question its own way (#s903, measured in a herdr pane and a tmux
+//! pane): indented under the rule, headed `Ask · Ridge` (or a row of tabs, `Ask  Plots ✔   Sheet
+//! Submit`), its written answer "Type something else" and last, no "Chat about this", and a foot
+//! that opens with "↑/↓ to navigate"; a permission's foot opens with "Tab to amend". The keys are
+//! the ones above, but for a question with several choices: there Tab only moves the cursor to a
+//! `Submit` row and Enter on a choice flips its tick, so such a question in that layout is no
+//! dialog here until its submit is built.
 
 use serde_json::{json, Value};
 
@@ -130,6 +138,45 @@ fn tabs(line: &str) -> Option<Vec<Tab>> {
     (!tabs.is_empty()).then_some(tabs)
 }
 
+/// The head of a question as Claude Code 2.1.339 draws it (#s903): `Ask · Ridge` over one
+/// question, or a row of its parts, `Ask  Plots ✔   Sheet   Submit`, a part answered marked `✔`
+/// after its name and the row ending at Submit.
+enum Ask {
+    One(String),
+    Parts(Vec<Tab>),
+}
+
+fn ask_head(line: &str) -> Option<Ask> {
+    let t = line.trim();
+    if let Some(h) = t.strip_prefix("Ask \u{b7} ") {
+        let h = h.trim();
+        return (!h.is_empty()).then(|| Ask::One(h.to_string()));
+    }
+    let mut parts: Vec<&str> = t
+        .strip_prefix("Ask  ")?
+        .split("  ")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.pop()? != "Submit" {
+        return None;
+    }
+    let tabs: Vec<Tab> = parts
+        .into_iter()
+        .map(|p| match p.strip_suffix(" \u{2714}") {
+            Some(label) => Tab {
+                label: label.trim().to_string(),
+                done: true,
+            },
+            None => Tab {
+                label: p.to_string(),
+                done: false,
+            },
+        })
+        .collect();
+    (!tabs.is_empty()).then_some(Ask::Parts(tabs))
+}
+
 /// A question's own header when it is the only one: ` ☐ Ridge`.
 fn header(line: &str) -> Option<&str> {
     line.trim()
@@ -160,6 +207,9 @@ fn is_foot(line: &str) -> bool {
             "Enter to select",
             "Enter to confirm",
             "ctrl+g to edit",
+            // 2.1.339 (#s903): a question's foot, and a permission's.
+            "\u{2191}/\u{2193} to navigate",
+            "Tab to amend",
         ]
         .iter()
         .any(|f| t.starts_with(f))
@@ -210,9 +260,9 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             continue;
         }
         // A line indented past its choice's number continues it: its description, or its label
-        // wrapped. "Next" closes a list of ticks.
+        // wrapped. "Next" closes a list of ticks, and 2.1.339's "Submit" (#s903).
         let indent = line.len() - line.trim_start().len();
-        if t == "Next" && indent > base {
+        if (t == "Next" || t == "Submit") && indent > base {
             end = i;
             continue;
         }
@@ -287,8 +337,30 @@ pub fn parse(screen: &str) -> Option<Dialog> {
         choices,
         plan_file: None,
     };
+    // 2.1.339's question (#s903), told by its own head: its last choice is the written answer.
+    let mut asked_339 = false;
     // A question's own markers decide first, so one worded "Do you want …?" stays a question.
-    if let Some(t) = tabs(first_line) {
+    if let Some(ask) = ask_head(first_line) {
+        // Its ticks are submitted from a Submit row, which these steps do not yet reach.
+        if multi {
+            return None;
+        }
+        asked_339 = true;
+        d.text = joined(&head[first_at + 1..]);
+        match ask {
+            Ask::One(h) => d.title = h,
+            Ask::Parts(tabs) => {
+                d.tabs = tabs;
+                let labels: Vec<&str> = d.choices.iter().map(|c| c.label.as_str()).collect();
+                if labels == ["Submit answers", "Cancel"] {
+                    // The review: the answers, and the line the client drew over them before.
+                    d.kind = Kind::Review;
+                    d.detail = std::mem::take(&mut d.text);
+                    d.text = "Ready to submit your answers?".into();
+                }
+            }
+        }
+    } else if let Some(t) = tabs(first_line) {
         d.tabs = t;
         if let Some(from) = head.iter().position(|l| l.trim() == "Review your answers") {
             d.kind = Kind::Review;
@@ -363,12 +435,16 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     // The written answer's choice: by its label, or by its PLACE once typing has replaced the label
     // with the text — a question's is the one just above "Chat about this", a plan's the one that
     // says it approves with this feedback.
+    // 2.1.339's is its last choice, with no "Chat about this" after it (#s903).
     let chat = d.choices.iter().position(|c| c.label == "Chat about this");
+    let last = d.choices.len() - 1;
     let kind = d.kind;
     for (i, c) in d.choices.iter_mut().enumerate() {
         c.free_text = match kind {
             Kind::Question => {
-                c.label.trim_end_matches('.') == "Type something" || (!multi && chat == Some(i + 1))
+                c.label.trim_end_matches('.') == "Type something"
+                    || (!multi && chat == Some(i + 1))
+                    || (asked_339 && i == last)
             }
             Kind::Plan => {
                 c.description.contains("approve with this feedback")
@@ -1041,5 +1117,140 @@ mod tests {
         );
         let one = parse(&fixture("plan-one-line-foot.txt")).expect("a dialog");
         assert_eq!(one.plan_file.as_deref(), Some("~/.claude/plans/tally.md"));
+    }
+
+    /// #s903: Claude Code 2.1.339's question, as it drew it in a herdr pane: `Ask · Ridge` over
+    /// the question, the choices indented, the written answer "Type something else" and last, and
+    /// a foot that opens with the arrows. A digit still picks; the written answer is still its
+    /// digit, the text and one Enter.
+    #[test]
+    fn a_2_1_339_question_offers_its_choices_and_a_written_answer() {
+        let d = parse(&fixture("question-339-single.txt")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Question);
+        assert_eq!(d.title, "Ridge");
+        assert_eq!(d.text, "Which ridge should the survey start on?");
+        assert!(!d.multi);
+        assert!(d.tabs.is_empty());
+        assert_eq!(
+            labels(&d),
+            [
+                (1, "North ridge"),
+                (2, "South ridge"),
+                (3, "East ridge"),
+                (4, "Type something else")
+            ]
+        );
+        assert_eq!(
+            d.choices[1].description,
+            "The petrel burrows, quieter in the morning."
+        );
+        assert!(d.choices[0].cursor);
+        assert!(d.choices[3].free_text);
+        assert!(d.choices[..3].iter().all(|c| !c.free_text));
+        assert_eq!(
+            steps(&d, &Answer::Choice(2)).unwrap(),
+            [Step::Type("2".into())]
+        );
+        assert_eq!(
+            steps(&d, &Answer::Text("Start at the hut".into())).unwrap(),
+            [
+                Step::Type("4".into()),
+                Step::Cursor(4),
+                Step::Type("Start at the hut".into()),
+                Step::Label(4, "Start at the hut".into(), "Type something else".into()),
+                Step::Key("enter"),
+            ]
+        );
+        // Typing replaces the label with the text: the choice is still the written answer, by its
+        // place, and the dialog is still the one the answer named.
+        let typed = parse(&fixture("question-339-typed.txt")).expect("a dialog");
+        assert_eq!(typed.choices[3].label, "Start where the wind drops");
+        assert!(typed.choices[3].free_text && typed.choices[3].cursor);
+        assert_eq!(typed.fingerprint(), d.fingerprint());
+    }
+
+    /// #s903: 2.1.339's question in parts: a row of tabs, each answered part marked `✔`, then a
+    /// review whose `1` submits (measured: two digits and a `1` answered both parts).
+    #[test]
+    fn a_2_1_339_question_in_parts_reads_its_tabs_and_its_review() {
+        let d = parse(&fixture("question-339-second-tab.txt")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Question);
+        assert_eq!(d.text, "Which tally sheet should the counts go on?");
+        assert_eq!(
+            d.tabs,
+            [
+                Tab {
+                    label: "Plots".into(),
+                    done: true
+                },
+                Tab {
+                    label: "Sheet".into(),
+                    done: false
+                }
+            ]
+        );
+        assert_eq!(
+            labels(&d),
+            [(1, "Paper"), (2, "Tablet"), (3, "Type something else")]
+        );
+        assert!(d.choices[2].free_text);
+
+        let r = parse(&fixture("question-339-review.txt")).expect("a dialog");
+        assert_eq!(r.kind, Kind::Review);
+        assert_eq!(r.detail, "Plots:  Plot A\nSheet:  Tablet");
+        assert!(r.tabs.iter().all(|t| t.done));
+        assert_eq!(labels(&r), [(1, "Submit answers"), (2, "Cancel")]);
+        assert!(r.choices.iter().all(|c| !c.free_text));
+        assert_eq!(
+            steps(&r, &Answer::Choice(1)).unwrap(),
+            [Step::Type("1".into())]
+        );
+    }
+
+    /// #s903: 2.1.339's question with ticks submits from a `Submit` row (Tab moves the cursor
+    /// there, Enter on a choice flips its tick, measured), which the steps above do not reach: so
+    /// it is no dialog here, and the card says to answer it in the session. Nor is the client's
+    /// "Exit plan mode?" with no plan file, which no layout here ever read.
+    #[test]
+    fn a_2_1_339_question_with_ticks_and_a_bare_exit_from_plan_mode_are_no_dialog() {
+        assert_eq!(parse(&fixture("question-339-multi.txt")), None);
+        assert_eq!(parse(&fixture("plan-exit-no-file-339.txt")), None);
+    }
+
+    /// #s903: 2.1.339's permission prompts, whose foot opens with "Tab to amend": Yes and No alone.
+    #[test]
+    fn a_2_1_339_permission_prompt_offers_yes_and_no() {
+        let d = parse(&fixture("permission-339-bash.txt")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Permission);
+        assert_eq!(d.title, "Bash command");
+        assert_eq!(d.text, "Do you want to proceed?");
+        assert_eq!(d.note, "Count the survey's lines into counts/today.txt");
+        assert_eq!(
+            d.detail,
+            "mkdir -p counts && wc -l < survey.csv > counts/today.txt"
+        );
+        assert_eq!(labels(&d), [(1, "Yes"), (4, "No")]);
+        assert!(steps(&d, &Answer::Choice(3)).is_err(), "auto mode");
+
+        let c = parse(&fixture("permission-339-create.txt")).expect("a dialog");
+        assert_eq!(c.kind, Kind::Permission);
+        assert_eq!(c.title, "Create file");
+        assert_eq!(c.text, "Do you want to create today.txt?");
+        assert_eq!(c.note, "counts/today.txt");
+        assert_eq!(labels(&c), [(1, "Yes"), (3, "No")]);
+    }
+
+    /// #s903: the head that marks 2.1.339's layout is read only as the client draws it.
+    #[test]
+    fn the_2_1_339_head_is_read_only_as_drawn() {
+        assert!(matches!(ask_head("  Ask \u{b7} Ridge"), Some(Ask::One(h)) if h == "Ridge"));
+        assert!(ask_head("  Ask \u{b7} ").is_none(), "no header");
+        assert!(
+            ask_head("  Ask  Plots   Sheet").is_none(),
+            "a row of parts ends at Submit"
+        );
+        assert!(ask_head("  Ask  Submit").is_none(), "with a part before it");
+        assert!(ask_head("  Ask me which ridge").is_none());
+        assert!(ask_head("Asked \u{b7} Ridge").is_none());
     }
 }
