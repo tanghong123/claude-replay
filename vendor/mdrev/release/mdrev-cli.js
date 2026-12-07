@@ -2228,8 +2228,35 @@ function hostNotify(file = process.env.MDREV_NOTIFY_FILE) {
       return { host: null, error: "the host's notification settings name a link mdrev refuses (MDREV_NOTIFY_FILE): it must be an https pattern, or plain http on this machine, with no white space, control or bidirectional character" };
     host.link = d.link;
   }
+  const emails = (list4) => Array.isArray(list4) ? list4.filter((e) => typeof e === "string").map((e) => e.trim().toLowerCase()) : void 0;
   if (Array.isArray(d.quiet))
-    host.quiet = d.quiet.filter((e) => typeof e === "string").map((e) => e.trim().toLowerCase());
+    host.quiet = emails(d.quiet);
+  const more = d;
+  const qm = emails(more.quietMentions);
+  if (qm)
+    host.quietMentions = qm;
+  const qs = emails(more.quietSubscriptions);
+  if (qs)
+    host.quietSubscriptions = qs;
+  if (more.project !== void 0) {
+    if (typeof more.project !== "string" || !more.project.trim() || more.project.length > 200 || UNSAFE_TEXT.test(more.project))
+      return { host: null, error: "the host's notification settings name a project that is not a name (MDREV_NOTIFY_FILE)" };
+    host.project = more.project.trim();
+  }
+  if (more.settings !== void 0) {
+    if (typeof more.settings !== "string" || !usableLink(more.settings, { loopback: true }))
+      return { host: null, error: "the host's notification settings name a settings page mdrev refuses (MDREV_NOTIFY_FILE): https, or plain http on this machine" };
+    host.settings = more.settings;
+  }
+  if (more.languages !== void 0) {
+    if (!more.languages || typeof more.languages !== "object" || Array.isArray(more.languages))
+      return { host: null, error: "the host's notification settings name readers' languages that are not a list of them (MDREV_NOTIFY_FILE)" };
+    const languages = {};
+    for (const [email, lang] of Object.entries(more.languages))
+      if (lang === "zh-Hans")
+        languages[email.trim().toLowerCase()] = "zh-Hans";
+    host.languages = languages;
+  }
   const c = d.channels;
   if (c !== void 0) {
     if (!Array.isArray(c) || c.some((x) => typeof x !== "string" || !CHANNEL_NAME.test(x)))
@@ -18484,9 +18511,19 @@ function mdvExtensions(src) {
 
 // packages/engine/dist/parse.js
 var processor;
-function parseMd(src) {
-  processor ??= unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkDirective).freeze();
-  const tree = processor.parse(src);
+var noAutolinks;
+function gfmWithoutAutolinks(options) {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push(combineExtensions([gfmFootnote(), gfmStrikethrough(options), gfmTable(), gfmTaskListItem()]));
+  (data.fromMarkdownExtensions ??= []).push([gfmFootnoteFromMarkdown(), gfmStrikethroughFromMarkdown(), gfmTableFromMarkdown(), gfmTaskListItemFromMarkdown()]);
+}
+var mayHoldAutolink = (src) => /@|www|http|&(?:#|[a-z][a-z\d]*;)/i.test(src);
+function build(autolinks) {
+  return unified().use(remarkParse).use(autolinks ? remarkGfm : gfmWithoutAutolinks, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkDirective).freeze();
+}
+function parseMd(src, autolinks = mayHoldAutolink(src)) {
+  const parser = autolinks ? processor ??= build(true) : noAutolinks ??= build(false);
+  const tree = parser.parse(src);
   mdvExtensions(src)(tree);
   return tree;
 }
@@ -33815,6 +33852,7 @@ var DROPPED = [
 ];
 var FILTER_KEPT_TAGS = new Set([...defaultSchema.tagNames ?? [], ...ALSO_RENDERED].map((t) => t.toLowerCase()));
 var FILTER_DROPPED_TAGS = new Set(DROPPED);
+var COMMENT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g;
 var HREF_SCHEMES = ["http", "https", "mailto"];
 var SRC_SCHEMES = ["http", "https"];
 function schemaWith(slot) {
@@ -34263,7 +34301,7 @@ function makeHandlers(opts, policy2, cleaned) {
     } : policy2 === "escape" ? {
       html(state2, node2, parent) {
         const value2 = String(node2.value);
-        if (/^\s*(?:<!--(?!-?>)(?:(?!--!?>)[\s\S])*--!?>\s*)+$/.test(value2))
+        if (value2.replace(COMMENT, "").trim() === "")
           return void 0;
         const block2 = !parent || parent.type === "root" || parent.type === "blockquote" || parent.type === "listItem";
         const code4 = {
@@ -34449,8 +34487,9 @@ function sizeBar(where) {
      * A diagram is the one thing on the page whose cost a reader can feel, and
      * it is drawn in their browser rather than served \u2014 so when a document
      * takes a while to settle, this says which diagram spent the time instead
-     * of leaving them to guess. Empty until a draw completes, and it collapses
-     * to nothing when it is.
+     * of leaving them to guess. Empty until a draw completes; empty or not, it
+     * takes no room from the bar's rows, so nothing moves when it fills
+     * (styles.css, #s4043).
      *
      * OUTSIDE the button group. Inside it, the number sat in the bordered row
      * like a control that did nothing, top-aligned against buttons that were
@@ -35270,7 +35309,7 @@ function agentLabel(a) {
 // packages/core/dist/shared.js
 init_annotations();
 import { spawn as spawn5 } from "node:child_process";
-import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes2, randomInt } from "node:crypto";
 import { existsSync as existsSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync6, readdirSync as readdirSync4, renameSync as renameSync5, rmSync as rmSync3, statSync as statSync4, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir4, hostname as hostname2, userInfo } from "node:os";
 import { basename as basename2, dirname as dirname4, join as join9 } from "node:path";
@@ -35404,34 +35443,51 @@ function parseSshGreeting(text9) {
 }
 function remoteHost(remote) {
   const r = remote.trim();
-  const url = /^(https?|ssh|git\+ssh|ssh\+git):\/\/(?:([^@/]+)@)?(\[[^\]/]+\]|[^/:]+)(?::(\d+))?\//i.exec(r);
-  if (url) {
-    const scheme = url[1].toLowerCase();
-    if (scheme.startsWith("http"))
-      return { kind: "https", host: url[3].toLowerCase() };
-    return { kind: "ssh", host: url[3].replace(/^\[(.*)\]$/, "$1").toLowerCase(), user: url[2], port: url[4] };
-  }
-  const bracketed = /^(?:([^@/[\]]+)@)?\[([^\]/]+)\]:(?!\/)(.+)$/.exec(r);
-  if (bracketed) {
-    let user = bracketed[1];
-    let host = bracketed[2];
-    let port;
-    const at = host.lastIndexOf("@");
-    if (at >= 0) {
-      user = host.slice(0, at);
-      host = host.slice(at + 1);
-    }
-    const hp = /^([^:]+):(\d+)$/.exec(host);
-    if (hp) {
-      host = hp[1];
-      port = hp[2];
-    }
-    return { kind: "ssh", host: host.toLowerCase(), user, port };
-  }
+  const https = /^https?:\/\/(?:[^@/]+@)?(\[[^\]/]+\]|[^/:]+)(?::(\d+))?\//i.exec(r);
+  if (https)
+    return { kind: "https", host: https[1].toLowerCase(), port: https[2] };
+  const ssh = /^(?:ssh|git\+ssh|ssh\+git):\/\/([^/]+)\//i.exec(r.replace(/%([0-9a-f]{2})/gi, (_, h2) => String.fromCharCode(parseInt(h2, 16))));
+  if (ssh)
+    return sshTarget(ssh[1]);
+  const bracketed = /^((?:[^@/[\]]+@)?\[[^\]/]+\]):(?!\/)(.+)$/.exec(r);
+  if (bracketed)
+    return sshTarget(bracketed[1]);
   const scp = /^(?:([^@/]+)@)?([^:/\\]+):(?!\/)(.+)$/.exec(r);
   if (scp && !/^[a-z]:\\/i.test(r) && scp[2].includes("."))
     return { kind: "ssh", host: scp[2].toLowerCase(), user: scp[1] };
   return null;
+}
+var gitPort = (s2) => /^\d+$/.test(s2) && Number(s2) < 65536 ? s2 : void 0;
+function sshTarget(a) {
+  const userAt = a.indexOf("@[");
+  const open = userAt >= 0 ? userAt + 1 : 0;
+  const close2 = a[open] === "[" ? a.indexOf("]", open + 1) : -1;
+  let target = a;
+  let port;
+  if (close2 > open) {
+    target = a.slice(0, open) + a.slice(open + 1, close2);
+    const colon = a.indexOf(":", close2 + 1);
+    if (colon >= 0)
+      port = gitPort(a.slice(colon + 1));
+  } else {
+    const colon = a.indexOf(":");
+    if (colon >= 0) {
+      const after = a.slice(colon + 1);
+      port = gitPort(after);
+      if (port !== void 0 || after === "")
+        target = a.slice(0, colon);
+    }
+  }
+  if (port === void 0) {
+    const colon = target.indexOf(":");
+    const inner = colon >= 0 ? gitPort(target.slice(colon + 1)) : void 0;
+    if (inner !== void 0) {
+      port = inner;
+      target = target.slice(0, colon);
+    }
+  }
+  const at = target.lastIndexOf("@");
+  return { kind: "ssh", host: target.slice(at + 1).toLowerCase(), user: at >= 0 ? target.slice(0, at) : void 0, port };
 }
 function matches(email, server) {
   const e = email.trim().toLowerCase();
@@ -35468,7 +35524,7 @@ function runQuiet(cmd, args, o = {}) {
     delete env2.MDREV_VIEWER_KEY;
     const child = (() => {
       try {
-        return spawn3(cmd, args, { env: env2, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+        return spawn3(cmd, args, { env: env2, detached: true, stdio: ["pipe", "pipe", "pipe"], ...o.cwd ? { cwd: o.cwd } : {} });
       } catch {
         return null;
       }
@@ -35477,7 +35533,9 @@ function runQuiet(cmd, args, o = {}) {
       return done(null);
     const out = [];
     const err = [];
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch {
@@ -35492,7 +35550,7 @@ function runQuiet(cmd, args, o = {}) {
     });
     child.on("close", (code4) => {
       clearTimeout(timer);
-      done({ code: code4 ?? 1, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8") });
+      done({ code: code4 ?? 1, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8"), ...timedOut ? { timedOut: true } : {} });
     });
     child.stdin.on("error", () => void 0);
     child.stdin.end(o.input ?? "");
@@ -35535,14 +35593,17 @@ var defaultLookup = async (remote, cwd) => {
     return linked.email ? { user: linked.user, host: where.host, emails: [linked.email], via: "the linked credential, its email from the host" } : { user: linked.user, host: where.host, emails: [], via: "the linked credential" };
   }
   if (where.kind === "https") {
-    const r = await runQuiet("git", ["-C", cwd, "credential", "fill"], { input: `protocol=https
-host=${where.host}
+    const asked = where.port ? `${where.host}:${where.port}` : where.host;
+    const url = remote.trim();
+    if (/[\r\n\0]/.test(url))
+      return { unknown: `the store's address holds a line break, so git is not asked which account it uses` };
+    const r = await runQuiet("git", ["-C", cwd, "credential", "fill"], { input: `url=${url}
 
 ` });
     user = r && r.code === 0 ? parseCredentialUsername(r.out) : null;
     via = "git credential helper";
     if (!user)
-      return { unknown: `git has no stored credential for ${where.host} to say which account it uses` };
+      return { unknown: `git has no stored credential for ${asked} to say which account it uses` };
   } else {
     const target = `${where.user ?? "git"}@${where.host}`;
     const r = await runQuiet("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ...where.port ? ["-p", where.port] : [], "--", target]);
@@ -35578,6 +35639,11 @@ function checkedLine(email, server) {
   return `checked: this machine pushes to ${server.host ?? "the store's server"} as the account ${server.user}, and ${email} is that account's email`;
 }
 
+// packages/core/dist/shell-word.js
+function shellWord(s2) {
+  return /^[A-Za-z0-9_@%+:,./-][A-Za-z0-9_@%+=:,./-]*$/.test(s2) ? s2 : `'${s2.replace(/'/g, `'\\''`)}'`;
+}
+
 // packages/core/dist/visibility.js
 import { spawn as spawn4 } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -35602,7 +35668,7 @@ function notesRepository(url) {
 }
 function createHint(url) {
   const m = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(anonymousUrl(url) ?? "");
-  return m ? `gh repo create ${m[1]} --private` : null;
+  return m ? `gh repo create ${shellWord(m[1])} --private` : null;
 }
 var REPLAY = /^http\.(.*\.)?(proxy|proxyauthmethod|sslverify|sslcainfo|sslcapath|version|lowspeedlimit|lowspeedtime)$/i;
 function run2(cmd, args, o) {
@@ -35685,7 +35751,7 @@ function switchInRefFor(remote, readers) {
     const create3 = notes ? createHint(notes) : null;
     return {
       ok: false,
-      why: `${remote} can be read by anyone, so the switch that turns shared review on (where a push tells people, and its link), and then every thread with every reviewer's name and email, would be public. A public project keeps its review store in a private repository of its own: ${notes ?? "<repo>-notes"}. Create it, private and empty${create3 ? ` (${create3})` : ""}; then mdrev --review-pointer --store ${notes ?? "<its URL>"} names it in .mdrev.json`
+      why: `${remote} can be read by anyone, so the switch that turns shared review on (where a push tells people, and its link), and then every thread with every reviewer's name and email, would be public. A public project keeps its review store in a private repository of its own: ${notes ?? "<repo>-notes"}. Create it, private and empty${create3 ? ` (${create3})` : ""}; then mdrev --review-pointer --store ${notes ? shellWord(notes) : "<its URL>"} names it in .mdrev.json`
     };
   }
   if (readers === "unknown") {
@@ -35714,6 +35780,44 @@ async function switchInRef(remote, cwd) {
     return switchInRefFor(remote, "unknown");
   const open = await publicRepository(remote, cwd);
   return switchInRefFor(remote, open === true ? "public" : open === false ? "members" : "unknown");
+}
+
+// packages/core/dist/notify-words.js
+var plural = (n, one4, many) => n === 1 ? one4 : many;
+var EN = {
+  docLine: ({ n, path: path2, from, agent, notes, replies }) => `${n} new note${plural(n, "", "s")} on ${path2} from ${from}${agent ? " (agent-assisted)" : ""} \u2014 ${notes} new thread${plural(notes, "", "s")}, ${replies} repl${plural(replies, "y", "ies")}`,
+  openLine: ({ commit, path: path2, link: link3 }) => `  ${commit ? `at ${commit.slice(0, 8)} \xB7 ` : ""}open it: mdrev ${path2}${link3 ? ` \xB7 ${link3}` : ""}`,
+  subjectNotes: ({ n, path: path2, from }) => `${n} new note${plural(n, "", "s")} on ${path2} from ${from}`,
+  subjectNotesMany: ({ n, docs, from }) => `${n} new notes on ${docs} documents from ${from}`,
+  subjectMentioned: ({ from, on }) => `${from} mentioned you on ${on}`,
+  subjectReplied: ({ from, on }) => `${from} replied in a discussion you took part in on ${on}`,
+  mentionHead: ({ from, on, snippet, agent }) => `${from} mentioned you on ${on}: ${snippet}${agent ? " (agent-assisted)" : ""}`,
+  replyHead: ({ from, on, snippet, agent }) => `${from} replied on ${on}: ${snippet}${agent ? " (agent-assisted)" : ""}`,
+  reason: ({ reason: reason2, project: project2, from, settings }) => {
+    const why = reason2.why === "mentioned" ? `You got this because ${from} mentioned you.` : reason2.why === "replied" ? "You got this because you took part in this discussion." : reason2.scope === "project" ? `You got this because you subscribe to the whole repository ${project2}.` : `You got this because you subscribe to ${reason2.path}.`;
+    if (!settings)
+      return why;
+    return `${why} ${reason2.why === "subscribed" ? "Unsubscribe" : "Turn these off"}: ${settings}`;
+  }
+};
+var ZH = {
+  docLine: ({ n, path: path2, from, agent, notes, replies }) => `${from}${agent ? "\uFF08\u667A\u80FD\u4F53\u534F\u52A9\uFF09" : ""} \u5728 ${path2} \u4E0A\u6709 ${n} \u6761\u65B0\u6279\u6CE8\uFF1A${notes} \u4E2A\u65B0\u8BA8\u8BBA\uFF0C${replies} \u6761\u56DE\u590D`,
+  openLine: ({ commit, path: path2, link: link3 }) => `  ${commit ? `\u7248\u672C ${commit.slice(0, 8)} \xB7 ` : ""}\u6253\u5F00\uFF1Amdrev ${path2}${link3 ? ` \xB7 ${link3}` : ""}`,
+  subjectNotes: ({ n, path: path2, from }) => `${from} \u5728 ${path2} \u4E0A\u6709 ${n} \u6761\u65B0\u6279\u6CE8`,
+  subjectNotesMany: ({ n, docs, from }) => `${from} \u5728 ${docs} \u7BC7\u6587\u6863\u4E0A\u6709 ${n} \u6761\u65B0\u6279\u6CE8`,
+  subjectMentioned: ({ from, on }) => `${from} \u5728 ${on} \u4E0A @ \u4E86\u4F60`,
+  subjectReplied: ({ from, on }) => `${from} \u56DE\u590D\u4E86\u4F60\u53C2\u4E0E\u7684\u8BA8\u8BBA\uFF08${on}\uFF09`,
+  mentionHead: ({ from, on, snippet, agent }) => `${from} \u5728 ${on} \u4E0A @ \u4E86\u4F60\uFF1A${snippet}${agent ? "\uFF08\u667A\u80FD\u4F53\u534F\u52A9\uFF09" : ""}`,
+  replyHead: ({ from, on, snippet, agent }) => `${from} \u5728 ${on} \u4E0A\u56DE\u590D\uFF1A${snippet}${agent ? "\uFF08\u667A\u80FD\u4F53\u534F\u52A9\uFF09" : ""}`,
+  reason: ({ reason: reason2, project: project2, from, settings }) => {
+    const why = reason2.why === "mentioned" ? `\u4F60\u6536\u5230\u8FD9\u6761\uFF0C\u662F\u56E0\u4E3A ${from} @ \u4E86\u4F60\u3002` : reason2.why === "replied" ? "\u4F60\u6536\u5230\u8FD9\u6761\uFF0C\u662F\u56E0\u4E3A\u4F60\u53C2\u4E0E\u4E86\u8FD9\u6761\u8BA8\u8BBA\u3002" : reason2.scope === "project" ? `\u4F60\u6536\u5230\u8FD9\u6761\uFF0C\u662F\u56E0\u4E3A\u4F60\u8BA2\u9605\u4E86\u6574\u4E2A\u4ED3\u5E93 ${project2}\u3002` : `\u4F60\u6536\u5230\u8FD9\u6761\uFF0C\u662F\u56E0\u4E3A\u4F60\u8BA2\u9605\u4E86 ${reason2.path}\u3002`;
+    if (!settings)
+      return why;
+    return `${why}${reason2.why === "subscribed" ? "\u9000\u8BA2" : "\u4E0D\u60F3\u6536"}\uFF1A${settings}`;
+  }
+};
+function notifyWords(locale) {
+  return locale === "zh-Hans" ? ZH : EN;
 }
 
 // packages/core/dist/service-mode.js
@@ -35900,10 +36004,12 @@ var LOCK_STALE_MS = 1e4;
 var ServiceError = class extends Error {
   status;
   answered;
-  constructor(status, message, answered = status !== 0) {
+  body;
+  constructor(status, message, answered = status !== 0, body3 = null) {
     super(message);
     this.status = status;
     this.answered = answered;
+    this.body = body3;
   }
 };
 async function ask(joined, method, path2, body3, timeoutMs = ASK_MS) {
@@ -35930,7 +36036,7 @@ async function ask(joined, method, path2, body3, timeoutMs = ASK_MS) {
     throw new ServiceError(0, `the service did not answer (${r.status} from in front of it)`, false);
   }
   if (!r.ok)
-    throw new ServiceError(r.status, parsed?.error ?? `the service answered ${r.status}`);
+    throw new ServiceError(r.status, parsed?.error ?? `the service answered ${r.status}`, true, parsed);
   return parsed;
 }
 async function registeredRepos(joined, o = {}) {
@@ -35960,7 +36066,13 @@ async function registeredRepos(joined, o = {}) {
     return usable?.repos ?? null;
   }
 }
-var run3 = (cwd, args) => new Promise((done) => execFile3("git", args, { cwd, maxBuffer: 16 << 20 }, (e, out, err) => done({ code: e ? typeof e.code === "number" ? e.code : 1 : 0, out: String(out), err: String(err) })));
+var run3 = (cwd, args, input, env2) => new Promise((done) => {
+  const child = execFile3("git", args, { cwd, maxBuffer: 16 << 20, ...env2 ? { env: { ...process.env, ...env2 } } : {} }, (e, out, err) => done({ code: e ? typeof e.code === "number" ? e.code : 1 : 0, out: String(out), err: String(err) }));
+  if (input === void 0)
+    return;
+  child.stdin?.on("error", () => void 0);
+  child.stdin?.end(input);
+});
 function addressOf(url) {
   const a = url.trim();
   const scp = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)(.+)$/.exec(a);
@@ -36119,6 +36231,30 @@ async function flush(mode, timeoutMs = ASK_MS) {
   return { sent, dropped, ...cursor ? { cursor } : {} };
 }
 var checkoutFile = (id, root5) => join8(repoDir(id), "checkouts", `${createHash("sha256").update(root5).digest("hex").slice(0, 16)}.json`);
+var effectiveFile = (id) => join8(repoDir(id), "effective.json");
+function effectiveBranches(id) {
+  const kept = readJson(effectiveFile(id));
+  const out = /* @__PURE__ */ new Map();
+  for (const [note, e] of Object.entries(kept?.notes ?? {}))
+    if (typeof e?.branch === "string" && e.branch)
+      out.set(note, e);
+  return out;
+}
+function keepEffective(id, got) {
+  if (!Array.isArray(got.effective))
+    return;
+  const kept = readJson(effectiveFile(id));
+  const notes = { ...kept?.notes ?? {} };
+  for (const d of got.deleted)
+    if (typeof d?.id === "string")
+      delete notes[d.id];
+  for (const e of got.effective) {
+    if (typeof e?.id !== "string" || typeof e.branch !== "string" || !e.branch)
+      continue;
+    notes[e.id] = { branch: e.branch, ...typeof e.mark === "string" ? { mark: e.mark } : {} };
+  }
+  writeJson(effectiveFile(id), { effectiveAt: typeof got.effectiveAt === "number" ? got.effectiveAt : kept?.effectiveAt ?? 0, notes });
+}
 var statting = /* @__PURE__ */ new Map();
 function goneOnce(root5) {
   let pending = statting.get(root5);
@@ -36152,7 +36288,8 @@ async function pull(mode, timeoutMs = ASK_MS) {
   const until = Date.now() + timeoutMs;
   const file = checkoutFile(mode.repo.id, mode.root);
   const state2 = readJson(file) ?? { root: mode.root, cursor: "0" };
-  const from = (since) => ask(mode.joined, "GET", `/api/device/notes/${mode.repo.id}?since=${encodeURIComponent(since)}`, void 0, Math.max(1, until - Date.now()));
+  const effectiveAt = readJson(effectiveFile(mode.repo.id))?.effectiveAt ?? 0;
+  const from = (since) => ask(mode.joined, "GET", `/api/device/notes/${mode.repo.id}?since=${encodeURIComponent(since)}${since === "0" ? "" : `&effectiveAt=${effectiveAt}`}`, void 0, Math.max(1, until - Date.now()));
   let got = await from(state2.cursor);
   if (!got.reset && state2.generation && got.generation && got.generation !== state2.generation)
     got = { ...await from("0"), reset: true };
@@ -36186,6 +36323,7 @@ async function pull(mode, timeoutMs = ASK_MS) {
       changed++;
       await writeSidecar(mode.root, path2, next2);
     }
+    keepEffective(mode.repo.id, got);
     writeJson(file, { root: mode.root, cursor: got.cursor, ...got.generation ? { generation: got.generation } : {}, answered: Date.now() });
     await dropGoneCheckouts(mode.repo.id, file);
     return changed;
@@ -36309,10 +36447,56 @@ function firstPriorIn(h2, kept, c) {
   }
   return null;
 }
+function firstOtherwiseIn(h2, kept, same2, tip) {
+  const mine = kept.get(tip);
+  for (let p2 = h2.commits.get(tip)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
+    if (!h2.commits.has(p2))
+      return OUTSIDE;
+    if (kept.has(p2) && !same2(mine, kept.get(p2)))
+      return p2;
+  }
+  return null;
+}
+function isAncestorIn(h2, a, b) {
+  const seen = /* @__PURE__ */ new Set();
+  const next2 = [...h2.commits.get(b)?.parents ?? []];
+  for (let p2 = next2.shift(); p2 !== void 0; p2 = next2.shift()) {
+    if (p2 === a)
+      return true;
+    if (seen.has(p2))
+      continue;
+    seen.add(p2);
+    next2.push(...h2.commits.get(p2)?.parents ?? []);
+  }
+  return false;
+}
+function saidOnFirstLine(h2, kept, same2, tip, before) {
+  const mine = kept.get(tip);
+  for (let p2 = h2.commits.get(before)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
+    if (!h2.commits.has(p2))
+      return false;
+    if (kept.has(p2) && same2(mine, kept.get(p2)))
+      return true;
+  }
+  return false;
+}
+function leavingFirstLine(h2, kept, tip, before) {
+  let child = tip;
+  for (let p2 = h2.commits.get(tip)?.parents[0]; p2 !== void 0; p2 = h2.commits.get(p2)?.parents[0]) {
+    if (p2 === before)
+      return child;
+    if (!h2.commits.has(p2))
+      break;
+    if (kept.has(p2))
+      child = p2;
+  }
+  return child;
+}
 function lastChangeIn(h2, kept, same2) {
-  let at = h2.order.find((c) => kept.has(c));
-  if (at === void 0)
+  const tip = h2.order.find((c) => kept.has(c));
+  if (tip === void 0)
     return null;
+  let at = tip;
   for (; ; ) {
     const here = at;
     const priors = priorsIn(h2, kept, here);
@@ -36323,8 +36507,12 @@ function lastChangeIn(h2, kept, same2) {
     }
     if (priors.includes(OUTSIDE))
       return OUTSIDE;
-    const before = firstPriorIn(h2, kept, here);
-    return { commit: here, before: before === OUTSIDE ? null : before };
+    const before = firstOtherwiseIn(h2, kept, same2, tip);
+    if (before === OUTSIDE)
+      return { commit: here, before: null };
+    if (before !== null && isAncestorIn(h2, here, before) && saidOnFirstLine(h2, kept, same2, tip, before))
+      return { commit: leavingFirstLine(h2, kept, tip, before), before };
+    return { commit: here, before };
   }
 }
 function catFileBatch(gitDir, specs) {
@@ -36478,8 +36666,10 @@ function storeAddressRefused(remote, branch) {
   if (scheme !== void 0 && !STORE_SCHEMES.has(scheme))
     return `the review store's address may not use "${scheme}://": git would hand it to a program, git-remote-${scheme} \u2014 name the store by https, ssh or a path`;
   const where = remoteHost(remote);
-  if (where && (where.host.startsWith("-") || where.user?.startsWith("-")))
+  const scp = scheme === void 0 && !/^[a-z]:\\/i.test(remote) ? /^(?:([^@/]+)@)?([^:/]+):/.exec(remote) : null;
+  if (where && (where.host.startsWith("-") || where.user?.startsWith("-")) || scp && (scp[2].startsWith("-") || scp[1]?.startsWith("-"))) {
     return `the review store's address may not name a user or host that starts with "-"`;
+  }
   return null;
 }
 var STORE_SCHEMES = /* @__PURE__ */ new Set(["file", "git", "ssh", "git+ssh", "ssh+git", "http", "https"]);
@@ -36597,6 +36787,15 @@ function lostRace(r) {
 function gitSaid(r) {
   return r.err.trim().split("\n").filter((l) => l.trim()).slice(-3).join(" | ") || `exit ${r.code}`;
 }
+function withoutAddresses(err, url) {
+  let s2 = err;
+  if (url)
+    s2 = s2.split(url).join(" ");
+  return s2.replace(/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g, " ").replace(/[^\s'"@]+@[^\s'":]+:[^\s'"]+/g, " ");
+}
+function movedUnnamed(err, url) {
+  return /\bHTTP 30[18]\b|returned error: 30[18]\b/.test(withoutAddresses(err, url));
+}
 function serverSaid(r) {
   const lines = r.err.split("\n").filter((l) => /^remote:/.test(l.trim())).map((l) => l.trim().replace(/^remote:\s*/, "")).filter(Boolean);
   const first = lines.findIndex((l) => /^(error|fatal):/i.test(l));
@@ -36661,6 +36860,7 @@ var PUSH_NOWHERE = "/nonexistent/mdrev-read-job-pushes-nothing/";
 function classify(r, what, url) {
   const said = gitSaid(r);
   const remote = serverSaid(r);
+  const words = withoutAddresses(r.err, url);
   if (r.timedOut)
     return new StoreError(`${what} ${url}: no answer in time \u2014 nothing was lost; try again later`, "offline");
   if (/hook declined/i.test(r.err) && !/protected branch hook declined/i.test(r.err)) {
@@ -36678,7 +36878,7 @@ function classify(r, what, url) {
     const where = r.err.split("\n").find((l) => l.includes(PUSH_NOWHERE))?.trim();
     return new StoreError(`${what} ${url}: this run may only read, so its push goes to a path that is not there and nothing was sent to the server \u2014 the records wait here for a run that may push (${where || said})`, "denied");
   }
-  if (/repository .*not found|does not appear to be a git repository|not found|no such repository/i.test(r.err) && !/couldn't find remote ref/i.test(r.err)) {
+  if (/repository .*not found|does not appear to be a git repository|not found|no such repository/i.test(words) && !/couldn't find remote ref/i.test(r.err)) {
     return new StoreError(`${what} ${url}: no such store, or you cannot see it \u2014 check "review" in .mdrev.json (git: ${said})`, "missing");
   }
   if (/funny refname|hidden ref|refusing to (create|update)|not a valid ref|invalid ref|\bis illegal\b/i.test(r.err)) {
@@ -36693,10 +36893,10 @@ function classify(r, what, url) {
   if (/fsck error/i.test(r.err)) {
     return new StoreError(`${what} ${url}: this machine's own object checks (fetch.fsckObjects or transfer.fsckObjects in git's settings) refused something the store holds (git: ${whyRejected(r)}). Nothing was lost; tell whoever looks after the store, quoting this`, "denied");
   }
-  if (/authentication failed|could not read (username|password)|\b401\b|unauthori[sz]ed|invalid credentials/i.test(r.err)) {
+  if (/authentication failed|could not read (username|password)|\b401\b|unauthori[sz]ed|invalid credentials/i.test(words)) {
     return new StoreError(`${what} ${url}: the server did not accept this machine's credentials \u2014 sign in to it again as you would for the code (git: ${said})`, "denied");
   }
-  if (/permission|denied|not allowed|protected branch|forbidden|\b403\b/i.test(r.err)) {
+  if (/permission|denied|not allowed|protected branch|forbidden|\b403\b/i.test(words)) {
     return new StoreError(`${what} ${url}: the server refused ${what.startsWith("push") ? "this push" : "this fetch"} \u2014 check that you can ${what.startsWith("push") ? "push to" : "read"} the code repository with these credentials; if you can, ask the store's maintainer for access (git: ${said})`, "denied");
   }
   return new StoreError(`${what} ${url}: ${said} \u2014 nothing was lost; it goes with the next push`, "offline");
@@ -37382,6 +37582,10 @@ var SharedStore = class {
         writeAtomic(this.cacheFile, JSON.stringify({ ...before, moved: { to: went2, at: before.moved?.to === went2 ? before.moved.at : (/* @__PURE__ */ new Date()).toISOString() } }, null, 2));
         throw new StoreError(`${e.message} \u2014 the server says ${this.pointer.source === "switch" ? "this" : "the review store's"} repository moved to ${went2}`, e.kind);
       }
+      if (movedUnnamed(r.err, this.pointer.remote)) {
+        const follow2 = this.pointer.source === "switch" ? "then point this checkout's remote for it there (git remote set-url <remote> <address>)" : "then name it there in .mdrev.json, and commit and push that with your code";
+        throw new StoreError(`fetch from ${this.pointer.remote}: the server says ${this.pointer.source === "switch" ? "this" : "the review store's"} repository moved, without saying where \u2014 ask whoever looks after it for the new address, or open the old one in a browser, which follows the move; ${follow2}. Nothing was lost (git: ${gitSaid(r)})`, e.kind);
+      }
       throw e;
     }
     const went = serverMove(r.err, this.pointer.remote);
@@ -37482,7 +37686,7 @@ var SharedStore = class {
     const known = before.notifyHistory?.commit ? before.notifyHistory : void 0;
     if (known && before.tip === tip)
       return known;
-    const commit = (await git(["log", "-1", "--format=%H", tip, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim();
+    const commit = (await git(["log", "-1", "--full-history", "--format=%H", tip, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim();
     if (!commit)
       return known;
     if (known?.commit === commit)
@@ -37511,10 +37715,15 @@ var SharedStore = class {
    * back unchanged (R4) is no change; a change of state alone is none. The
    * first switch to name channels is a change from nothing; one that names
    * channels after a switch that named none, where an earlier one named some,
-   * moves those people's (`was`, #s2945 B2). Each switch is compared with the
-   * one at its parent, never the one before it by date: across a merge that is
-   * often the other side's (#s3064). The last SWITCH_HISTORY_WINDOW such
-   * commits are read: where the history goes on past them and they hold no
+   * moves those people's (`was`, #s2945 B2). The change is read by parents, never
+   * by date — across a merge the commit before by date is often the other side's
+   * (#s3064) — and what it changed from is measured along the ref's own first-parent
+   * line: a merge that kept a side's switch byte for byte still tells the channel the
+   * ref's line left, and where that side's switch equals what the ref's line itself
+   * said before, the merge turned the line back and is credited itself (#s3267). The last
+   * SWITCH_HISTORY_WINDOW commits of the switch's history are read, every merge
+   * taking a slot whether or not it changed what the switch says:
+   * where the history goes on past them and they hold no
    * change, there is none known — the oldest has a switch before it this read
    * cannot see, and is never taken for a first naming by whoever wrote it
    * (#s2945 B3).
@@ -37559,9 +37768,12 @@ var SharedStore = class {
   /** The switch's history at the tip last asked for, read once for both of its readers (#s3064). */
   historyRead;
   /**
-   * THE SWITCH'S HISTORY AT A TIP (#s3064): one `git log` of the commits that wrote `.mdrev.json` — children before
+   * THE SWITCH'S HISTORY AT A TIP (#s3064): one `git log` of `.mdrev.json`'s history — children before
    * their parents, with the parents git rewrites for that path — and one batched `git cat-file` for what each wrote.
    * It used to be a git per commit, up to 200 each time the switch changed. undefined where git could not say.
+   * `--full-history` (#s3267): git's own simplification drops a merge that kept one side's switch byte for byte, and
+   * with it the ref's first-parent line behind that merge — the very move the notice is for. Every commit that wrote
+   * the file is read, so that line is whole; the parents are still the ones git rewrites for the path.
    */
   switchHistory(tip) {
     if (this.historyRead?.tip !== tip)
@@ -37569,7 +37781,7 @@ var SharedStore = class {
     return this.historyRead.read;
   }
   async readSwitchHistory(tip) {
-    const log = await git(["log", "--topo-order", "--parents", "-n", String(SWITCH_HISTORY_WINDOW), "--format=%H%x00%P%x00%an <%ae>%x00%aI", tip, "--", ".mdrev.json"], { gitDir: this.gitDir });
+    const log = await git(["log", "--topo-order", "--parents", "--full-history", "-n", String(SWITCH_HISTORY_WINDOW), "--format=%H%x00%P%x00%an <%ae>%x00%aI", tip, "--", ".mdrev.json"], { gitDir: this.gitDir });
     if (log.code !== 0)
       return void 0;
     const rows = log.out.split("\n").filter(Boolean).map((line) => {
@@ -37587,8 +37799,8 @@ var SharedStore = class {
    * WHO CHANGED THE SWITCH (#s3113): the commit of the ref's history whose switch says otherwise than the one at its
    * parent — of its state, channels or link, as switchDifference compares them — with its author and date, found as
    * lastNotifyMove finds a move: from the tip, back along parents that say the same, a commit that dropped the switch
-   * passed over, within the last SWITCH_HISTORY_WINDOW commits that wrote it (#s3064). Where the history goes on past
-   * them and none says otherwise, the change is older than the window and who made it is not known: none is named,
+   * passed over, within the last SWITCH_HISTORY_WINDOW commits of its history, every merge taking a slot (#s3064).
+   * Where the history goes on past them and none says otherwise, the change is older than the window and who made it is not known: none is named,
    * never a commit that only rewrote the switch saying the same (#s2945 B3's filler). Where the history is shorter,
    * its oldest switch was the first.
    */
@@ -37646,8 +37858,9 @@ var SharedStore = class {
           all4[root5] = { ...e, gone: true, asked: (/* @__PURE__ */ new Date()).toISOString() };
     });
     logEvent("review.switch-gone", { store: this.pointer.remote, ref });
-    const from = knownTip ? ` \u2014 or, from this machine's copy as last fetched: git --git-dir ${this.gitDir} push ${this.pointer.remote} ${TIP}:${ref}` : "";
-    return new StoreError(`the review store's ref ${ref} is gone from ${this.pointer.remote}, and the switch that turned shared review on went with it. A missing switch is not "off": nothing is pushed and nothing is created, and the records wait here. If the project moved, its store did not (a move by git push --all leaves refs/notes/* behind): send it there from a checkout that has it \u2014 git fetch <old repository> +${ref}:${ref} && git push ${this.pointer.remote} ${ref}${from}. To turn shared review off instead, mdrev --review-pointer --off`, "missing");
+    const remote = shellWord(this.pointer.remote);
+    const from = knownTip ? ` \u2014 or, from this machine's copy as last fetched: git --git-dir ${shellWord(this.gitDir)} push ${remote} ${shellWord(`${TIP}:${ref}`)}` : "";
+    return new StoreError(`the review store's ref ${ref} is gone from ${this.pointer.remote}, and the switch that turned shared review on went with it. A missing switch is not "off": nothing is pushed and nothing is created, and the records wait here. If the project moved, its store did not (a move by git push --all leaves refs/notes/* behind): send it there from a checkout that has it \u2014 git fetch <old repository> ${shellWord(`+${ref}:${ref}`)} && git push ${remote} ${shellWord(ref)}${from}. To turn shared review off instead, mdrev --review-pointer --off`, "missing");
   }
   /**
    * Every record in a tree, in the order the store received them — and which
@@ -37873,7 +38086,9 @@ var SharedStore = class {
    * is missing, its root commit, holding only the switch. Under the store's
    * lock, with a record push's fetch-build-push retry: a push that lost a race
    * builds again on the new tip. `make` is given the switch there now (null
-   * where none is) and returns the text to write; the same text writes nothing.
+   * where none is) and returns the text to write; a tip the person never saw
+   * (#s3040) is thrown out as SwitchTipMoved, for the caller to ask about outside
+   * this lock and call again; the same text writes nothing.
    * No pairing is needed: it carries no record, only its writer's git identity.
    * A push the server refused is returned, for the caller to try the stand-in.
    */
@@ -37892,7 +38107,7 @@ var SharedStore = class {
           throw classify(f, "fetch from", this.pointer.remote);
         const ls = base3 ? (await git(["ls-tree", base3, "--", ".mdrev.json"], { gitDir: this.gitDir })).out.trim() : "";
         const now = ls ? (await git(["cat-file", "blob", `${base3}:.mdrev.json`], { gitDir: this.gitDir })).out : null;
-        const text9 = make(now);
+        const text9 = await make(now);
         if (text9 === now)
           return { commit: null, already: true };
         const tmp = join9(this.dir, `switch.${process.pid}.${randomBytes2(3).toString("hex")}`);
@@ -37919,6 +38134,8 @@ var SharedStore = class {
         }
         if (lostRace(r) && attempt < 5 && Date.now() < deadline)
           continue;
+        if (lostRace(r))
+          throw outraced(r, this.pointer.remote);
         return { commit: null, already: false, refused: r };
       }
     });
@@ -38070,6 +38287,13 @@ async function remoteUrl(root5, name) {
   const r = await git(["remote", "get-url", name], { cwd: root5 });
   return r.code === 0 && r.out.trim() ? r.out.trim() : null;
 }
+function repositoryNamed(where) {
+  const bare = where.trim().replace(/[/\\]+$/, "").replace(/\.git$/i, "");
+  return bare.split(/[/\\:]/).filter(Boolean).at(-1) ?? bare;
+}
+async function repositoryOf(root5) {
+  return repositoryNamed(hostNotify().host?.project ?? await remoteUrl(root5, "origin") ?? root5);
+}
 async function pointerFor(root5) {
   const named = readPointer(root5);
   if (named)
@@ -38091,6 +38315,9 @@ async function suggestedPointer(root5) {
   const upstream = await remoteUrl(root5, "upstream");
   const origin = await remoteUrl(root5, "origin");
   if (upstream && origin && serverOf(upstream) !== serverOf(origin)) {
+    const followedFrom = followedMove(root5, upstream);
+    if (followedFrom)
+      return { remote: upstream, branch, source, remoteName: "upstream", followedFrom };
     return { remote: origin, branch, source, remoteName: "origin", skipped: `not your upstream remote, ${upstream}: it is on another server than origin \u2014 most likely a project this one was forked from` };
   }
   if (upstream)
@@ -38098,6 +38325,18 @@ async function suggestedPointer(root5) {
   if (origin)
     return { remote: origin, branch, source, remoteName: "origin" };
   return null;
+}
+function followedMove(root5, upstream) {
+  const e = rememberedSwitch(root5);
+  if (!e?.remote)
+    return void 0;
+  const here = sameRepository(upstream);
+  if (e.followedFrom && e.repo === here)
+    return e.followedFrom;
+  if (e.through !== "upstream" || !e.ref)
+    return void 0;
+  const moved = new SharedStore({ remote: e.remote, branch: e.ref, source: "switch" }).cache().moved;
+  return moved && sameRepository(moved.to) === here ? e.remote : void 0;
 }
 async function writePointer(root5, storeUrl, change, who, confirm) {
   if (isCopy(root5))
@@ -38131,7 +38370,7 @@ async function writePointer(root5, storeUrl, change, who, confirm) {
   if (JSON.stringify(doc) === was)
     return { ...result, commit: null, already: true };
   const changes = change && result.notify !== void 0 ? notifyChangeLines(before, result.notify) : [];
-  if (confirm && changes.length && !await confirm(changes))
+  if (confirm && changes.length && !await confirm(notifyQuestionLines(before, result.notify ?? null)))
     return { ...result, commit: null, already: false, declined: true };
   writeFileSync4(file, `${JSON.stringify(doc, null, 2)}
 `, "utf8");
@@ -38146,7 +38385,7 @@ Changed: ${changes.join("; ")}` : ""}`;
   return { ...result, commit, already: false };
 }
 async function agentMayName(root5, remote, change) {
-  const yours = (what) => new StoreError(`${what}: that is your person's to decide, at their own terminal \u2014 they run mdrev --review-pointer${what.startsWith("how") ? " --notify \u2026" : ` --store ${remote}`} there (E1)`, "other");
+  const yours = (what) => new StoreError(`${what}: that is your person's to decide, at their own terminal \u2014 they run mdrev --review-pointer${what.startsWith("how") ? " --notify \u2026" : ` --store ${shellWord(remote)}`} there (E1)`, "other");
   if (change)
     throw yours("how a push tells people (--notify, --link) is not for an agent to set");
   const own12 = await suggestedPointer(root5);
@@ -38158,7 +38397,7 @@ async function agentMayName(root5, remote, change) {
   if (open === true) {
     const notes = notesRepository(remote);
     const create3 = createHint(notes ?? "");
-    throw new StoreError(`${remote} can be read by anyone, so every thread, and every reviewer's name and email, would be public (E0). A public project keeps its review store in a private repository of its own: ${notes ?? "<repo>-notes"}. Ask your person to create it, private and empty${create3 ? ` (${create3})` : ""}; then mdrev --review-pointer --store ${notes ?? "<URL>"} names it`, "other");
+    throw new StoreError(`${remote} can be read by anyone, so every thread, and every reviewer's name and email, would be public (E0). A public project keeps its review store in a private repository of its own: ${notes ?? "<repo>-notes"}. Ask your person to create it, private and empty${create3 ? ` (${create3})` : ""}; then mdrev --review-pointer --store ${notes ? shellWord(notes) : "<URL>"} names it`, "other");
   }
   if (open === null)
     throw yours(`mdrev cannot tell who can read ${remote} (a path on this machine, or a server it cannot reach), so an agent does not name it`);
@@ -38266,7 +38505,7 @@ async function discoverSwitch(root5, opts = {}) {
     return e;
   }
   const repo = sameRepository(own12.remote);
-  const known = was && was.repo === repo ? was : null;
+  const known = was && (was.repo === repo || own12.followedFrom !== void 0 && was.repo === sameRepository(own12.followedFrom)) ? was : null;
   const lockDir = join9(stateHome2(), "discover", createHash2("sha1").update(root5).digest("hex").slice(0, 16));
   mkdirSync5(lockDir, { recursive: true, mode: 448 });
   const run5 = async () => {
@@ -38307,6 +38546,15 @@ async function discoverSwitch(root5, opts = {}) {
         };
       }
     }
+    e.repo = repo;
+    if (own12.remoteName)
+      e.through = own12.remoteName;
+    else
+      delete e.through;
+    if (own12.followedFrom)
+      e.followedFrom = own12.followedFrom;
+    else
+      delete e.followedFrom;
     remember(root5, e);
     logEvent("review.switch-asked", { store: own12.remote, state: e.state, ref: e.ref ?? "", entry: background ? "background" : "explicit", ...e.failed ? { failed: e.failed } : {}, ...e.refused ? { refused: e.refused } : {} });
     return e;
@@ -38348,7 +38596,7 @@ async function askSwitchBeforeUse(root5, opts = {}) {
 }
 function formatSwitchMoved(m) {
   const now = !m.to ? "this checkout has no remote now" : m.found === "unknown" ? `its remote is now ${m.to}, which gave no answer` : m.found === "unasked" ? `its remote is now ${m.to}, which mdrev could not ask (${m.why ?? "the ask failed"})` : m.found === "off" ? `its remote is now ${m.to}, whose switch says off` : `its remote is now ${m.to}, which holds no switch`;
-  const send = m.to ? ` If the project moved there, send its store from a checkout that has it \u2014 git fetch ${m.from} +${m.ref}:${m.ref} && git push ${m.to} ${m.ref}.` : "";
+  const send = m.to ? ` If the project moved there, send its store from a checkout that has it \u2014 git fetch ${shellWord(m.from)} ${shellWord(`+${m.ref}:${m.ref}`)} && git push ${shellWord(m.to)} ${shellWord(m.ref)}.` : "";
   return `shared review here was on by the switch in ${m.from}'s ${m.ref}, but ${now}. Nothing was sent to either, and the records wait here.${send} To keep using the old repository, point the remote back at it (git remote set-url). ${m.found === "unknown" ? "Or try again once it answers." : m.found === "unasked" ? "Or try again in a moment." : `To turn shared review on in ${m.to || "the new repository"} instead, mdrev --review-pointer.`}`;
 }
 function notifyChangeLines(from, to) {
@@ -38361,6 +38609,27 @@ function notifyChangeLines(from, to) {
     lines.push(`link: ${from.link ?? "none"} \u2192 ${to?.link ?? "none"}`);
   return lines;
 }
+function notifyQuestionLines(from, to) {
+  const changes = notifyChangeLines(from, to);
+  const before = from.named || from.bySwitch ? from.channels.join(", ") || "none" : "none named";
+  const after = to ? to.channels.join(", ") || "none" : "none";
+  const linkBefore = from.link ?? "none";
+  const linkAfter = to?.link ?? "none";
+  return [
+    changes.some((l) => l.startsWith("channels:")) ? `channels: ${before} \u2192 ${after}` : `channels: ${before} (unchanged)`,
+    changes.some((l) => l.startsWith("link:")) ? `link: ${linkBefore} \u2192 ${linkAfter}` : `link: ${linkBefore} (unchanged)`
+  ];
+}
+function notifyShown(n) {
+  return JSON.stringify([n.named || n.bySwitch ? n.channels.join(",") : null, n.link ?? null]);
+}
+var SwitchTipMoved = class extends Error {
+  tip;
+  constructor(tip) {
+    super("the switch the tip holds now is not the one that was asked about");
+    this.tip = tip;
+  }
+};
 async function writeSwitch(root5, o, who) {
   if (isCopy(root5))
     return writeSwitchInCopy(root5, o, who);
@@ -38388,7 +38657,8 @@ async function writeSwitch(root5, o, who) {
   const before = readNotify(root5);
   const told = o.change ? await notifyFor(root5, doc, own12.remote, o.change) : {};
   const changes = o.change && told.notify !== void 0 ? notifyChangeLines(before, told.notify) : [];
-  if (o.confirm && changes.length && !await o.confirm(changes)) {
+  let shown = notifyShown(before);
+  if (o.confirm && changes.length && !await o.confirm(notifyQuestionLines(before, told.notify ?? null))) {
     return { remote: own12.remote, ref: known?.repo === sameRepository(own12.remote) && known.ref ? known.ref : NOTES_REF, state: state2, commit: null, already: false, declined: true, ...told };
   }
   const refs = onStandIn ? [STAND_IN_REF] : [NOTES_REF, STAND_IN_REF];
@@ -38400,13 +38670,34 @@ async function writeSwitch(root5, o, who) {
     const message = (now, text10) => `${subject}
 
 Changed: ${switchDifference(now, text10)}`;
-    const w = await store.putSwitch((now) => {
+    let w;
+    const make = async (now) => {
       const p2 = now ? parseSwitch(now, ref) : null;
       notifyNow = o.change ? doc.notify : p2?.ok ? p2.read.notify : void 0;
       if (p2?.ok && p2.read.state === state2 && JSON.stringify(p2.read.notify) === JSON.stringify(notifyNow))
         return now;
+      if (o.confirm) {
+        const tip = !p2?.ok ? { channels: [], refused: [] } : p2.read.notify === void 0 ? { channels: [], refused: [], switchNamesNone: true } : { ...notifyFrom(p2.read.notify, "the switch's notify"), bySwitch: true };
+        if (notifyShown(tip) !== shown)
+          throw new SwitchTipMoved(tip);
+      }
       return switchText(ref, state2, notifyNow);
-    }, ident, message);
+    };
+    for (; ; ) {
+      try {
+        w = await store.putSwitch(make, ident, message);
+        break;
+      } catch (e) {
+        if (e instanceof SwitchTipMoved) {
+          const yes = o.confirm && await o.confirm(notifyQuestionLines(e.tip, told.notify ?? null));
+          if (!yes)
+            return { remote: own12.remote, ref, state: state2, commit: null, already: false, declined: true, ...told };
+          shown = notifyShown(e.tip);
+          continue;
+        }
+        throw e;
+      }
+    }
     if (w.refused) {
       if (ref === NOTES_REF && refs.length > 1 && /\[remote rejected\]|hook declined|not allowed|refusing/i.test(w.refused.err)) {
         standIn = gitSaid(w.refused);
@@ -38417,7 +38708,7 @@ Changed: ${switchDifference(now, text10)}`;
     }
     const text9 = switchText(ref, state2, notifyNow);
     const at = (/* @__PURE__ */ new Date()).toISOString();
-    remember(root5, { remote: own12.remote, repo: sameRepository(own12.remote), ref, state: state2, text: text9, ...w.commit ? { tip: w.commit, commit: w.commit, by: `${ident.name} <${ident.email}>`, when: at } : known?.ref === ref ? { tip: known.tip, by: known.by, when: known.when, commit: known.commit } : {}, at, asked: at });
+    remember(root5, { remote: own12.remote, repo: sameRepository(own12.remote), ref, state: state2, text: text9, ...w.commit ? { tip: w.commit, commit: w.commit, by: `${ident.name} <${ident.email}>`, when: at } : known?.ref === ref ? { tip: known.tip, by: known.by, when: known.when, commit: known.commit } : {}, ...own12.remoteName ? { through: own12.remoteName } : {}, ...own12.followedFrom ? { followedFrom: own12.followedFrom } : {}, at, asked: at });
     if (!w.already)
       logEvent("review.switch-written", { store: own12.remote, ref, state: state2, commit: w.commit ?? "", entry: who.via, ...o.change ? { channels: told.notify?.channels.join(",") ?? "none" } : {} });
     return { remote: own12.remote, ref, state: state2, commit: w.commit, already: w.already, ...standIn ? { standIn } : {}, ...told, ...state2 === "on" ? { needs: SWITCH_SINCE } : {} };
@@ -38967,7 +39258,7 @@ function toPairCheck(email, c) {
 function publicRefusal(store) {
   const notes = notesRepository(store.pointer.remote);
   const create3 = notes ? createHint(notes) : null;
-  const way = notes ? `A public project keeps its review store in a private repository of its own, on the same server and account: ${notes}. Create it, private and empty${create3 ? ` (\`${create3}\`)` : ""}; then \`mdrev --review-pointer --store ${notes}\` names it in .mdrev.json (commit and push that), and pair again.` : "Name a private repository in .mdrev.json instead.";
+  const way = notes ? `A public project keeps its review store in a private repository of its own, on the same server and account: ${notes}. Create it, private and empty${create3 ? ` (\`${create3}\`)` : ""}; then \`mdrev --review-pointer --store ${shellWord(notes)}\` names it in .mdrev.json (commit and push that), and pair again.` : "Name a private repository in .mdrev.json instead.";
   return `${store.pointer.remote} can be read by anyone \u2014 git reads it without credentials \u2014 so every thread, and every reviewer's name and email, would be public. ${way} To review in the open on purpose, pair at your own terminal with --allow-public.`;
 }
 async function refusePublic(store, root5, allowPublic) {
@@ -39992,6 +40283,7 @@ async function reviewStatus(source, opts = {}) {
     ...pairing ? draft8Status(source.repoRoot, store, pairing) : {},
     ...await storeVsOrigin(source.repoRoot, store.pointer).then((v) => v?.kind === "elsewhere" ? { originIsNot: v.origin } : v?.kind === "notes" ? { notesOf: v.of } : {}, () => ({})),
     pointerNamed: Boolean(store.pointer.source === "pointer" && store.pointer.remote && readPointer(source.repoRoot)?.remote),
+    repository: await repositoryOf(source.repoRoot),
     // only an explicit status asks the network whether the store is public; a viewer's poll never does (#s12)
     ...opts.fetch && !pairing?.inTheOpen && await publicRepository(store.pointer.remote, source.repoRoot) === true ? { publicStore: { notes: notesRepository(store.pointer.remote), create: (() => {
       const n = notesRepository(store.pointer.remote);
@@ -40369,7 +40661,7 @@ async function sendCode(source, store, me, want) {
   const tool = toolFor(channel);
   if (!tool)
     throw new StoreError(`no tool for ${channel} on this machine to send the code \u2014 install your organisation's plugin`, "other");
-  const code4 = String(randomBytes2(4).readUInt32BE(0) % 1e6).padStart(6, "0");
+  const code4 = String(randomInt(1e6)).padStart(6, "0");
   const project2 = basename2(source.repoRoot);
   const from = { name: await senderName(source.repoRoot, me, hostNotify().host), email: me.email };
   const text9 = `${from.name} <${from.email}> asked mdrev to send review notifications for ${project2} to this address. The code is ${code4}; it lasts ten minutes. If you did not ask, ignore this.`;
@@ -40434,6 +40726,10 @@ async function machineLink(root5) {
   return own12 && linkFor(own12.remote) || void 0;
 }
 var notifyBudgetMs = 3e4;
+function firstLineOf(body3, max = 140) {
+  const line = (body3.split("\n").find((l) => l.trim()) ?? "").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
+}
 async function notifyPush(source, store, me, landed) {
   const deadline = Date.now() + notifyBudgetMs;
   const records = store.cache().records.filter(readable);
@@ -40445,6 +40741,8 @@ async function notifyPush(source, store, me, landed) {
   const { host } = hostNotify();
   const pattern = host?.link ?? notify.link ?? (notify.byMachine ? await machineLink(source.repoRoot) : void 0);
   const quiet = new Set(host?.quiet ?? []);
+  const quietMentions = /* @__PURE__ */ new Set([...quiet, ...host?.quietMentions ?? []]);
+  const quietSubscriptions = /* @__PURE__ */ new Set([...quiet, ...host?.quietSubscriptions ?? []]);
   const stamp2 = () => {
     for (const r of fresh)
       store.markNotified(r.id);
@@ -40492,7 +40790,7 @@ async function notifyPush(source, store, me, landed) {
   for (const r of fresh) {
     const note = noteOf(r);
     for (const email of mentionsIn(r.body)) {
-      if (mine.has(email) || quiet.has(email))
+      if (mine.has(email) || quietMentions.has(email))
         continue;
       const p2 = people.get(email);
       if (p2?.why === "mentioned") {
@@ -40503,19 +40801,52 @@ async function notifyPush(source, store, me, landed) {
       people.set(email, { why: "mentioned", docs: new Set(note?.path ? [note.path] : []), snippet: mentionSnippet(r.body, email), ...r.agent ? { agent: true } : {}, ...note?.path ? { on: note.path } : {}, thread: r.thread, ...note?.ref ? { ref: note.ref } : {} });
     }
   }
+  const inThread = /* @__PURE__ */ new Map();
+  for (const r of records) {
+    if (r.kind !== "note" && r.kind !== "reply")
+      continue;
+    const email = r.author?.email?.trim().toLowerCase();
+    if (!email)
+      continue;
+    const thread = r.kind === "note" ? r.id : r.thread;
+    const all4 = inThread.get(thread) ?? [];
+    if (!all4.includes(email))
+      all4.push(email);
+    inThread.set(thread, all4);
+  }
+  for (const r of fresh) {
+    if (r.kind !== "reply")
+      continue;
+    const note = byId.get(r.thread);
+    if (!note?.path)
+      continue;
+    for (const email of inThread.get(r.thread) ?? []) {
+      if (mine.has(email) || quietMentions.has(email))
+        continue;
+      const p2 = people.get(email);
+      if (p2) {
+        if (p2.why === "replied")
+          p2.docs.add(note.path);
+        continue;
+      }
+      people.set(email, { why: "replied", docs: /* @__PURE__ */ new Set([note.path]), snippet: firstLineOf(r.body), ...r.agent ? { agent: true } : {}, on: note.path, thread: r.thread, ...note.ref ? { ref: note.ref } : {} });
+    }
+  }
   for (const s2 of subs) {
-    if (mine.has(s2.email) || mine.has(s2.author) || quiet.has(s2.email))
+    if (mine.has(s2.email) || mine.has(s2.author) || quietSubscriptions.has(s2.email))
       continue;
     const theirs = [...docs.keys()].filter((path2) => !s2.path || s2.path === path2);
     if (theirs.length === 0)
       continue;
     const p2 = people.get(s2.email);
     if (p2) {
-      if (p2.why === "subscribed")
+      if (p2.why === "subscribed" || p2.why === "replied")
         theirs.forEach((d) => p2.docs.add(d));
+      if (p2.why === "subscribed" && !s2.path)
+        p2.project = true;
       continue;
     }
-    people.set(s2.email, { why: "subscribed", docs: new Set(theirs) });
+    people.set(s2.email, { why: "subscribed", docs: new Set(theirs), ...s2.path ? {} : { project: true } });
   }
   if (people.size === 0) {
     stamp2();
@@ -40523,14 +40854,16 @@ async function notifyPush(source, store, me, landed) {
   }
   const from = { name: await senderName(source.repoRoot, me, host), email: me.email };
   const linkOf = (d, thread, ref) => pattern && d && (d.commit || !pattern.includes("{commit}")) ? linkTo(pattern, d.commit ?? "", d.path, { ref: ref ?? d.ref, note: thread ?? d.thread }) : void 0;
-  const docLines = (paths) => [...paths].flatMap((path2) => {
+  const wordsFor = (to) => notifyWords(host?.languages?.[to] ?? "en");
+  const project2 = host?.project ?? await repositoryOf(source.repoRoot);
+  const docLines = (paths, w = notifyWords("en"), own12) => [...paths].flatMap((path2) => {
     const d = docs.get(path2);
     if (!d)
       return [];
-    const n = d.notes + d.replies;
+    const link3 = path2 === own12?.on ? linkOf(d, own12.thread, own12.ref) : linkOf(d);
     return [
-      `${n} new note${n === 1 ? "" : "s"} on ${path2} from ${from.name}${d.agent ? " (agent-assisted)" : ""} \u2014 ${d.notes} new thread${d.notes === 1 ? "" : "s"}, ${d.replies} repl${d.replies === 1 ? "y" : "ies"}`,
-      `  ${d.commit ? `at ${d.commit.slice(0, 8)} \xB7 ` : ""}open it: mdrev ${path2}${linkOf(d) ? ` \xB7 ${linkOf(d)}` : ""}`
+      w.docLine({ n: d.notes + d.replies, path: path2, from: from.name, agent: d.agent, notes: d.notes, replies: d.replies }),
+      w.openLine({ ...d.commit ? { commit: d.commit } : {}, path: path2, ...link3 ? { link: link3 } : {} })
     ];
   });
   const result = { sent: [], failed: notify.refused.map((error) => ({ error })) };
@@ -40572,14 +40905,21 @@ async function notifyPush(source, store, me, landed) {
     const paths = [...p2.docs];
     const first = paths[0] ?? "";
     const d = docs.get(first);
-    const link3 = p2.why === "mentioned" ? linkOf(d, p2.thread, p2.ref) : linkOf(d);
-    if (p2.why === "mentioned") {
-      const head2 = `${from.name} mentioned you on ${p2.on ?? first}: ${p2.snippet ?? ""}${p2.agent ? " (agent-assisted)" : ""}`;
-      return { to, why: "mentioned", subject: `${from.name} mentioned you on ${p2.on ?? first}`, text: movedLine(through(to)) + [head2, "", ...docLines(paths)].join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
+    const w = wordsFor(to);
+    const link3 = p2.why === "subscribed" ? linkOf(d) : linkOf(d, p2.thread, p2.ref);
+    const reason2 = p2.why === "subscribed" ? p2.project ? { why: "subscribed", scope: "project" } : { why: "subscribed", scope: "document", path: first } : { why: p2.why };
+    const why = ["", w.reason({ reason: reason2, project: project2, from: from.name, ...host?.settings ? { settings: host.settings } : {} })];
+    const at = { path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
+    if (p2.why === "mentioned" || p2.why === "replied") {
+      const on = p2.on ?? first;
+      const said = { from: from.name, on, snippet: p2.snippet ?? "", agent: Boolean(p2.agent) };
+      const head2 = p2.why === "mentioned" ? w.mentionHead(said) : w.replyHead(said);
+      const subject2 = p2.why === "mentioned" ? w.subjectMentioned({ from: from.name, on }) : w.subjectReplied({ from: from.name, on });
+      return { to, why: p2.why, subject: subject2, text: movedLine(through(to)) + [head2, "", ...docLines(paths, w, p2), ...why].join("\n"), ...at };
     }
     const total = paths.reduce((n, path2) => n + (docs.get(path2)?.notes ?? 0) + (docs.get(path2)?.replies ?? 0), 0);
-    const subject = paths.length === 1 ? `${total} new note${total === 1 ? "" : "s"} on ${first} from ${from.name}` : `${total} new notes on ${paths.length} documents from ${from.name}`;
-    return { to, why: "subscribed", subject, text: movedLine(through(to)) + docLines(paths).join("\n"), path: first, ...d?.commit ? { commit: d.commit } : {}, ...link3 ? { link: link3 } : {} };
+    const subject = paths.length === 1 ? w.subjectNotes({ n: total, path: first, from: from.name }) : w.subjectNotesMany({ n: total, docs: paths.length, from: from.name });
+    return { to, why: "subscribed", subject, text: movedLine(through(to)) + [...docLines(paths, w), ...why].join("\n"), ...at };
   });
   await sendThrough(() => messages2(tookIt), moveOnly ? onlyMoved : (channel) => messages2(() => [channel]));
   return finish();
@@ -40670,29 +41010,55 @@ async function markRead(source, ids, who, opts = {}) {
     await store.sendQuiet(who, true);
   return { marked: want.length };
 }
-function shellWord(s2) {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s2) ? s2 : `'${s2.replace(/'/g, `'\\''`)}'`;
-}
 async function storeMovedFor(root5, pointer, moved) {
   const to = sameRepository(moved.to);
-  if (sameRepository(pointer.remote) === to)
+  const old = sameRepository(pointer.remote);
+  if (old === to)
     return void 0;
   if (pointer.source !== "switch") {
     return { ...moved, where: "file", ...pointer.branch === DEFAULT_BRANCH ? { command: `mdrev --review-pointer --store ${shellWord(moved.to)}` } : {} };
   }
+  const through = (await suggestedPointer(root5))?.remoteName;
+  const atOld = (urls) => urls.find((u) => sameRepository(u) === old);
+  const throughPush = through ? await configAll(root5, `remote.${through}.pushurl`) : [];
   const remotes = await checkoutRemotes(root5, true);
-  const name = remotes.get(sameRepository(pointer.remote));
-  if (!name && remotes.has(to))
+  if (!remotes.has(old) && !atOld(throughPush) && remotes.has(to))
     return void 0;
-  return { ...moved, where: "ref", ...name ? { command: `git remote set-url ${shellWord(name)} ${shellWord(moved.to)}` } : {} };
+  for (const name of [...through ? [through] : [], ...(await remoteNames(root5)).filter((n) => n !== through)]) {
+    const fetchUrls = await configAll(root5, `remote.${name}.url`);
+    const pushUrls = await configAll(root5, `remote.${name}.pushurl`);
+    const oldFetch = atOld(fetchUrls);
+    const oldPush = atOld(pushUrls);
+    if (!oldFetch && !(oldPush && name === through))
+      continue;
+    const setUrl = (push2, urls, at) => `git remote set-url ${push2 ? "--push " : ""}${shellWord(name)} ${shellWord(moved.to)}${urls.length > 1 ? ` ${shellWord(`^${patternWord(at)}$`)}` : ""}`;
+    const commands = [...oldFetch ? [setUrl(false, fetchUrls, oldFetch)] : [], ...oldPush ? [setUrl(true, pushUrls, oldPush)] : []];
+    return { ...moved, where: "ref", command: commands.join(" && ") };
+  }
+  return { ...moved, where: "ref" };
 }
-function movedAdvice(m, branch) {
+async function remoteNames(root5) {
+  const r = await git(["config", "--get-regexp", "^remote\\..*\\.(push)?url$"], { cwd: root5 });
+  if (r.code !== 0)
+    return [];
+  const names = r.out.split("\n").map((line) => /^remote\.(.+)\.(push)?url$/.exec(line.slice(0, line.indexOf(" ")))?.[1]);
+  return [...new Set(names.filter((n) => !!n))];
+}
+async function configAll(root5, key2) {
+  const r = await git(["config", "--get-all", key2], { cwd: root5 });
+  return r.code === 0 ? r.out.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+}
+function patternWord(s2) {
+  return s2.replace(/[\\.^$*+?()[\]{}|]/g, "\\$&");
+}
+function movedAdvice(m, branch, from) {
+  const elsewhere2 = serverOf(m.to) !== serverOf(from) ? ` \u2014 that is on another server than the old address${serverOf(from) ? `, ${serverOf(from)}` : ""}: follow it only if you know the project moved there` : "";
   if (m.where === "ref") {
     const follow2 = m.command ? `${m.command} follows it` : "point this checkout's remote for it there (git remote set-url <remote> <address>)";
-    return `the server says this repository moved to ${m.to}: ${follow2}, and the switch, which names no repository, moves with it`;
+    return `the server says this repository moved to ${m.to}: ${follow2}, and the switch, which names no repository, moves with it${elsewhere2}`;
   }
   const named = m.command ? `${m.command} names it there in .mdrev.json` : `name it there in .mdrev.json: change "remote" to that address and keep "branch" as it is, ${branch} (mdrev --review-pointer --store would name the default ref instead)`;
-  return `the server says the review store's repository moved to ${m.to}: ${named} \u2014 commit that and push it with your code, so every clone follows`;
+  return `the server says the review store's repository moved to ${m.to}: ${named} \u2014 commit that and push it with your code, so every clone follows${elsewhere2}`;
 }
 function formatStatus(s2) {
   if (!s2.configured) {
@@ -40755,7 +41121,7 @@ function formatStatus(s2) {
   for (const id of s2.arrivedAfterTakeBack ?? [])
     lines.push(`WARNING: you took back ${id}, but an earlier push had already delivered it \u2014 the reviewers have it; hide it in the viewer`);
   if (s2.storeMoved)
-    lines.push(`WARNING: ${movedAdvice(s2.storeMoved, s2.branch ?? DEFAULT_BRANCH)}`);
+    lines.push(`WARNING: ${movedAdvice(s2.storeMoved, s2.branch ?? DEFAULT_BRANCH, s2.remote ?? "")}`);
   if (s2.rewritten)
     lines.push(`WARNING: the store's history was rewritten (${s2.rewritten.from.slice(0, 8)} \u2192 ${s2.rewritten.to?.slice(0, 8) ?? "nothing"}); what was known before is in ${s2.rewritten.aside} \u2014 delete that file once dealt with`);
   if (s2.paired) {
@@ -40793,7 +41159,7 @@ function switchLines(sw) {
   if (sw.notifyChanged)
     lines.push(`  notifications last changed: ${sw.notifyChanged.what}${sw.notifyChanged.by ? `, by ${shownAuthor(sw.notifyChanged.by)}` : ""}${shownDay(sw.notifyChanged.at) ? ` on ${shownDay(sw.notifyChanged.at)}` : ""} (${sw.notifyChanged.commit.slice(0, 7)})`);
   if (sw.other)
-    lines.push(`WARNING: a second switch is in ${sw.other.ref} (it says ${sw.other.state}): the one in ${sw.ref} is used. Two switches that disagree are for a person to settle \u2014 remove the one not meant (git push <remote> :${sw.other.ref} removes that whole ref, records and all, so look first)`);
+    lines.push(`WARNING: a second switch is in ${sw.other.ref} (it says ${sw.other.state}): the one in ${sw.ref} is used. Two switches that disagree are for a person to settle \u2014 remove the one not meant (git push <remote> ${shellWord(`:${sw.other.ref}`)} removes that whole ref, records and all, so look first)`);
   if (sw.overrides) {
     lines.push(`WARNING: .mdrev.json names this same store, and the switch in its ${sw.ref} is there too: the file wins, and the switch is not read${sw.overrides.differs.length ? ` \u2014 they differ: ${sw.overrides.differs.join("; ")}` : ""}. An older mdrev commits such a file; remove its "review" (and "notify") and commit, to let the switch decide`);
   }
@@ -42374,7 +42740,8 @@ function createFollower(source, query) {
       if (mark3 !== null)
         scanned = mark3;
       return emitted;
-    }
+    },
+    isOpen: (id) => state2.get(id)?.phase === "open"
   };
 }
 async function scanLooksBroken(source, lost) {
@@ -42409,9 +42776,53 @@ async function followNotes(o) {
   let first = true;
   const line = (v) => `${JSON.stringify({ ...v, ...o.extra?.(v) })}
 `;
+  const held = /* @__PURE__ */ new Map();
+  const heldOn = /* @__PURE__ */ new Map();
   while (!o.signal?.aborted) {
     await o.beforePoll?.();
-    const fresh = await follower.poll();
+    const found = await follower.poll();
+    if (o.signal?.aborted)
+      break;
+    let fresh = found;
+    let apart = [];
+    if (o.offer) {
+      const news = new Set(found.map((v) => v.annotation.id));
+      const wasHeld = new Set(held.keys());
+      for (const id of [...held.keys()])
+        if (news.has(id) || !follower.isOpen(id))
+          held.delete(id);
+      const split = await o.offer([...found, ...held.values()]);
+      fresh = split.offered;
+      let replied = [];
+      if (split.noBranch) {
+        for (const v of fresh)
+          if (wasHeld.has(v.annotation.id) && follower.isOpen(v.annotation.id))
+            held.set(v.annotation.id, v);
+        fresh = fresh.filter((v) => !held.has(v.annotation.id));
+        replied = [...held.values()].filter((v) => news.has(v.annotation.id));
+      }
+      for (const v of fresh)
+        held.delete(v.annotation.id);
+      for (const g of split.elsewhere)
+        for (const v of g.views) {
+          held.set(v.annotation.id, v);
+          heldOn.set(v.annotation.id, g.branch);
+        }
+      apart = split.elsewhere.map((g) => ({ branch: g.branch, views: g.views.filter((v) => news.has(v.annotation.id)) })).filter((g) => g.views.length > 0);
+      for (const v of replied) {
+        const branch = heldOn.get(v.annotation.id);
+        if (!branch)
+          continue;
+        const group = apart.find((g) => g.branch === branch);
+        if (group)
+          group.views.push(v);
+        else
+          apart.push({ branch, views: [v] });
+      }
+      for (const id of [...heldOn.keys()])
+        if (!held.has(id))
+          heldOn.delete(id);
+    }
     if (o.signal?.aborted)
       break;
     if (first) {
@@ -42423,6 +42834,8 @@ async function followNotes(o) {
         o.write(o.text ? `${formatNotes([v])}
 ` : line(v));
     }
+    if (apart.length > 0)
+      o.elsewhere?.(apart);
     if (fresh.length > 0)
       o.shown?.(fresh);
     if (o.signal?.aborted)
@@ -42450,6 +42863,14 @@ function sleep(ms2, signal) {
 // packages/cli/dist/service-notes.js
 import { execFile as execFile4 } from "node:child_process";
 var git2 = (cwd, args) => new Promise((done) => execFile4("git", args, { cwd }, (e, out) => done({ code: e ? 1 : 0, out: String(out) })));
+var elsewhereHeading = (branch) => `On ${branch}, not this checkout's branch:`;
+function formatElsewhere(groups, o = {}) {
+  return groups.map((g) => `${elsewhereHeading(g.branch)}
+${formatNotes(g.views, o)}`).join("\n\n");
+}
+function elsewhereLines(groups) {
+  return groups.map((g) => `${elsewhereHeading(g.branch)} ${g.views.map((v) => `${v.annotation.id} (${v.path})`).join(", ")}`);
+}
 var InService = class _InService {
   mode;
   source;
@@ -42470,6 +42891,63 @@ var InService = class _InService {
   async branch() {
     const r = await git2(this.mode.root, ["symbolic-ref", "--short", "-q", "HEAD"]);
     return r.code === 0 ? r.out.trim() : null;
+  }
+  /**
+   * B7 ON A LAPTOP (personal-service.md, "Branches"; #s3595): a personal note
+   * is synced to every checkout of its repository, whatever branch each is on,
+   * so a listing offers the ones whose effective branch is this checkout's and
+   * puts the others apart under theirs — listed, never dropped. The branch is
+   * the service's word, kept by the pull. A note it has said nothing of — an
+   * older service says none — falls back to its `ref` when the repository
+   * here has that branch, its own or fetched; to the default branch when it
+   * has not, as the service counts a branch deleted unmerged (`squashed`), so
+   * some checkout offers every note; and one without a `ref` to the default
+   * branch. A note that is not personal is this checkout's own, filed here,
+   * and always offered. With HEAD detached there is no branch to hold notes
+   * to, and nothing is held back; `noBranch` says so, so a follow keeps what
+   * it held already (#s4104).
+   */
+  async byBranch(views) {
+    if (views.length === 0)
+      return { offered: views, elsewhere: [] };
+    const here = await this.branch();
+    if (!here)
+      return { offered: views, elsewhere: [], noBranch: true };
+    const known = effectiveBranches(this.mode.repo.id);
+    const fallback = this.mode.repo.defaultBranch ?? "main";
+    const unsaid = views.some((v) => v.annotation.personal && v.annotation.ref && !known.has(v.annotation.id));
+    const have = unsaid ? await this.branchNames() : null;
+    const byRef = (ref) => !have || have.has(ref) ? ref : fallback;
+    const offered = [];
+    const apart = /* @__PURE__ */ new Map();
+    for (const v of views) {
+      const a = v.annotation;
+      const on = a.personal ? known.get(a.id)?.branch ?? (a.ref ? byRef(a.ref) : fallback) : here;
+      if (on === here)
+        offered.push(v);
+      else
+        apart.set(on, [...apart.get(on) ?? [], v]);
+    }
+    return { offered, elsewhere: [...apart].sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0).map(([branch, views2]) => ({ branch, views: views2 })) };
+  }
+  /**
+   * The branches this checkout's repository has: its own, and those fetched
+   * from any remote (a branch only fetched can still be checked out). Null
+   * when Git cannot say, and then a note's `ref` is taken as it is.
+   */
+  async branchNames() {
+    const r = await git2(this.mode.root, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]);
+    if (r.code !== 0)
+      return null;
+    const names = /* @__PURE__ */ new Set();
+    for (const line of r.out.split("\n")) {
+      const own12 = /^refs\/heads\/(.+)$/.exec(line);
+      const fetched = /^refs\/remotes\/[^/]+\/(.+)$/.exec(line);
+      const name = own12?.[1] ?? fetched?.[1];
+      if (name && !(fetched && name === "HEAD"))
+        names.add(name);
+    }
+    return names;
   }
   /** Whether a document has changes not committed, which a resolve in service mode refuses ("Commit, then resolve"). */
   async uncommitted(path2) {
@@ -43080,7 +43558,15 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
                   })) } : {},
                   // the one-shot's fields, and an agent's read marks: a note re-shown for its person's reply is read (#s189)
                   extra: (v) => ({ instruction: instructionOf(v.annotation), lastActivity: personActivity(v.annotation) }),
-                  ...agentHere ? { shown: (views2) => agentRead(source.notesHome, views2.map((v) => v.annotation)) } : {}
+                  ...agentHere ? { shown: (views2) => agentRead(source.notesHome, views2.map((v) => v.annotation)) } : {},
+                  // B7 (#s3595): the notes on this checkout's branch are offered, also one whose branch becomes it later; the
+                  // others are listed under theirs as each arrives
+                  ...side ? {
+                    offer: (views2) => side.byBranch(views2),
+                    elsewhere: (groups) => o.text ? out(`
+${formatElsewhere(groups, { device: side.mode.joined.device })}
+`) : elsewhereLines(groups).forEach(say)
+                  } : {}
                 });
               } finally {
                 wired.off();
@@ -43098,14 +43584,20 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
               return 0;
             }
             const listed = await collectNotes(source, { path: o.path, all: o.all, revs, upgrade: o.path !== void 0 });
-            const views = o.ids ? listed.filter((v) => o.ids.includes(v.annotation.id)) : listed;
+            const chosen = o.ids ? listed.filter((v) => o.ids.includes(v.annotation.id)) : listed;
+            const { offered: views, elsewhere: elsewhere2 } = side && !o.ids ? await side.byBranch(chosen) : { offered: chosen, elsewhere: [] };
             if (agentHere)
               agentRead(source.notesHome, views.map((v) => v.annotation));
             if (o.text)
               out(`${formatNotes(views, side ? { device: side.mode.joined.device } : {})}
-`);
-            else
+${elsewhere2.length ? `
+${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
+` : ""}`);
+            else {
               emit(views.map((v) => ({ ...v, instruction: instructionOf(v.annotation), lastActivity: personActivity(v.annotation) })));
+              for (const l of elsewhereLines(elsewhere2))
+                say(l);
+            }
             const left = side ? await side.waiting() : null;
             if (left)
               say(left);

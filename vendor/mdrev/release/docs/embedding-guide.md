@@ -9,7 +9,7 @@ You will serve some static files, add one script to a page, implement six small 
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.95/
+mdrev-embed-1.1.96/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -180,14 +180,14 @@ $(brew --prefix mdrev)/bin/mdrev-v2
 
 `brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.95`, with two tarballs: `mdrev-1.1.95-macos.tar.gz`, the application with the kit inside it, and `mdrev-embed-1.1.95.tar.gz`, the kit alone — the tree above, exactly as unpacked. The name of the first notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle are pure JavaScript and run wherever node ≥ 20 and git are; only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.96`, with two tarballs: `mdrev-1.1.96-macos.tar.gz`, the application with the kit inside it, and `mdrev-embed-1.1.96.tar.gz`, the kit alone — the tree above, exactly as unpacked. The name of the first notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle are pure JavaScript and run wherever node ≥ 20 and git are; only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.95/mdrev-embed-1.1.95.tar.gz
-tar xzf mdrev-embed-1.1.95.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.95
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.96/mdrev-embed-1.1.96.tar.gz
+tar xzf mdrev-embed-1.1.96.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.96
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.95/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.96/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -196,8 +196,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.95/mdrev-cli` — 
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.95.tar.gz
-cd mdrev-embed-1.1.95
+tar xzf mdrev-embed-1.1.96.tar.gz
+cd mdrev-embed-1.1.96
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…
@@ -351,9 +351,9 @@ The options, all of them:
 | `onPrint()` | you print your own way. The toolbar keeps its print control either way — putting THIS document on paper is what you embedded the viewer for; this says only who carries it out. Left out, the guest prints the document alone (below) | the guest prints |
 | `credentials` | the `fetch` credentials mode; `'same-origin'` sends your session cookie | `'same-origin'` |
 | `root` | **which collection these documents belong to**, your own opaque string, sent with every request. A host that holds more than one store of anything needs it: a path stops identifying a document as soon as two projects each have a `README.md`. One store, leave it out | none |
-| `isGit` | whether this collection has history at all. Everything that only means something WITH history — the picker, the redline switch, the rail, blame — is hidden when it is `false`. Left out, the viewer ASKS (the document's revisions, then the collection's), so this is an optimisation for the first paint and never load-bearing | asked |
+| `isGit` | whether this collection has history at all. Everything that only means something WITH history — the picker, the redline switch, the rail's change marks, blame — is hidden when it is `false`. Left out, the viewer ASKS (the document's revisions, then the collection's), so this is an optimisation for the first paint and never load-bearing | asked |
 | `review` | your leave for history, a **ceiling**: `false` hides the redline switch, the picker, folds and blame even over a checkout — the one thing `isGit` cannot say, since `isGit` is a fact and this is a choice. `true` grants nothing the routes do not serve. Left out, discovered. Per collection, like `isGit`: say it for the collection being moved to, or say none | discovered |
-| `annotate` | your leave for notes, the same shape: `false` hides the notes control and the selection invite even where `/annotations` answers; `true` grants nothing without the route. With both `review` and `annotate` effectively off the document is a **plain reader**, and `toolbar` / `controls` take effect | discovered |
+| `annotate` | your leave for notes, the same shape: `false` hides the notes control, the selection invite and the rail beside the clean view (a dot for each note, where it is) even where `/annotations` answers; `true` grants nothing without the route. Left out, the clean view keeps that rail's room from its first paint and gives it back if `/annotations` turns out not to answer, so a host without notes says `false` to have none from the start. With both `review` and `annotate` effectively off the document is a **plain reader**, and `toolbar` / `controls` take effect | discovered |
 | `caps` | capabilities for more than one document at once, `{path: cap}`, where `cap` gives one. The listing routes hand theirs over as rows arrive, so this is for what the host knows up front | none |
 | `trustHtml` | let raw HTML in documents RUN — scripts included. Off, it renders with everything executable removed (§8) | `false` |
 | `linksOut` | send your `/resolve` the LINKS that climb out of the collection (`../other/x.md`), as the path from the collection's top that keeps its climb, and answer each with an address you built: `{href}` for a page showing a document, `{url}` for a file, or `null`. The viewer opens either as a new page when the reader clicks, and learns nothing else from it. A picture whose path climbs out is never sent, on any host. Only a host that gates with capabilities (mounts with `cap` or `caps`) is sent one; a host that gates nothing never is. Off, every reference that climbs out is drawn refused and never sent, which is what a host built before this expects (contract.md, "Links out of the collection") | `false` |
@@ -522,13 +522,19 @@ the same thing.
 **Shared review's routes** (`review/…`) are in contract.md and are optional
 the same way: a host that answers none of them gets the viewer without shared
 review. One of them is for a host that knows who its reader works with. `GET
-review/people?path=` answers `{people: [{name, email}]}`: the people @ offers
+review/people?path=&q=` answers `{people: [{name, email}]}`: the people @ offers
 after the subscribers when the reader mentions someone in a shared note. A
 mention sends its line of the note and the document's path to the person it
 names, and nothing checks that they may read the document, so list people
-you have good reason to think can: the members of a team that holds the
-repository, say, rather than everyone the reader knows. A 404 is a fine
-answer here too: @ then offers the subscribers alone.
+you have good reason to think can: the members of every team that holds the
+repository, say, rather than everyone the reader knows. `q` is what the
+reader has typed after the @. Answer the people whose name or email contains
+it, in lower case, and when more than 20 match, answer `{people: [], more:
+true}` instead: the viewer then says to keep typing a name, so a long list is
+never offered or sent whole, and shows once the typing narrows it. The viewer
+asks again as the typing changes. A host that ignores `q` and answers
+everyone still works: the viewer picks among them. A 404 is a fine answer
+here too: @ then offers the subscribers alone.
 
 Texts and revisions come from **your** store, however you keep it. `mdrev-v2` keeps them in git and answers `/text` with `git show <rev>:<path>` and `/revisions` with one `git log --format=…` — see `example/server.ts`, which is short enough to read top to bottom. If your documents are in git, those two commands are the whole backend; if they are in a database, the same two routes over your tables.
 
