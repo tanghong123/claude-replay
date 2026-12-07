@@ -11663,10 +11663,9 @@ mod tests {
         assert_eq!(relays[1].2.id.as_deref(), Some("T6699"));
         assert!(relays[1].1.starts_with("Aries: [Aries] Still idle"));
         assert!(
-            relays.iter().all(|(_, _, r)| r.typed.contains("```pasted")
-                || r.typed.contains("~~~pasted")
-                || r.typed.contains("pasted")),
-            "what was typed is kept as the paste it was"
+            r.typed.contains("```pasted\n<relayed-session-message"),
+            "what was typed is kept as the paste it was, a fence as any prompt's: {}",
+            r.typed
         );
         assert!(
             !streamed

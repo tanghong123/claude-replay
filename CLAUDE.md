@@ -1964,7 +1964,7 @@ session as the person's typed prompt: measured over the 70 on the Mac they reach
 to 2.1.337), each a `user` record of a person's origin whose text is wholly one paste that is the
 element; none was queued. `agents/claude/relay.rs` reads it where the inbox and the notice are read,
 on their terms (the element opens the turn, or the turn is wholly one paste of it; no sub-agent wrote
-it, its origin is a person's; a typed record or a queued pickup), and further: a `from-name`, no
+it, its origin a person's or none; a typed record or a queued pickup), and further: a `from-name`, no
 attribute twice, a newline after the tag, nothing after its first closing tag, a body that is not
 empty. Its attributes are unescaped (`& < > "`), and so is the writer's `&lt;` before the element's
 own tag name in the body. It is unsigned, so it is never his and never `verified_body`'s: it becomes
@@ -1972,14 +1972,15 @@ own tag name in the body. It is unsigned, so it is never his and never `verified
 `via`, `id`, `task`, `note`, `reply`, and `typed`, the turn as it would have been shown), popping a
 queued copy by `typed` as a prompt is popped. Pages draw #s79's card, its head saying "relayed from
 <box> via <transport>" in place of "another session", with the task as a chip whose title names the
-signed note (`shared/inbox.js` `relayHead`, one rule for both pages and the TUI's header), and a
-reply only where it is not a note on that task. `--json` keeps the line as it was, kind `user` and
-`text` as typed, adding `relay` (`from`, `body` and the attributes), as #s272 and #s754 kept theirs.
+signed note (`shared/inbox.js` `relayHead` for both pages, the TUI's header `relay_head` after it),
+and a reply only where it is not a note on that task. `--json` keeps the line exactly as it was, the
+person's prompt as typed (kind `user`, `text`), until Hong rules on how the stream states it (#s892).
+Being unsigned, an envelope a person pastes whole (to ask about one) reads as its sender's card too.
 `TYPED_BY_A_TOOL` still names the tag, so none of it gives a file. Cases:
 `agents::claude::relay::tests`,
 `a_message_agent_monitor_relay_typed_is_its_senders_on_both_parse_paths`,
 `the_envelope_folds_back_to_the_senders_message` (the monitor's own `envelope`, through the fold),
-`a_relayed_message_is_a_user_line_with_its_relay`,
+`a_relayed_message_is_the_user_line_it_was`,
 `a_relayed_message_is_its_senders_card_saying_it_was_relayed` (TUI) and
 `*_shows_a_relayed_message_as_its_senders_card`.
 
