@@ -267,10 +267,29 @@ report observation failures rather than inventing remaining capacity, and show
 a persistent warning whenever `should_warn()` is true. Counts can change after
 the snapshot; transactional claim limits remain authoritative.
 
-Warning UI and capacity recovery are deferred to the HTTP/UI wiring stage, not
-implemented in this library revision. Before exposing native writes, that stage
-must consume the usage interface above and provide a tested operator
-recovery path that preserves rejection of old action IDs and queued submissions.
+**The warning is wired (#s771).** The Monitor reads usage in
+`claude-monitor/src/codex_workspace.rs` (`ReceiptWatch`) at three points: when
+activation succeeds, after each native POST the Gateway answered, and on a clock
+of its own every 60 s while native mode is activated (`spawn_receipt_ticker`,
+which reads nothing while the runtime is off and ends with the runtime). It keeps
+the latest result, success or failure, with the time it was read, and serves it
+as `receiptUsage` in the status, start and stop replies. The status route never
+reads the database: it serves what was kept. A failed read is served as a failure
+(`ok: false`, the error, no counts) and keeps `shouldWarn` from the last good
+reading; a reading older than three minutes is marked `stale`. Turning native
+mode off forgets the reading, and a read that finishes after that is dropped.
+The page asks for the status every 60 s while native mode is on
+(`native-mode.js`) and shows, while `shouldWarn` is true, a persistent notice
+above native mode's compose field, a mark on the Write row's native control and
+a line in its menu (`native-menu.js` `receiptNotice`, styled in
+`native-entry.css`). A reading that failed or went stale is shown as "not
+checked", claiming no room. The text says the store is nearly full, that native
+writes stop at the cap, and that recovery is an operator task the Monitor does
+not offer yet.
+
+**Capacity recovery is still open.** Before exposing native writes widely, a
+tested operator recovery path that preserves rejection of old action IDs and
+queued submissions is required; which form it takes awaits the owner's decision.
 Stop all writers and reconcile uncertain deliveries before any operator operation;
 deleting tombstones, replacing the database or extending the cap without such a
 protocol is not a supported recovery path. The current hard cap remains a known
