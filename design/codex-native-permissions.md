@@ -271,25 +271,37 @@ the snapshot; transactional claim limits remain authoritative.
 `claude-monitor/src/codex_workspace.rs` (`ReceiptWatch`) at three points: when
 activation succeeds, after each native POST the Gateway answered, and on a clock
 of its own every 60 s while native mode is activated (`spawn_receipt_ticker`,
-which reads nothing while the runtime is off and ends with the runtime). It keeps
-the latest result, success or failure, with the time it was read, and serves it
-as `receiptUsage` in the status, start and stop replies. The status route never
-reads the database: it serves what was kept. A failed read is served as a failure
-(`ok: false`, the error, no counts) and keeps `shouldWarn` from the last good
-reading; a reading older than three minutes is marked `stale`. Turning native
-mode off forgets the reading, and a read that finishes after that is dropped.
+which reads nothing while the runtime has no Gateway and ends with the handler).
+Each read takes its place in line before it looks up the Gateway, and each
+reading keeps the Gateway it read: it is served only while that Gateway is still
+the runtime's, so a read that a stop overtook is never shown. It keeps the
+latest result, success or failure, with the time it was read, and serves it as
+`receiptUsage` in the status, start and stop replies; `null` whenever the runtime
+has no Gateway. The status route never reads the database: it serves what was
+kept. A failed read is served as a failure (`ok: false`, the error, no counts)
+and keeps `shouldWarn` from the last good reading, which a slow success that ends
+after a newer failure still renews; a reading older than three minutes is marked
+`stale`. Turning native mode off forgets the reading whenever the stop leaves no
+Gateway, even a stop that closed the Gateway and then failed to stop the server
+it owned, and a read that finishes after that is dropped.
 The page asks for the status every 60 s while native mode is on
-(`native-mode.js`) and shows, while `shouldWarn` is true, a persistent notice
-above native mode's compose field, a mark on the Write row's native control and
-a line in its menu (`native-menu.js` `receiptNotice`, styled in
-`native-entry.css`). A reading that failed or went stale is shown as "not
-checked", claiming no room. The text says the store is nearly full, that native
-writes stop at the cap, and that recovery is an operator task the Monitor does
-not offer yet.
+(`native-mode.js`), repaints only the notice and the open menu, and writes only
+what changed; an answer to a poll begun before native mode was last turned on or
+off is dropped. While `shouldWarn` is true it shows a persistent notice above
+native mode's compose field (a short title and one line, sized for a phone held
+sideways; the composer is measured again as it comes and goes), a mark on the
+Write row's native control and a line in its menu (`native-menu.js`
+`receiptNotice`, styled in `native-entry.css`). A reading that failed or went
+stale is shown as "not checked", claiming no room. The notice says the store is
+nearly full and that native writes stop at the cap; its tooltip and the menu add
+that recovery is an operator task the Monitor does not offer yet, and that the
+receipt database must not be deleted or replaced.
 
-**Capacity recovery is still open.** Before exposing native writes widely, a
-tested operator recovery path that preserves rejection of old action IDs and
-queued submissions is required; which form it takes awaits the owner's decision.
+**Capacity recovery is still open.** Before exposing native writes, a tested
+operator recovery path that preserves rejection of old action IDs and queued
+submissions is required. Native writes shipped in v1.400.0 before that path
+existed; #s771 wires the warning, and how an operator makes room is the owner's
+decision on #s896.
 Stop all writers and reconcile uncertain deliveries before any operator operation;
 deleting tombstones, replacing the database or extending the cap without such a
 protocol is not a supported recovery path. The current hard cap remains a known
