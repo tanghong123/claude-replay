@@ -10,12 +10,16 @@
 //! and the `parse_session*` dispatchers. Everything else re-exports from the engine.
 //!
 //! No TUI / HTML / CLI dependencies — the crate boundary still enforces
-//! "core is presentation-agnostic".
+//! "core is presentation-agnostic". The bounded probes of this computer's processes the
+//! monitor's scan runs are here too ([`probe`], #s889).
 
 mod adapter;
 pub mod block_json; // #34: the structured block stream (`--dump --json`)
+#[cfg(unix)]
+pub mod claude_registry; // a Claude process's own record of its session (moved from the monitor, #s889)
 pub mod discover;
 pub mod liveness; // transcript-tree liveness signals (moved from jdi, #98 §10)
+pub mod probe; // bounded probes of this computer's processes (moved from the monitor, #s889)
 mod session_entry;
 pub mod transcript; // the canonical `Transcript` source handle (parse/follow/attachment)
 

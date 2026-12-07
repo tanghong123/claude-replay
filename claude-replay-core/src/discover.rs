@@ -11,6 +11,16 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Whether `t` is a session id in the form Claude Code and Codex write one: 36 characters, hex
+/// digits in five groups joined by hyphens.
+pub fn is_uuid(t: &str) -> bool {
+    t.len() == 36
+        && t.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 fn adapter_session_id(path: &Path) -> Option<&str> {
     crate::adapter::adapters()
         .iter()

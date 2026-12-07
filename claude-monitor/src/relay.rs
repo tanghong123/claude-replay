@@ -785,7 +785,7 @@ fn attempt(
     let answered: RefCell<Option<Outcome>> = RefCell::new(None);
     let from_len = Cell::new(0u64);
     let gate = |herdr: Option<&str>| {
-        let status = crate::claude_registry::status_now(
+        let status = claude_replay_core::claude_registry::status_now(
             &target.sessions_dir,
             target.record_pid,
             &target.pane.sid,

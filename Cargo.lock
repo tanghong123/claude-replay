@@ -354,6 +354,7 @@ dependencies = [
  "anyhow",
  "claude-replay-agents",
  "claude-replay-engine",
+ "libc",
  "serde",
  "serde_json",
 ]
