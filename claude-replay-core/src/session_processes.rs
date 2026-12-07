@@ -21,8 +21,8 @@
 //!
 //! A process is Claude Code's by its executable, `claude` in any case but the Claude desktop
 //! app's own (`…/Claude.app/Contents/MacOS/Claude`, which runs no session: the app runs each
-//! session it hosts as a `claude` it ships), or by the script an interpreter runs (`node`, `bun`
-//! or `deno` running a `claude` or Claude Code's `cli.js`: an npm install). Codex's is its exact
+//! session it hosts as a `claude` it ships), or by the script an interpreter runs (`node`,
+//! `nodejs`, `bun` or `deno` running a `claude` or Claude Code's `cli.js`: an npm install). Codex's is its exact
 //! name, `codex`.
 //!
 //! **Ended is earned.** A Claude session reads ended only when the look saw every Claude process
@@ -328,15 +328,21 @@ fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
     if base.eq_ignore_ascii_case("claude") {
         return (!exe.ends_with(".app/Contents/MacOS/Claude")).then_some(Agent::CLAUDE);
     }
-    if matches!(base, "node" | "bun" | "deno") {
-        // `exe_path` reads from the line's first word, so its length counts from there.
+    if matches!(base, "node" | "nodejs" | "bun" | "deno") {
+        // `exe_path` reads from the line's first word, so its length counts from there. The script
+        // is one of the first words that is no flag: a flag's value may come before it
+        // (`node -r ./preload.js …/cli.js`). A word naming `claude` that is the script's own
+        // argument instead only leaves this user's sessions unknown.
         let rest = argv.trim_start().get(exe.len()..).unwrap_or("");
-        let script = rest
+        let claude = rest
             .split_whitespace()
-            .find(|word| !word.starts_with('-'))
-            .unwrap_or("");
-        let name = script.rsplit('/').next().unwrap_or("");
-        if name.eq_ignore_ascii_case("claude") || script.contains("claude-code/cli.") {
+            .filter(|word| !word.starts_with('-'))
+            .take(3)
+            .any(|word| {
+                let name = word.rsplit('/').next().unwrap_or("");
+                name.eq_ignore_ascii_case("claude") || word.contains("claude-code/cli.")
+            });
+        if claude {
             return Some(Agent::CLAUDE);
         }
     }
@@ -749,7 +755,7 @@ mod tests {
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
         assert_eq!(found.liveness(Agent::CLAUDE, NEW), alive(&[4300]));
         assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
-        // With the job's engine out of sight (gone, or a `claude` not yet written its record),
+        // With the job's engine out of sight (gone, or a `claude` that has not yet written its record),
         // the pane could still be running the session itself: nothing absent has ended.
         let found = world.look(&Probes::of(&[(4242, "claude --resume x")]));
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Unknown);
@@ -831,6 +837,8 @@ mod tests {
             "node /opt/homebrew/bin/claude --resume x",
             "/usr/local/bin/node --no-warnings /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
             "bun /Users/x/.bun/bin/claude",
+            "nodejs /usr/bin/claude",
+            "node -r ./preload.js /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
             "/Users/x/.local/bin/Claude",
         ] {
             let found = world.look(&Probes::of(&[(4242, argv)]));
@@ -846,7 +854,10 @@ mod tests {
             std::fs::remove_file(world.home().join("sessions/4242.json")).unwrap();
         }
         // An interpreter running anything else is no agent.
-        let found = world.look(&Probes::of(&[(4242, "node /srv/app/server.js claude")]));
+        let found = world.look(&Probes::of(&[(
+            4242,
+            "node /srv/app/claude-notes.js --port 8080 /srv/app/data",
+        )]));
         assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
     }
 
