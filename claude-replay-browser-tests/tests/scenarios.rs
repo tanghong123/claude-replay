@@ -21115,6 +21115,140 @@ fn app_shell_shows_another_sessions_message_as_its_own_turn() {
     scenario_another_sessions_message_is_its_own_turn(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a message agent-monitor relay typed is its sender's card (#s890)
+
+/// `agent-monitor relay` types another session's message into a pane as an envelope, which the
+/// client records as the person's typed prompt, a paste. Both pages drew it as the person's own
+/// bubble holding a `pasted` box with the raw envelope (Hong's screenshot, 2026-12-07). Now it is
+/// another session's card from the left, headed by its sender, saying it was relayed, from where
+/// and through what, with the task whose note holds it; its body is Markdown; no envelope tag is
+/// drawn; the Turns pane names the sender; and the person's prompt after it is still theirs.
+fn scenario_a_relayed_message_is_its_senders_card(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let (rows, peer_rows, peer, prompt) = match surface {
+        Surface::Classic => (
+            "document.querySelectorAll('#turnlist .side-item').length",
+            "JSON.stringify([...document.querySelectorAll('#turnlist .side-item')].slice(-2).map(r => r.textContent))",
+            "#stream .pturn",
+            "#stream .uturn",
+        ),
+        Surface::AppShell => (
+            "document.querySelectorAll('#navigatorTurns .outline-turn-row').length",
+            "JSON.stringify([...document.querySelectorAll('#navigatorTurns .outline-turn-row')].slice(-2).map(r => (r.classList.contains('outline-peer') ? 'peer ' : '') + r.textContent))",
+            ".turn.peer .peer-card",
+            ".turn.user",
+        ),
+    };
+    assert_eq!(
+        eval(tab, rows),
+        fx.turns,
+        "{surface:?}: the relayed message and the prompt after it are turns"
+    );
+    let json = |js: &str| -> serde_json::Value {
+        serde_json::from_str(eval(tab, js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let last_two = json(peer_rows);
+    let relay_row = last_two[0].as_str().unwrap_or("");
+    assert!(
+        relay_row.contains("Aries") && relay_row.contains("ready"),
+        "{surface:?}: the Turns pane names the sender: {last_two}"
+    );
+    if surface == Surface::AppShell {
+        assert!(
+            relay_row.starts_with("peer "),
+            "{surface:?}: its row is a peer row: {last_two}"
+        );
+    }
+    let card = json(&format!(
+        "(function(){{ var c = [...document.querySelectorAll('{peer}')].pop(); if (!c) return 'null'; \
+         var chips = [...c.querySelectorAll('[data-relay-chip]')].map(e => [e.dataset.relayChip, e.textContent, e.title]); \
+         var what = c.querySelector('[data-relay]'); \
+         return JSON.stringify({{ text: c.textContent, what: what ? what.textContent : '', chips: chips, strong: !!c.querySelector('strong'), code: !!c.querySelector('code') }}); }})()"
+    ));
+    assert!(
+        card["text"].as_str().is_some(),
+        "{surface:?}: a peer card is drawn for the relayed message: {card}"
+    );
+    assert_eq!(
+        card["what"], "relayed from hong-devserver via herdr",
+        "{surface:?}: the card says it was relayed, from where and how: {card}"
+    );
+    let chips = card["chips"].as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        chips.len(),
+        1,
+        "{surface:?}: one chip, the task; a reply that is a note on it is not said twice: {card}"
+    );
+    assert_eq!(chips[0][0], "task", "{surface:?}: {card}");
+    assert_eq!(chips[0][1], "agentdev#s1649", "{surface:?}: {card}");
+    assert!(
+        chips[0][2]
+            .as_str()
+            .unwrap_or("")
+            .contains("2026-12-07T02:15:49Z"),
+        "{surface:?}: the chip names the signed note: {card}"
+    );
+    assert!(
+        card["text"].as_str().unwrap_or("").contains("Aries")
+            && card["strong"] == true
+            && card["code"] == true,
+        "{surface:?}: the card carries its sender and its body as Markdown: {card}"
+    );
+    let body = eval(tab, "document.body.textContent")
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    for raw in ["relayed-session-message", "pasted_content", "from-name="] {
+        assert!(
+            !body.contains(raw),
+            "{surface:?}: nothing of the envelope is drawn: {raw:?}"
+        );
+    }
+    let mine = eval(
+        tab,
+        &format!("(function(){{ var u = [...document.querySelectorAll('{prompt}')].pop(); return u ? u.textContent : ''; }})()"),
+    );
+    assert!(
+        mine.as_str().unwrap_or("").contains("and mine after it"),
+        "{surface:?}: the person's prompt after it is still theirs: {mine}"
+    );
+    let theirs = eval(
+        tab,
+        &format!(
+            "[...document.querySelectorAll('{prompt}')].some(u => u.textContent.includes('ready'))"
+        ),
+    );
+    assert_eq!(
+        theirs, false,
+        "{surface:?}: the relayed message is never drawn as the person's prompt"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_shows_a_relayed_message_as_its_senders_card() {
+    let _serial = serial();
+    let fx = relayed_session_fixture("scenario-relay-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_relayed_message_is_its_senders_card(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_shows_a_relayed_message_as_its_senders_card() {
+    let _serial = serial();
+    let fx = relayed_session_fixture("scenario-relay-app");
+    let page = open(Surface::AppShell, &fx, 3721);
+    scenario_a_relayed_message_is_its_senders_card(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a message of pictures alone is the person's turn (#s617)
 
 /// A message the person sends with only pictures is recorded mid-turn as a content-less enqueue,
@@ -23581,6 +23715,31 @@ fn peer_fixture(name: &str) -> Fixture {
         "message": {"role": "user", "content": format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"skua-HD\" from-mode=\"bypass\">\n{body}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.")}
     }));
     transcript += &assistant_at("answer peer: pinned", &now_minus(30));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 14,
+    }
+}
+
+/// Twelve turns, then a message `agent-monitor relay` typed (#s890), recorded as Claude Code
+/// 2.1.337 records it (a typed prompt of the person's origin, wholly one paste that is the
+/// envelope, measured on 2026-12-07), answered, and the person's own prompt after it.
+fn relayed_session_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let envelope = "<relayed-session-message from-name=\"Aries\" from-box=\"hong-devserver\" to=\"<your session name>\" via=\"herdr\" id=\"T6698-1796609746605\" task=\"agentdev#s1649\" note=\"2026-12-07T02:15:49Z\" reply=\"note on agentdev#s1649\">\nAries: the queue has **ready** work.\nRun `taskq claim --next` and work it, or say why on the task.\n(aries-tell T6698-1796609746605)\n</relayed-session-message>";
+    transcript += &line(serde_json::json!({
+        "type": "user", "cwd": "/r", "timestamp": now_minus(60), "origin": {"kind": "human"},
+        "promptSource": "typed", "turnOrigin": "human", "entrypoint": "cli", "version": "2.1.337",
+        "message": {"role": "user", "content": format!("\n\n<pasted_content id=\"608f\">\n{envelope}\n</pasted_content id=\"608f\">\n")}
+    }));
+    transcript += &assistant_at("answer relay: claimed the next task", &now_minus(55));
+    transcript += &user_at("question 14: and mine after it", &now_minus(40));
+    transcript += &assistant_at("answer 14: done", &now_minus(30));
     let path = stores.claude_session(SID, &transcript);
     Fixture {
         base,

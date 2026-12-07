@@ -676,7 +676,24 @@
       var ph = el("div", "pturn-h");
       ph.appendChild(el("span", "pturn-glyph", "⇄"));
       ph.appendChild(el("span", "pturn-from", head.from || "another session"));
-      ph.appendChild(el("span", "pturn-what", "another session"));
+      // #s890: a message agent-monitor relay typed is the same card, saying it was relayed, from
+      // where, and the task whose note (signed by its sender) holds it.
+      var relay = shared.relayOf(head);
+      if (relay) {
+        var rh = shared.relayHead(relay);
+        var rw = el("span", "pturn-what", rh.what);
+        rw.title = rh.whatTitle;
+        rw.dataset.relay = "";
+        ph.appendChild(rw);
+        rh.chips.forEach(function (c) {
+          var chip = el("span", "pturn-mode", c.text);
+          chip.title = c.title;
+          chip.dataset.relayChip = c.cls;
+          ph.appendChild(chip);
+        });
+      } else {
+        ph.appendChild(el("span", "pturn-what", "another session"));
+      }
       if (head.mode) ph.appendChild(el("span", "pturn-mode", head.mode));
       var peerMeta = el("div", "pturn-meta");
       if (b.ts) peerMeta.appendChild(el("span", "ts", fmtTime(b.ts)));

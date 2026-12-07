@@ -1957,6 +1957,32 @@ the person's text. `agent-replay` and the monitor's route handler install the ke
 key. Cases: `agents::claude::notice::tests`, `tests/account_notices.rs` (every resume point, the
 2.1.332 pickup in either order) and `*_shows_an_agent_accounts_notice_as_the_tools_divider`.
 
+**A message `agent-monitor relay` typed is its sender's, another session's message** (#s890; Hong's
+#s819 asked for it to read "the same as x-session messages", and on 2026-12-07 showed one drawn as
+his own bubble around a `pasted` box of raw envelope). The relay's envelope (above) reaches the
+session as the person's typed prompt: measured over the 70 on the Mac they reach (Claude Code 2.1.334
+to 2.1.337), each a `user` record of a person's origin whose text is wholly one paste that is the
+element; none was queued. `agents/claude/relay.rs` reads it where the inbox and the notice are read,
+on their terms (the element opens the turn, or the turn is wholly one paste of it; no sub-agent wrote
+it, its origin is a person's; a typed record or a queued pickup), and further: a `from-name`, no
+attribute twice, a newline after the tag, nothing after its first closing tag, a body that is not
+empty. Its attributes are unescaped (`& < > "`), and so is the writer's `&lt;` before the element's
+own tag name in the body. It is unsigned, so it is never his and never `verified_body`'s: it becomes
+`Block::PeerText` from its `from-name`, its body as `text`, and `relay` (`Relay`: `from_box`, `to`,
+`via`, `id`, `task`, `note`, `reply`, and `typed`, the turn as it would have been shown), popping a
+queued copy by `typed` as a prompt is popped. Pages draw #s79's card, its head saying "relayed from
+<box> via <transport>" in place of "another session", with the task as a chip whose title names the
+signed note (`shared/inbox.js` `relayHead`, one rule for both pages and the TUI's header), and a
+reply only where it is not a note on that task. `--json` keeps the line as it was, kind `user` and
+`text` as typed, adding `relay` (`from`, `body` and the attributes), as #s272 and #s754 kept theirs.
+`TYPED_BY_A_TOOL` still names the tag, so none of it gives a file. Cases:
+`agents::claude::relay::tests`,
+`a_message_agent_monitor_relay_typed_is_its_senders_on_both_parse_paths`,
+`the_envelope_folds_back_to_the_senders_message` (the monitor's own `envelope`, through the fold),
+`a_relayed_message_is_a_user_line_with_its_relay`,
+`a_relayed_message_is_its_senders_card_saying_it_was_relayed` (TUI) and
+`*_shows_a_relayed_message_as_its_senders_card`.
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read

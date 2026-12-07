@@ -6,7 +6,7 @@ import { recordText, stripTags } from "./shared/search.js";
 // display name, failed / running / completed from the words the server writes, and the exit
 // code and duration as facts — one vocabulary with the classic page's chips.
 import { displayName, toolHead, stateLabel } from "./shared/tool-head.js";
-import { inboxOf } from "./shared/inbox.js";
+import { inboxOf, relayOf } from "./shared/inbox.js";
 import { svg } from "./icons.js";
 
 export const escapeText = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -338,7 +338,7 @@ export function viewRecord(record) {
   }
   // Another session's message (#s79): a turn like a prompt (so the Turns pane and the sticky strip
   // count it), drawn as its own card and never as the person's bubble.
-  if (record.kind === "peer") return { t: "user", id: record.id, html: partsHtml(record.body), markdown: true, source: record, peer: { from: head.from || "another session", mode: head.mode || "" } };
+  if (record.kind === "peer") return { t: "user", id: record.id, html: partsHtml(record.body), markdown: true, source: record, peer: { from: head.from || "another session", mode: head.mode || "", ...(relayOf(head) ? { relay: relayOf(head) } : {}) } };
   if (record.kind === "assistant") return { t: "assistant", id: record.id, phase: record.phase || "unknown", presentation: head.presentation || "", html: partsHtml(record.body), markdown: true, source: record };
   if (record.kind === "think") return rendererRecord(record, "thinking", "Thinking");
   if (record.kind === "act") return rendererRecord(record, "activity", "Activity");

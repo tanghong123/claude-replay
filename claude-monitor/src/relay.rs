@@ -1439,4 +1439,74 @@ mod tests {
         assert_eq!(o.code(), 2, "{}", o.line());
         std::fs::remove_dir_all(&world.state).unwrap();
     }
+
+    /// #s890: what `envelope` writes, typed and recorded as Claude Code records it (a whole
+    /// paste), folds back to the sender's message: its name, its body as sent (the envelope's own
+    /// tags in it included, which `escape_tags` made inert), and every attribute as given (`& < >
+    /// "` included), never the person's prompt. The reader is the fold's, in claude-replay-agents.
+    #[test]
+    fn the_envelope_folds_back_to_the_senders_message() {
+        let a = RelayArgs {
+            to: "di-agentdev".into(),
+            from_name: "Aries & \"co\"".into(),
+            from_box: "hong-devserver".into(),
+            id: "T6698-1796609746605".into(),
+            task: "agentdev#s1649".into(),
+            note: "2026-12-07T02:15:49Z".into(),
+            reply: "note on <agentdev#s1649>".into(),
+            wait: 0,
+        };
+        let body = "Aries, for Hong: see <relayed-session-message x> and </Relayed-Session-Message>.\n\n- then `taskq claim --next`";
+        let cleaned = clean_body(body).unwrap();
+        let typed = envelope(&a, "herdr", &cleaned);
+        let paste =
+            format!("\n\n<pasted_content id=\"608f\">\n{typed}\n</pasted_content id=\"608f\">\n");
+        let record = serde_json::json!({"type": "user", "timestamp": "2026-12-07T02:15:50.000Z", "origin": {"kind": "human"}, "promptSource": "typed", "turnOrigin": "human", "entrypoint": "cli", "version": "2.1.337", "message": {"role": "user", "content": paste}});
+        let dir = std::env::temp_dir().join(format!("cm-relay-fold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("0d58ec4f-0000-4000-8000-000000000000.jsonl");
+        std::fs::write(&path, format!("{record}\n")).unwrap();
+        let session =
+            claude_replay_core::parse_session_as(claude_replay_core::Agent::CLAUDE, &path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let blocks = session.blocks();
+        let found = blocks.iter().find_map(|b| match b {
+            claude_replay_core::Block::PeerText {
+                from,
+                text,
+                relay: Some(r),
+                ..
+            } => Some((from.clone(), text.clone(), (**r).clone())),
+            _ => None,
+        });
+        let (from, text, r) = found.unwrap_or_else(|| panic!("a relayed message: {blocks:#?}"));
+        assert_eq!(from, a.from_name);
+        assert_eq!(text, cleaned);
+        assert_eq!(
+            (
+                r.from_box.as_deref(),
+                r.to.as_deref(),
+                r.via.as_deref(),
+                r.id.as_deref(),
+                r.task.as_deref(),
+                r.note.as_deref(),
+                r.reply.as_deref()
+            ),
+            (
+                Some(a.from_box.as_str()),
+                Some(a.to.as_str()),
+                Some("herdr"),
+                Some(a.id.as_str()),
+                Some(a.task.as_str()),
+                Some(a.note.as_str()),
+                Some(a.reply.as_str())
+            )
+        );
+        assert!(
+            !blocks
+                .iter()
+                .any(|b| matches!(b, claude_replay_core::Block::UserText(_))),
+            "never the person's prompt: {blocks:#?}"
+        );
+    }
 }

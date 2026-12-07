@@ -3,7 +3,7 @@
 
 use crate::diff::{diff_row_groups, line_diff, DiffKind, LineOp};
 use crate::highlight::{self, Hl};
-use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice};
+use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice, Relay};
 use crate::present::{
     display_name, edit_summary, file_edit_summary, not_applied, run_changes, spawn_chip,
     thinking_summary, tool_execution_failed, tool_execution_summary, turn_summary, write_content,
@@ -493,19 +493,47 @@ fn assistant_lines(text: &str, width: usize, phase: Option<AssistantPhase>) -> V
 }
 
 /// The header of another session's message (#s79): `⇄ <sender>`, in the peer hue.
-fn peer_header(from: &str) -> Line<'static> {
+fn peer_header(from: &str, relay: Option<&Relay>) -> Line<'static> {
+    let what = match relay {
+        Some(r) => format!("  {}", relay_head(r)),
+        None => "  another session".to_string(),
+    };
     Line::from(vec![
         Span::styled("⇄ ", theme::peer()),
         Span::styled(from.to_string(), theme::peer().add_modifier(Modifier::BOLD)),
-        Span::styled("  another session", theme::dim()),
+        Span::styled(what, theme::dim()),
     ])
+}
+
+/// What a message agent-monitor relay typed says of itself (#s890), as one line: where it came
+/// from and how, the task whose note (signed by its sender) holds it, and how to answer when that
+/// is not simply a note on that task. The chips the pages draw.
+fn relay_head(r: &Relay) -> String {
+    let mut s = "relayed".to_string();
+    if let Some(b) = r.from_box.as_deref().filter(|b| !b.is_empty()) {
+        s.push_str(&format!(" from {b}"));
+    }
+    if let Some(v) = r.via.as_deref().filter(|v| !v.is_empty()) {
+        s.push_str(&format!(" via {v}"));
+    }
+    if let Some(t) = r.task.as_deref().filter(|t| !t.is_empty()) {
+        s.push_str(&format!(" · {t}"));
+    }
+    if let Some(reply) = r.reply.as_deref().filter(|x| !x.is_empty()) {
+        let plain = r.task.as_deref().map(|t| format!("note on {t}"));
+        if plain.as_deref() != Some(reply) {
+            s.push_str(&format!(" · reply: {reply}"));
+        }
+    }
+    s
 }
 
 /// Another session's message: its header, then the message as Markdown behind a rule down the
 /// left edge — the card from the left that the pages draw (#s79, Hong's choice), never the
-/// person's `❯` block.
-fn peer_lines(from: &str, text: &str, width: usize) -> Vec<Line<'static>> {
-    let mut out = vec![peer_header(from)];
+/// person's `❯` block. A message agent-monitor relay typed (#s890) is the same card, its header
+/// saying it was relayed.
+fn peer_lines(from: &str, relay: Option<&Relay>, text: &str, width: usize) -> Vec<Line<'static>> {
+    let mut out = vec![peer_header(from, relay)];
     for mut line in markdown::render(text, width.saturating_sub(2).max(1)) {
         line.spans.insert(0, Span::styled("│ ", theme::peer()));
         out.push(line);
@@ -701,7 +729,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
         }
         Block::UserInbox { text, inbox } => out.extend(inbox_lines(text, inbox)),
         Block::AccountNotice { notice, .. } => out.extend(notice_lines(notice)),
-        Block::PeerText { from, text, .. } => out.extend(peer_lines(from, text, width)),
+        Block::PeerText {
+            from, text, relay, ..
+        } => out.extend(peer_lines(from, relay.as_deref(), text, width)),
         Block::QueueEvent { text } => {
             // A dim `⧗ queued: …` marker for a mid-turn prompt still in flight (the
             // agent hadn't picked it up yet). Continuation lines align under the text.
@@ -1331,7 +1361,7 @@ fn render_header(b: &Block) -> Line<'static> {
         ),
         Block::UserInbox { text, inbox } => inbox_lines(text, inbox).swap_remove(0),
         Block::AccountNotice { notice, .. } => notice_lines(notice).swap_remove(0),
-        Block::PeerText { from, .. } => peer_header(from),
+        Block::PeerText { from, relay, .. } => peer_header(from, relay.as_deref()),
         Block::SubAgent(sa) => agent_header(sa, false),
         Block::AgentDone {
             agent_id,
@@ -2721,6 +2751,48 @@ mod tests {
         assert_eq!(body_len(&b), 0);
     }
 
+    /// #s890: a message agent-monitor relay typed is the same card as another session's, its
+    /// header saying it was relayed, from where, how and the task whose note holds it; a reply
+    /// that is only a note on that task is not said twice.
+    #[test]
+    fn a_relayed_message_is_its_senders_card_saying_it_was_relayed() {
+        let relay = |reply: &str| crate::model::Relay {
+            from_box: Some("hong-devserver".into()),
+            to: Some("di-agentdev".into()),
+            via: Some("herdr".into()),
+            id: Some("T6698".into()),
+            task: Some("agentdev#s1649".into()),
+            note: Some("2026-12-07T02:15:49Z".into()),
+            reply: Some(reply.into()),
+            typed: "<relayed-session-message …>".into(),
+        };
+        let peer = |reply: &str| Block::PeerText {
+            from: "Aries".into(),
+            mode: None,
+            text: "the queue has ready work".into(),
+            addr: None,
+            relay: Some(Box::new(relay(reply))),
+        };
+        let b = peer("note on agentdev#s1649");
+        let t = texts(&render_one(&b, 80, Hl::Styled));
+        assert_eq!(
+            t[0], "⇄ Aries  relayed from hong-devserver via herdr · agentdev#s1649",
+            "{t:?}"
+        );
+        assert_eq!(texts(&[render_header(&b)])[0], t[0]);
+        assert!(t.iter().all(|l| !l.contains('❯')), "{t:?}");
+        assert!(
+            t.iter().all(|l| !l.contains("relayed-session-message")),
+            "{t:?}"
+        );
+        let t = texts(&render_one(&peer("aries-tell Aries"), 80, Hl::Styled));
+        assert_eq!(
+            t[0],
+            "⇄ Aries  relayed from hong-devserver via herdr · agentdev#s1649 · reply: aries-tell Aries",
+            "a reply that is not a note on its task is said"
+        );
+    }
+
     /// #s79: another session's message is its own card — `⇄` and the sender in the peer hue, the
     /// message as Markdown behind a rule — never the person's `❯` block; its header is the same
     /// line `render_header` gives; and pasted text in a prompt keeps its lines inside a labelled
@@ -2732,6 +2804,7 @@ mod tests {
             mode: Some("bypass".into()),
             text: "the release is out\n\n- pin it".into(),
             addr: None,
+            relay: None,
         };
         let lines = render_one(&peer, 80, Hl::Styled);
         let t = texts(&lines);

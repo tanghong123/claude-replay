@@ -106,8 +106,10 @@ impl Line<'_> {
         );
         // #s754: a notice from agent-accounts keeps the kind its prompt had (Hong's option 2 on
         // s752), beside the `notice` field below; it opens no turn, as in the fold.
+        // #s890: so does a message agent-monitor relay typed, as those two precedents did: its
+        // line keeps kind `user` and `text` the turn as typed, beside the `relay` field below.
         let kind = match b {
-            Block::AccountNotice { .. } => "user",
+            Block::AccountNotice { .. } | Block::PeerText { relay: Some(_), .. } => "user",
             _ => block_kind(b).html(),
         };
         o.insert("kind".into(), json!(kind));
@@ -154,6 +156,34 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         }
         Block::QueueEvent { text } => {
             o.insert("text".into(), json!(text));
+        }
+        // #s890: a message agent-monitor relay typed is the person's prompt here, as it was before
+        // the fold read it: `text` the turn as typed, and what the envelope says, read, in `relay`
+        // (its sender, its body and its attributes), as a notice's line carries `notice`.
+        Block::PeerText {
+            from,
+            text,
+            relay: Some(r),
+            ..
+        } => {
+            o.insert("text".into(), json!(r.typed));
+            let mut rel = serde_json::Map::new();
+            rel.insert("from".into(), json!(from));
+            rel.insert("body".into(), json!(text));
+            for (k, v) in [
+                ("from_box", &r.from_box),
+                ("to", &r.to),
+                ("via", &r.via),
+                ("id", &r.id),
+                ("task", &r.task),
+                ("note", &r.note),
+                ("reply", &r.reply),
+            ] {
+                if let Some(v) = v {
+                    rel.insert(k.into(), json!(v));
+                }
+            }
+            o.insert("relay".into(), Value::Object(rel));
         }
         Block::PeerText { from, mode, text, .. } => {
             o.insert("text".into(), json!(text));
@@ -441,6 +471,59 @@ mod tests {
         assert_eq!(after["turn"], 0);
         let second = lines.iter().find(|v| v["text"] == "second").unwrap();
         assert_eq!(second["turn"], 1, "the turn after keeps its number");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// #s890: a message agent-monitor relay typed keeps on `--json` what its line was before the
+    /// fold read it, kind `user` and `text` the turn as typed, and gains `relay`: its sender, its
+    /// body and the envelope's attributes. It is a turn, as the prompt was.
+    #[test]
+    fn a_relayed_message_is_a_user_line_with_its_relay() {
+        let envelope = "<relayed-session-message from-name=\"Aries\" from-box=\"hong-devserver\" to=\"di-agentdev\" via=\"herdr\" id=\"T6698\" task=\"agentdev#s1649\" note=\"2026-12-07T02:15:49Z\" reply=\"note on agentdev#s1649\">\nAries: the queue has ready work.\n</relayed-session-message>";
+        let pasted =
+            format!("\n\n<pasted_content id=\"a1\">\n{envelope}\n</pasted_content id=\"a1\">\n");
+        let user = |text: &str, at: &str| {
+            serde_json::json!({"type": "user", "cwd": "/r", "timestamp": at, "origin": {"kind": "human"}, "message": {"role": "user", "content": text}}).to_string()
+        };
+        let reply = |text: &str, at: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}).to_string()
+        };
+        let p = tmp("relay.jsonl");
+        let lines = [
+            user("first", "2026-12-07T02:00:00Z"),
+            reply("reply one", "2026-12-07T02:00:01Z"),
+            user(&pasted, "2026-12-07T02:15:50Z"),
+            reply("claimed", "2026-12-07T02:15:51Z"),
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let lines: Vec<Value> = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let r = lines
+            .iter()
+            .find(|v| v.get("relay").is_some())
+            .unwrap_or_else(|| panic!("a relay line: {lines:#?}"));
+        assert_eq!(r["kind"], "user", "the kind its prompt had");
+        assert!(
+            r["text"]
+                .as_str()
+                .unwrap()
+                .contains("```pasted\n<relayed-session-message"),
+            "{r}"
+        );
+        assert_eq!(
+            r["relay"],
+            json!({"from": "Aries", "body": "Aries: the queue has ready work.", "from_box": "hong-devserver",
+                "to": "di-agentdev", "via": "herdr", "id": "T6698", "task": "agentdev#s1649",
+                "note": "2026-12-07T02:15:49Z", "reply": "note on agentdev#s1649"})
+        );
+        assert_eq!(r["turn"], 1, "a turn of its own: {lines:#?}");
+        assert!(r.get("from").is_none(), "{r}");
         let _ = std::fs::remove_file(&p);
     }
 

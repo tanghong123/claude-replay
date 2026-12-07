@@ -167,7 +167,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // a new domain, so every record carrying one is rendered again.
     // v35: #s838 — only a prompt the person typed gives a file, and handed stamps are signed in a
     // new domain again, so every record carrying one is rendered again.
-    const RECORD_SCHEMA: u16 = 35;
+    // v36: #s890 — a message agent-monitor relay typed is a `peer` record whose head carries
+    // `relay` (where it came from, its task and note), where it was the person's prompt.
+    const RECORD_SCHEMA: u16 = 36;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

@@ -540,7 +540,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// usage at all is `cost_partial` (unpriced) rather than a measured zero; `cost_usd` is unchanged
 /// everywhere. The fold carries two new facts for it, so a v116 cursor cannot answer the question
 /// and is re-folded rather than guessed at.
-pub const FOLD_VERSION: u16 = 117;
+///
+/// v118: #s890 — a Claude prompt that is wholly the envelope `agent-monitor relay` types
+/// (`<relayed-session-message from-name=…>`) is that session's message, `Block::PeerText` with
+/// `relay` set, never the person's. A v117 stream holds such a prompt as the person's text.
+pub const FOLD_VERSION: u16 = 118;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
