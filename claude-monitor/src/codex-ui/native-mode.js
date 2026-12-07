@@ -155,23 +155,30 @@ export class NativeModeControls {
     this.button.hidden = !this.writing;
     this.button.dataset.nativeEnabled = String(this.enabled);
     if (!this.writing && this.menu.matches(":popover-open")) this.menu.hidePopover();
-    const buttonTitle = this.mode === "confirming" ? "Checking Codex shutdown…" : this.mode === "disabling" ? "Closing Codex native…" : this.pending ? "Connecting to Codex…" : this.status?.statusError ? this.status.statusError
-      : this.enabled ? "Codex native enabled" : this.status?.serverListening ? "Connect to the running Codex server"
-        : this.status?.serverListening === false ? "Server is not running; click to start and enable" : "Check Codex server status";
     this.button.disabled = this.pending;
-    this.paintReceipts(buttonTitle);
+    this.paintReceipts();
     const projectUiKey = String(this.projectActions);
     if (this.projectUiKey !== projectUiKey) { this.projectUiKey = projectUiKey; this.actions.renderTree?.(); }
+    this.paintMenuStatus();
+  }
+  buttonTitle() {
+    return this.mode === "confirming" ? "Checking Codex shutdown…" : this.mode === "disabling" ? "Closing Codex native…" : this.pending ? "Connecting to Codex…" : this.status?.statusError ? this.status.statusError
+      : this.enabled ? "Codex native enabled" : this.status?.serverListening ? "Connect to the running Codex server"
+        : this.status?.serverListening === false ? "Server is not running; click to start and enable" : "Check Codex server status";
+  }
+  /** The open menu's server status, which writes only what changed. */
+  paintMenuStatus() {
     if (this.menu.matches(":popover-open")) renderNativeServerStatus(this.menu,
       { enabled: this.enabled, status: this.nativeActive ? { ...this.status, connection: this.native.state.connection } : this.status, pending: this.pending, closing: this.mode === "disabling", confirming: this.mode === "confirming", activationFailed: this.activationFailed, receiptUsage: this.receiptUsage });
   }
   /** The receipt store's notice (#s771), while native mode is on: a mark on the Write row's native
    *  control, whose title says it, and the notice itself above native mode's compose field, where
-   *  native writes are made. Each is written only when what it says changes (#s753). */
-  paintReceipts(buttonTitle) {
+   *  native writes are made. Each is written only when what it says changes (#s753), and the
+   *  composer is measured again when the notice comes or goes, as it changes the composer's height. */
+  paintReceipts() {
     const notice = this.enabled ? receiptNotice(this.receiptUsage) : null;
     const key = notice ? JSON.stringify(notice) : "";
-    const title = notice ? `${notice.title}. ${buttonTitle}` : buttonTitle;
+    const buttonTitle = this.buttonTitle(), title = notice ? `${notice.title}. ${buttonTitle}` : buttonTitle;
     if (this.button.title !== title) this.button.title = title;
     if (notice) { if (this.button.dataset.receiptNotice !== notice.kind) this.button.dataset.receiptNotice = notice.kind; }
     else if ("receiptNotice" in this.button.dataset) delete this.button.dataset.receiptNotice;
@@ -179,12 +186,16 @@ export class NativeModeControls {
     if (!body) return;
     const node = this.receiptNode;
     if (node?.dataset.notice === key && node.parentNode === body) return;
-    if (!notice) { node?.remove(); this.receiptNode = null; return; }
-    const next = receiptNoticeNode(document, notice);
-    next.id = "nativeReceiptNotice"; next.dataset.notice = key; next.setAttribute("role", "status");
-    if (node?.parentNode) node.replaceWith(next);
-    else body.insertBefore(next, this.native.error?.parentNode === body ? this.native.error.nextSibling : body.firstChild);
-    this.receiptNode = next;
+    if (!notice && !node) return;
+    if (!notice) { node.remove(); this.receiptNode = null; }
+    else {
+      const next = receiptNoticeNode(document, notice);
+      next.id = "nativeReceiptNotice"; next.dataset.notice = key; next.setAttribute("role", "status");
+      if (node?.parentNode) node.replaceWith(next);
+      else body.insertBefore(next, this.native.error?.parentNode === body ? this.native.error.nextSibling : body.firstChild);
+      this.receiptNode = next;
+    }
+    this.native.fitComposer?.();
   }
   /** Keep what the server last said of the receipt store. A status read that fails says nothing of
    *  the store, so it is shown as a reading that could not be made, keeping a warning already shown. */
@@ -192,17 +203,21 @@ export class NativeModeControls {
     if (error) this.receiptUsage = { ok: false, error: `Agent Monitor did not answer: ${error.message}`, shouldWarn: this.receiptUsage?.shouldWarn === true };
     else if (status && typeof status === "object" && "receiptUsage" in status) this.receiptUsage = status.receiptUsage;
   }
-  /** Ask the server again every minute while native mode is on. */
+  /** Ask the server again every minute while native mode is on. A poll repaints the receipt notice
+   *  and the open menu alone, each writing only what changed, and its answer is dropped if native
+   *  mode was turned off, or off and on, while it was out: the activation's reading is newer. */
   watchReceipts() {
     if (this.receiptTimer) { clearTimeout(this.receiptTimer); this.receiptTimer = null; }
     if (!this.enabled) return;
     this.receiptTimer = setTimeout(async () => {
       this.receiptTimer = null;
+      const activation = this.activation;
       if (!this.enabled) return;
       if (!this.pending) {
-        try { const status = await readNativeStatus(backend().fetch); if (!this.pending && this.enabled) { this.status = status; this.noteReceipts(status); } }
-        catch (error) { if (this.enabled) this.noteReceipts(null, error); }
-        this.paint();
+        let status = null, failure = null;
+        try { status = await readNativeStatus(backend().fetch); } catch (error) { failure = error; }
+        if (activation !== this.activation) return;
+        if (!this.pending && this.enabled) { this.noteReceipts(status, failure); this.paintReceipts(); this.paintMenuStatus(); }
       }
       this.watchReceipts();
     }, RECEIPT_POLL_MS);
@@ -256,7 +271,7 @@ export class NativeModeControls {
   async adopt(status) {
     this.status = status; this.mode = "on";
     // The activation's reply carries the store's first reading, made as native mode came on.
-    this.noteReceipts(status); this.watchReceipts();
+    this.activation = (this.activation ?? 0) + 1; this.noteReceipts(status); this.watchReceipts();
     this.actions.nativeEnabled?.();
     await this.ensureNative();
     // Activation is ready before the full history inventory finishes scanning.
@@ -294,7 +309,7 @@ export class NativeModeControls {
   }
   finishDisable() {
     this.mode = "off"; this.intent = "none";
-    this.receiptUsage = null; this.watchReceipts();
+    this.activation = (this.activation ?? 0) + 1; this.receiptUsage = null; this.watchReceipts();
     if (this.menu.matches(":popover-open")) this.menu.hidePopover();
     this.paint(); this.actions.nativeDisabled?.(); this.actions.refreshIndex();
   }

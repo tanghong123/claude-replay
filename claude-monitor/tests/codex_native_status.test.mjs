@@ -200,12 +200,14 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   f.controller.native = { composeBody: body, error: null, sessionReadFailure: () => null };
   await f.controller.checkStatus();
   assert.equal(f.controller.button.dataset.receiptNotice, "full");
-  assert.match(f.controller.button.title, /^Native receipt store nearly full\. Codex native enabled$/);
+  assert.match(f.controller.button.title, /^Receipt store nearly full\. Codex native enabled$/);
   const [notice] = notices(body);
   assert.ok(notice, "the notice sits in the compose body");
   assert.equal(notice.dataset.kind, "full"); assert.equal(notice.attributes.role, "status");
-  assert.equal(notice.children[0].textContent, "Native receipt store nearly full");
-  assert.match(notice.children[1].textContent, /91,000 of the 100,000 write records it can hold are used/);
+  assert.equal(notice.children[0].textContent, "Receipt store nearly full");
+  assert.match(notice.children[1].textContent, /^91,000 of 100,000 write records used\. Native writes stop when it is full\.$/);
+  assert.equal(notice.children.length, 2, "the detail is not drawn above the compose field");
+  assert.match(notice.title, /whoever runs this Monitor/, "it is the notice's tooltip");
   f.controller.paint(); f.controller.paint();
   assert.equal(body.inserts, 1, "an unchanged notice is not written again");
   assert.equal(notices(body)[0], notice);
@@ -214,9 +216,9 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   await f.controller.checkStatus();
   assert.equal(f.controller.button.dataset.receiptNotice, "full", "a failed read never hides the warning");
   const [kept] = notices(body);
-  assert.match(kept.children[0].textContent, /nearly full, and not checked now/);
-  assert.match(kept.children[1].textContent, /Agent Monitor did not answer: Native status HTTP 503/);
-  assert.doesNotMatch(kept.children[1].textContent, /91,000/, "it shows no count it did not just read");
+  assert.match(kept.children[0].textContent, /nearly full, not checked now/);
+  assert.match(kept.title, /Agent Monitor did not answer: Native status HTTP 503/);
+  for (const part of [kept.children[1].textContent, kept.title]) assert.doesNotMatch(part, /91,000/, "it shows no count it did not just read");
   assert.equal(notices(body).length, 1);
 });
 
@@ -229,13 +231,15 @@ test("a receipt store the server could not read is shown as not checked, claimin
   assert.equal(f.controller.button.dataset.receiptNotice, "unread");
   const [notice] = notices(body);
   assert.equal(notice.dataset.kind, "unread");
-  assert.match(notice.children[1].textContent, /the read failed: database is locked/);
-  assert.match(notice.children[1].textContent, /cannot say how much room is left/);
-  // The menu says the same while native mode is on, and nothing while it is off.
+  assert.match(notice.children[1].textContent, /The read failed\. Room left is unknown\./);
+  assert.match(notice.title, /The read failed: database is locked/);
+  assert.match(notice.title, /cannot say how much room is left/);
+  // The menu says the same, with the detail drawn, while native mode is on, and nothing while it is off.
   renderNativeMenu(f.controller.menu, { enabled: true, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
   const section = f.controller.menu.querySelector("#nativeServerStatus");
   assert.equal(section.children.at(-1).className, "production-receipt-notice");
   assert.equal(section.children.at(-1).dataset.kind, "unread");
+  assert.match(section.children.at(-1).children[2].textContent, /database is locked.*whoever runs this Monitor/);
   renderNativeMenu(f.controller.menu, { enabled: false, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
   assert.ok(!f.controller.menu.querySelector("#nativeServerStatus").children.some(child => child.className === "production-receipt-notice"));
 });
@@ -264,4 +268,66 @@ test("activation carries the first reading and native mode asks again every minu
   assert.equal(f.controller.receiptUsage, null);
   assert.equal(notices(body).length, 0);
   assert.deepEqual(waiting(), [], "no poll is left waiting");
+});
+
+/** Native mode switched on with `usage`, its compose body counting re-measures and repaints. */
+async function enabledWith(usage) {
+  const f = fixture(activated(usage)), body = composeBody(), counts = { fit: 0, paint: 0 };
+  f.controller.ensureNative = async () => {};
+  f.controller.actions.refreshIndex = () => {};
+  f.controller.native = { composeBody: body, error: null, sessionReadFailure: () => null,
+    fitComposer() { counts.fit++; }, paint() { counts.paint++; } };
+  await f.controller.adopt({ ...available, runtime: "activated", connection: "connected", receiptUsage: usage });
+  const waiting = () => f.timers.filter(timer => !timer.cleared && !timer.ran && timer.ms === 60000);
+  const poll = () => { const [timer] = waiting(); timer.ran = true; return timer.fn(); };
+  return { f, body, counts, poll };
+}
+
+test("a poll that changes nothing writes nothing to the page", async () => {
+  const { f, body, counts, poll } = await enabledWith(nearlyFull);
+  assert.equal(notices(body).length, 1);
+  // Count every write to the control, its dataset and the compose body from here on.
+  const writes = [], watch = (target, name) => new Proxy(target, {
+    set(object, key, value) { writes.push(`${name}.${String(key)}`); object[key] = value; return true; },
+    deleteProperty(object, key) { writes.push(`delete ${name}.${String(key)}`); delete object[key]; return true; },
+  });
+  f.controller.button.dataset = watch(f.controller.button.dataset, "dataset");
+  f.controller.button = watch(f.controller.button, "button");
+  const inserts = body.inserts;
+  counts.fit = 0; counts.paint = 0;
+  f.respond(activated({ ...nearlyFull, observedAtMs: 2, ageSeconds: 1 }));
+  await poll();
+  assert.equal(f.calls.filter(call => call.path === "/api/codex/status").length, 1, "the poll asked");
+  assert.deepEqual(writes, [], "and wrote nothing to the control");
+  assert.equal(body.inserts, inserts, "nor to the compose body");
+  assert.equal(counts.paint, 0, "nor repainted the composer");
+  assert.equal(counts.fit, 0, "nor measured it again");
+  f.respond(activated(roomy));
+  await poll();
+  assert.ok(writes.includes("delete dataset.receiptNotice"), "a reading that changes is written");
+});
+
+test("the composer is measured again when the notice comes and goes", async () => {
+  const { f, body, counts, poll } = await enabledWith(roomy);
+  f.controller.paint();
+  assert.equal(notices(body).length, 0); assert.equal(counts.fit, 0);
+  f.respond(activated(nearlyFull));
+  await poll();
+  assert.equal(notices(body).length, 1); assert.equal(counts.fit, 1, "the notice came");
+  f.respond(activated(roomy));
+  await poll();
+  assert.equal(notices(body).length, 0); assert.equal(counts.fit, 2, "and went");
+});
+
+test("a poll begun before native mode went off and on again is dropped", async () => {
+  const { f, poll } = await enabledWith(roomy);
+  let release; f.respond(new Promise(resolve => { release = resolve; }));
+  const late = poll();
+  f.controller.finishDisable();
+  const fresh = { ...nearlyFull, actionIdentities: 95000 };
+  await f.controller.adopt({ ...available, runtime: "activated", connection: "connected", receiptUsage: fresh });
+  release(activated(roomy));
+  await late;
+  assert.equal(f.controller.receiptUsage.actionIdentities, 95000, "the activation's reading stands");
+  assert.equal(f.controller.button.dataset.receiptNotice, "full");
 });

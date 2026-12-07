@@ -45,6 +45,7 @@
 .production-receipt-notice[data-kind="unread"]{border-color:var(--line);background:var(--panel)}
 .production-receipt-notice>strong{display:block;margin-bottom:2px;font-weight:600;color:var(--amber,#b77718)}
 .production-receipt-notice[data-kind="unread"]>strong{color:var(--ink)}
+.production-receipt-notice>.production-receipt-detail{display:block;margin-top:5px;color:var(--sub)}
 .production-native-menu .production-server-status .production-receipt-notice{margin-top:10px}
 body[data-shared-codex] #sessionView.keyboard-up #composer[data-shared-constrained="true"] #nativeReceiptNotice{display:none}
 #writeBtn .production-native-trigger{position:relative}

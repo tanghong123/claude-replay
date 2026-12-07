@@ -132,15 +132,17 @@ export function nativeServerPresentation({ enabled, status, pending = false, clo
 }
 
 const count = value => Number(value).toLocaleString("en-US");
-const RECOVERY = "Native writes stop when it is full. Making room is a task for whoever runs this Monitor, and Agent Monitor offers no tool for it yet. "
+const ABOUT = "Monitor keeps a record of every native write so none is delivered twice, and its receipt store holds a fixed number of them.";
+const RECOVERY = "Making room is a task for whoever runs this Monitor, and Agent Monitor offers no tool for it yet. "
   + "Do not delete or replace the receipt database: an old message could then be delivered twice.";
 
 /**
  * What native mode says about its receipt store (#s771), from the status's `receiptUsage`: null
- * while there is nothing to say. Monitor keeps a record of every native write so none is delivered
- * twice, and its store holds a fixed number of them. `kind` is `full` when a reading found it nearly
- * full and `unread` otherwise; `unread: true` when the last reading failed or is stale, which never
- * claims room nobody read and stays `full` when the last good reading said so.
+ * while there is nothing to say. `title` and `text` are short, for the notice above the compose
+ * field (a phone held sideways has a few lines for it); `detail` says the rest, shown in the menu
+ * and as the notice's tooltip. `kind` is `full` when a reading found the store nearly full and
+ * `unread` otherwise; `unread: true` when the last reading failed or is stale, which never claims
+ * room nobody read and stays `full` when the last good reading said so.
  */
 export function receiptNotice(usage) {
   if (!usage || typeof usage !== "object") return null;
@@ -149,21 +151,27 @@ export function receiptNotice(usage) {
   if (!unread) {
     const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
     const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
-    return { kind: "full", unread: false, title: "Native receipt store nearly full",
-      text: `Monitor keeps a record of every native write so none is delivered twice. ${count(used)} of the ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records it can hold are used. ${RECOVERY}` };
+    return { kind: "full", unread: false, title: "Receipt store nearly full",
+      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records used. Native writes stop when it is full.`,
+      detail: `${ABOUT} Native writes stop when it is full. ${RECOVERY}` };
   }
-  const why = usage.ok === true ? `its last reading is ${Math.max(1, Math.round((Number(usage.ageSeconds) || 0) / 60))} minutes old`
-    : usage.error ? `the read failed: ${usage.error}` : "the read failed";
-  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Native receipt store nearly full, and not checked now" : "Native receipt store not checked",
-    text: `Monitor could not check how full its native receipt store is (${why}), so it cannot say how much room is left.${warn ? " The last reading found it nearly full." : ""} ${RECOVERY}` };
+  const minutes = Math.max(1, Math.round((Number(usage.ageSeconds) || 0) / 60));
+  const why = usage.ok === true ? `Its last reading is ${minutes} minute${minutes === 1 ? "" : "s"} old.` : "The read failed.";
+  const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
+  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
+    text: warn ? `${why} It was nearly full; native writes stop when it is full.` : `${why} Room left is unknown.`,
+    detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
 }
 
-/** The notice as a node: its title, then what to do. */
-export function receiptNoticeNode(document, notice, tag = "div") {
+/** The notice as a node: its title, then what it means; the rest in the menu (`detail`) or as its
+ *  tooltip. */
+export function receiptNoticeNode(document, notice, tag = "div", { detail = false } = {}) {
   const node = document.createElement(tag); node.className = "production-receipt-notice"; node.dataset.kind = notice.kind;
   const title = document.createElement("strong"); title.textContent = notice.title;
   const text = document.createElement("span"); text.textContent = notice.text;
   node.append(title, text);
+  if (detail) { const more = document.createElement("span"); more.className = "production-receipt-detail"; more.textContent = notice.detail; node.append(more); }
+  else node.title = notice.detail;
   return node;
 }
 
@@ -198,7 +206,7 @@ export function renderNativeServerStatus(menu, options) {
     children.push(transport);
   }
   if (state.note) { const note = document.createElement("p"); note.className = "production-server-note"; note.textContent = state.note; children.push(note); }
-  if (receipt) children.push(receiptNoticeNode(document, receipt, "p"));
+  if (receipt) children.push(receiptNoticeNode(document, receipt, "p", { detail: true }));
   section.replaceChildren(...children);
 }
 
