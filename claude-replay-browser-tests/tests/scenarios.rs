@@ -21696,6 +21696,17 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
         }
         let seen = eval(tab, &drawn);
         let renderer = harness::renderer_verdict(tab);
+        // #s886: on CI the phone step once found the transcript scrolled about 2,300px above the
+        // run, and 34 runs on the build box never failed again. So a failure carries the engine's
+        // own account of how it got there: the last states (anchor, following, top, range), the
+        // reader's actions and the records' changes. `eval` reads a throw as null.
+        let history = eval(
+            tab,
+            "(function(){ var h = window.__viewportHistory; if (!h) return null; \
+               return JSON.stringify({ states: h.states.slice(-80), actions: h.actions.slice(-40), \
+                 deltas: h.deltas.slice(-12), violations: window.__viewportViolations || null }); })()",
+        );
+        eprintln!("{surface:?}: viewport history at the failure: {history}");
         panic!("{surface:?}: {what}: {last}; seen: {seen}; {renderer}");
     };
     let closed = poll("one mark shown, on the closed run's line", &|v| {
