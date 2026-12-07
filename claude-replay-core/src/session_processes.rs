@@ -68,7 +68,8 @@ pub enum Liveness {
     /// No live process runs it.
     Ended,
     /// The look cannot say: a probe gave no answer, a process of its agent could not be tied to
-    /// a session, or its agent is one the look does not read.
+    /// a session, or its agent is one the look never reads ended. [`SessionProcesses::reads_ended`]
+    /// tells the last apart from the rest.
     Unknown,
 }
 
@@ -129,6 +130,20 @@ impl SessionProcesses {
             None if self.every_process_tied.contains(&agent) => Liveness::Ended,
             None => Liveness::Unknown,
         }
+    }
+
+    /// Whether a look can read a session of `agent` ended at all: Claude Code's alone, today. A
+    /// property of this version, not of one look. For an agent it reads so, [`Liveness::Unknown`]
+    /// means this look could not tell: a probe gave no answer, or a process of that agent could
+    /// not be tied to a session (a `claude` in its first seconds, before it writes its record),
+    /// which a later look usually can. Some last, though: a look run as root never ends a Claude
+    /// session, and while root runs a `claude`, or one runs whose record never verifies (a client
+    /// too old to write one, a home given as a relative path), every look reads Claude's absent
+    /// sessions unknown; a caller that holds such a session alive needs a bound of its own. For
+    /// any other agent Unknown is all a session not found running can read, whether or not a
+    /// process runs it.
+    pub fn reads_ended(agent: Agent) -> bool {
+        agent == Agent::CLAUDE
     }
 
     /// Every session this look found running, with the processes that run it, in no order.
@@ -614,6 +629,24 @@ mod tests {
             Liveness::Unknown,
             "a Codex session is never ended, even with no Codex running"
         );
+        // A look that tied every process ends exactly the agents `reads_ended` names, a new
+        // agent's included (#s898): one that found none, and one that found a process and tied it.
+        world.record(4242, OTHER);
+        let tied = world.look(&Probes::of(&[(4242, "claude")]));
+        assert!(matches!(
+            tied.liveness(Agent::CLAUDE, OTHER),
+            Liveness::Alive(_)
+        ));
+        for look in [&found, &tied] {
+            for adapter in crate::adapters() {
+                let agent = adapter.agent();
+                assert_eq!(
+                    look.liveness(agent, SID) == Liveness::Ended,
+                    SessionProcesses::reads_ended(agent),
+                    "{agent:?}"
+                );
+            }
+        }
     }
 
     /// No answer is never an empty answer: a probe that gave nothing makes nothing ended.
