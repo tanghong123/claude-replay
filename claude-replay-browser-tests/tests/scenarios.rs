@@ -3261,10 +3261,14 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
            return JSON.stringify({{ w: w, moved: moved }}); }})()",
         scroller = surface.scroller()
     );
-    let remeasures = "(window.__viewportHistory ? window.__viewportHistory.states.filter(function(s){ \
+    let remeasures =
+        "(window.__viewportHistory ? window.__viewportHistory.states.filter(function(s){ \
                         return s.cause === 'remeasure'; }).length : -1)";
     let before_count = eval(tab, remeasures).as_i64().unwrap_or(-1);
-    assert!(before_count >= 0, "{surface:?}: the page keeps its viewport history");
+    assert!(
+        before_count >= 0,
+        "{surface:?}: the page keeps its viewport history"
+    );
     let did = eval(tab, &narrow);
     let did: serde_json::Value =
         serde_json::from_str(did.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null);
@@ -3284,8 +3288,11 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     settle();
     if surface == Surface::AppShell {
         assert_eq!(
-            eval(tab, "document.getElementById('sessionView').classList.contains('pl-phone')")
-                .as_bool(),
+            eval(
+                tab,
+                "document.getElementById('sessionView').classList.contains('pl-phone')"
+            )
+            .as_bool(),
             Some(false),
             "the halved view is still a desktop's, not the phone reader"
         );
