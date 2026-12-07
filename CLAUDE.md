@@ -656,7 +656,7 @@ macOS with Claude Code 2.1.309–2.1.310, beside another live Claude in the same
 writes `<claude home>/sessions/<pid>.json` for each process (the home as `apply_session_files`
 finds it) naming `sessionId`, `pid` and `procStart`, the text of `LC_ALL=C TZ=UTC ps -o lstart=`
 (read from the 2.1.312 client's code, which has no platform branch for it; not yet seen on a Linux
-host). `claude_registry.rs` believes a record only while that pid has that
+host). `claude_registry.rs` (claude-replay-core's since #s889) believes a record only while that pid has that
 start (one bounded `ps`, the scan's 15 s), and then its session wins over the argv, a growth proof
 and the directory rule, including after a switch; the row says `pidSource: "claude-registry"`. A
 growth fence (#s250) is still recorded against the session the argv names while a record names
@@ -2352,8 +2352,18 @@ family code on the seam. The machinery-with-real-adapters integration tests live
 the same API core always had (`adapter()`/`adapters()`, registry-driven discovery
 (`detect_agent`/`resolve_any`/`candidates_all`), `Transcript`, the `parse_session*`
 dispatchers; everything else re-exported from the engine). **No** TUI/HTML/CLI deps
-(only `serde`/`serde_json` + `anyhow`); the crate boundary enforces "core is
-presentation-agnostic".
+(only `serde`/`serde_json` + `anyhow`, and `libc` on unix for the process probes); the crate
+boundary enforces "core is presentation-agnostic".
+**Which sessions a live process runs now is core's** (#s889, for agent-metrics' badge, agent-metrics
+#s1754): `session_processes::SessionProcesses::scan()` looks once, through `probe` (the monitor's
+bounded runner and its `ps`/`lsof` parsers, moved here so both share them, its `None` never read as
+an empty answer), and `liveness(agent, id)` answers `Alive` (each process's pid and `lstart` start),
+`Ended` or `Unknown`. A Claude process is tied by its verified record (`claude_registry`, moved here
+from the monitor), a parked pane's record (#s294) to no session; a Codex one by the rollout it holds
+open. `Ended` is earned: only Claude answers it, and only when every probe answered and every Claude
+process of this user was tied, since one untied process could be running any session; Codex is
+alive or unknown until its processes that run a session without holding its rollout open are
+measured.
 - **Shared engine** (agent-neutral): `model.rs` the `Block` data-model vocabulary + block
   classification (`block_kind`/`fold_key`) · `engine/` `replay` (the L2 `Replayer`/`Shaping`
   fold + `parse_stream` driver that *builds* blocks) · `message` (L1↔L2 log) ·
