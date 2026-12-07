@@ -28,7 +28,7 @@ const SESSION_MINUTES: u64 = 5 * 60;
 /// The weekly window's length, in minutes: seven days.
 const WEEK_MINUTES: u64 = 7 * 24 * 60;
 
-/// The Antigravity store root, defaulting to `~/.gemini/antigravity-cli`.
+/// The Antigravity CLI store root, defaulting to `~/.gemini/antigravity-cli`.
 /// `ANTIGRAVITY_CLI_HOME` redirects both conversation discovery and the status-line
 /// hook's `settings.json` path.
 pub(super) fn config_home() -> PathBuf {
@@ -37,6 +37,18 @@ pub(super) fn config_home() -> PathBuf {
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join(".gemini").join("antigravity-cli")
+}
+
+/// Every Antigravity store root on this machine: `ANTIGRAVITY_CLI_HOME` alone when set
+/// (keeping explicit overrides and tests isolated), otherwise both the CLI store
+/// (`~/.gemini/antigravity-cli`) and the IDE/App store (`~/.gemini/antigravity`).
+pub(super) fn config_homes() -> Vec<PathBuf> {
+    if let Some(root) = std::env::var_os("ANTIGRAVITY_CLI_HOME").filter(|s| !s.is_empty()) {
+        return vec![PathBuf::from(root)];
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let gemini = Path::new(&home).join(".gemini");
+    vec![gemini.join("antigravity-cli"), gemini.join("antigravity")]
 }
 
 /// Whether `payload` is the Antigravity CLI's.

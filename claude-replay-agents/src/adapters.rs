@@ -698,6 +698,9 @@ impl TranscriptAdapter for AntigravityAdapter {
             SniffClaim::No
         }
     }
+    fn enrich(&self, path: &Path, blocks: &mut [Block]) {
+        agents::antigravity::model::enrich_tree(path, blocks);
+    }
     fn shaping(&self) -> &'static Shaping {
         &agents::antigravity::model::SHAPING
     }
@@ -722,6 +725,9 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn coverage_fields(&self) -> &'static [claude_replay_engine::seam::CoverageField] {
         agents::antigravity::model::COVERAGE_FIELDS
     }
+    fn tool_is_interactive(&self, name: &str) -> bool {
+        agents::antigravity::model::tool_is_interactive(name)
+    }
     fn metrics_acc(&self) -> Box<dyn MetricsAccumulator> {
         Box::new(agents::antigravity::metrics::MetricsAcc::default())
     }
@@ -731,16 +737,23 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn resolve_id(&self, id: &str) -> Option<PathBuf> {
         agents::antigravity::discover::resolve_id(id)
     }
+    fn subagent_source(&self, root: &Path, child_id: &str) -> Option<PathBuf> {
+        agents::antigravity::discover::subagent_source(root, child_id)
+    }
+    fn subagent_sources(&self, root: &Path, ids: &[&str]) -> Vec<Option<PathBuf>> {
+        agents::antigravity::discover::subagent_sources(root, ids)
+    }
     fn store_contains(&self, path: &Path) -> bool {
         agents::antigravity::discover::store_contains(path)
     }
     fn store_transcripts(&self) -> Vec<PathBuf> {
-        agents::antigravity::discover::store_transcripts_in(
-            &agents::antigravity::discover::brain_dir(),
-        )
+        agents::antigravity::discover::store_transcripts()
     }
     fn store_transcripts_in(&self, root: &Path) -> Option<Vec<PathBuf>> {
         Some(agents::antigravity::discover::store_transcripts_in(root))
+    }
+    fn store_subagent_transcripts(&self) -> Vec<(PathBuf, String, String)> {
+        agents::antigravity::discover::store_subagent_transcripts()
     }
     fn project_dir(&self, path: &Path) -> Option<PathBuf> {
         agents::antigravity::discover::project_dir(path)
@@ -779,6 +792,9 @@ impl MetricsAccumulator for agents::antigravity::metrics::MetricsAcc {
     fn push(&mut self, v: &Value) {
         Self::push(self, v);
     }
+    fn malformed_line(&mut self) {
+        Self::malformed_line(self);
+    }
     fn bump_extra(&mut self, key: &str, n: u64) {
         Self::bump_extra(self, key, n);
     }
@@ -795,8 +811,25 @@ impl MetricsAccumulator for agents::antigravity::metrics::MetricsAcc {
     fn request_pricing(&self) -> Option<claude_replay_engine::seam::RequestPricing> {
         Self::request_pricing(self)
     }
+    fn answer(&self) -> Option<claude_replay_engine::seam::AnswerTiming> {
+        Self::answer(self)
+    }
     fn finish(&self) -> Metrics {
         Self::finish(self)
+    }
+    fn state(&self) -> Value {
+        Self::state(self)
+    }
+    fn restore(&mut self, state: &Value) {
+        Self::restore(self, state);
+    }
+    fn reseed(
+        &mut self,
+        tokens: std::collections::BTreeMap<String, claude_replay_engine::seam::TokenCounts>,
+        extra: std::collections::BTreeMap<String, u64>,
+        span: Option<(f64, f64)>,
+    ) {
+        Self::reseed(self, tokens, extra, span);
     }
 }
 
@@ -1290,7 +1323,13 @@ mod sniff_tests {
                     a.agent()
                 );
             }
-            for tool in ["Bash", "Edit", "Read", "Agent", ""] {
+            assert_eq!(
+                a.tool_is_interactive("ask_question"),
+                a.agent() == Agent::ANTIGRAVITY,
+                "{:?} / ask_question",
+                a.agent()
+            );
+            for tool in ["Bash", "Edit", "Read", "Agent", "run_command", ""] {
                 assert!(!a.tool_is_interactive(tool), "{:?} / {tool:?}", a.agent());
             }
         }

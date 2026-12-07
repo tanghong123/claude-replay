@@ -1,10 +1,22 @@
 use super::model::field;
 use claude_replay_engine::seam::{
-    long_prompt_over, parse_ts, total_cost, Metrics, MetricsTotals, RequestPricing, TimeSpan,
-    TokenCounts,
+    epoch_secs, long_prompt_over, parse_ts, total_cost, AnswerTiming, Metrics, MetricsTotals,
+    RequestPricing, TimeSpan, TokenCounts,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// A tool-calling `PLANNER_RESPONSE` waiting for its immediate `GENERIC` tool step so the
+/// answer's end-to-end generation time can be closed without human think time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PendingAnswer {
+    id: String,
+    model: String,
+    sent: f64,
+    step_index: u64,
+    output_tokens: u64,
+}
 
 #[derive(Default)]
 pub(crate) struct MetricsAcc {
@@ -16,14 +28,46 @@ pub(crate) struct MetricsAcc {
     /// The billing class of the most recent push's step — the seam's `request_pricing`, cleared
     /// on every push and never part of the resumable state.
     request_pricing: Option<RequestPricing>,
+    /// The tool-calling response awaiting its next-step tool start timestamp.
+    pending: Option<PendingAnswer>,
+    /// The answer closed by the most recent push, cleared on every push.
+    answer: Option<AnswerTiming>,
 }
 
 impl MetricsAcc {
     pub(crate) fn push(&mut self, value: &Value) {
         self.step = None;
         self.request_pricing = None;
-        if let Some(ts) = field(value, "created_at").and_then(parse_ts) {
+        self.answer = None;
+        let created_at = field(value, "created_at");
+        if let Some(ts) = created_at.and_then(parse_ts) {
             self.span.observe(ts);
+        }
+        let ts = created_at.and_then(epoch_secs);
+        // Close a pending tool-calling response only when the immediately following step is its
+        // first tool execution (`GENERIC` of source `MODEL` at `step_index + 1`). Any other next
+        // step drops the pending answer so human idle time never enters generation speed.
+        if let Some(pending) = self.pending.take() {
+            if value["type"] == "GENERIC"
+                && value["source"] == "MODEL"
+                && pending
+                    .step_index
+                    .checked_add(1)
+                    .is_some_and(|next| value["step_index"].as_u64() == Some(next))
+            {
+                if let Some(last) = ts.filter(|&end| end > pending.sent) {
+                    self.answer = Some(AnswerTiming {
+                        id: pending.id,
+                        model: pending.model,
+                        provider: None,
+                        sent: Some(pending.sent),
+                        first: None,
+                        last: Some(last),
+                        lines: 1,
+                        output_tokens: Some(pending.output_tokens),
+                    });
+                }
+            }
         }
         if value["type"] != "PLANNER_RESPONSE" {
             return;
@@ -66,7 +110,39 @@ impl MetricsAcc {
             });
         }
         *self.totals.entry(model.into()).or_default() += counts;
-        self.step = value["step_index"].as_u64();
+        let step = value["step_index"].as_u64();
+        self.step = step;
+        // Antigravity writes `PLANNER_RESPONSE.created_at` when the request starts and the
+        // following `GENERIC` tool step's `created_at` when tool dispatch begins (right after the
+        // model finishes generating). Only completed (`DONE`) tool-calling responses have that
+        // bound; final text replies are followed by a user prompt and cannot be timed without
+        // idle time.
+        let has_tool_calls = value["tool_calls"]
+            .as_array()
+            .is_some_and(|calls| !calls.is_empty());
+        if !model.is_empty()
+            && has_tool_calls
+            && value["status"].as_str() == Some("DONE")
+            && counts.output > 0
+        {
+            if let (Some(sent), Some(step_index), Some(stamp)) = (ts, step, created_at) {
+                self.pending = Some(PendingAnswer {
+                    id: format!(
+                        "agy/{stamp}/{step_index}/{}/{}/{}",
+                        counts.input, counts.cache_read, counts.output
+                    ),
+                    model: model.into(),
+                    sent,
+                    step_index,
+                    output_tokens: counts.output,
+                });
+            }
+        }
+    }
+
+    /// The answer closed by the most recent push, for generation speed.
+    pub(crate) fn answer(&self) -> Option<AnswerTiming> {
+        self.answer.clone()
     }
 
     /// The seam's `request_pricing` for the most recent push.
@@ -76,6 +152,67 @@ impl MetricsAcc {
 
     pub(crate) fn bump_extra(&mut self, key: &str, n: u64) {
         *self.extra.entry(key.into()).or_default() += n;
+    }
+
+    pub(crate) fn malformed_line(&mut self) {
+        self.step = None;
+        self.request_pricing = None;
+        self.answer = None;
+        self.pending = None;
+        self.bump_extra("malformed_lines", 1);
+    }
+
+    pub(crate) fn reseed(
+        &mut self,
+        tokens: BTreeMap<String, TokenCounts>,
+        extra: BTreeMap<String, u64>,
+        span: Option<(f64, f64)>,
+    ) {
+        self.totals = tokens;
+        self.extra = extra;
+        self.span
+            .set_endpoints(span.map(|(a, b)| (a as i64, b as i64)));
+    }
+
+    pub(crate) fn state(&self) -> Value {
+        let (tokens, extra, span) = self.totals();
+        serde_json::json!({
+            "tokens": tokens,
+            "extra": extra,
+            "span": span,
+            "model": self.model,
+            "pending": self.pending,
+        })
+    }
+
+    pub(crate) fn restore(&mut self, state: &Value) {
+        self.step = None;
+        self.request_pricing = None;
+        self.answer = None;
+        let tokens: BTreeMap<String, TokenCounts> = state
+            .get("tokens")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let extra: BTreeMap<String, u64> = state
+            .get("extra")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let span: Option<(f64, f64)> = state
+            .get("span")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or(None);
+        if !tokens.is_empty() || !extra.is_empty() || span.is_some() {
+            self.reseed(tokens, extra, span);
+        }
+        self.model = state
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into();
+        self.pending = state
+            .get("pending")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or(None);
     }
 
     pub(crate) fn usage_id(&self) -> Option<String> {
@@ -202,5 +339,140 @@ mod tests {
         let mixed = acc.finish();
         assert_eq!(mixed.cost_usd, metrics.cost_usd);
         assert!(mixed.cost_partial);
+    }
+
+    #[test]
+    fn tool_calling_planner_response_emits_answer_timing_on_next_generic_step() {
+        let mut acc = MetricsAcc::default();
+        acc.push(&json!({
+            "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "created_at": "2026-12-07T15:00:00Z", "content": "run tests"
+        }));
+        assert!(acc.answer().is_none());
+
+        acc.push(&json!({
+            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:00:00Z", "model": "gemini-4-neon-high",
+            "input_tokens": 1000, "cache_read_tokens": 500, "output_tokens": 400,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "cargo test"}}]
+        }));
+        assert!(
+            acc.answer().is_none(),
+            "waiting for tool dispatch timestamp"
+        );
+
+        acc.push(&json!({
+            "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:00:10Z", "content": "Command exited with code 0."
+        }));
+        let timed = acc.answer().expect("closed by immediate GENERIC step");
+        assert_eq!(timed.model, "gemini-4-neon-high");
+        assert_eq!(timed.output_tokens, Some(400));
+        assert_eq!(timed.last.unwrap() - timed.sent.unwrap(), 10.0);
+        assert!(timed
+            .id
+            .starts_with("agy/2026-12-07T15:00:00Z/1/1000/500/400"));
+
+        // Final text-only reply followed by a later USER_INPUT must never emit timing.
+        acc.push(&json!({
+            "step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:00:12Z", "model": "gemini-4-neon-high",
+            "input_tokens": 1200, "output_tokens": 500, "content": "All green."
+        }));
+        assert!(acc.answer().is_none());
+        acc.push(&json!({
+            "step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "created_at": "2026-12-07T15:05:00Z", "content": "thanks"
+        }));
+        assert!(acc.answer().is_none());
+
+        // ERROR, CANCELED, or RUNNING planner step must not emit timing.
+        for bad_status in ["ERROR", "CANCELED", "RUNNING"] {
+            acc.push(&json!({
+                "step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": bad_status,
+                "created_at": "2026-12-07T15:05:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 100, "output_tokens": 250,
+                "tool_calls": [{"name": "read_file", "args": {"Path": "a"}}]
+            }));
+            acc.push(&json!({
+                "step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-12-07T15:05:05Z", "content": "ok"
+            }));
+            assert!(acc.answer().is_none(), "status={bad_status}");
+        }
+
+        // u64::MAX step_index must not overflow or match a GENERIC step lacking step_index
+        // (where both sides would be None).
+        for next_step in [
+            json!({
+                "step_index": 0, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-12-07T15:06:05Z", "content": "ok"
+            }),
+            json!({
+                "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-12-07T15:06:05Z", "content": "ok"
+            }),
+        ] {
+            acc.push(&json!({
+                "step_index": u64::MAX, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-12-07T15:06:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 100, "output_tokens": 250,
+                "tool_calls": [{"name": "read_file", "args": {"Path": "a"}}]
+            }));
+            acc.push(&next_step);
+            assert!(acc.answer().is_none(), "next={next_step}");
+        }
+
+        // Model-less projections keep their tokens in the unassigned bucket without emitting
+        // a blank-model AnswerTiming sample.
+        let mut modelless = MetricsAcc::default();
+        modelless.push(&json!({
+            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:07:00Z",
+            "input_tokens": 200, "output_tokens": 300,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "true"}}]
+        }));
+        modelless.push(&json!({
+            "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:07:05Z", "content": "Command exited with code 0."
+        }));
+        assert!(modelless.answer().is_none());
+        assert_eq!(modelless.finish().per_model[""].output, 300);
+    }
+
+    #[test]
+    fn malformed_line_clears_transient_state_and_cursor_round_trips_pending_answer() {
+        let mut acc = MetricsAcc::default();
+        acc.push(&json!({
+            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:00:00Z", "model": "gemini-4-neon-high",
+            "input_tokens": 500, "output_tokens": 300,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "true"}}]
+        }));
+        // Save state across the PLANNER_RESPONSE -> GENERIC boundary and restore into a fresh acc.
+        let saved = acc.state();
+        let mut resumed = MetricsAcc::default();
+        resumed.restore(&saved);
+        resumed.push(&json!({
+            "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:00:06Z", "content": "Command exited with code 0."
+        }));
+        let timed = resumed.answer().expect("pending answer survives restore");
+        assert_eq!(timed.output_tokens, Some(300));
+        assert_eq!(timed.last.unwrap() - timed.sent.unwrap(), 6.0);
+        assert_eq!(resumed.finish().output_tokens, 300);
+
+        // A malformed line right after a closed answer must clear it (no duplicate emission).
+        resumed.malformed_line();
+        assert!(resumed.answer().is_none());
+        assert_eq!(resumed.finish().extra.get("malformed_lines"), Some(&1));
+
+        // A malformed line between PLANNER_RESPONSE and GENERIC invalidates the pending answer.
+        acc.malformed_line();
+        acc.push(&json!({
+            "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:00:06Z", "content": "Command exited with code 0."
+        }));
+        assert!(acc.answer().is_none());
     }
 }

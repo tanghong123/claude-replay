@@ -267,6 +267,42 @@ fn qoder_uses_the_same_timing_and_antigravity_stays_silent() {
 }
 
 #[test]
+fn antigravity_tool_calling_response_reports_turn_and_session_speed() {
+    use claude_replay_agents::AntigravityAdapter;
+    let mut ag = SessionAccumulator::new(&AntigravityAdapter);
+    for v in [
+        json!({
+            "step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT",
+            "status": "DONE", "created_at": "2026-10-30T10:00:00Z", "content": "run check"
+        }),
+        json!({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL",
+            "status": "DONE", "created_at": "2026-10-30T10:00:00Z",
+            "model": "gemini-4-neon-high", "input_tokens": 1000, "output_tokens": 400,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "true"}}]
+        }),
+        json!({
+            "step_index": 2, "type": "GENERIC", "source": "MODEL",
+            "status": "DONE", "created_at": "2026-10-30T10:00:08Z",
+            "content": "Command exited with code 0."
+        }),
+    ] {
+        ag.advance_at(0, &line(v));
+    }
+    let readings = ag.answer_readings();
+    let turn = readings.turns[0].as_ref().expect("turn timed");
+    assert_eq!((turn.tok, turn.ms, turn.n), (400, 8000, 1));
+    assert_eq!(
+        readings.totals["gemini-4-neon-high"],
+        AnswerTotals {
+            tok: 400,
+            ms: 8000,
+            n: 1
+        }
+    );
+}
+
+#[test]
 fn cross_turn_answer_resumes_through_two_overlapping_queue_pins() {
     use claude_replay_engine::engine::meta_stream::MetaRecord;
     let queue = |operation: &str, text: &str| {

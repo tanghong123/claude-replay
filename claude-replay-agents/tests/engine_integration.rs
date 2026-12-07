@@ -49,7 +49,7 @@ fn antigravity_replays_tool_batches_and_picks_up_same_length_rewrites() {
     let lines = [
         r#"{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-10-07T10:00:00Z","content":"<USER_REQUEST>Check two things</USER_REQUEST>\n<ADDITIONAL_METADATA>client context</ADDITIONAL_METADATA>"}"#,
         r#"{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:01Z","thinking":"Inspect","tool_calls":[{"name":"run_command","args":{"CommandLine":"pwd"}},{"name":"read_file","args":{"Path":"README.md"}}],"model":"gemini-test","input_tokens":7,"output_tokens":3,"cache_read_tokens":20}"#,
-        r#"{"step_index":2,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:02Z","content":"/workspace"}"#,
+        r#"{"step_index":2,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:02Z","content":"Command exited with code 0.\n/workspace"}"#,
         r#"{"step_index":3,"type":"GENERIC","source":"MODEL","status":"ERROR","created_at":"2026-10-07T10:00:03Z","error":"missing"}"#,
         r#"{"step_index":4,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-10-07T10:00:04Z","content":"Old reply","model":"gemini-test","input_tokens":4,"output_tokens":2}"#,
         r#"{"step_index":5,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-10-07T10:00:05Z","content":"Next"}"#,
@@ -85,7 +85,7 @@ fn antigravity_replays_tool_batches_and_picks_up_same_length_rewrites() {
             (
                 "Bash",
                 "pwd",
-                Some("/workspace"),
+                Some("Command exited with code 0.\n/workspace"),
                 Some(ToolStatus::Completed)
             ),
             (

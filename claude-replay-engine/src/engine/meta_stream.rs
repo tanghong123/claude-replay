@@ -544,7 +544,13 @@ pub const COMPACT_AFTER: usize = 256;
 /// v118: #s890 — a Claude prompt that is wholly the envelope `agent-monitor relay` types
 /// (`<relayed-session-message from-name=…>`) is that session's message, `Block::PeerText` with
 /// `relay` set, never the person's. A v117 stream holds such a prompt as the person's text.
-pub const FOLD_VERSION: u16 = 118;
+///
+/// v119: Antigravity transcripts emit `AnswerTiming` for tool-calling `PLANNER_RESPONSE` steps
+/// closed by their immediate `GENERIC` tool step, emit `Block::SubAgent` for `invoke_subagent`
+/// calls, report decided `ToolResult.is_error` outcomes (including `run_command` non-zero exit
+/// codes, `ERROR`, and `INVALID` steps), and mark `ask_question` as interactive. A v118 stream or
+/// cursor holds none of those facts.
+pub const FOLD_VERSION: u16 = 119;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

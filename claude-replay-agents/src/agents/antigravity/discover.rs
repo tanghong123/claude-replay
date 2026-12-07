@@ -1,14 +1,29 @@
-//! Discover Antigravity CLI conversations and join their workspace catalog read-only.
+//! Discover Antigravity CLI and IDE/App conversations and join their workspace catalog read-only.
 
-use super::{limits::config_home, model};
+use super::{limits::config_homes, model};
 use claude_replay_engine::seam::{
     ancestors_below, bounded_lines, home_dir, Agent, Candidate, Elision, SessionCard, SNIPPET_CHARS,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 use url::Url;
+
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
 
 /// Conversation logs named `transcript.jsonl` live under a UUID-named trajectory directory.
 /// Use that directory to distinguish sessions whose filenames are identical.
@@ -25,26 +40,21 @@ pub(crate) fn trajectory_id(path: &Path) -> Option<&str> {
         return None;
     }
     let id = generated.parent()?.file_name()?.to_str()?;
-    (id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        }))
-    .then_some(id)
+    is_uuid(id).then_some(id)
 }
 
-pub fn brain_dir() -> PathBuf {
-    config_home().join("brain")
+pub fn brain_dirs() -> Vec<PathBuf> {
+    config_homes()
+        .into_iter()
+        .map(|h| h.join("brain"))
+        .collect()
 }
 
 pub fn store_contains(path: &Path) -> bool {
-    path.starts_with(brain_dir()) && trajectory_id(path).is_some()
+    trajectory_id(path).is_some() && brain_dirs().iter().any(|dir| path.starts_with(dir))
 }
 
-pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
+fn all_transcripts_in(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -60,6 +70,335 @@ pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Maximum bytes read from `cache/last_conversations.json` to keep discovery bounded.
+const MAX_WORKSPACE_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct ParentCache {
+    /// Most recent successful parent map per canonical home (reused only on
+    /// `SQLITE_BUSY` / `SQLITE_LOCKED`).
+    last_good: HashMap<PathBuf, HashMap<String, String>>,
+    /// Exact parent map used by the preceding `store_transcripts_across` pass per canonical home,
+    /// consumed by the paired `store_subagent_transcripts_across` pass so both halves of a scan
+    /// always share one partition — even on a cold-start lock followed by an immediate unlock.
+    last_scan: HashMap<PathBuf, HashMap<String, String>>,
+}
+
+static PARENT_CACHE: OnceLock<Mutex<ParentCache>> = OnceLock::new();
+
+enum ParentMapRead {
+    Ok(HashMap<String, String>),
+    Busy,
+    Error(String),
+}
+
+fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
+fn open_catalog_raw(root: &Path) -> Result<Connection, rusqlite::Error> {
+    let db = Connection::open_with_flags(
+        root.join("conversation_summaries.db"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    // If the live CLI/IDE holds the SQLite database, skip without waiting; the next discovery
+    // pass will retry, and parent-map discovery reuses its last-good snapshot on lock contention.
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    Ok(db)
+}
+
+fn has_column(db: &Connection, table: &str, col: &str) -> Result<bool, rusqlite::Error> {
+    let mut stmt = db.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == col {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn read_parent_rows(
+    db: &Connection,
+    sql: &str,
+    parents: &mut HashMap<String, String>,
+    overwrite: bool,
+) -> Result<(), rusqlite::Error> {
+    let mut stmt = db.prepare(sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            row.get::<_, Option<String>>(1)?,
+        ))
+    })?;
+    for row in rows {
+        let (Some(child), Some(parent)) = row? else {
+            continue;
+        };
+        let child = child.trim();
+        let parent = parent.trim();
+        if !child.is_empty() && !parent.is_empty() && child != parent {
+            if overwrite {
+                parents.insert(child.to_string(), parent.to_string());
+            } else {
+                parents
+                    .entry(child.to_string())
+                    .or_insert_with(|| parent.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Attempt to read child-to-parent conversation IDs from `<root>/conversation_summaries.db`.
+/// Distinguishes missing DB / minimal schema (`Ok(empty)`), transient SQLite lock contention
+/// (`Busy`, eligible for cached reuse), and permanent corruption / IO errors (`Error`, logged
+/// once and never pinned to a stale cache).
+fn try_parent_map(root: &Path) -> ParentMapRead {
+    let db_path = root.join("conversation_summaries.db");
+    match fs::metadata(&db_path) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return ParentMapRead::Ok(HashMap::new()),
+        Err(err) => return ParentMapRead::Error(format!("{}: {err}", db_path.display())),
+        Ok(_) => {}
+    }
+    let read = || -> Result<HashMap<String, String>, rusqlite::Error> {
+        let db = open_catalog_raw(root)?;
+        let mut parents = HashMap::new();
+        if has_column(&db, "conversation_summaries", "parent_conversation_id")? {
+            read_parent_rows(
+                &db,
+                "SELECT conversation_id, parent_conversation_id
+                 FROM conversation_summaries
+                 WHERE parent_conversation_id IS NOT NULL AND parent_conversation_id != ''",
+                &mut parents,
+                true,
+            )?;
+        }
+        if has_column(&db, "conversation_parents", "parent_id")? {
+            read_parent_rows(
+                &db,
+                "SELECT conversation_id, parent_id
+                 FROM conversation_parents
+                 WHERE parent_id IS NOT NULL AND parent_id != ''",
+                &mut parents,
+                false,
+            )?;
+        }
+        Ok(parents)
+    };
+    match read() {
+        Ok(parents) => ParentMapRead::Ok(parents),
+        Err(err) if is_sqlite_busy(&err) => ParentMapRead::Busy,
+        Err(err) => ParentMapRead::Error(format!("{}: {err}", db_path.display())),
+    }
+}
+
+fn canonical_home_key(root: &Path) -> PathBuf {
+    fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// Read `<root>/conversation_summaries.db`, reusing the last-good snapshot only on
+/// `SQLITE_BUSY` / `SQLITE_LOCKED`. When `record_scan` is true, also stores the exact map used
+/// so the paired `store_subagent_transcripts_across` call partitions with the identical map.
+fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, String> {
+    let key = canonical_home_key(root);
+    let cache = PARENT_CACHE.get_or_init(|| Mutex::new(ParentCache::default()));
+    match try_parent_map(root) {
+        ParentMapRead::Ok(fresh) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.last_good.insert(key.clone(), fresh.clone());
+                if record_scan {
+                    guard.last_scan.insert(key, fresh.clone());
+                }
+            }
+            fresh
+        }
+        ParentMapRead::Busy => {
+            let Ok(mut guard) = cache.lock() else {
+                return HashMap::new();
+            };
+            let used = guard.last_good.get(&key).cloned().unwrap_or_default();
+            if record_scan {
+                guard.last_scan.insert(key, used.clone());
+            }
+            used
+        }
+        ParentMapRead::Error(msg) => {
+            eprintln!("antigravity: failed to read parent catalog ({msg})");
+            if let Ok(mut guard) = cache.lock() {
+                guard.last_good.remove(&key);
+                if record_scan {
+                    guard.last_scan.insert(key, HashMap::new());
+                }
+            }
+            HashMap::new()
+        }
+    }
+}
+
+fn parent_map(root: &Path) -> HashMap<String, String> {
+    parent_map_with_mode(root, false)
+}
+
+fn merged_parent_map_live(homes: &[PathBuf]) -> HashMap<String, String> {
+    let mut parents = HashMap::new();
+    for home in homes {
+        for (child, parent) in parent_map_with_mode(home, false) {
+            parents.entry(child).or_insert(parent);
+        }
+    }
+    parents
+}
+
+fn merged_parent_map_for_scan(homes: &[PathBuf]) -> HashMap<String, String> {
+    let mut parents = HashMap::new();
+    for home in homes {
+        for (child, parent) in parent_map_with_mode(home, true) {
+            parents.entry(child).or_insert(parent);
+        }
+    }
+    parents
+}
+
+fn merged_parent_map_reusing_scan(homes: &[PathBuf]) -> HashMap<String, String> {
+    let cache = PARENT_CACHE.get_or_init(|| Mutex::new(ParentCache::default()));
+    let mut parents = HashMap::new();
+    for home in homes {
+        let key = canonical_home_key(home);
+        let reused = cache
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.last_scan.remove(&key));
+        let map = reused.unwrap_or_else(|| parent_map_with_mode(home, false));
+        for (child, parent) in map {
+            parents.entry(child).or_insert(parent);
+        }
+    }
+    parents
+}
+
+fn is_newer(candidate: Option<SystemTime>, current: Option<SystemTime>) -> bool {
+    match (candidate, current) {
+        (Some(c), Some(cur)) => c > cur,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn transcript_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.modified().ok()
+}
+
+/// Deduplicated `(id, path)` pairs across `brains`. When the same conversation UUID exists in
+/// multiple roots (CLI and IDE/App), the copy with the strictly newer mtime wins; ties preserve
+/// root order.
+fn collect_transcripts(brains: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut all: Vec<(String, PathBuf, Option<SystemTime>)> = Vec::new();
+    for brain in brains {
+        for path in all_transcripts_in(brain) {
+            let Some(id) = trajectory_id(&path).map(str::to_string) else {
+                continue;
+            };
+            let mtime = transcript_mtime(&path);
+            if let Some(&idx) = index_by_id.get(&id) {
+                if is_newer(mtime, all[idx].2) {
+                    all[idx].1 = path;
+                    all[idx].2 = mtime;
+                }
+            } else {
+                let idx = all.len();
+                index_by_id.insert(id.clone(), idx);
+                all.push((id, path, mtime));
+            }
+        }
+    }
+    all.into_iter().map(|(id, path, _)| (id, path)).collect()
+}
+
+/// Nearest existing ancestor of `id` in `present`, verifying the chain terminates without a
+/// cycle. Returns `None` for root conversations, dangling parent links (parent transcript
+/// missing), and cycles so no transcript is ever dropped between the root and sub-agent lists.
+fn resolved_parent<'a>(
+    id: &'a str,
+    parents: &'a HashMap<String, String>,
+    present: &HashSet<String>,
+) -> Option<&'a str> {
+    let mut visited = HashSet::new();
+    visited.insert(id);
+    let mut cur = id;
+    let mut nearest_present: Option<&'a str> = None;
+    while let Some(next) = parents.get(cur).map(String::as_str) {
+        if !visited.insert(next) {
+            return None;
+        }
+        if nearest_present.is_none() && present.contains(next) {
+            nearest_present = Some(next);
+        }
+        cur = next;
+    }
+    nearest_present
+}
+
+/// Exact partition of transcripts under `brains` into `(roots, subagents)` using `parents`.
+/// Every discovered transcript lands in exactly one side, and every sub-agent names an existing
+/// ancestor whose chain terminates cleanly at a root in `roots`.
+fn partition_transcripts(
+    brains: &[PathBuf],
+    parents: &HashMap<String, String>,
+) -> (Vec<PathBuf>, Vec<(PathBuf, String, String)>) {
+    let all = collect_transcripts(brains);
+    let seen: HashSet<String> = all.iter().map(|(id, _)| id.clone()).collect();
+    let mut roots = Vec::new();
+    let mut subs = Vec::new();
+    for (id, path) in all {
+        if let Some(parent) = resolved_parent(&id, parents, &seen).map(str::to_string) {
+            subs.push((path, id, parent));
+        } else {
+            roots.push(path);
+        }
+    }
+    (roots, subs)
+}
+
+/// Root transcripts in one `brain/` directory (excluding sub-agents whose parent chain reaches
+/// an existing root in that directory).
+pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
+    let parents = root.parent().map(parent_map).unwrap_or_default();
+    partition_transcripts(&[root.to_path_buf()], &parents).0
+}
+
+/// Every root transcript across all default Antigravity roots (CLI and IDE/App), deduplicated
+/// by conversation ID with the newer mtime winning (and earlier roots breaking ties).
+pub fn store_transcripts() -> Vec<PathBuf> {
+    store_transcripts_across(&config_homes())
+}
+
+fn store_transcripts_across(homes: &[PathBuf]) -> Vec<PathBuf> {
+    let brains: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
+    let parents = merged_parent_map_for_scan(homes);
+    partition_transcripts(&brains, &parents).0
+}
+
+/// Every sub-agent transcript across all default Antigravity roots (CLI and IDE/App):
+/// `(path, own_id, parent_id)`, the exact complement of [`store_transcripts`].
+pub fn store_subagent_transcripts() -> Vec<(PathBuf, String, String)> {
+    store_subagent_transcripts_across(&config_homes())
+}
+
+fn store_subagent_transcripts_across(homes: &[PathBuf]) -> Vec<(PathBuf, String, String)> {
+    let brains: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
+    let parents = merged_parent_map_reusing_scan(homes);
+    partition_transcripts(&brains, &parents).1
+}
+
 #[derive(Default)]
 struct CatalogEntry {
     title: Option<String>,
@@ -67,14 +406,7 @@ struct CatalogEntry {
 }
 
 fn open_catalog(root: &Path) -> Option<Connection> {
-    let db = Connection::open_with_flags(
-        root.join("conversation_summaries.db"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    // The live CLI owns the database. Retry on a later discovery cycle if it is busy.
-    db.busy_timeout(std::time::Duration::ZERO).ok()?;
-    Some(db)
+    open_catalog_raw(root).ok()
 }
 
 fn catalog(db: &Connection, id: &str) -> Option<CatalogEntry> {
@@ -103,10 +435,19 @@ fn catalog_entry(path: &Path) -> Option<CatalogEntry> {
 }
 
 fn workspace_cache(root: &Path) -> std::collections::BTreeMap<PathBuf, String> {
-    fs::read(root.join("cache/last_conversations.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let Ok(file) = fs::File::open(root.join("cache/last_conversations.json")) else {
+        return std::collections::BTreeMap::new();
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_WORKSPACE_CACHE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_WORKSPACE_CACHE_BYTES
+    {
+        return std::collections::BTreeMap::new();
+    }
+    serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
 fn workspaces(
@@ -153,25 +494,41 @@ pub fn session_card(path: &Path) -> SessionCard {
 }
 
 pub fn candidates_scoped(cwd: &Path) -> Vec<Candidate> {
-    candidates_scoped_in(&config_home(), cwd, home_dir().as_deref())
+    candidates_scoped_across(&config_homes(), cwd, home_dir().as_deref())
 }
 
+#[cfg(test)]
 fn candidates_scoped_in(root: &Path, cwd: &Path, home: Option<&Path>) -> Vec<Candidate> {
+    candidates_scoped_across(&[root.to_path_buf()], cwd, home)
+}
+
+fn candidates_scoped_across(homes: &[PathBuf], cwd: &Path, home: Option<&Path>) -> Vec<Candidate> {
     let ancestors = ancestors_below(cwd, home);
     if ancestors.is_empty() {
         return Vec::new();
     }
-    let db = open_catalog(root);
-    let cached = workspace_cache(root);
-    let candidates: Vec<_> = store_transcripts_in(&root.join("brain"))
+    let brains: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
+    let roots = partition_transcripts(&brains, &merged_parent_map_live(homes)).0;
+    let catalogs: Vec<(
+        PathBuf,
+        Option<Connection>,
+        std::collections::BTreeMap<PathBuf, String>,
+    )> = homes
+        .iter()
+        .map(|r| (r.join("brain"), open_catalog(r), workspace_cache(r)))
+        .collect();
+    let candidates: Vec<_> = roots
         .into_iter()
         .filter_map(|path| {
             let id = trajectory_id(&path)?;
+            let (_, db, cached) = catalogs
+                .iter()
+                .find(|(brain, _, _)| path.starts_with(brain))?;
             let entry = db
                 .as_ref()
                 .and_then(|db| catalog(db, id))
                 .unwrap_or_default();
-            let workspaces = workspaces(id, entry, &cached);
+            let workspaces = workspaces(id, entry, cached);
             let ancestor = ancestors
                 .iter()
                 .position(|parent| workspaces.iter().any(|w| w == parent))?;
@@ -214,16 +571,104 @@ fn candidates_scoped_in(root: &Path, cwd: &Path, home: Option<&Path>) -> Vec<Can
 }
 
 pub fn resolve_id(id: &str) -> Option<PathBuf> {
-    resolve_id_in(&brain_dir(), id)
+    resolve_id_across(&brain_dirs(), id)
 }
 
+fn reaches_root(child_id: &str, root_id: &str, parents: &HashMap<String, String>) -> bool {
+    let mut visited = HashSet::new();
+    visited.insert(child_id);
+    let mut cur = child_id;
+    while let Some(next) = parents.get(cur).map(String::as_str) {
+        if next == root_id {
+            return true;
+        }
+        if !visited.insert(next) {
+            return false;
+        }
+        cur = next;
+    }
+    false
+}
+
+fn best_child_transcript(homes: &[PathBuf], child_id: &str) -> Option<PathBuf> {
+    let mut best: Option<(PathBuf, Option<SystemTime>)> = None;
+    for home in homes {
+        let logs = home
+            .join("brain")
+            .join(child_id)
+            .join(".system_generated/logs");
+        let Some(path) = ["transcript_full.jsonl", "transcript.jsonl"]
+            .into_iter()
+            .map(|name| logs.join(name))
+            .find(|path| trajectory_id(path).is_some() && path.is_file())
+        else {
+            continue;
+        };
+        let mtime = transcript_mtime(&path);
+        match &best {
+            None => best = Some((path, mtime)),
+            Some((_, cur_mtime)) if is_newer(mtime, *cur_mtime) => best = Some((path, mtime)),
+            _ => {}
+        }
+    }
+    best.map(|(path, _)| path)
+}
+
+/// Resolve multiple sub-agent transcripts belonging to `root`'s lineage in one catalog lookup.
+pub fn subagent_sources(root: &Path, ids: &[&str]) -> Vec<Option<PathBuf>> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(root_id) = trajectory_id(root) else {
+        return vec![None; ids.len()];
+    };
+    let Some(root_home) = root.ancestors().nth(5).map(Path::to_path_buf) else {
+        return vec![None; ids.len()];
+    };
+    let homes = if store_contains(root) {
+        let mut h = config_homes();
+        if !h.iter().any(|p| p == &root_home) {
+            h.insert(0, root_home);
+        }
+        h
+    } else {
+        vec![root_home]
+    };
+    let parents = merged_parent_map_live(&homes);
+    ids.iter()
+        .map(|&child_id| {
+            if !is_uuid(child_id) || child_id == root_id {
+                return None;
+            }
+            if !reaches_root(child_id, root_id, &parents) {
+                return None;
+            }
+            best_child_transcript(&homes, child_id)
+        })
+        .collect()
+}
+
+/// Resolve a sub-agent's transcript that belongs to `root`'s lineage.
+pub fn subagent_source(root: &Path, child_id: &str) -> Option<PathBuf> {
+    subagent_sources(root, &[child_id])
+        .into_iter()
+        .next()
+        .flatten()
+}
+
+#[cfg(test)]
 fn resolve_id_in(brain: &Path, id: &str) -> Option<PathBuf> {
+    resolve_id_across(&[brain.to_path_buf()], id)
+}
+
+fn resolve_id_across(brains: &[PathBuf], id: &str) -> Option<PathBuf> {
     if id.is_empty() {
         return None;
     }
-    let mut matches = store_transcripts_in(brain)
+    let mut matches = collect_transcripts(brains)
         .into_iter()
-        .filter(|path| trajectory_id(path).is_some_and(|candidate| candidate.starts_with(id)));
+        .filter(|(candidate, _)| candidate.starts_with(id))
+        .map(|(_, path)| path);
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
@@ -280,6 +725,463 @@ mod tests {
         let card = session_card(&full);
         assert_eq!(card.title.as_deref(), Some("Session title"));
         assert_eq!(card.last_prompt.as_deref(), Some("first prompt"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_splits_subagents_and_scans_multiple_homes() {
+        let root = std::env::temp_dir().join(format!("cr-agy-multi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cli = root.join("antigravity-cli");
+        let ide = root.join("antigravity");
+        let cli_root = "11111111-1111-1111-1111-111111111111";
+        let ide_root = "22222222-2222-2222-2222-222222222222";
+        let child_col = "33333333-3333-3333-3333-333333333333";
+        let child_tbl = "44444444-4444-4444-4444-444444444444";
+
+        let write_log = |home: &Path, id: &str| {
+            let dir = home.join("brain").join(id).join(".system_generated/logs");
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("transcript_full.jsonl");
+            fs::write(&path, r#"{"type":"USER_INPUT","content":"hi"}"#).unwrap();
+            path
+        };
+        let cli_path = write_log(&cli, cli_root);
+        let ide_path = write_log(&ide, ide_root);
+        let child_col_path = write_log(&ide, child_col);
+        let child_tbl_path = write_log(&ide, child_tbl);
+        // Duplicate of cli_root inside IDE store with an older mtime should be deduplicated
+        // (newer copy wins; CLI wins ties).
+        let ide_dup = write_log(&ide, cli_root);
+        let older = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&ide_dup)
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+
+        {
+            let db = Connection::open(ide.join("conversation_summaries.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE conversation_parents (
+                    conversation_id TEXT PRIMARY KEY,
+                    parent_id TEXT NOT NULL
+                ) WITHOUT ROWID;",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Root', '[]', '')",
+                [ide_root],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Sub', '[]', ?2)",
+                [child_col, ide_root],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_parents VALUES (?1, ?2)",
+                [child_tbl, ide_root],
+            )
+            .unwrap();
+        }
+
+        let homes = vec![cli.clone(), ide.clone()];
+        let mut roots = store_transcripts_across(&homes);
+        roots.sort();
+        let mut want_roots = vec![cli_path, ide_path.clone()];
+        want_roots.sort();
+        assert_eq!(roots, want_roots);
+
+        let mut subs = store_subagent_transcripts_across(&homes);
+        subs.sort();
+        let mut want_subs = vec![
+            (
+                child_col_path.clone(),
+                child_col.to_string(),
+                ide_root.to_string(),
+            ),
+            (child_tbl_path, child_tbl.to_string(), ide_root.to_string()),
+        ];
+        want_subs.sort();
+        assert_eq!(subagent_source(&ide_path, child_col), Some(child_col_path));
+        assert_eq!(subagent_source(&ide_path, ide_root), None);
+        assert_eq!(subagent_source(&ide_path, cli_root), None);
+        assert_eq!(subagent_source(&ide_path, "../escape"), None);
+        assert_eq!(subs, want_subs);
+
+        // Dangling parent, missing intermediate ancestor, and 2-node cycles must never drop
+        // transcripts between roots and sub-agents.
+        let dangling = "55555555-5555-5555-5555-555555555555";
+        let missing_parent = "66666666-6666-6666-6666-666666666666";
+        let grandchild = "77777777-7777-7777-7777-777777777777";
+        let missing_mid = "88888888-8888-8888-8888-888888888888";
+        let cyc_a = "99999999-9999-9999-9999-999999999999";
+        let cyc_b = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let dangling_path = write_log(&ide, dangling);
+        let grandchild_path = write_log(&ide, grandchild);
+        let cyc_a_path = write_log(&ide, cyc_a);
+        let cyc_b_path = write_log(&ide, cyc_b);
+        {
+            let db = Connection::open(ide.join("conversation_summaries.db")).unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Dangling', '[]', ?2)",
+                [dangling, missing_parent],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'MissingMid', '[]', ?2)",
+                [missing_mid, ide_root],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Grandchild', '[]', ?2)",
+                [grandchild, missing_mid],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'CycA', '[]', ?2)",
+                [cyc_a, cyc_b],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'CycB', '[]', ?2)",
+                [cyc_b, cyc_a],
+            )
+            .unwrap();
+        }
+        let roots2 = store_transcripts_across(&homes);
+        let subs2 = store_subagent_transcripts_across(&homes);
+        assert!(
+            roots2.contains(&dangling_path),
+            "dangling child falls back to root"
+        );
+        assert!(
+            roots2.contains(&cyc_a_path) && roots2.contains(&cyc_b_path),
+            "cycle nodes stay roots"
+        );
+        assert!(
+            subs2.iter().any(|(p, id, parent)| p == &grandchild_path
+                && id == grandchild
+                && parent == ide_root),
+            "grandchild collapses missing intermediate onto existing root"
+        );
+        assert_eq!(
+            subagent_source(&ide_path, grandchild),
+            Some(grandchild_path)
+        );
+
+        // Multi-root candidates_scoped keeps only the globally nearest ancestor across homes.
+        let parent_dir = root.join("ws");
+        let child_dir = parent_dir.join("sub");
+        fs::create_dir_all(&child_dir).unwrap();
+        {
+            let cli_db = Connection::open(cli.join("conversation_summaries.db")).unwrap();
+            cli_db
+                .execute_batch(
+                    "CREATE TABLE conversation_summaries (
+                        conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT
+                    );",
+                )
+                .unwrap();
+            let parent_uri = Url::from_file_path(&parent_dir).unwrap();
+            cli_db
+                .execute(
+                    "INSERT INTO conversation_summaries VALUES (?1, 'Parent', ?2)",
+                    [
+                        cli_root,
+                        &serde_json::json!([parent_uri.as_str()]).to_string(),
+                    ],
+                )
+                .unwrap();
+            let ide_db = Connection::open(ide.join("conversation_summaries.db")).unwrap();
+            let child_uri = Url::from_file_path(&child_dir).unwrap();
+            ide_db
+                .execute(
+                    "UPDATE conversation_summaries SET workspace_uris = ?2 WHERE conversation_id = ?1",
+                    [ide_root, &serde_json::json!([child_uri.as_str()]).to_string()],
+                )
+                .unwrap();
+        }
+        let scoped = candidates_scoped_across(&homes, &child_dir, Some(&root));
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].path, ide_path);
+        assert!(scoped[0].cwd_affinity);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_parent_map_handles_nulls_lock_contention_and_mtime_dedup() {
+        use std::time::{Duration, Instant};
+
+        let root = std::env::temp_dir().join(format!("cr-agy-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cli = root.join("antigravity-cli");
+        let ide = root.join("antigravity");
+        let root_id = "11111111-aaaa-1111-1111-111111111111";
+        let child_a = "22222222-aaaa-2222-2222-222222222222";
+        let child_b = "33333333-aaaa-3333-3333-333333333333";
+        let child_c = "44444444-aaaa-4444-4444-444444444444";
+
+        let write_log = |home: &Path, id: &str| {
+            let dir = home.join("brain").join(id).join(".system_generated/logs");
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("transcript_full.jsonl");
+            fs::write(&path, r#"{"type":"USER_INPUT","content":"hi"}"#).unwrap();
+            path
+        };
+        let cli_root_path = write_log(&cli, root_id);
+        let ide_root_path = write_log(&ide, root_id);
+        let child_a_path = write_log(&ide, child_a);
+        let child_b_path = write_log(&ide, child_b);
+
+        // Give the IDE copy of root_id a strictly newer mtime so it wins deduplication.
+        let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let later = earlier + Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(&cli_root_path)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&ide_root_path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+
+        let db_path = ide.join("conversation_summaries.db");
+        {
+            let db = Connection::open(&db_path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT
+                );
+                CREATE TABLE conversation_parents (
+                    conversation_id TEXT PRIMARY KEY,
+                    parent_id TEXT
+                ) WITHOUT ROWID;",
+            )
+            .unwrap();
+            // Include NULL rows alongside valid parent links to verify NULLs never wipe the map.
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Root', '[]', NULL)",
+                [root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'ChildA', '[]', ?2)",
+                [child_a, root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_parents VALUES (?1, NULL)",
+                [root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_parents VALUES (?1, ?2)",
+                [child_b, root_id],
+            )
+            .unwrap();
+        }
+
+        let homes = vec![cli.clone(), ide.clone()];
+        let brains = vec![cli.join("brain"), ide.join("brain")];
+        assert_eq!(
+            store_transcripts_across(&homes),
+            vec![ide_root_path.clone()]
+        );
+        assert_eq!(
+            resolve_id_across(&brains, root_id),
+            Some(ide_root_path.clone())
+        );
+        let mut subs = store_subagent_transcripts_across(&homes);
+        subs.sort();
+        let mut want_subs = vec![
+            (
+                child_a_path.clone(),
+                child_a.to_string(),
+                root_id.to_string(),
+            ),
+            (
+                child_b_path.clone(),
+                child_b.to_string(),
+                root_id.to_string(),
+            ),
+        ];
+        want_subs.sort();
+        assert_eq!(subs, want_subs);
+        assert_eq!(
+            subagent_sources(&ide_root_path, &[child_a, child_b, root_id]),
+            vec![Some(child_a_path.clone()), Some(child_b_path.clone()), None]
+        );
+
+        // Equal mtime preserves earlier-root (CLI) precedence.
+        fs::File::options()
+            .write(true)
+            .open(&cli_root_path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(
+            store_transcripts_across(&homes),
+            vec![cli_root_path.clone()]
+        );
+
+        // Hold an exclusive SQLite write lock: open/query fails immediately (zero wait), while
+        // parent_map reuses its last-good snapshot so roots and sub-agents stay consistent.
+        {
+            let writer = Connection::open(&db_path).unwrap();
+            writer
+                .execute_batch(
+                    "BEGIN EXCLUSIVE; UPDATE conversation_summaries SET title = 'Locked';",
+                )
+                .unwrap();
+            let started = Instant::now();
+            assert!(
+                matches!(try_parent_map(&ide), ParentMapRead::Busy),
+                "locked catalog must report Busy rather than an empty map or permanent error"
+            );
+            assert!(
+                started.elapsed() < Duration::from_millis(50),
+                "busy_timeout must stay zero, elapsed={:?}",
+                started.elapsed()
+            );
+            assert_eq!(
+                store_transcripts_across(&homes),
+                vec![cli_root_path.clone()],
+                "locked catalog must not promote sub-agents into root sessions"
+            );
+            let mut locked_subs = store_subagent_transcripts_across(&homes);
+            locked_subs.sort();
+            assert_eq!(
+                locked_subs, want_subs,
+                "locked catalog must keep sub-agent partition consistent"
+            );
+            assert_eq!(
+                subagent_source(&ide_root_path, child_a),
+                Some(child_a_path.clone())
+            );
+            writer.execute_batch("COMMIT;").unwrap();
+        }
+
+        // Once unlocked, fresh changes are picked up immediately.
+        let child_c_path = write_log(&ide, child_c);
+        {
+            let db = Connection::open(&db_path).unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'ChildC', '[]', ?2)",
+                [child_c, root_id],
+            )
+            .unwrap();
+        }
+        assert_eq!(subagent_source(&ide_root_path, child_c), Some(child_c_path));
+
+        // Permanently corrupting the catalog reports Error (not Busy) and clears the stale cache
+        // instead of holding it for the rest of the process lifetime.
+        fs::write(&db_path, b"not a sqlite database").unwrap();
+        assert!(matches!(try_parent_map(&ide), ParentMapRead::Error(_)));
+        assert!(parent_map(&ide).is_empty());
+
+        // Deleting the catalog clears the cached map cleanly as well.
+        fs::remove_file(&db_path).unwrap();
+        assert!(parent_map(&ide).is_empty());
+
+        // Oversized cache/last_conversations.json is bounded and ignored cleanly.
+        let cache_dir = cli.join("cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let oversized = vec![b' '; (MAX_WORKSPACE_CACHE_BYTES as usize) + 16];
+        fs::write(cache_dir.join("last_conversations.json"), oversized).unwrap();
+        assert!(workspace_cache(&cli).is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cold_start_lock_release_between_roots_and_subagents_never_double_counts() {
+        let root = std::env::temp_dir().join(format!("cr-agy-cold-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let ide = root.join("antigravity");
+        let root_id = "11111111-bbbb-1111-1111-111111111111";
+        let child_id = "22222222-bbbb-2222-2222-222222222222";
+
+        let write_log = |home: &Path, id: &str| {
+            let dir = home.join("brain").join(id).join(".system_generated/logs");
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("transcript_full.jsonl");
+            fs::write(&path, r#"{"type":"USER_INPUT","content":"hi"}"#).unwrap();
+            path
+        };
+        let root_path = write_log(&ide, root_id);
+        let child_path = write_log(&ide, child_id);
+        let db_path = ide.join("conversation_summaries.db");
+        {
+            let db = Connection::open(&db_path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT NOT NULL DEFAULT ''
+                );",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Root', '[]', '')",
+                [root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Child', '[]', ?2)",
+                [child_id, root_id],
+            )
+            .unwrap();
+        }
+
+        let homes = vec![ide.clone()];
+
+        // Cold cache + DB locked during store_transcripts, then unlocked BEFORE
+        // store_subagent_transcripts: both halves of this scan must use the same (empty) map so
+        // child_id is listed once as a root and NOT double-counted as a sub-agent.
+        {
+            let writer = Connection::open(&db_path).unwrap();
+            writer
+                .execute_batch(
+                    "BEGIN EXCLUSIVE; UPDATE conversation_summaries SET title = 'ColdLock';",
+                )
+                .unwrap();
+            let mut roots = store_transcripts_across(&homes);
+            roots.sort();
+            let mut want_both = vec![root_path.clone(), child_path.clone()];
+            want_both.sort();
+            assert_eq!(roots, want_both);
+            writer.execute_batch("COMMIT;").unwrap();
+        }
+        assert!(
+            store_subagent_transcripts_across(&homes).is_empty(),
+            "paired sub-agent pass must reuse the scan's snapshot rather than double-counting"
+        );
+
+        // The next scan pass (unlocked) converges cleanly to root + sub-agent.
+        assert_eq!(store_transcripts_across(&homes), vec![root_path]);
+        assert_eq!(
+            store_subagent_transcripts_across(&homes),
+            vec![(child_path, child_id.to_string(), root_id.to_string())]
+        );
+
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,11 +1,13 @@
 //! Decode the plaintext trajectory log produced by Antigravity CLI.
 
 use claude_replay_engine::seam::{
-    epoch_secs, note_unknown, unknown_watching_keys, Block, CoverageField, Elision,
-    LinePreprocessor, Message, NoteKind, PreprocessedLine, Shaping, ToolExecution, ToolStatus,
-    UnknownAt,
+    epoch_secs, note_unknown, parse_path_timed_for, unknown_watching_keys, AgentStatus, Block,
+    CoverageField, Elision, LinePreprocessor, Message, Metrics, NoteKind, PreprocessedLine,
+    Shaping, SubAgent, ToolExecution, ToolStatus, UnknownAt, UsdCost,
 };
 use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 pub(crate) const ELISION: Elision = Elision::Keys(&[&["media", "data"]]);
 
@@ -166,15 +168,90 @@ pub(crate) fn decode_line(line: &str, out: &mut Vec<Message>) {
     }
 }
 
+fn parse_command_exit_code(text: &str) -> Option<i32> {
+    // Antigravity formats `run_command` results with optional timestamp header lines and an
+    // optional two-line truncation notice wrapper followed directly by `Command exited with
+    // code N.`. Inspect only that header block so arbitrary command stdout containing that text
+    // cannot trigger a false failure.
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Created At:")
+            || trimmed.starts_with("Completed At:")
+            || trimmed.starts_with("The tool's output was truncated due to being too long.")
+            || trimmed.starts_with("Here is a preview with the middle of the output truncated:")
+        {
+            continue;
+        }
+        let rest = trimmed.strip_prefix("Command exited with code ")?;
+        let digits = rest.strip_suffix('.').unwrap_or(rest);
+        return digits.parse::<i32>().ok();
+    }
+    None
+}
+
+/// Extract the child `conversationId` from an `invoke_subagent` `GENERIC` tool result
+/// (`Created the following subagent:\n{ "conversationId": "<uuid>", ... }`).
+fn parse_subagent_id(text: &str) -> Option<String> {
+    let json_part = text
+        .split_once("Created the following subagent:")
+        .map(|(_, rest)| rest.trim())
+        .or_else(|| {
+            let trimmed = text.trim();
+            trimmed.starts_with('{').then_some(trimmed)
+        })?;
+    let value = serde_json::Deserializer::from_str(json_part)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
+    value
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// Whether a linked `GENERIC` tool result succeeded (`Some(false)`), failed (`Some(true)`), or
+/// has no decided outcome (`None`, such as `RUNNING`, user-`CANCELED`, or a `DONE` `run_command`
+/// whose header carries no `Command exited with code N.` line).
+fn result_is_error(value: &Value, text: Option<&str>, is_command: bool) -> Option<bool> {
+    match value["status"].as_str() {
+        Some("ERROR" | "INVALID") => Some(true),
+        Some("DONE") => {
+            if field(value, "error").is_some() {
+                return Some(true);
+            }
+            if is_command {
+                return text.and_then(parse_command_exit_code).map(|code| code != 0);
+            }
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 /// In the CLI's JSONL projection, each result occupies the step immediately after its
 /// planner step plus the call ordinal. Native call IDs are absent. Use the step position
 /// so an omitted log row cannot shift every subsequent result to the previous call.
 #[derive(Default)]
 pub(crate) struct ResultLinker {
-    batch: Option<(u64, Vec<usize>)>,
+    /// `(planner_step, Vec<(call_ordinal, is_run_command)>)`
+    batch: Option<(u64, Vec<(usize, bool)>)>,
 }
 
 impl LinePreprocessor for ResultLinker {
+    fn state(&self) -> Value {
+        serde_json::json!({ "batch": self.batch })
+    }
+
+    fn restore(&mut self, state: &Value) {
+        self.batch = state
+            .get("batch")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or(None);
+    }
+
     fn process(&mut self, line: &str) -> PreprocessedLine {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return PreprocessedLine::Include;
@@ -188,7 +265,9 @@ impl LinePreprocessor for ResultLinker {
         let step = value["step_index"].as_u64().unwrap_or_default();
         match value["type"].as_str() {
             Some("PLANNER_RESPONSE") => {
-                let ordinals: Vec<_> = calls(&value).map(|(ordinal, _)| ordinal).collect();
+                let ordinals: Vec<_> = calls(&value)
+                    .map(|(ordinal, call)| (ordinal, call["name"].as_str() == Some("run_command")))
+                    .collect();
                 self.batch = (!ordinals.is_empty()).then_some((step, ordinals));
             }
             Some("USER_INPUT" | "ERROR_MESSAGE") => self.batch = None,
@@ -200,9 +279,12 @@ impl LinePreprocessor for ResultLinker {
                         .checked_sub(*planner_step)
                         .and_then(|distance| distance.checked_sub(1))
                         .and_then(|index| usize::try_from(index).ok());
-                    if let Some((ordinal, position)) =
-                        ordinal.and_then(|i| ordinals.binary_search(&i).ok().map(|p| (i, p)))
-                    {
+                    if let Some((ordinal, is_command, position)) = ordinal.and_then(|i| {
+                        ordinals
+                            .binary_search_by_key(&i, |&(ord, _)| ord)
+                            .ok()
+                            .map(|p| (i, ordinals[p].1, p))
+                    }) {
                         ordinals.drain(..=position);
                         return PreprocessedLine::Messages(vec![
                             Message::LineStart(ts),
@@ -210,7 +292,7 @@ impl LinePreprocessor for ResultLinker {
                                 tool_use_id: tool_id(*planner_step, ordinal),
                                 text: text.unwrap_or_default().into(),
                                 tur: value["status"].clone(),
-                                is_error: None,
+                                is_error: result_is_error(&value, text, is_command),
                             },
                         ]);
                     }
@@ -240,7 +322,22 @@ impl LinePreprocessor for ResultLinker {
     }
 }
 
-fn build_tool(_id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
+fn build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
+    if raw_name == "invoke_subagent" {
+        return Block::SubAgent(SubAgent {
+            agent_id: String::new(),
+            tool_use_id: id.into(),
+            agent_type: field(input, "TypeName").unwrap_or("agent").into(),
+            phase: None,
+            description: field(input, "Role").unwrap_or_default().into(),
+            prompt: field(input, "Prompt").unwrap_or_default().into(),
+            status: AgentStatus::Running,
+            result: None,
+            output_file: None,
+            blocks: Vec::new(),
+            subtree_cost: None,
+        });
+    }
     let (name, key) = match raw_name {
         "run_command" => ("Bash", "CommandLine"),
         "read_file" => ("Read", "Path"),
@@ -294,27 +391,135 @@ fn build_tool(_id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
     }
 }
 
-fn join_result(block: &mut Block, text: &str, status: &Value, _is_error: Option<bool>) {
-    let Block::ToolUse {
-        output, execution, ..
-    } = block
-    else {
+fn join_result(block: &mut Block, text: &str, status: &Value, is_error: Option<bool>) {
+    match block {
+        Block::SubAgent(sa) => {
+            if let Some(id) = parse_subagent_id(text) {
+                sa.agent_id = id;
+            }
+            match status.as_str() {
+                Some("DONE") if is_error == Some(true) => {
+                    sa.status = AgentStatus::Failed;
+                    sa.result = (!text.is_empty()).then(|| text.into());
+                }
+                // Antigravity's `invoke_subagent` `GENERIC` result only confirms sub-agent
+                // creation and sub-agents are persistent peers with no guaranteed end-of-life
+                // record in the parent transcript. Use `Unknown` (terminal, never claiming
+                // `Completed`) so launched sub-agents do not stay stuck as "running" forever.
+                Some("DONE") => {
+                    sa.status = AgentStatus::Unknown;
+                    if sa.agent_id.is_empty() {
+                        sa.result = (!text.is_empty()).then(|| text.into());
+                    }
+                }
+                Some("ERROR" | "INVALID") => {
+                    sa.status = AgentStatus::Failed;
+                    sa.result = (!text.is_empty()).then(|| text.into());
+                }
+                Some("CANCELED" | "CANCELLED") => {
+                    sa.status = AgentStatus::Killed;
+                }
+                _ => {}
+            }
+        }
+        Block::ToolUse {
+            name,
+            output,
+            execution,
+            ..
+        } => {
+            *output = (!text.is_empty()).then(|| text.into());
+            let exit_code = (name == "Bash")
+                .then(|| parse_command_exit_code(text))
+                .flatten();
+            let status = match status.as_str() {
+                Some("DONE") if is_error == Some(true) => ToolStatus::Failed,
+                Some("DONE") if is_error == Some(false) => ToolStatus::Completed,
+                Some("DONE") => ToolStatus::Unknown,
+                Some("ERROR" | "INVALID") => ToolStatus::Failed,
+                Some("CANCELED" | "CANCELLED") => ToolStatus::Cancelled,
+                _ => return,
+            };
+            *execution = Some(ToolExecution {
+                status: Some(status),
+                exit_code,
+                duration: None,
+                outside_sandbox: false,
+                hidden_failure: None,
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Recursively resolve and fold Antigravity sub-agent transcripts into their parent's
+/// `Block::SubAgent` entries, rolling up `subtree_cost` across descendants.
+pub(crate) fn enrich_tree(path: &Path, blocks: &mut [Block]) {
+    let mut seen = HashSet::new();
+    seen.insert(normalized_path(path));
+    enrich_descendants(path, blocks, &mut seen);
+}
+
+fn enrich_descendants(root: &Path, blocks: &mut [Block], seen: &mut HashSet<PathBuf>) {
+    let ids: Vec<String> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::SubAgent(sa) if !sa.agent_id.is_empty() => Some(sa.agent_id.clone()),
+            _ => None,
+        })
+        .collect();
+    if ids.is_empty() {
         return;
-    };
-    *output = (!text.is_empty()).then(|| text.into());
-    let status = match status.as_str() {
-        Some("DONE") => ToolStatus::Completed,
-        Some("ERROR") => ToolStatus::Failed,
-        Some("CANCELED" | "CANCELLED") => ToolStatus::Cancelled,
-        _ => return,
-    };
-    *execution = Some(ToolExecution {
-        status: Some(status),
-        exit_code: None,
-        duration: None,
-        outside_sandbox: false,
-        hidden_failure: None,
-    });
+    }
+    let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut sources = super::discover::subagent_sources(root, &id_refs).into_iter();
+    for block in blocks {
+        let Block::SubAgent(agent) = block else {
+            continue;
+        };
+        if agent.agent_id.is_empty() {
+            continue;
+        }
+        let Some(child_path) = sources.next().flatten() else {
+            continue;
+        };
+        if !seen.insert(normalized_path(&child_path)) {
+            continue;
+        }
+        let Ok((mut child_blocks, _, metrics)) =
+            parse_path_timed_for(&crate::adapters::AntigravityAdapter, &child_path)
+        else {
+            continue;
+        };
+        enrich_descendants(&child_path, &mut child_blocks, seen);
+        agent.subtree_cost = subtree_cost(&metrics, &child_blocks);
+        agent.blocks = child_blocks;
+    }
+}
+
+fn subtree_cost(metrics: &Metrics, blocks: &[Block]) -> Option<UsdCost> {
+    let descendants: UsdCost = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::SubAgent(agent) => agent.subtree_cost,
+            _ => None,
+        })
+        .sum();
+    match metrics.cost_usd {
+        Some(own) => Some(own + descendants),
+        None if descendants > 0.0 => Some(descendants),
+        None => None,
+    }
+}
+
+fn normalized_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Tools that pause waiting for a human answer rather than executing work, so idle gaps
+/// ending on their result do not inflate agent active time.
+pub(crate) fn tool_is_interactive(name: &str) -> bool {
+    matches!(name, "ask_question")
 }
 
 pub(crate) const SHAPING: Shaping = Shaping {
@@ -577,5 +782,396 @@ mod coverage_tests {
         for key in USAGE_KEYS {
             assert!(STEP_KEYS.contains(key), "{key} is not a step key");
         }
+    }
+
+    #[test]
+    fn result_linker_reports_tool_failure_outcomes_honestly() {
+        let mut linker = ResultLinker::default();
+        let planner = json!({
+            "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:00:00Z",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "true"}},
+                {"name": "run_command", "args": {"CommandLine": "false"}},
+                {"name": "read_file", "args": {"Path": "/missing"}},
+                {"name": "read_file", "args": {"Path": "/ok"}},
+                {"name": "run_command", "args": {"CommandLine": "sleep 10"}},
+                {"name": "run_command", "args": {"CommandLine": "sleep 20"}},
+                {"name": "run_command", "args": {"CommandLine": "big_fail"}},
+                {"name": "run_command", "args": {"CommandLine": "unknown_hdr"}},
+                {"name": "run_command", "args": {"CommandLine": "bad_args"}}
+            ]
+        });
+        assert!(matches!(
+            linker.process(&planner.to_string()),
+            PreprocessedLine::Include
+        ));
+
+        let outcomes = [
+            // Exit code 0 whose stdout mentions "Command exited with code 1." must stay success.
+            (
+                2,
+                "DONE",
+                None,
+                Some("Created At: 2026-12-07T23:00:00+08:00\nCompleted At: 2026-12-07T23:00:01+08:00\nCommand exited with code 0.\n\nCommand output:\nCommand exited with code 1."),
+                Some(false),
+            ),
+            // Non-zero exit code in header is a failure.
+            (
+                3,
+                "DONE",
+                None,
+                Some("Created At: 2026-12-07T23:00:00+08:00\nCompleted At: 2026-12-07T23:00:01+08:00\nCommand exited with code 255."),
+                Some(true),
+            ),
+            // ERROR status is a failure.
+            (4, "ERROR", Some("file does not exist"), None, Some(true)),
+            // Plain DONE tool result is a success.
+            (5, "DONE", None, Some("Showing lines 1-5 of 5"), Some(false)),
+            // CANCELED and RUNNING are undecided (None).
+            (6, "CANCELED", None, Some("Step was canceled"), None),
+            (7, "RUNNING", None, Some("still running"), None),
+            // Truncated output wrapper followed by non-zero exit code is a failure.
+            (
+                8,
+                "DONE",
+                None,
+                Some("The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/out.txt\nHere is a preview with the middle of the output truncated:\nCommand exited with code 1.\n\nCommand output:\nfailed"),
+                Some(true),
+            ),
+            // DONE run_command whose header lacks `Command exited with code N.` stays undecided.
+            (9, "DONE", None, Some("plain text without header"), None),
+            // INVALID status (malformed tool call arguments) is a failure.
+            (
+                10,
+                "INVALID",
+                None,
+                Some("Error invalid tool call: invalid arguments"),
+                Some(true),
+            ),
+        ];
+
+        for (step_index, status, error, content, want) in outcomes {
+            let mut row = json!({
+                "step_index": step_index, "source": "MODEL", "type": "GENERIC",
+                "status": status, "created_at": "2026-12-07T15:00:02Z"
+            });
+            if let Some(e) = error {
+                row["error"] = json!(e);
+            }
+            if let Some(c) = content {
+                row["content"] = json!(c);
+            }
+            let PreprocessedLine::Messages(msgs) = linker.process(&row.to_string()) else {
+                panic!("step {step_index} must link as ToolResult");
+            };
+            let got = msgs.iter().find_map(|m| match m {
+                Message::ToolResult { is_error, .. } => Some(*is_error),
+                _ => None,
+            });
+            assert_eq!(got, Some(want), "step {step_index} status={status}");
+        }
+
+        // Non-command tool whose output begins with "Command exited with code 1." must stay
+        // success, and ResultLinker state must round-trip across a cursor resume.
+        let mut linker = ResultLinker::default();
+        let planner = json!({
+            "step_index": 10, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-07T15:01:00Z",
+            "tool_calls": [
+                {"name": "read_file", "args": {"Path": "/notes.txt"}},
+                {"name": "run_command", "args": {"CommandLine": "false"}}
+            ]
+        });
+        assert!(matches!(
+            linker.process(&planner.to_string()),
+            PreprocessedLine::Include
+        ));
+        let saved = linker.state();
+        let mut resumed = ResultLinker::default();
+        resumed.restore(&saved);
+        let read_res = json!({
+            "step_index": 11, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:01:01Z",
+            "content": "Command exited with code 1."
+        });
+        let PreprocessedLine::Messages(msgs) = resumed.process(&read_res.to_string()) else {
+            panic!("read_file result must link after restore");
+        };
+        assert!(msgs.iter().any(|m| matches!(
+            m,
+            Message::ToolResult {
+                is_error: Some(false),
+                ..
+            }
+        )));
+        let cmd_res = json!({
+            "step_index": 12, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-07T15:01:02Z",
+            "content": "Command exited with code 2."
+        });
+        let PreprocessedLine::Messages(msgs) = resumed.process(&cmd_res.to_string()) else {
+            panic!("run_command result must link after restore");
+        };
+        assert!(msgs.iter().any(|m| matches!(
+            m,
+            Message::ToolResult {
+                is_error: Some(true),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn join_result_records_exit_code_failed_status_and_invalid_steps() {
+        let mut ok_cmd = build_tool("t1", "run_command", &json!({"CommandLine": "true"}), "");
+        join_result(
+            &mut ok_cmd,
+            "Created At: 2026-12-07T23:00:00+08:00\nCommand exited with code 0.",
+            &json!("DONE"),
+            Some(false),
+        );
+        let Block::ToolUse { execution, .. } = ok_cmd else {
+            panic!("expected ToolUse");
+        };
+        let exec = execution.expect("execution set");
+        assert_eq!(exec.status, Some(ToolStatus::Completed));
+        assert_eq!(exec.exit_code, Some(0));
+
+        let mut fail_cmd = build_tool("t2", "run_command", &json!({"CommandLine": "false"}), "");
+        join_result(
+            &mut fail_cmd,
+            "Created At: 2026-12-07T23:00:00+08:00\nCompleted At: 2026-12-07T23:00:01+08:00\nCommand exited with code 255.",
+            &json!("DONE"),
+            Some(true),
+        );
+        let Block::ToolUse { execution, .. } = fail_cmd else {
+            panic!("expected ToolUse");
+        };
+        let exec = execution.expect("execution set");
+        assert_eq!(exec.status, Some(ToolStatus::Failed));
+        assert_eq!(exec.exit_code, Some(255));
+
+        let mut invalid_cmd = build_tool("t3", "run_command", &json!({"CommandLine": "x"}), "");
+        join_result(
+            &mut invalid_cmd,
+            "Error invalid tool call: bad arg",
+            &json!("INVALID"),
+            Some(true),
+        );
+        let Block::ToolUse { execution, .. } = invalid_cmd else {
+            panic!("expected ToolUse");
+        };
+        let exec = execution.expect("execution set");
+        assert_eq!(exec.status, Some(ToolStatus::Failed));
+        assert_eq!(exec.exit_code, None);
+
+        // DONE run_command with no recognizable exit-code header (is_error == None) must report
+        // ToolStatus::Unknown rather than fabricating Completed.
+        let mut unknown_cmd =
+            build_tool("t5", "run_command", &json!({"CommandLine": "echo hi"}), "");
+        join_result(
+            &mut unknown_cmd,
+            "plain output without header",
+            &json!("DONE"),
+            None,
+        );
+        let Block::ToolUse { execution, .. } = unknown_cmd else {
+            panic!("expected ToolUse");
+        };
+        let exec = execution.expect("execution set");
+        assert_eq!(exec.status, Some(ToolStatus::Unknown));
+        assert_eq!(exec.exit_code, None);
+
+        // Non-command tool whose output looks like an exit header must stay Completed with no exit_code.
+        let mut read = build_tool("t4", "read_file", &json!({"Path": "/notes.txt"}), "");
+        join_result(
+            &mut read,
+            "Command exited with code 1.",
+            &json!("DONE"),
+            Some(false),
+        );
+        let Block::ToolUse { execution, .. } = read else {
+            panic!("expected ToolUse");
+        };
+        let exec = execution.expect("execution set");
+        assert_eq!(exec.status, Some(ToolStatus::Completed));
+        assert_eq!(exec.exit_code, None);
+    }
+
+    #[test]
+    fn invoke_subagent_emits_subagent_block_and_enriches_child_transcript() {
+        use claude_replay_engine::seam::{build_sub_agents, TranscriptAdapter};
+        use rusqlite::Connection;
+
+        let root = std::env::temp_dir().join(format!("cr-agy-subagent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_id = "aaaaaaaa-1111-2222-3333-444444444444";
+        let child_id = "bbbbbbbb-1111-2222-3333-444444444444";
+
+        let root_logs = root
+            .join("brain")
+            .join(root_id)
+            .join(".system_generated/logs");
+        let child_logs = root
+            .join("brain")
+            .join(child_id)
+            .join(".system_generated/logs");
+        std::fs::create_dir_all(&root_logs).unwrap();
+        std::fs::create_dir_all(&child_logs).unwrap();
+
+        let root_path = root_logs.join("transcript_full.jsonl");
+        let child_path = child_logs.join("transcript_full.jsonl");
+
+        let subagent_content = format!(
+            "Created At: 2026-12-07T15:00:01Z\nCompleted At: 2026-12-07T15:00:01Z\nCreated At: 2026-12-07T15:00:01Z\nCompleted At: 2026-12-07T15:00:01Z\nCreated the following subagent:\n{{\n  \"conversationId\": \"{child_id}\",\n  \"logAbsoluteUri\": \"file:///tmp/child.jsonl\"\n}}"
+        );
+        let root_lines = [
+            json!({
+                "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+                "created_at": "2026-12-07T15:00:00Z", "content": "Audit the module"
+            }),
+            json!({
+                "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-12-07T15:00:01Z", "model": "gemini-3.8-flash-medium",
+                "input_tokens": 1000, "output_tokens": 50,
+                "tool_calls": [
+                    {
+                        "name": "invoke_subagent",
+                        "args": {
+                            "TypeName": "research",
+                            "Role": "Codebase Researcher",
+                            "Prompt": "Inspect adapter files"
+                        }
+                    },
+                    {
+                        "name": "invoke_subagent",
+                        "args": {
+                            "TypeName": "research",
+                            "Role": "Failed Spawn",
+                            "Prompt": "Should fail"
+                        }
+                    }
+                ]
+            }),
+            json!({
+                "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-12-07T15:00:02Z", "content": subagent_content
+            }),
+            json!({
+                "step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "ERROR",
+                "created_at": "2026-12-07T15:00:03Z", "error": "spawn quota exceeded"
+            }),
+        ];
+        std::fs::write(
+            &root_path,
+            root_lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        let child_lines = [
+            json!({
+                "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+                "created_at": "2026-12-07T15:00:02Z", "content": "Inspect adapter files"
+            }),
+            json!({
+                "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-12-07T15:00:04Z", "model": "gemini-3.8-flash-medium",
+                "input_tokens": 20000, "cache_read_tokens": 1000, "output_tokens": 500,
+                "content": "Findings ready."
+            }),
+        ];
+        std::fs::write(
+            &child_path,
+            child_lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        {
+            let db = Connection::open(root.join("conversation_summaries.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT NOT NULL DEFAULT ''
+                );",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Root', '[]', '')",
+                [root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Child', '[]', ?2)",
+                [child_id, root_id],
+            )
+            .unwrap();
+        }
+
+        let adapter = &crate::adapters::AntigravityAdapter;
+        let (mut blocks, _, _) = parse_path_timed_for(adapter, &root_path).unwrap();
+        let sub_map = build_sub_agents(&blocks);
+        assert!(
+            sub_map.contains_key(child_id),
+            "spawned sub-agent must appear in sub_agents index"
+        );
+        assert_eq!(
+            adapter.subagent_sources(&root_path, &[child_id]),
+            vec![Some(child_path.clone())]
+        );
+
+        adapter.enrich(&root_path, &mut blocks);
+        let launched = blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::SubAgent(sa) if sa.agent_id == child_id => Some(sa),
+                _ => None,
+            })
+            .expect("launched SubAgent block");
+        assert_eq!(launched.agent_type, "research");
+        assert_eq!(launched.description, "Codebase Researcher");
+        assert_eq!(launched.prompt, "Inspect adapter files");
+        assert_eq!(launched.status, AgentStatus::Unknown);
+        assert!(
+            launched.status.is_terminal(),
+            "launched Antigravity sub-agent must be terminal so it does not stay stuck running"
+        );
+        assert!(
+            sub_map[child_id].status.is_terminal(),
+            "sub_agents index mirrors terminal status"
+        );
+        assert!(
+            !launched.blocks.is_empty(),
+            "enrich must populate child transcript blocks"
+        );
+        assert!(
+            launched.subtree_cost.is_some_and(|c| c > 0.0),
+            "enrich must roll up child subtree_cost"
+        );
+
+        let failed = blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::SubAgent(sa) if sa.description == "Failed Spawn" => Some(sa),
+                _ => None,
+            })
+            .expect("failed SubAgent block");
+        assert!(failed.agent_id.is_empty());
+        assert_eq!(failed.status, AgentStatus::Failed);
+        assert_eq!(failed.result.as_deref(), Some("spawn quota exceeded"));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
