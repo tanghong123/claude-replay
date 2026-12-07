@@ -1875,3 +1875,348 @@ fn native_phone_landscape_lifecycle() {
 fn native_wide_phone_unix_lifecycle() {
     run_sized(true, true, 926, 428);
 }
+
+/// #s771: a receipt store already past the warning line when native mode comes on is said at once,
+/// from the reading the activation itself made: the status carries it, the Write row's native control
+/// wears the mark, the menu says it under the server's status, and the notice sits above native
+/// mode's compose field, where the writes it is about are made.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_mode_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(None);
+}
+
+/// #s771 review: on a phone held upright the notice sits in native mode's composer too, whole,
+/// with the field and its send on the screen, and so does the longer "not checked" notice.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_phone_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(Some((390, 844)));
+}
+
+/// #s771 third review: held sideways below the wide phone's column, the list (and with it the mark
+/// on the Write row's native control and its menu) is a drawer shut while the reader writes, and
+/// native mode's composer starts folded: the folded composer keeps the notice as one line above
+/// its field, and the whole notice shows once the composer opens.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_phone_sideways_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(Some((874, 402)));
+}
+
+fn receipt_warning(size: Option<(u32, u32)>) {
+    let _serial = serial();
+    let mobile = size.is_some();
+    let sideways = size.is_some_and(|(width, height)| width > height);
+    let port = match (mobile, sideways) {
+        (false, _) => 19846,
+        (true, false) => 19847,
+        (true, true) => 19848,
+    };
+    let root = base(match (mobile, sideways) {
+        (false, _) => "native-receipts",
+        (true, false) => "native-phone-receipts",
+        (true, true) => "native-sideways-receipts",
+    });
+    let stores = Stores::new(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let history = [
+        serde_json::json!({"type":"session_meta","payload":{"id":"native-receipts","cwd":project,"originator":"codex_cli_rs"}}),
+        serde_json::json!({"timestamp":"2026-10-19T04:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"a question"}]}}),
+        serde_json::json!({"timestamp":"2026-10-19T04:00:01Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the answer holds."}]}}),
+    ]
+    .iter()
+    .map(|value| value.to_string() + "\n")
+    .collect::<String>();
+    let rollout = stores.codex_session("native-receipts", &history);
+    let native =
+        native::NativeServer::start(&project, &root.join(format!("state-{port}")), &rollout);
+    let endpoint = native.endpoint.clone();
+    let args = vec![
+        "--codex-server-url",
+        endpoint.as_str(),
+        "--codex-allowed-root",
+        project.to_str().unwrap(),
+    ];
+    let monitor = Monitor::spawn_with_args(
+        Kind::V1,
+        port,
+        &root,
+        Some(&stores),
+        true,
+        &[
+            ("HOME", root.to_str().unwrap()),
+            (
+                "CODEX_NATIVE_BINARY",
+                "/nonexistent/native-fixture-must-not-launch-codex",
+            ),
+        ],
+        &args,
+    );
+    // The store as an earlier run left it: 90,000 retired action ids, the warning line. The gateway
+    // opens it at activation and lays the rest of its tables out around this one.
+    std::fs::create_dir_all(&monitor.state).unwrap();
+    let store = rusqlite::Connection::open(monitor.state.join("codex-gateway.sqlite3")).unwrap();
+    store
+        .execute_batch(
+            "CREATE TABLE retired_actions (action_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
+            WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<90000)
+            INSERT INTO retired_actions SELECT 'old-' || k, 'hash' FROM n;",
+        )
+        .unwrap();
+    drop(store);
+    let (_browser, tab) = chrome_tab();
+    if let Some((width, height)) = size {
+        phone(&tab, width, height);
+        harness::safe_area(
+            &tab,
+            if sideways {
+                harness::SIDEWAYS_INSETS
+            } else {
+                harness::PORTRAIT_INSETS
+            },
+        );
+    } else {
+        harness::resize(&tab, 1280.0, 900.0);
+    }
+    monitor.pair(&tab);
+    monitor.open(&tab, "/?ui=app");
+    wait(
+        &tab,
+        if mobile {
+            "!!document.getElementById('codexNativeButton')"
+        } else {
+            "!!document.getElementById('codexNativeButton') && innerWidth >= 1200"
+        },
+    );
+    click(&tab, "#filterBtn");
+    click(&tab, "[data-filter-reset]");
+    click(&tab, "#filterBtn");
+    click(&tab, "#writeSwitch");
+    wait(&tab, "!document.getElementById('codexNativeButton').hidden");
+    assert_eq!(
+        probe(
+            &tab,
+            "'receiptNotice' in document.getElementById('codexNativeButton').dataset"
+        ),
+        false,
+        "native mode off says nothing of the store"
+    );
+    click(&tab, "#codexNativeButton");
+    wait(
+        &tab,
+        "document.getElementById('nativeEnable')?.getAttribute('aria-checked') === 'false'",
+    );
+    click(&tab, "#nativeEnable");
+    wait(
+        &tab,
+        "document.getElementById('codexNativeButton')?.dataset.nativeEnabled === 'true'",
+    );
+    // The status the page reads carries the activation's reading.
+    let status_usage = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(
+                &tab,
+                "fetch('/api/codex/status').then(r => r.json()).then(s => JSON.stringify(s.receiptUsage))",
+            )
+            .as_str()
+            .unwrap_or("null"),
+        )
+        .unwrap()
+    };
+    let usage = status_usage();
+    assert_eq!(usage["ok"], true, "{usage}");
+    assert_eq!(usage["actionIdentities"], 90000, "{usage}");
+    assert_eq!(usage["shouldWarn"], true, "{usage}");
+    wait(
+        &tab,
+        "document.getElementById('codexNativeButton').dataset.receiptNotice === 'full'",
+    );
+    let title = probe(&tab, "document.getElementById('codexNativeButton').title");
+    assert!(
+        title
+            .as_str()
+            .unwrap()
+            .starts_with("Receipt store nearly full."),
+        "{title}"
+    );
+    wait(
+        &tab,
+        "/90,000 of 100,000 write records\\.[\\s\\S]*whoever runs this Monitor/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
+    );
+    // The mark on the control is drawn, and the menu's line is on the screen.
+    let marks = probe(
+        &tab,
+        "(() => { const b = document.getElementById('codexNativeButton'), dot = getComputedStyle(b, '::after'), line = document.querySelector('#nativeServerStatus .production-receipt-notice'); return JSON.stringify({ dot: dot.content !== 'none' && dot.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(dot.width) > 0, line: !!line && line.checkVisibility() && line.getBoundingClientRect().height > 0 }); })()",
+    );
+    let marks: serde_json::Value = serde_json::from_str(marks.as_str().unwrap()).unwrap();
+    assert_eq!(
+        marks,
+        serde_json::json!({"dot": true, "line": true}),
+        "the mark and the menu's line warn"
+    );
+    tab.press_key("Escape").unwrap();
+    wait(
+        &tab,
+        "!!document.querySelector('[data-session=rollout-native-receipts]')",
+    );
+    click(&tab, "[data-session=rollout-native-receipts]");
+    wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show')");
+    if sideways {
+        // Below the wide phone's column the list is a drawer, shut once a session is chosen, so the
+        // control's mark and its menu are out of sight while the reader writes. The folded composer
+        // keeps the notice as one line, its title alone, above a field still in reach, and grows by
+        // no more than that line.
+        wait(
+            &tab,
+            "document.getElementById('app').classList.contains('mobile-detail') && document.getElementById('composer').dataset.sharedCollapsed === 'true' && !!document.getElementById('nativeReceiptNotice')",
+        );
+        let folded = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'); const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(); const x = f.left + f.width / 2, y = f.top + f.height / 2; return JSON.stringify({ shown: n.checkVisibility() && r.height > 0, line: r.height <= 24, title: n.innerText, whole: r.top >= Math.max(0, b.top) - 0.5 && r.bottom <= Math.min(innerHeight, b.bottom) + 0.5 && r.left >= Math.max(0, b.left) - 0.5 && r.right <= Math.min(innerWidth, b.right) + 0.5, field: f.height >= 20 && f.top >= r.bottom - 0.5 && f.bottom <= innerHeight + 0.5 && document.elementFromPoint(x, y) === i, composer: Math.round(b.height) }); })()";
+        until(
+            &tab,
+            &format!("(() => {{ const g = JSON.parse({folded}); return g.shown && g.line && g.whole && g.field; }})()"),
+            "the folded composer to keep the notice as one line above its field",
+            Duration::from_secs(10),
+            folded,
+        );
+        let seen: serde_json::Value =
+            serde_json::from_str(probe(&tab, folded).as_str().unwrap()).unwrap();
+        assert_eq!(seen["title"], "Receipt store nearly full", "{seen}");
+        eval(
+            &tab,
+            "document.getElementById('nativeReceiptNotice').style.display = 'none'",
+        );
+        eval(&tab, harness::TWO_FRAMES);
+        let without = eval(
+            &tab,
+            "(() => { const h = document.getElementById('composer').getBoundingClientRect().height; document.getElementById('nativeReceiptNotice').style.display = ''; return h; })()",
+        );
+        let grown = seen["composer"].as_f64().unwrap() - without.as_f64().unwrap();
+        assert!(
+            (0.0..=26.0).contains(&grown),
+            "the notice adds one line to the folded composer, {grown}px: {seen}"
+        );
+        tap(&tab, "#composeInput");
+        wait(
+            &tab,
+            "document.getElementById('composer').dataset.sharedCollapsed === 'false'",
+        );
+    }
+    // Shown means drawn inside the composer and on the screen, whole: not cut by either.
+    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'), s = document.getElementById('sendBtn'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(), g = s.getBoundingClientRect(); const onScreen = e => e.height > 0 && e.top >= -0.5 && e.bottom <= innerHeight + 0.5; return JSON.stringify({ inside: c.contains(n), shown: n.checkVisibility() && r.height > 0, field: onScreen(f) && f.height >= 20, send: onScreen(g), whole: r.top >= Math.max(0, b.top) - 0.5 && r.bottom <= Math.min(innerHeight, b.bottom) + 0.5 && r.left >= Math.max(0, b.left) - 0.5 && r.right <= Math.min(innerWidth, b.right) + 0.5, height: Math.round(r.height), kind: n.dataset.kind, text: n.innerText, tip: n.title }); })()";
+    until(
+        &tab,
+        &format!("(() => {{ const g = {notice}; return g !== 'none' && JSON.parse(g).inside && JSON.parse(g).shown && JSON.parse(g).field && JSON.parse(g).send; }})()"),
+        "the receipt notice to show inside native mode's composer",
+        Duration::from_secs(10),
+        notice,
+    );
+    let seen: serde_json::Value =
+        serde_json::from_str(probe(&tab, notice).as_str().unwrap()).unwrap();
+    assert_eq!(seen["kind"], "full", "{seen}");
+    let text = seen["text"].as_str().unwrap();
+    assert!(
+        text.contains("Writes stop when full; see the Write menu"),
+        "{text}"
+    );
+    assert!(
+        seen["whole"] == true,
+        "the notice is drawn whole, inside the composer and the screen: {seen}"
+    );
+    assert!(
+        seen["tip"]
+            .as_str()
+            .unwrap()
+            .contains("whoever runs this Monitor"),
+        "{seen}"
+    );
+    if mobile {
+        assert!(
+            seen["height"].as_u64().unwrap() <= 90,
+            "a short notice on a phone: {seen}"
+        );
+        // The longest notice, a warning the last read could not renew, drawn where the notice
+        // is by the page's own module, is as short.
+        let unread = eval(
+            &tab,
+            "import('/monitor-ui/native-menu.js').then(m => { const n = m.receiptNoticeNode(document, m.receiptNotice({ ok: false, error: 'database is locked', shouldWarn: true, lastReadAtMs: 1 })); document.getElementById('nativeReceiptNotice').after(n); const h = n.getBoundingClientRect().height, text = n.innerText; n.remove(); return JSON.stringify({ h, text }); })",
+        );
+        let unread: serde_json::Value = serde_json::from_str(unread.as_str().unwrap()).unwrap();
+        assert!(
+            unread["text"].as_str().unwrap().contains("not checked")
+                && unread["h"].as_f64().unwrap() > 0.0
+                && unread["h"].as_f64().unwrap() <= 90.0,
+            "a short 'not checked' notice on a phone: {unread}"
+        );
+        // The rest of the case is the server's and runs on the desktop.
+        return;
+    }
+
+    // The status route serves the reading it kept and never reads the store itself: rows added
+    // behind its back do not show in it. Only a native write the gateway answers reads the store
+    // again. The Monitor's own minute clock also reads it, so a reading that moved between the
+    // baseline and the two status reads is that clock, and the step starts over.
+    let added = |from: u32| {
+        let store =
+            rusqlite::Connection::open(monitor.state.join("codex-gateway.sqlite3")).unwrap();
+        store.busy_timeout(Duration::from_secs(5)).unwrap();
+        store
+            .execute(
+                "WITH RECURSIVE n(k) AS (SELECT ?1 UNION ALL SELECT k+1 FROM n WHERE k<?1+4)
+                INSERT INTO retired_actions SELECT 'later-' || k, 'hash' FROM n",
+                [from],
+            )
+            .unwrap();
+        store
+            .query_row(
+                "SELECT (SELECT count(*) FROM actions)+(SELECT count(*) FROM retired_actions)",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let mut held = None;
+    for attempt in 0..3 {
+        let before = status_usage();
+        let total = added(attempt * 5);
+        let (a, b) = (status_usage(), status_usage());
+        if a["observedAtMs"] == before["observedAtMs"]
+            && b["observedAtMs"] == before["observedAtMs"]
+        {
+            held = Some((before, a, b, total));
+            break;
+        }
+    }
+    let (before, a, b, total) = held.expect(
+        "the status's reading moved in each of three tries: the status route read the store",
+    );
+    assert_eq!(a["actionIdentities"], before["actionIdentities"], "{a}");
+    assert_eq!(b["actionIdentities"], before["actionIdentities"], "{b}");
+    assert_ne!(
+        before["actionIdentities"],
+        serde_json::json!(total),
+        "rows were added behind the status route's back"
+    );
+    let sent_at = eval(&tab, "Date.now()").as_f64().unwrap();
+    // Any native write the gateway answers, here one it refuses for its empty body.
+    let code = eval(
+        &tab,
+        "fetch('/api/codex/open', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.status)",
+    );
+    assert_ne!(
+        code,
+        serde_json::json!(404),
+        "the gateway answered the write"
+    );
+    let after = status_usage();
+    assert_eq!(
+        after["actionIdentities"],
+        serde_json::json!(total),
+        "the write read the store again: {after}"
+    );
+    assert!(
+        after["observedAtMs"].as_f64().unwrap() >= sent_at - 1.0,
+        "{after}"
+    );
+}

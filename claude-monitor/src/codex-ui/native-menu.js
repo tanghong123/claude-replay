@@ -131,25 +131,81 @@ export function nativeServerPresentation({ enabled, status, pending = false, clo
       : "Turning off releases Monitor sessions. This externally managed server and its work keep running." };
 }
 
-/** Keep the focused control and avoid repeating unchanged live-region announcements. */
+const count = value => Number(value).toLocaleString("en-US");
+const ABOUT = "Monitor keeps a record of every native write so none is delivered twice, and its receipt store holds a fixed number of them.";
+const RECOVERY = "Making room is a task for whoever runs this Monitor, and Agent Monitor offers no tool for it yet. "
+  + "Do not delete or replace the receipt database: an old message could then be delivered twice.";
+
+/**
+ * What native mode says about its receipt store (#s771), from the status's `receiptUsage`: null
+ * while there is nothing to say. `title` and `text` are short, for the notice above the compose
+ * field (a phone has a few lines for it, and a folded composer held sideways shows the title
+ * alone); `detail` says the rest, shown in the Write menu's native section and as the notice's
+ * tooltip. `kind` is `full` when a reading found the store nearly full and `unread` otherwise;
+ * `unread: true` when the last reading failed or is stale, which never claims room nobody read and
+ * stays `full` when the last good reading said so.
+ */
+export function receiptNotice(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const unread = usage.ok !== true || usage.stale === true, warn = usage.shouldWarn === true;
+  if (!unread && !warn) return null;
+  const more = "see the Write menu.";
+  if (!unread) {
+    const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
+    const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
+    return { kind: "full", unread: false, title: "Receipt store nearly full",
+      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records. Writes stop when full; ${more}`,
+      detail: `${ABOUT} Native writes stop when it is full. ${RECOVERY}` };
+  }
+  const why = usage.ok === true ? `Last read ${ageWords(usage.ageSeconds)} ago` : "The read failed";
+  const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
+  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
+    text: warn ? `${why}. Writes stop when full; ${more}` : `${why}; room left is unknown. See the Write menu.`,
+    detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
+}
+
+/** How old a reading is, in plain words: minutes up to 90 of them, hours up to 48, then days. */
+export function ageWords(seconds) {
+  const minutes = Math.max(1, Math.round((Number(seconds) || 0) / 60));
+  const [n, unit] = minutes <= 90 ? [minutes, "minute"] : minutes <= 48 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / (24 * 60)), "day"];
+  return `${count(n)} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** The notice as a node: its title, then what it means; the rest in the menu (`detail`) or as its
+ *  tooltip. */
+export function receiptNoticeNode(document, notice, tag = "div", { detail = false } = {}) {
+  const node = document.createElement(tag); node.className = "production-receipt-notice"; node.dataset.kind = notice.kind;
+  const title = document.createElement("strong"); title.textContent = notice.title;
+  const text = document.createElement("span"); text.textContent = notice.text;
+  node.append(title, text);
+  if (detail) { const more = document.createElement("span"); more.className = "production-receipt-detail"; more.textContent = notice.detail; node.append(more); }
+  else node.title = notice.detail;
+  return node;
+}
+
+/** Keep the focused control and avoid repeating unchanged live-region announcements. Each part is
+ *  written only when it changes (#s753): a poll that changes nothing writes nothing. */
 export function renderNativeServerStatus(menu, options) {
   const action = menu.querySelector("#nativeEnable");
   if (action) {
-    action.disabled = !!options.pending;
-    if (action.getAttribute("role") === "switch") action.setAttribute("aria-checked", String(options.enabled));
+    const disabled = !!options.pending, checked = String(options.enabled);
+    if (action.disabled !== disabled) action.disabled = disabled;
+    if (action.getAttribute("role") === "switch" && action.getAttribute("aria-checked") !== checked) action.setAttribute("aria-checked", checked);
     const description = menu.querySelector("#nativeModeDescription");
-    description.textContent = options.status?.statusError || (options.enabled
+    const text = options.status?.statusError || (options.enabled
       ? "Choose Codex models and reasoning in the conversation. Claude uses ordinary Write mode."
       : options.status?.serverListening ? "Use the running Codex server for native conversation controls."
         : "Starts a local Codex server when enabled. Claude uses ordinary Write mode.");
+    if (description.textContent !== text) description.textContent = text;
   }
   const section = menu.querySelector("#nativeServerStatus");
   if (!section) return;
   const document = menu.ownerDocument, state = nativeServerPresentation(options);
-  const presentation = JSON.stringify(state);
+  const receipt = options.enabled ? receiptNotice(options.receiptUsage) : null;
+  const presentation = JSON.stringify({ ...state, receipt });
   if (section.dataset.presentation === presentation) return;
   section.dataset.presentation = presentation;
-  section.dataset.state = state.state;
+  if (section.dataset.state !== state.state) section.dataset.state = state.state;
   const heading = document.createElement("div"); heading.className = "production-server-heading";
   const title = document.createElement("span"); title.textContent = "Codex app-server";
   const value = document.createElement("strong"); value.textContent = state.label;
@@ -161,11 +217,12 @@ export function renderNativeServerStatus(menu, options) {
     children.push(transport);
   }
   if (state.note) { const note = document.createElement("p"); note.className = "production-server-note"; note.textContent = state.note; children.push(note); }
+  if (receipt) children.push(receiptNoticeNode(document, receipt, "p", { detail: true }));
   section.replaceChildren(...children);
 }
 
 /** A switch communicates the mode; status text explains when toggling will start a server. */
-export function renderNativeMenu(menu, { enabled, status, pending = false }, activate) {
+export function renderNativeMenu(menu, { enabled, status, pending = false, receiptUsage = null }, activate) {
   const document = menu.ownerDocument;
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = "Write mode";
@@ -193,6 +250,6 @@ export function renderNativeMenu(menu, { enabled, status, pending = false }, act
   const server = document.createElement("section"); server.id = "nativeServerStatus"; server.className = "production-server-status";
   server.setAttribute("aria-label", "Codex app-server status"); server.setAttribute("role", "status"); server.setAttribute("aria-live", "polite");
   menu.append(heading, action, description, server);
-  renderNativeServerStatus(menu, { enabled, status, pending });
+  renderNativeServerStatus(menu, { enabled, status, pending, receiptUsage });
   return action;
 }

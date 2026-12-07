@@ -343,6 +343,7 @@ dependencies = [
  "claude-replay-html",
  "claude-replay-present",
  "headless_chrome",
+ "rusqlite",
  "serde_json",
  "tungstenite",
 ]

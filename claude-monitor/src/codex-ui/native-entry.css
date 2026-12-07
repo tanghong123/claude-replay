@@ -38,6 +38,26 @@
 @media(max-width:760px),(pointer:coarse) and (max-height:500px){#writeBtn .production-native-trigger{width:44px;min-height:44px}#app .nav .production-native-new{height:44px}.production-native-menu summary{display:flex;align-items:center;min-height:44px}}
 @media(prefers-reduced-motion:reduce){#writeBtn .production-native-trigger,.production-native-trigger svg,#app .nav .production-native-new,.production-native-toggle,.production-native-track,.production-native-track>span{transition:none}}
 
+/* #s771: the receipt store's notice, above native mode's compose field and in its menu, and a mark
+   on the Write row's native control. Amber while a reading found the store nearly full; plain while
+   it could not be read. */
+.production-receipt-notice{display:block;box-sizing:border-box;margin:0;padding:8px 10px;border:1px solid color-mix(in srgb,var(--amber,#b77718) 45%,transparent);border-radius:9px;background:var(--amber-bg,#fff7e8);color:var(--ink);font:12px/1.45 var(--sans);overflow-wrap:anywhere;flex:none}
+.production-receipt-notice[data-kind="unread"]{border-color:var(--line);background:var(--panel)}
+.production-receipt-notice>strong{display:block;margin-bottom:2px;font-weight:600;color:var(--amber,#b77718)}
+.production-receipt-notice[data-kind="unread"]>strong{color:var(--ink)}
+.production-receipt-notice>.production-receipt-detail{display:block;margin-top:5px;color:var(--sub)}
+.production-native-menu .production-server-status .production-receipt-notice{margin-top:10px}
+body[data-shared-codex] #sessionView.keyboard-up #composer[data-shared-constrained="true"] #nativeReceiptNotice{display:none}
+/* A folded composer (a phone held sideways) keeps the notice as one line, its title alone: below
+   the wide phone's column the list is a drawer, shut while the reader writes, so the control's mark
+   and its menu are out of sight. Input-only mode and a squeezing keyboard still hide it. */
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice{margin:0 0 2px;padding:1px 8px;border-radius:7px;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice>strong{display:inline;margin:0}
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice>span{display:none}
+#writeBtn .production-native-trigger{position:relative}
+#writeBtn .production-native-trigger[data-receipt-notice]::after{content:"";position:absolute;top:5px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--sub)}
+#writeBtn .production-native-trigger[data-receipt-notice="full"]::after{background:var(--amber,#b77718)}
+
 #nativeConnectionHelp{display:block;width:100%;margin-top:8px;padding:9px 6px;min-height:44px;border:0;border-top:1px solid var(--line);background:none;color:var(--primary);text-align:start;font:inherit;cursor:pointer}
 
 /* Project actions are quiet utilities; selected sessions and the filter own emphasis. */
