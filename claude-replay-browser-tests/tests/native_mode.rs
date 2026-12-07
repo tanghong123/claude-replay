@@ -1964,15 +1964,18 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
         "document.getElementById('codexNativeButton')?.dataset.nativeEnabled === 'true'",
     );
     // The status the page reads carries the activation's reading.
-    let usage: serde_json::Value = serde_json::from_str(
-        eval(
-            &tab,
-            "fetch('/api/codex/status').then(r => r.json()).then(s => JSON.stringify(s.receiptUsage))",
+    let status_usage = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(
+                &tab,
+                "fetch('/api/codex/status').then(r => r.json()).then(s => JSON.stringify(s.receiptUsage))",
+            )
+            .as_str()
+            .unwrap_or("null"),
         )
-        .as_str()
-        .unwrap_or("null"),
-    )
-    .unwrap();
+        .unwrap()
+    };
+    let usage = status_usage();
     assert_eq!(usage["ok"], true, "{usage}");
     assert_eq!(usage["actionIdentities"], 90000, "{usage}");
     assert_eq!(usage["shouldWarn"], true, "{usage}");
@@ -2016,4 +2019,71 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
         "{text}"
     );
     assert!(text.contains("whoever runs this Monitor"), "{text}");
+
+    // The status route serves the reading it kept and never reads the store itself: rows added
+    // behind its back do not show in it. Only a native write the gateway answers reads the store
+    // again. The Monitor's own minute clock also reads it, so a reading that moved between the
+    // baseline and the two status reads is that clock, and the step starts over.
+    let added = |from: u32| {
+        let store =
+            rusqlite::Connection::open(monitor.state.join("codex-gateway.sqlite3")).unwrap();
+        store.busy_timeout(Duration::from_secs(5)).unwrap();
+        store
+            .execute(
+                "WITH RECURSIVE n(k) AS (SELECT ?1 UNION ALL SELECT k+1 FROM n WHERE k<?1+4)
+                INSERT INTO retired_actions SELECT 'later-' || k, 'hash' FROM n",
+                [from],
+            )
+            .unwrap();
+        store
+            .query_row(
+                "SELECT (SELECT count(*) FROM actions)+(SELECT count(*) FROM retired_actions)",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let mut held = None;
+    for attempt in 0..3 {
+        let before = status_usage();
+        let total = added(attempt * 5);
+        let (a, b) = (status_usage(), status_usage());
+        if a["observedAtMs"] == before["observedAtMs"]
+            && b["observedAtMs"] == before["observedAtMs"]
+        {
+            held = Some((before, a, b, total));
+            break;
+        }
+    }
+    let (before, a, b, total) = held.expect(
+        "the status's reading moved in each of three tries: the status route read the store",
+    );
+    assert_eq!(a["actionIdentities"], before["actionIdentities"], "{a}");
+    assert_eq!(b["actionIdentities"], before["actionIdentities"], "{b}");
+    assert_ne!(
+        before["actionIdentities"],
+        serde_json::json!(total),
+        "rows were added behind the status route's back"
+    );
+    let sent_at = eval(&tab, "Date.now()").as_f64().unwrap();
+    // Any native write the gateway answers, here one it refuses for its empty body.
+    let code = eval(
+        &tab,
+        "fetch('/api/codex/open', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.status)",
+    );
+    assert_ne!(
+        code,
+        serde_json::json!(404),
+        "the gateway answered the write"
+    );
+    let after = status_usage();
+    assert_eq!(
+        after["actionIdentities"],
+        serde_json::json!(total),
+        "the write read the store again: {after}"
+    );
+    assert!(
+        after["observedAtMs"].as_f64().unwrap() >= sent_at - 1.0,
+        "{after}"
+    );
 }
