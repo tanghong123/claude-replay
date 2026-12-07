@@ -3220,6 +3220,95 @@ fn app_shell_keeps_the_tail_through_a_resize() {
     scenario_resize_while_pinned(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a width change after a move the engine has not heard keeps the reader's record ──
+
+/// #s886: the engine read the reader's position again from the page whenever the offset had moved
+/// since it last read it, and a width change is heard only once the browser has laid the page out
+/// at the new width. Read then, the record at the old offset is whichever one the records above the
+/// reader grew over, and the remeasure held THAT record in place: on CI the hidden-failure case's
+/// phone step met an offset its layout passes had moved, with no input and no scroll event, and
+/// left the reader 2,000px above the tail. Here the move is one pixel, written in the same task as
+/// the width change and the resize both pages remeasure on, so neither page hears it first, and
+/// the column is halved, so the records above the reader grow by far more than one record.
+fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // The reader's own move into the middle of the session, then a rest, so that their input is
+    // well behind them when the width changes.
+    scroll_by(tab, surface, -1500);
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    let (before, before_top) = harness::view_anchor_index(tab, surface);
+    assert!(
+        before >= 0 && !at_tail(tab, surface),
+        "{surface:?}: the reader rests in the middle of the session (record {before})"
+    );
+    let column = match surface {
+        Surface::Classic => "document.querySelector('.layout')",
+        Surface::AppShell => "document.getElementById('sessionView')",
+    };
+    let narrow = format!(
+        "(function(){{ var s = {scroller}; var c = {column}; if (!s || !c) return null; \
+           var w = c.getBoundingClientRect().width, top = s.scrollTop; \
+           s.scrollTop = top + 1; var moved = s.scrollTop - top; \
+           c.style.maxWidth = Math.round(w / 2) + 'px'; \
+           window.dispatchEvent(new Event('resize')); \
+           return JSON.stringify({{ w: w, moved: moved }}); }})()",
+        scroller = surface.scroller()
+    );
+    let did = eval(tab, &narrow);
+    let did: serde_json::Value =
+        serde_json::from_str(did.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null);
+    assert!(
+        did["moved"].as_f64().is_some_and(|m| m >= 0.5),
+        "{surface:?}: the offset moved before the width changed: {did}"
+    );
+    settle();
+    std::thread::sleep(Duration::from_millis(300));
+    settle();
+    let (after, after_top) = harness::view_anchor_index(tab, surface);
+    let states = eval(
+        tab,
+        "(function(){ var h = window.__viewportHistory; if (!h) return null; \
+           return JSON.stringify(h.states.slice(-6).map(function(s){ \
+             return [s.cause, s.anchor, s.position, s.top, s.did, s.moved, s.byReader]; })); })()",
+    );
+    assert_eq!(
+        after, before,
+        "{surface:?}: the record at the top before the width change ({before} at {before_top:.0}px) \
+         is still there after it, not {after} at {after_top:.0}px; {did}; the engine's last states: {states}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_keeps_the_readers_record_through_a_width_change_after_an_unheard_move() {
+    let _serial = serial();
+    let fx = fixture("scenario-relaid-classic", 60);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
+        &page.tab,
+        Surface::Classic,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_keeps_the_readers_record_through_a_width_change_after_an_unheard_move() {
+    let _serial = serial();
+    let fx = fixture("scenario-relaid-app", 60);
+    let page = open(Surface::AppShell, &fx, 3235);
+    scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
+        &page.tab,
+        Surface::AppShell,
+    );
+}
+
 // ── scenario: a server restart under a watching page — resume, position kept ────────────────
 
 /// The server dies and comes back on the same port. A page pinned at the tail is at the tail

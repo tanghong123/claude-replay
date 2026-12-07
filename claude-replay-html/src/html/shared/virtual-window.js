@@ -652,7 +652,8 @@ class VirtualWindow {
     // Alongside the anchor, the model form of the same position (#191), read from the same sums,
     // now — before any rewrite moves them. It is the fallback if the anchor's identity is gone or
     // names another record by the time it is placed (framework I12; #165).
-    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, block: null, blockTop: 0, at, fallback: this.modelAnchor() };
+    const fallback = this.modelAnchor();
+    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback.width, seen: fallback.seen, fallback };
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
@@ -841,8 +842,9 @@ class VirtualWindow {
     // The offset is SIGNED: above the first record (the page header, a jump to the very top) it is
     // how far above, and clamping it to zero would pull the reader down onto record 0 — measured
     // as the turn bar lighting up at the top of the page. Past the last record it is the bottom
-    // padding. Either way the restore reproduces the offset the reader had.
-    return { source: "model", index, offset: y - (this.prefix[index] || 0), at };
+    // padding. Either way the restore reproduces the offset the reader had. Read from a page laid out
+    // at `width`, at `seen` (#s886: `relaidSince`, `movedByReader`).
+    return { source: "model", index, offset: y - (this.prefix[index] || 0), at, width: this.mount.getBoundingClientRect().width, seen: performance.now() };
   }
 
   /** One entry in the viewport trace (#192): what the engine decided, and the geometry it decided
@@ -905,7 +907,16 @@ class VirtualWindow {
     // as before.
     const held = this.position && this.position.commanded && this.position.at != null
       && Math.abs(this.position.at - this.readTop()) <= 1 && this.anchorResolves(this.position);
-    if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();
+    if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) {
+      // Nor is `P` read from a page laid out again since it was read (#s886): a width change (or a
+      // remeasure's own layout change) reflows every record, so the record at the old offset is
+      // whichever one the records above the reader grew over, not theirs. Measured on CI: the phone
+      // step's remeasure met an offset that had moved with no input, read the page already laid out
+      // at 390px, named the record five units above the reader's and held THAT one, 2,000px above
+      // the tail. `P` is taken as stored, and `transact` adds the move only where it was theirs.
+      if (this.position && this.relaidSince(this.position, options)) return this.position;
+      this.position = this.captureDomAnchor() || this.modelAnchor();
+    }
     return this.position;
   }
 
@@ -948,6 +959,26 @@ class VirtualWindow {
     if (position.source !== "anchor") return false;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     return !!item && (position.index == null || Number(item.dataset.unitIndex) === position.index);
+  }
+
+  /** Has the page been laid out again since `position` was read, so that the DOM no longer shows
+   *  where it puts the reader (#s886)? A remeasure says so (`relaid`: the layout changed under
+   *  everything), and so does a column whose width is not the one `P` was read at: a transaction
+   *  the reader's scroll batch runs before the page's remeasure reads the new layout too. A
+   *  position with no width recorded (a page's own, a command's) is read as before. */
+  relaidSince(position, options = {}) {
+    if (position.source === "tail" || position.commanded) return false;
+    if (options.relaid) return true;
+    return position.width != null && Math.abs(this.mount.getBoundingClientRect().width - position.width) >= 0.5;
+  }
+
+  /** Was a move of the offset since `position` was read the reader's (#s886)? Their input since then,
+   *  or a gesture still under way (a fling glides on after its last touch). Without either, the
+   *  browser moved it: a clamp as a layout change shortened the page (measured: the phone step's
+   *  second layout pass took 262px off a reader at the end, with no scroll event before the
+   *  remeasure), or its settling. A position with no time recorded counts any move, as before. */
+  movedByReader(position) {
+    return position.seen == null || this.readerOwnsPosition() || this.lastUserInput >= position.seen;
   }
 
   /** Is the reader moving the view right now? While a thumb is held, and for `userIntentMs` after
@@ -1823,7 +1854,8 @@ class VirtualWindow {
    *  mount, else no mount; `measure` — measure what is mounted (the observer's own); `dirtyFrom`
    *  — the first index the mount rebuilds, or a function of what `mutate` returned; `position` —
    *  a `P0` the caller set (a command's landing); `spontaneous` — the DOM already moved, take `P`
-   *  as stored;
+   *  as stored; `relaid` — the page was laid out anew (a remeasure): `P` is never read from it, and
+   *  a move since it was read is added only where it was the reader's (#s886);
    *  `tail: false` — while following, leave the tail alone (the reader's own scroll batch);
    *  `commanded` — the reader asked for the tail, so it does not wait. A mount that leaves the
    *  viewport past the window — the placement moved the offset by the sums' shift (#191) — mounts
@@ -1859,8 +1891,13 @@ class VirtualWindow {
       // again, where the browser moved it; and zero for a held position, which the reader's own move
       // would have released (`releaseHold`), so the offset moved without them: a pixel of the
       // browser's settling (`positionFor`), or a clamp as the page shrank, where the hold is placed
-      // on its line again rather than the clamp's move added to the anchor's own.
-      const drift = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
+      // on its line again rather than the clamp's move added to the anchor's own. So is a move made
+      // while the page was laid out again (#s886, `relaidSince`) with no input of the reader's
+      // (`movedByReader`): the browser clamping the offset as the page got shorter, which added to
+      // `P` would carry a reader at the end up by the clamp. The history names such a move (`moved`).
+      const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
+      const across = !!moved && p0 === this.position && this.relaidSince(p0, options);
+      const drift = across && !this.movedByReader(p0) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -1966,7 +2003,7 @@ class VirtualWindow {
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
-      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, options.fields || {});
+      summary = Object.assign({ p0: p0 ? p0.source : null, anchor: p0 && p0.key ? p0.key : null, placed }, mounted ? { range: [mounted.lo, mounted.hi], fresh: mounted.fresh } : {}, across ? { moved: Math.round(moved), byReader: !!drift } : {}, options.fields || {});
       // Trace only: is the viewport inside the window it left, and how the window was chosen.
       if (this.tracing) { summary.covered = this.viewportMounted(); summary.choice = this.lastRangeChoice || null; this.lastRangeChoice = null; }
     } finally {
@@ -2633,6 +2670,8 @@ class VirtualWindow {
       },
       range: p0 => this.rangeFor(p0),
       dirtyFrom: 0,
+      // The page is already laid out anew: `P` is not read from it (#s886, `relaidSince`).
+      relaid: true,
       // Six places: a slow drag's ratios are each near 1 and multiply to the column's widths, so a
       // product of ratios rounded to three would drift from them (#s513).
       fields: { ratio: Math.round(ratio * 1e6) / 1e6, did },
