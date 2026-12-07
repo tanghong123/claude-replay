@@ -272,8 +272,10 @@ the snapshot; transactional claim limits remain authoritative.
 activation succeeds, after each native POST the Gateway answered, and on a clock
 of its own every 60 s while native mode is activated (`spawn_receipt_ticker`,
 which reads nothing while the runtime has no Gateway and ends with the handler).
-Each read takes its place in line before it looks up the Gateway, and each
-reading keeps the Gateway it read: it is served only while that Gateway is still
+Each read takes a fence ticket before it looks up the Gateway, which a stop or
+an activation outranks, and an ordering ticket just before it reads the store,
+which says which of two readings is newer (below); and each reading keeps the
+Gateway it read: it is served only while that Gateway is still
 the runtime's, so a read that a stop overtook is never shown. It keeps the
 latest result, success or failure, with the time it was read, and serves it as
 `receiptUsage` in the status, start and stop replies; `null` whenever the runtime
@@ -288,14 +290,21 @@ The page asks for the status every 60 s while native mode is on
 (`native-mode.js`), repaints only the notice and the open menu, and writes only
 what changed; an answer to a poll begun before native mode was last turned on or
 off is dropped. While `shouldWarn` is true it shows a persistent notice above
-native mode's compose field (a short title and one line that points to the menu;
-the composer is measured again as it comes and goes), a mark on the Write row's
-native control and a line in its menu (`native-menu.js` `receiptNotice`, styled
-in `native-entry.css`). On a phone held sideways native mode's composer starts
-folded to its field alone, and the notice folds away with it, as it hides while
-the keyboard squeezes the composer: there the mark and the menu's line carry the
-warning, and the notice shows while the composer is open with the keyboard down.
-A reading that failed or went stale is shown as "not checked", claiming no room.
+native mode's compose field (a short title and one line that points to the
+Write menu; the composer is measured again as it comes and goes), a mark on the
+Write row's native control and a line in that menu (`native-menu.js`
+`receiptNotice`, styled in `native-entry.css`). On a phone held sideways below
+the wide phone's 900px, the list, and with it the control's mark and its menu,
+is a drawer that is shut while the reader writes, and native mode's composer
+starts folded to its field alone, as it folds again after a send: the folded
+composer keeps the notice as one line above the field, its title alone (amber
+while nearly full, plain while not checked), and the whole notice shows once the
+composer is opened. In input-only mode (under 40px of room) and while the
+keyboard squeezes the composer the notice hides, the folded composer having shown
+it a moment before. A reading that failed or went stale is shown as "not
+checked", claiming no room; one that failed while the last good reading warned
+is titled "nearly full, not checked now", and an old reading's age reads in
+minutes, hours past 90 minutes and days past 48 hours.
 The notice says the store is nearly full and that native writes stop at the cap;
 the menu and the notice's tooltip add that recovery is an operator task the
 Monitor does not offer yet, and that the receipt database must not be deleted or
