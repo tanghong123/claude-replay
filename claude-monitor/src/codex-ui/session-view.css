@@ -1305,6 +1305,8 @@
 #sessionView.preview-off{grid-template-columns:minmax(480px,1fr) 0 0}
 #sessionView.pl-pane-column{grid-template-columns:minmax(0,1fr) 1px calc(var(--preview-fit,calc(var(--preview,420px) - 10px)) + 10px)}
 #sessionView.pl-pane-column.preview-off{grid-template-columns:minmax(0,1fr) 0 0}
+#sessionView.pl-sliding>.preview>:is(.preview-head,.preview-body){width:var(--pl-slide-width);min-width:var(--pl-slide-width);max-width:none}
+#sessionView.pl-pane-column:not(.preview-full) #closePreview{display:none}
 #sessionView.pl-outline-bar .workspace.navigator-off .sv-session-main{grid-template-columns:0 minmax(0,1fr)}
 #sessionView.pl-outline-bar .workspace.navigator-off .session-navigator{display:none}
 #sessionView.pl-boxed{contain:inline-size layout;--pl-cut-left:var(--pane-x);--pl-cut-right:var(--pane-r);--pl-cut-top:var(--pane-y);--pl-cut-bottom:var(--pane-b)}

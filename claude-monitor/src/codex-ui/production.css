@@ -28,6 +28,16 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
    pane cannot be a column it covers the view (`pl-pane-over`, the rules the band at 1180px held). */
 #sessionView.pl-pane-column{grid-template-columns:minmax(0,1fr) 1px calc(var(--preview-fit,calc(var(--preview,420px) - 10px)) + 10px)}
 #sessionView.pl-pane-column.preview-off{grid-template-columns:minmax(0,1fr) 0 0}
+/* #s887: the toggle glides the column (`transition` above), and the pane's head and body keep the open
+   column's width through the glide (`pl-sliding`, pane-layout.js), so the column clips them (the pane
+   is `overflow:hidden`): the pane slides out and in rather than laying its document out at every width
+   the glide passes, which drew it squeezed narrow before it went. */
+#sessionView.pl-sliding>.preview>:is(.preview-head,.preview-body){width:var(--pl-slide-width);min-width:var(--pl-slide-width);max-width:none}
+/* #s888: where the pane is a column beside the session, the session's top bar keeps the pane's toggle
+   (`#previewBtn`) in reach, which opens and closes it, and the head's × did the same (Hong: "this is
+   redundant"), so it is not drawn there. It stays wherever the toggle is out of sight: on a phone, where
+   the pane covers the session (`pl-pane-over`) and in the full-pane mode. */
+#sessionView.pl-pane-column:not(.preview-full) #closePreview{display:none}
 /* The outline's glyphs in the top bar (`pl-outline-bar`): their column goes, and the session takes its
    width. */
 #sessionView.pl-outline-bar .workspace.navigator-off .sv-session-main{grid-template-columns:0 minmax(0,1fr)}

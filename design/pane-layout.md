@@ -530,6 +530,15 @@ the view has a box), again on each tap and not on a fold the width forces.
 glides whole. Opening the pane can make the list give way in the same moment, and a decision taken
 then would cancel the pane's glide. So while the view's own toggle runs (its transition's time), a
 decision writes without the hold, and the case asserts no `transitioncancel` on the toggle.
+What glides is the column, never the pane's content (#s887, Hong on the Mac app: "it first narrows the
+pane to a very small one, and then closed it"): through the toggle's glide the pane's head and body
+keep the open column's width (`pl-sliding`, the width the arrangement gave the column on whichever
+side of the toggle it is open), and the column clips them, so the pane slides out and in. Laid out at
+each width, the document wrapped narrower every frame (mdrev's toolbar went from 46px to 100px tall).
+`the_pane_slides_out_and_in_and_never_lays_its_document_out_narrower` steps the paused glide both ways.
+Where the pane is a column, the session's top bar holds its toggle, so the pane's head draws no × there
+(#s888, Hong: "this is redundant"); it keeps the × where the toggle is out of sight: on a phone, over
+the session, and full.
 
 **Tests.** The contract sweeps `pane-layout.js`'s functions over every window from 320 to 2400px:
 

@@ -306,7 +306,36 @@ export function mountPaneLayout(element, { signal, onChange, inputs, onArrange, 
    *  arrangement with the new state (a pane that covered the view, open over it, where its host's list
    *  just gave way for the pane as a column), and start that state's transitions, which the decision
    *  then cancels (#s431 stage 3). */
-  const toggled = change => { const read = measure(); change(); glide(); decideAt(read); };
+  // #s887: the toggle glides the pane's column, and the pane's head and body keep the open column's
+  // width through the glide (`pl-sliding`, the width in `--pl-slide-width`), so the column clips them
+  // as it narrows or widens and the pane slides out and in. Laid out at every width the glide passed,
+  // the document was drawn squeezed into an ever narrower column before it went (Hong on the Mac app,
+  // 2026-12-06: "it first narrows the pane to a very small one, and then closed it"; measured: mdrev's
+  // toolbar wrapped from 46px to 100px tall on the way). The width is the arrangement's open column on
+  // whichever side of the toggle the pane is open, read from the decisions, never from the page (the
+  // shut arrangement drops `--preview-fit` at the toggle); the hold ends with the column's glide, and a
+  // toggle during it takes the hold over.
+  let held = 0;
+  const holdPane = width => {
+    const mine = ++held;
+    const release = () => {
+      if (mine !== held) return;
+      element.classList.remove("pl-sliding");
+      element.style.removeProperty("--pl-slide-width");
+    };
+    if (!(width > 0)) { release(); return; }
+    element.style.setProperty("--pl-slide-width", `${width}px`);
+    element.classList.add("pl-sliding");
+    const glides = element.getAnimations().filter(glide => typeof CSSTransition !== "undefined" && glide instanceof CSSTransition && glide.transitionProperty === "grid-template-columns");
+    Promise.allSettled(glides.map(glide => glide.finished)).then(release);
+  };
+  const toggled = change => {
+    const read = measure(), was = arranged;
+    change();
+    glide();
+    decideAt(read);
+    holdPane(arranged?.pane === "column" ? arranged.paneWidth : was?.pane === "column" ? was.paneWidth : 0);
+  };
   return { decide, glide, toggled, arrangement: () => arranged, phone: () => family.phone, wide: () => family.wide, sized: () => sized, query };
 }
 

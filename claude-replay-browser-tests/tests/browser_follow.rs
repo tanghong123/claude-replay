@@ -5383,15 +5383,17 @@ fn the_session_view_in_a_host_lays_itself_out_by_its_own_box() {
 }
 
 /// The layers a desktop view in a host's pane opens, each as (name, how it is opened, the element
-/// that shows it opened, how it is closed): the overlaid right pane, the task card (from the outline's
+/// that shows it opened, how it is closed): the right pane, the task card (from the outline's
 /// Tasks list, whose rows exist whether or not the outline is shown at that width), the session's
-/// menu, the Reading menu and the search's filter.
+/// menu, the Reading menu and the search's filter. The pane is shown by its head, and closed by its ×
+/// where it covers the session and by the session's toggle where it is a column beside it, which
+/// draws no × (#s888).
 const HOST_DESKTOP_LAYERS: [(&str, &str, &str, &str); 5] = [
     (
         "the right pane",
         "document.getElementById('previewBtn').click()",
-        "#closePreview",
-        "document.getElementById('closePreview').click()",
+        "#previewHead",
+        "(function(){ var c = document.getElementById('closePreview'); (c.offsetWidth ? c : document.getElementById('previewBtn')).click(); })()",
     ),
     (
         "the task card",
@@ -28215,13 +28217,8 @@ fn a_desktop_compose_box_keeps_to_the_session_column_and_grows_with_its_draft() 
             "!document.getElementById('app').classList.contains('preview-off')",
         );
         if open.as_bool() != Some(pane) {
-            harness::eval(
-                &tab,
-                &format!(
-                    "document.getElementById('{}').click(); 'ok'",
-                    if pane { "previewBtn" } else { "closePreview" }
-                ),
-            );
+            // The session's toggle both ways: beside the session the pane's head draws no × (#s888).
+            harness::eval(&tab, "document.getElementById('previewBtn').click(); 'ok'");
             harness::until(
                 &tab,
                 &format!(
@@ -28372,14 +28369,9 @@ fn a_desktop_compose_box_keeps_to_the_session_column_and_grows_with_its_draft() 
     let paragraph = "a paragraph long enough to wrap ".repeat(4);
     harness::eval(&tab, &format!("(function(){{ var i = document.getElementById('composeInput'); i.focus(); i.value = '{paragraph}'; i.dispatchEvent(new Event('input', {{ bubbles: true }})); return 'ok'; }})()"));
     let wide = geometry("the paragraph to wrap in the wide box");
+    // The session's toggle both ways: beside the session the pane's head draws no × (#s888).
     let pane = |open: bool| {
-        harness::eval(
-            &tab,
-            &format!(
-                "document.getElementById('{}').click(); 'ok'",
-                if open { "previewBtn" } else { "closePreview" }
-            ),
-        );
+        harness::eval(&tab, "document.getElementById('previewBtn').click(); 'ok'");
         harness::until(
             &tab,
             &format!(

@@ -13,7 +13,8 @@
 //! classic leg serves in-process, on no fixed port), 3814–3815 for #s814's saved copy of an
 //! Artifact read (its classic leg serves in-process too), 2937 for #s7's mentioned files
 //! under the allowlist ceiling, 2970 for #s11's images in a tab of their own, 3203 for #s221's image
-//! groups and 3204 for #s573's touch screen in the desktop layout. The classic page
+//! groups, 3204 for #s573's touch screen in the desktop layout, and 3887–3888 for the pane's glide
+//! (#s887) and where its head draws its × (#s888). The classic page
 //! (export.js) draws no preview pane and reads no file from disk: a path it offers is revealed or
 //! copied.
 
@@ -3160,4 +3161,219 @@ fn the_preview_s_download_reads_in_either_theme() {
             );
         }
     }
+}
+
+/// A session that read one Markdown document of some length, opened in the app shell at a window
+/// where the right pane is a column beside the session.
+fn open_on_a_document(
+    name: &str,
+    port: u16,
+) -> (
+    Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let mut doc = String::from("# A proposal\n\n");
+    for i in 1..=12 {
+        doc += &format!("## Section {i}\n\nA paragraph long enough to wrap across the pane at its open width, and again at every narrower width the pane passes on its way out.\n\n- a point\n- another point, with `code` in it\n\n");
+    }
+    std::fs::write(repo.join("proposal.md"), doc).unwrap();
+    let path = repo.join("proposal.md").display().to_string();
+    let mut jsonl = user_at("read the proposal", &at("00:01"));
+    jsonl += &read_tool_at("t0", &path, &at("00:02"));
+    jsonl += &tool_result_at("t0", &at("00:02"));
+    let jsonl = jsonl.replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
+    stores.claude_session(SID, &jsonl);
+    let m = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = chrome_tab();
+    harness::resize(&tab, 1440.0, 900.0);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    until(
+        &tab,
+        "document.querySelectorAll('[data-reference-path]').length >= 1",
+        "the document's stamped path",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    eval(&tab, STUB_REVEAL);
+    eval(
+        &tab,
+        &format!(
+            "document.querySelector({:?}).click(); 'ok'",
+            format!("[data-reference-path={path:?}]")
+        ),
+    );
+    until(
+        &tab,
+        &format!(
+            "!!document.querySelector('#previewBody .mdrev-host article.doc') && {PANE_STILL}"
+        ),
+        "the document open in the pane, and nothing gliding",
+        Duration::from_secs(30),
+        PANE,
+    );
+    (m, browser, tab)
+}
+
+/// The pane is open and nothing in the view glides.
+const PANE_STILL: &str = "!document.getElementById('sessionView').classList.contains('preview-off') && document.getElementById('sessionView').getAnimations({ subtree: true }).length === 0";
+
+/// Presses the pane's toggle, pauses the transitions that started where they start, lets two frames
+/// pass (a frame's size observers run before its paint, and mdrev lays its toolbar out from one), then
+/// steps them through five points, each paused, so a headless tab's lazy frames cannot skip one, and
+/// reads at each the pane's own width, its body's and the height of mdrev's toolbar in it; then lets
+/// them finish. A tab that gives no frame answers after a second, its observers unrun.
+const PANE_GLIDE_STEPS: &str = "(function(){ var v = document.getElementById('sessionView'), p = document.getElementById('preview'), body = document.getElementById('previewBody'); var read = function(at){ var bar = body.querySelector('.mdrev-host header'); return { at: at, pane: Math.round(p.getBoundingClientRect().width), body: Math.round(body.getBoundingClientRect().width), bar: bar ? Math.round(bar.getBoundingClientRect().height) : null }; }; var glides = []; var hold = function(){ v.getAnimations({ subtree: true }).forEach(function(g){ if (g instanceof CSSTransition && glides.indexOf(g) < 0) { g.pause(); g.currentTime = 0; glides.push(g); } }); }; document.getElementById('previewBtn').click(); hold(); return new Promise(function(done){ var over = false; var go = function(){ if (over) return; over = true; hold(); var steps = [0.1, 0.3, 0.5, 0.7, 0.9].map(function(f){ glides.forEach(function(g){ g.currentTime = g.effect.getComputedTiming().duration * f; }); return read(f); }); glides.forEach(function(g){ g.finish(); }); done(JSON.stringify({ glides: glides.map(function(g){ return g.transitionProperty; }), steps: steps })); }; requestAnimationFrame(function(){ requestAnimationFrame(go); }); setTimeout(go, 1000); }); })()";
+
+/// The pane's body width, mdrev's toolbar height in it, and whether the glide's hold is still on.
+const PANE_AT_REST: &str = "(function(){ var body = document.getElementById('previewBody'), bar = body.querySelector('.mdrev-host header'); return { body: Math.round(body.getBoundingClientRect().width), bar: bar ? Math.round(bar.getBoundingClientRect().height) : null, held: document.getElementById('sessionView').classList.contains('pl-sliding') }; })()";
+
+/// #s887, Hong on the Mac app (2026-12-06): "when I use either to collapse the pane, it first narrows
+/// the pane to a very small one, and then closed it". The toggle glides the pane's column (#s431's
+/// design: a reader's own toggle glides whole), and the pane's content was laid out at every width the
+/// glide passed: measured, its body went 541, 508, 439, 348, 134, 37, 3 and 0px wide in 240ms while
+/// mdrev's toolbar wrapped from 46px to 100px tall. Now the column still glides, both ways, and the
+/// pane's head and body keep the open width through it, clipped by the column: the pane slides out and
+/// in, and nothing in it is laid out narrower. The hold lets go once the glide ends.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_pane_slides_out_and_in_and_never_lays_its_document_out_narrower() {
+    let _serial = serial();
+    let (m, _browser, tab) = open_on_a_document("pane-glide-holds", 3887);
+    let open = harness::probe(&tab, PANE_AT_REST);
+    let steps = || {
+        serde_json::from_str::<serde_json::Value>(
+            eval(&tab, PANE_GLIDE_STEPS).as_str().unwrap_or("null"),
+        )
+        .unwrap_or(serde_json::Value::Null)
+    };
+    let closing = steps();
+    until(
+        &tab,
+        "document.getElementById('sessionView').classList.contains('preview-off') && !document.getElementById('sessionView').classList.contains('pl-sliding')",
+        "the pane shut and the hold let go",
+        Duration::from_secs(5),
+        "document.getElementById('sessionView').className",
+    );
+    let opening = steps();
+    until(
+        &tab,
+        &format!("!!document.querySelector('#previewBody .mdrev-host article.doc') && {PANE_STILL} && !document.getElementById('sessionView').classList.contains('pl-sliding')"),
+        "the pane open again, still, and the hold let go",
+        Duration::from_secs(10),
+        "document.getElementById('sessionView').className",
+    );
+    let reopened = harness::probe(&tab, PANE_AT_REST);
+    drop(m);
+    let width = open["body"].as_i64().unwrap_or(0);
+    let bar = open["bar"].as_i64();
+    assert!(width > 400, "the pane opens as a column: {open}");
+    assert!(bar.is_some(), "mdrev draws its toolbar in the pane: {open}");
+    assert_eq!(
+        open["held"], false,
+        "nothing holds the pane at rest: {open}"
+    );
+    assert_eq!(
+        reopened, open,
+        "the pane opens again as it was, the hold let go: {reopened}"
+    );
+    for (way, seen) in [("closing", &closing), ("opening", &opening)] {
+        assert!(
+            seen["glides"]
+                .as_array()
+                .is_some_and(|g| g.iter().any(|p| p == "grid-template-columns")),
+            "{way}, the column still glides: {seen}"
+        );
+        let steps = seen["steps"].as_array().cloned().unwrap_or_default();
+        assert_eq!(steps.len(), 5, "{way}: five steps read: {seen}");
+        let mid = steps[2]["pane"].as_i64().unwrap_or(0);
+        assert!(
+            mid > 0 && mid < width,
+            "{way}, the pane is between shut and open halfway through: {seen}"
+        );
+        for step in &steps {
+            assert_eq!(
+                step["body"].as_i64(),
+                Some(width),
+                "{way}, the pane's body keeps the open width at every point of the glide: {seen}"
+            );
+            if step["bar"].is_i64() {
+                assert_eq!(
+                    step["bar"].as_i64(),
+                    bar,
+                    "{way}, mdrev's toolbar never wraps on the way: {seen}"
+                );
+            }
+        }
+    }
+}
+
+/// #s888, Hong on the Mac app (2026-12-06), of the × at the end of the pane's head: "this is
+/// redundant, there is a pane open/close toggle on the top left corner of my screen capture does the
+/// same." Where the pane is a column beside the session, the session's top bar keeps the toggle in
+/// reach and the head draws no ×; where the pane covers the session (a narrower window here) the
+/// toggle is under it, and the × is drawn and closes the pane. A phone keeps its × (the phone cases
+/// tap it). Both presses are the mouse's, at the control's centre.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_pane_s_close_is_drawn_only_where_its_toggle_is_out_of_reach() {
+    let _serial = serial();
+    let (m, _browser, tab) = open_on_a_document("pane-close-where", 3888);
+    let controls = "(function(){ var v = document.getElementById('sessionView'); var reach = function(id){ var e = document.getElementById(id), r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return 'not drawn'; var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.contains(hit) ? 'in reach' : 'under ' + (hit ? (hit.id ? '#' + hit.id : hit.tagName.toLowerCase() + '.' + String(hit.className).split(' ')[0]) : 'nothing'); }; return { column: v.classList.contains('pl-pane-column'), over: v.classList.contains('pl-pane-over'), close: reach('closePreview'), toggle: reach('previewBtn') }; })()";
+    let shut = "document.getElementById('sessionView').classList.contains('preview-off')";
+    let beside = harness::probe(&tab, controls);
+    tab.find_element("#previewBtn").unwrap().click().unwrap();
+    until(
+        &tab,
+        shut,
+        "the toggle to shut the pane",
+        Duration::from_secs(5),
+        PANE,
+    );
+    tab.find_element("#previewBtn").unwrap().click().unwrap();
+    until(
+        &tab,
+        &format!(
+            "!!document.querySelector('#previewBody .mdrev-host article.doc') && {PANE_STILL}"
+        ),
+        "the toggle to open the pane again",
+        Duration::from_secs(10),
+        PANE,
+    );
+    harness::resize(&tab, 900.0, 900.0);
+    until(
+        &tab,
+        &format!("document.getElementById('sessionView').classList.contains('pl-pane-over') && {PANE_STILL}"),
+        "the pane to cover the session at a narrower window",
+        Duration::from_secs(10),
+        "document.getElementById('sessionView').className",
+    );
+    let over = harness::probe(&tab, controls);
+    tab.find_element("#closePreview").unwrap().click().unwrap();
+    until(
+        &tab,
+        shut,
+        "the × to shut the pane",
+        Duration::from_secs(5),
+        PANE,
+    );
+    drop(m);
+    assert_eq!(
+        beside,
+        serde_json::json!({ "column": true, "over": false, "close": "not drawn", "toggle": "in reach" }),
+        "beside the session, the toggle closes the pane and the head draws no ×"
+    );
+    assert_eq!(
+        over["over"], true,
+        "a narrower window's pane covers the session: {over}"
+    );
+    assert_eq!(
+        over["close"], "in reach",
+        "over the session, the × is drawn and in reach: {over}"
+    );
 }
