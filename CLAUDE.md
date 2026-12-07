@@ -2401,7 +2401,14 @@ is alive or unknown until its processes that run a session without holding its r
 measured. `SessionProcesses::reads_ended(agent)` names the agents a look can end at all (#s898),
 so a caller tells a look that could not tell (an untied process, a probe with no answer) from an
 agent it never reads ended; a test holds it to what a look that tied everything answers for every
-registered agent.
+registered agent. `SessionProcesses::current_session()` names the session the calling process runs
+in, from the variable its agent puts in every command's environment (`CLAUDE_CODE_SESSION_ID`,
+`CODEX_THREAD_ID`), the nearest agent up the parent chain deciding where both are set (one bounded
+`ps`; no answer is `None`), and `session_of(transcript)` the key a look answers a transcript's
+session by: a Claude transcript's name, a Codex rollout's head through the look's own reading, none
+for a Claude sub-agent, which runs in its root's process (#s898). Measured: the variable named the
+nearest `claude`'s record, and 18 live records named sessions whose transcripts bear their names;
+Codex's half is agent-metrics' reading, with no Codex on the machines measured.
 - **Shared engine** (agent-neutral): `model.rs` the `Block` data-model vocabulary + block
   classification (`block_kind`/`fold_key`) · `engine/` `replay` (the L2 `Replayer`/`Shaping`
   fold + `parse_stream` driver that *builds* blocks) · `message` (L1↔L2 log) ·
