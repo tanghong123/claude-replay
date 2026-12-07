@@ -159,7 +159,9 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         }
         // #s890: a message agent-monitor relay typed is the line it was before the fold read it,
         // kind `user` (above) and `text` the turn as typed, and nothing more, until Hong rules on
-        // how the stream states it (#s892).
+        // how the stream states it (#s892). The one difference (#s894): an envelope typed without
+        // being recorded as a paste (none measured) whose body holds a client tag such as
+        // `<command-name>` folded to that tag's block before, and is this line now.
         Block::PeerText { relay: Some(r), .. } => {
             o.insert("text".into(), json!(r.typed));
         }

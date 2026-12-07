@@ -11659,14 +11659,23 @@ mod tests {
                 Some("herdr")
             )
         );
-        assert!(r.typed.contains("<relayed-session-message"), "{}", r.typed);
         assert_eq!(relays[1].2.id.as_deref(), Some("T6699"));
         assert!(relays[1].1.starts_with("Aries: [Aries] Still idle"));
-        assert!(
-            r.typed.contains("```pasted\n<relayed-session-message"),
-            "what was typed is kept as the paste it was, a fence as any prompt's: {}",
-            r.typed
-        );
+        // Every relay keeps what was typed as the paste it was, a fence as any prompt's, the
+        // mid-turn pickup's included: its `typed` is what pops the queued copy.
+        for (i, (_, _, r)) in relays.iter().enumerate() {
+            assert!(
+                r.typed.contains("```pasted\n<relayed-session-message"),
+                "relay {i}'s typed text is the paste it was: {}",
+                r.typed
+            );
+            assert!(
+                r.typed
+                    .contains(&format!("id=\"{}\"", r.id.as_deref().unwrap_or_default())),
+                "relay {i}'s typed text is its own envelope: {}",
+                r.typed
+            );
+        }
         assert!(
             !streamed
                 .iter()

@@ -7362,13 +7362,21 @@ fn pane_full_screen(tab: &headless_chrome::Tab) -> serde_json::Value {
         Duration::from_secs(10),
         "document.getElementById('sessionView').className",
     );
-    harness::eval(tab, "document.getElementById('closePreview').click()");
+    // Shut it as a person would (#s894): with the pane's close where the head draws one, else with
+    // the top bar's toggle, which is beside the pane wherever the close is not drawn (#s888, #s891).
+    let shut_with = harness::eval(
+        tab,
+        "(function(){ var c = document.getElementById('closePreview'); var b = c.getClientRects().length ? c : document.getElementById('previewBtn'); b.click(); return b.id; })()",
+    );
     harness::until(
         tab,
         &format!(
             "document.getElementById('sessionView').classList.contains('preview-off') && {settled}"
         ),
-        "the right pane to shut",
+        &format!(
+            "the right pane to shut from #{}",
+            shut_with.as_str().unwrap_or("?")
+        ),
         Duration::from_secs(10),
         "document.getElementById('sessionView').className",
     );
