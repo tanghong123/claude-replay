@@ -48,6 +48,12 @@
 .production-receipt-notice>.production-receipt-detail{display:block;margin-top:5px;color:var(--sub)}
 .production-native-menu .production-server-status .production-receipt-notice{margin-top:10px}
 body[data-shared-codex] #sessionView.keyboard-up #composer[data-shared-constrained="true"] #nativeReceiptNotice{display:none}
+/* A folded composer (a phone held sideways) keeps the notice as one line, its title alone: below
+   the wide phone's column the list is a drawer, shut while the reader writes, so the control's mark
+   and its menu are out of sight. Input-only mode and a squeezing keyboard still hide it. */
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice{margin:0 0 2px;padding:1px 8px;border-radius:7px;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice>strong{display:inline;margin:0}
+body[data-shared-codex] #app #composer[data-shared-collapsed="true"] #nativeReceiptNotice>span{display:none}
 #writeBtn .production-native-trigger{position:relative}
 #writeBtn .production-native-trigger[data-receipt-notice]::after{content:"";position:absolute;top:5px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--sub)}
 #writeBtn .production-native-trigger[data-receipt-notice="full"]::after{background:var(--amber,#b77718)}

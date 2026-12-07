@@ -171,7 +171,7 @@ body[data-shared-codex] #app #jumpToBottom{z-index:51;bottom:calc(var(--shared-c
  body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"]{gap:0;padding-top:8px;padding-bottom:8px}
  body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"]>.compose-foot,
  body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"]>.compose-note,
- body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"] .shared-compose-body>:not(#composeInput){display:none!important}
+ body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"] .shared-compose-body>:not(#composeInput):not(#nativeReceiptNotice){display:none!important}
  body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"] .shared-compose-body{display:block;min-height:0;overflow:hidden}
  body[data-shared-codex]:where(:has(#sessionView.pl-phone)) #app #composer[data-shared-collapsed="true"] #composeInput{height:24px!important;min-height:24px;max-height:24px;line-height:24px;padding-top:0;padding-bottom:0;overflow:hidden}
 
