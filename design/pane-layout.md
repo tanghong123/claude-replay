@@ -537,8 +537,11 @@ side of the toggle it is open), and the column clips them, so the pane slides ou
 each width, the document wrapped narrower every frame (mdrev's toolbar went from 46px to 100px tall).
 `the_pane_slides_out_and_in_and_never_lays_its_document_out_narrower` steps the paused glide both ways.
 Where the pane is a column, the session's top bar holds its toggle, so the pane's head draws no × there
-(#s888, Hong: "this is redundant"); it keeps the × where the toggle is out of sight: on a phone, over
-the session, and full.
+(#s888, Hong: "this is redundant"); it keeps the × where the toggle is out of sight: on a phone
+upright, over the session, and full. A phone held sideways follows the same rule (#s891, Hong on
+#A1955, "Drop the × on iPhone sideways too?": "yes"): beside the pane, the session's top bar holds the
+toggle and the head draws no ×; over the session beside a wide phone's list column, and at the whole
+screen (⤢), the toggle is under the pane and the × stays.
 
 **Tests.** The contract sweeps `pane-layout.js`'s functions over every window from 320 to 2400px:
 

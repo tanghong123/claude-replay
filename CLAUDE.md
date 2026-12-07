@@ -292,7 +292,11 @@ each of six open files' names is whole on an iPhone 17 Pro held sideways
 controls through More, never by waiting for them in the head. They fold exactly where the view is the
 phone reader (`pl-phone`); any view it does not take (a mouse's view of 490px or more, a touch screen's
 over 760px wide and over 500px tall: an iPad, a desktop window, a host's pane) keeps them in the head.
-An open More closes as the phone turns, since its rows are the hold's.
+An open More closes as the phone turns, since its rows are the hold's. Held sideways the head draws no
+close where the pane sits beside the session, whose top bar holds the pane's toggle (#s891, Hong on
+#A1955: "Drop the × on iPhone sideways too?", "yes"), as #s888 has it on a desktop; it keeps the close
+over the session beside a wide phone's list and at the whole screen, where the toggle is under the
+pane (`a_phone_held_sideways_opens_the_pane_as_a_second_column`).
 **The shell's phone rules for its own top bar are scoped to `.workspace>.topbar`** (#s49): mdrev's
 toolbar in the pane is a `header.topbar` too, and `#app .topbar` outranked mdrev's own rules there
 (no wrap, the row spread, the shell's padding) — the owner saw the toolbar wrap beside a cut title,

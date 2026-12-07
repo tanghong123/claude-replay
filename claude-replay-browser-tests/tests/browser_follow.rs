@@ -24046,9 +24046,10 @@ fn a_phone_held_sideways_keeps_each_open_file_s_name_whole_in_its_pane_head() {
         Duration::from_secs(5),
         "document.getElementById('app').className",
     );
-    // The head: the steps, the strip, More and close; the file's actions and full screen are not in it.
+    // The head: the steps, the strip and More; the file's actions and full screen are not in it, and
+    // beside the session no close either, whose toggle closes the pane (#s891).
     let head = format!(
-        "JSON.stringify({{ actions: ['.preview-reveal', '.preview-download', '.preview-print', '.preview-review', '.preview-expand', '.preview-newtab'].filter(function (sel) {{ return ({PHONE_DRAWN})('#preview .preview-head ' + sel); }}), more: ({PHONE_HITTABLE})(document.querySelector('#preview .preview-more')), close: ({PHONE_HITTABLE})(document.getElementById('closePreview')), pane: Math.round(document.getElementById('preview').getBoundingClientRect().left), w: innerWidth }})"
+        "JSON.stringify({{ actions: ['.preview-reveal', '.preview-download', '.preview-print', '.preview-review', '.preview-expand', '.preview-newtab'].filter(function (sel) {{ return ({PHONE_DRAWN})('#preview .preview-head ' + sel); }}), more: ({PHONE_HITTABLE})(document.querySelector('#preview .preview-more')), close: ({PHONE_HITTABLE})(document.getElementById('closePreview')), toggle: ({PHONE_HITTABLE})(document.getElementById('previewBtn')), pane: Math.round(document.getElementById('preview').getBoundingClientRect().left), w: innerWidth }})"
     );
     let h: serde_json::Value =
         serde_json::from_str(harness::eval(&tab, &head).as_str().unwrap_or("{}")).unwrap();
@@ -24058,7 +24059,10 @@ fn a_phone_held_sideways_keeps_each_open_file_s_name_whole_in_its_pane_head() {
         "held sideways the head draws none of the file's actions nor full screen: {h}"
     );
     assert_eq!(h["more"], true, "More takes a tap: {h}");
-    assert_eq!(h["close"], true, "close takes a tap: {h}");
+    assert!(
+        h["close"] == false && h["toggle"] == true,
+        "beside the pane the head draws no close, and the session's toggle takes a tap (#s891): {h}"
+    );
     let w = h["w"].as_i64().unwrap_or(0);
     assert!(
         (h["pane"].as_i64().unwrap_or(0) - w / 2).abs() <= 2,
@@ -27540,7 +27544,9 @@ fn more_choice(tab: &headless_chrome::Tab, name: &str) -> String {
 /// columns. If the left side bar is already open, then right pane overlaps with the session view,
 /// otherwise, put both session view and right side pane side by side. User can further expand the
 /// side pane to take the whole screen." Held sideways the pane is a second column; upright it stays the
-/// whole screen, with no expand control.
+/// whole screen, with no expand control. Beside the pane the session's toggle closes it and the head
+/// draws no × (#s891); over the session beside the list, and at the whole screen, the toggle is under
+/// the pane and the × is drawn.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
@@ -27554,9 +27560,15 @@ fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
         8,
         Some(harness::SIDEWAYS_INSETS),
     );
-    let facts = "(function(){ var w = document.querySelector('#sessionView>.workspace').getBoundingClientRect(), p = document.getElementById('preview').getBoundingClientRect(), s = document.querySelector('#app>.sidebar').getBoundingClientRect(), d = document.getElementById('phoneDock'), e = document.querySelector('.preview-expand'), m = document.querySelector('.preview-more-wrap'); return JSON.stringify({ ws: Math.round(w.width), pane: Math.round(p.left), paneW: Math.round(p.width), col: Math.round(s.right), dock: getComputedStyle(d).display === 'none' ? -1 : Math.round(d.getBoundingClientRect().right), w: innerWidth, expand: getComputedStyle(e).display, more: getComputedStyle(m).display, full: document.getElementById('app').classList.contains('preview-full') }); })()";
+    // `close` and `toggle`: whether the pane's × and the session's toggle are each a tap away (#s891).
+    let facts = [
+        "(function(hit){ var w = document.querySelector('#sessionView>.workspace').getBoundingClientRect(), p = document.getElementById('preview').getBoundingClientRect(), s = document.querySelector('#app>.sidebar').getBoundingClientRect(), d = document.getElementById('phoneDock'), e = document.querySelector('.preview-expand'), m = document.querySelector('.preview-more-wrap'); return JSON.stringify({ ws: Math.round(w.width), pane: Math.round(p.left), paneW: Math.round(p.width), col: Math.round(s.right), dock: getComputedStyle(d).display === 'none' ? -1 : Math.round(d.getBoundingClientRect().right), w: innerWidth, expand: getComputedStyle(e).display, more: getComputedStyle(m).display, full: document.getElementById('app').classList.contains('preview-full'), close: hit(document.getElementById('closePreview')), toggle: hit(document.getElementById('previewBtn')) }); })(",
+        PHONE_HITTABLE,
+        ")",
+    ]
+    .concat();
     let read = || -> serde_json::Value {
-        serde_json::from_str(harness::eval(&tab, facts).as_str().unwrap_or("{}"))
+        serde_json::from_str(harness::eval(&tab, &facts).as_str().unwrap_or("{}"))
             .unwrap_or_default()
     };
     let num = |v: &serde_json::Value, k: &str| v[k].as_i64().unwrap_or(-9999);
@@ -27573,6 +27585,10 @@ fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
     assert!(
         (num(&over, "pane") - num(&over, "col")).abs() <= 1 && num(&over, "dock") == -1 && over["expand"] == "none" && over["more"] != "none",
         "with the list shown the pane covers the session beside it, its full screen in the head's More menu (#s663): {over}"
+    );
+    assert!(
+        over["close"] == true && over["toggle"] == false,
+        "over the session the pane covers its toggle, and its × is a tap away (#s891): {over}"
     );
     assert_eq!(
         harness::eval(
@@ -27598,6 +27614,10 @@ fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
         (num(&side, "ws") - half).abs() <= 2 && (num(&side, "pane") - half).abs() <= 2 && num(&side, "dock") <= half,
         "with the list hidden the session and the pane sit side by side, the dock in the session's half: {side}"
     );
+    assert!(
+        side["close"] == false && side["toggle"] == true,
+        "beside the pane the session's toggle is a tap away and the head draws no × (#s891, Hong: drop it sideways too): {side}"
+    );
     // ⤢, in the head's More menu (#s663), takes the whole screen, and back.
     assert_eq!(
         more_choice(&tab, "expand"),
@@ -27616,6 +27636,10 @@ fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
         num(&full, "pane") == 0 && num(&full, "paneW") == num(&full, "w"),
         "⤢ gives the pane the whole screen: {full}"
     );
+    assert!(
+        full["close"] == true && full["toggle"] == false,
+        "at the whole screen the toggle is under the pane and its × is a tap away: {full}"
+    );
     assert_eq!(
         more_choice(&tab, "expand"),
         "Back to two columns",
@@ -27628,12 +27652,13 @@ fn a_phone_held_sideways_opens_the_pane_as_a_second_column() {
         Duration::from_secs(5),
         "document.getElementById('app').className",
     );
+    let back = read();
     assert!(
-        (num(&read(), "pane") - half).abs() <= 2,
-        "⤡ gives the session its half back"
+        (num(&back, "pane") - half).abs() <= 2 && back["close"] == false,
+        "⤡ gives the session its half back, and the head no × again: {back}"
     );
-    // Closed: the session has the whole width again.
-    phone_tap(&tab, "#closePreview");
+    // Closed by the session's toggle: the session has the whole width again.
+    phone_tap(&tab, "#previewBtn");
     harness::until(
         &tab,
         "document.getElementById('app').classList.contains('preview-off')",
@@ -27739,7 +27764,8 @@ fn a_phone_held_sideways_with_the_pane_beside_reaches_the_jump_to_the_latest() {
             Duration::from_secs(5),
             facts,
         );
-        phone_tap(&tab, "#closePreview");
+        // Beside the pane the head draws no × (#s891): the session's toggle closes it.
+        phone_tap(&tab, "#previewBtn");
         harness::until(
             &tab,
             "document.getElementById('app').classList.contains('preview-off')",
