@@ -21818,6 +21818,26 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
                        d.length ? d[d.length - 1].getAttribute('data-record-id') : null] }}); }})()",
         scroller = surface.scroller()
     );
+    // #s886: on CI the engine once took a new anchor between the two width changes with no input
+    // behind it, and its history keeps transactions and input only. So the case logs, from here
+    // on, every scroll event the transcript gets (its time on the history's clock, the offset, the
+    // content's height and the box's) and every window resize: a clamp shows as an offset equal to
+    // the height less the box. The scroll listener captures, so it reads the offset the event
+    // reports before the engine's own handler can write another, and keeps only the transcript's
+    // own events (capturing, it hears every box inside that scrolls); the classic page scrolls the
+    // document, whose events go to the window, where its engine listens too.
+    let listen = format!(
+        "(function(){{ var s = {scroller}; if (!s) return false; var log = window.__caseScrolls = []; \
+           var keep = function(e){{ log.push(e); if (log.length > 200) log.shift(); }}; \
+           var at = s === document.scrollingElement ? window : s; var own = at === window ? document : s; \
+           at.addEventListener('scroll', function(e){{ if (e.target !== own) return; \
+             keep({{ t: Math.round(e.timeStamp), top: Math.round(s.scrollTop), \
+             h: s.scrollHeight, box: s.clientHeight }}); }}, {{ passive: true, capture: true }}); \
+           addEventListener('resize', function(e){{ keep({{ t: Math.round(e.timeStamp), resize: [innerWidth, innerHeight] }}); }}); \
+           return true; }})()",
+        scroller = surface.scroller()
+    );
+    eval(tab, &listen);
     let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
         let mut last = serde_json::Value::Null;
         for _ in 0..40 {
@@ -21841,6 +21861,8 @@ fn scenario_a_bash_call_whose_output_reports_a_hidden_failure_is_marked(
                  deltas: h.deltas.slice(-12), violations: window.__viewportViolations || null }); })()",
         );
         eprintln!("{surface:?}: viewport history at the failure: {history}");
+        let scrolls = eval(tab, "JSON.stringify(window.__caseScrolls || null)");
+        eprintln!("{surface:?}: scroll events and resizes the case heard: {scrolls}");
         panic!("{surface:?}: {what}: {last}; seen: {seen}; {renderer}");
     };
     let closed = poll("one mark shown, on the closed run's line", &|v| {
