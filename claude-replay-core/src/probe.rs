@@ -1,6 +1,6 @@
 //! **Bounded probes of this computer's processes** (#s266, moved from the monitor for #s889): one
 //! subprocess's output, given up on past a time limit, and the parsers that read the process
-//! facts both the monitor's scan and [`crate::session_processes`] go by — so the two read a
+//! facts both the monitor's scan and `session_processes` (unix only) go by — so the two read a
 //! process the same way and share one rule for a probe that hangs.
 
 use std::collections::HashMap;

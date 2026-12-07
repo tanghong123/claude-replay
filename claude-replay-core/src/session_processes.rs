@@ -12,23 +12,37 @@
 //!   default one. A record carrying `parkedJobId` (#s294) ties its process to NO session: its pane
 //!   shows Claude Code's background-session view for as long as the process lives, and the job's
 //!   own engine, a process with a record of its own, runs the session the conversation moved to.
+//!   So the session the pane's record names reads ended while the conversation goes on under the
+//!   new one, which a caller follows through the old transcript's `continued-in`. A parked pane
+//!   counts as tied only where the look found a session running whose id starts with the job's
+//!   eight digits; with no such engine in sight, it could still be running the session itself.
 //! - **Codex**: a rollout the process holds open (`lsof`), named by the id in its head.
 //! - Any other agent: nothing, so its sessions are always unknown.
 //!
+//! A process is Claude Code's by its executable, `claude` in any case but the Claude desktop
+//! app's own (`…/Claude.app/Contents/MacOS/Claude`, which runs no session: the app runs each
+//! session it hosts as a `claude` it ships), or by the script an interpreter runs (`node`, `bun`
+//! or `deno` running a `claude` or Claude Code's `cli.js`: an npm install). Codex's is its exact
+//! name, `codex`.
+//!
 //! **Ended is earned.** A Claude session reads ended only when the look saw every Claude process
-//! this user runs and tied each one: the process table, the processes' starts and their
+//! that could be running this user's sessions and tied each one: the process table, the
+//! processes' starts (a probe that leaves out the look's own process gave no answer) and their
 //! environments all answered, and no Claude process went untied. One Claude process the look
 //! could not tie — a client too old to write a record, one in its first seconds before it writes
-//! it, a home given as a relative path, a record that did not verify — leaves every Claude
-//! session it did not find running unknown, since that process could be running it; the sessions
-//! it did find stay alive. A Codex session is alive or unknown, never ended: which Codex
-//! processes run a session without holding its rollout open (an app-server holds several
-//! threads) has not been measured.
+//! it, a home given as a relative path, a record that did not verify, a start `ps` listed and the
+//! look could not read, a parked pane with no engine in sight, one root runs (`sudo` may keep this
+//! user's home) — leaves every Claude session it did not find running unknown, since that process
+//! could be running it; the sessions it did find stay alive. A look run as root never reads a
+//! Claude session ended. A Codex session is alive or unknown, never ended: which Codex processes
+//! run a session without holding its rollout open (an app-server holds several threads) has not
+//! been measured.
 //!
-//! Known limits: a process is an agent's by its executable's name (`claude`, `codex`), as the
-//! monitor knows one, so a Claude Code run under another executable (an npm install run by
-//! `node`) is not seen; a process of another user is not this user's; and a look is a snapshot,
-//! so a process started after it read the process table is not in it.
+//! Known limits: a process of another user (but root) is not this user's; a look is a snapshot, so
+//! a process started after it read the process table is not in it; and the default Claude home is
+//! the looking process's (its `CLAUDE_PROJECTS_DIR` or `HOME`), so a process with no
+//! `CLAUDE_CONFIG_DIR` whose `HOME` differs is read in the wrong home, finds no record and leaves
+//! the sessions unknown.
 
 use crate::claude_registry;
 use crate::probe::{self, ClaudeHome};
@@ -76,6 +90,9 @@ struct Look<'a> {
     is_file: &'a dyn Fn(&str) -> bool,
     default_claude_home: &'a Path,
     uid: u32,
+    /// The looking process's pid: the starts probe always asks for it, so an answer without its
+    /// row is no answer.
+    me: u32,
 }
 
 impl SessionProcesses {
@@ -83,6 +100,12 @@ impl SessionProcesses {
     /// table, then for the agents' starts and environments, and `lsof` for Codex's open
     /// rollouts), each given up on after [`probe::SCAN_PROBE_LIMIT`], plus each Claude process's
     /// record. Offline, and reads no transcript but the head of a rollout Codex holds open.
+    ///
+    /// It answers for the sessions of the user it runs as (its effective UID). It usually takes
+    /// well under a second, but blocks for as long as its probes take, up to four times the
+    /// limit. A probe given up on is not started again in this process while it still runs
+    /// ([`probe::probes_given_up`] counts them), and until then every look answers unknown where
+    /// that probe was needed.
     pub fn scan() -> Self {
         let run = |args: &[&str], env: &[(&str, &str)]| {
             probe::run_bounded_env(args, env, probe::SCAN_PROBE_LIMIT)
@@ -94,12 +117,14 @@ impl SessionProcesses {
             is_file: &|path| Path::new(path).is_file(),
             default_claude_home: &crate::claude_discover::claude_home(),
             uid,
+            me: std::process::id(),
         })
     }
 
-    /// Whether `session`, a session of `agent` by its native id, runs in a live process.
+    /// Whether `session`, a session of `agent` by its native id (in any case), runs in a live
+    /// process.
     pub fn liveness(&self, agent: Agent, session: &str) -> Liveness {
-        match self.running.get(&(agent, session.to_string())) {
+        match self.running.get(&(agent, session.to_ascii_lowercase())) {
             Some(processes) => Liveness::Alive(processes.clone()),
             None if self.every_process_tied.contains(&agent) => Liveness::Ended,
             None => Liveness::Unknown,
@@ -128,8 +153,7 @@ impl SessionProcesses {
                 continue;
             };
             rows += 1;
-            let exe = probe::exe_path(argv, look.is_file);
-            if let Some(agent) = agent_of(exe.rsplit('/').next().unwrap_or("")) {
+            if let Some(agent) = agent_of(argv, look.is_file) {
                 agents.push((pid, agent, argv));
             }
         }
@@ -137,31 +161,54 @@ impl SessionProcesses {
         if rows == 0 {
             return found;
         }
+        // Root's look cannot tell which of root's processes run this user's sessions.
+        let mut claude_complete = look.uid != 0;
         if agents.is_empty() {
-            found.every_process_tied.insert(Agent::CLAUDE);
+            if claude_complete {
+                found.every_process_tied.insert(Agent::CLAUDE);
+            }
             return found;
         }
-        let pids = join(agents.iter().map(|(pid, ..)| *pid));
+        let pids = join(agents.iter().map(|(pid, ..)| *pid).chain([look.me]));
         let Some(starts) = (look.run)(
             &claude_registry::starts_argv(&pids),
             &claude_registry::STARTS_ENV,
         )
-        .map(|text| claude_registry::parse_process_starts(&text, look.uid)) else {
+        .map(|text| start_rows(&text)) else {
             return found;
         };
-        // A process `ps -p` no longer lists has gone since the table was read, and one of another
-        // user is not this user's: neither runs a session here.
-        let mine = |of: Agent| -> Vec<(u32, &str)> {
-            agents
-                .iter()
-                .filter(|(pid, agent, _)| *agent == of && starts.contains_key(pid))
-                .map(|(pid, _, argv)| (*pid, *argv))
-                .collect()
-        };
-        if found.tie_claude(look, &mine(Agent::CLAUDE), &starts) {
+        // The look's own process is running: an answer that does not list it is no answer.
+        if !matches!(starts.get(&look.me), Some(Some((owner, _))) if *owner == look.uid) {
+            return found;
+        }
+        let mut claude: Vec<(u32, &str, &str)> = Vec::new();
+        let mut codex: Vec<(u32, &str, &str)> = Vec::new();
+        for (pid, agent, argv) in &agents {
+            let mine = match starts.get(pid) {
+                // Gone since the table was read: it runs nothing.
+                None => continue,
+                Some(Some((owner, start))) if *owner == look.uid => (*pid, *argv, start.as_str()),
+                // Listed but not read, or root's (`sudo` may keep this user's home): it could be
+                // running any of this user's sessions.
+                Some(None) | Some(Some((0, _))) => {
+                    if *agent == Agent::CLAUDE {
+                        claude_complete = false;
+                    }
+                    continue;
+                }
+                // Another user's: not this user's sessions.
+                Some(Some(_)) => continue,
+            };
+            if *agent == Agent::CLAUDE {
+                claude.push(mine);
+            } else {
+                codex.push(mine);
+            }
+        }
+        if found.tie_claude(look, &claude) && claude_complete {
             found.every_process_tied.insert(Agent::CLAUDE);
         }
-        found.tie_codex(look, &mine(Agent::CODEX), &starts);
+        found.tie_codex(look, &codex);
         for processes in found.running.values_mut() {
             processes.sort_by_key(|p| p.pid);
             processes.dedup();
@@ -169,17 +216,13 @@ impl SessionProcesses {
         found
     }
 
-    /// Ties each Claude process to the session its record names; whether every one was tied.
-    fn tie_claude(
-        &mut self,
-        look: &Look,
-        claude: &[(u32, &str)],
-        starts: &HashMap<u32, String>,
-    ) -> bool {
+    /// Ties each Claude process (pid, command line, start) to the session its record names;
+    /// whether every one was tied.
+    fn tie_claude(&mut self, look: &Look, claude: &[(u32, &str, &str)]) -> bool {
         if claude.is_empty() {
             return true;
         }
-        let pids = join(claude.iter().map(|(pid, _)| *pid));
+        let pids = join(claude.iter().map(|(pid, ..)| *pid));
         let Some(env) = (look.run)(&["ps", "eww", "-o", "pid=,command=", "-p", &pids], &[]) else {
             return false;
         };
@@ -191,13 +234,13 @@ impl SessionProcesses {
             let Ok(pid) = pid.parse::<u32>() else {
                 continue;
             };
-            if let Some((_, argv)) = claude.iter().find(|(p, _)| *p == pid) {
+            if let Some((_, argv, _)) = claude.iter().find(|(p, ..)| *p == pid) {
                 homes.insert(pid, probe::claude_home_from_env(rest, argv));
             }
         }
         let mut every_one = true;
-        for (pid, _) in claude {
-            let start = &starts[pid];
+        let mut parked_jobs: Vec<String> = Vec::new();
+        for (pid, _, start) in claude {
             let home: PathBuf = match homes.get(pid) {
                 Some(ClaudeHome::Default) => look.default_claude_home.to_path_buf(),
                 Some(ClaudeHome::At(home)) => home.clone(),
@@ -209,7 +252,9 @@ impl SessionProcesses {
             let record =
                 claude_registry::read_record(&home.join("sessions"), *pid, look.uid, Some(start));
             match record {
-                Some(record) if record.parked_job.is_some() => {}
+                Some(record) if record.parked_job.is_some() => {
+                    parked_jobs.extend(record.parked_job);
+                }
                 Some(record) => match record.identity.session() {
                     Some(session) => self.add(Agent::CLAUDE, session, *pid, start),
                     None => every_one = false,
@@ -217,27 +262,36 @@ impl SessionProcesses {
                 None => every_one = false,
             }
         }
+        // A parked pane runs no session of its own only where its job's engine runs the session
+        // the conversation moved to; with none in sight it could still be running one.
+        for job in parked_jobs {
+            let job = job.to_ascii_lowercase();
+            every_one &= self
+                .running
+                .keys()
+                .any(|(agent, session)| *agent == Agent::CLAUDE && session.starts_with(&job));
+        }
         every_one
     }
 
-    /// Ties each Codex process to the rollouts it holds open.
-    fn tie_codex(&mut self, look: &Look, codex: &[(u32, &str)], starts: &HashMap<u32, String>) {
+    /// Ties each Codex process (pid, command line, start) to the rollouts it holds open.
+    fn tie_codex(&mut self, look: &Look, codex: &[(u32, &str, &str)]) {
         if codex.is_empty() {
             return;
         }
-        let pids = join(codex.iter().map(|(pid, _)| *pid));
+        let pids = join(codex.iter().map(|(pid, ..)| *pid));
         let Some(out) = (look.run)(&probe::lsof_argv(&pids), &[]) else {
             return;
         };
         for (pid, files) in probe::parse_lsof(&out) {
-            if !codex.iter().any(|(p, _)| *p == pid) {
+            let Some((_, _, start)) = codex.iter().find(|(p, ..)| *p == pid) else {
                 continue;
-            }
+            };
             for path in files.jsonl.iter().map(Path::new).filter(|p| is_rollout(p)) {
                 if let Some(session) =
                     crate::discover::session_id(path).filter(|id| crate::discover::is_uuid(id))
                 {
-                    self.add(Agent::CODEX, &session, pid, &starts[&pid]);
+                    self.add(Agent::CODEX, &session, pid, start);
                 }
             }
         }
@@ -245,7 +299,7 @@ impl SessionProcesses {
 
     fn add(&mut self, agent: Agent, session: &str, pid: u32, start: &str) {
         self.running
-            .entry((agent, session.to_string()))
+            .entry((agent, session.to_ascii_lowercase()))
             .or_default()
             .push(SessionProcess {
                 pid,
@@ -254,19 +308,55 @@ impl SessionProcesses {
     }
 }
 
-/// The agent whose processes the look reads, by the executable's exact name. The monitor's scan
-/// ignores case; this look must not, since the Claude desktop app's own process is
-/// `…/Claude.app/Contents/MacOS/Claude` and runs no session: the app runs each Claude Code session
-/// it hosts as a process of the `claude` it ships (`…/Application Support/Claude/claude-code/
-/// <version>/…/claude.app/Contents/MacOS/claude`, measured with Claude Code 2.1.335), which writes
-/// its record as any `claude` does. Taken for a `claude` with no record, the app left every absent
-/// Claude session unknown on a Mac running it.
-fn agent_of(exe_base: &str) -> Option<Agent> {
-    match exe_base {
-        "claude" => Some(Agent::CLAUDE),
-        "codex" => Some(Agent::CODEX),
-        _ => None,
+/// The agent a process (its command line, as `ps` joins it) is, among those the look reads.
+///
+/// Claude Code is an executable named `claude` in any case (a case-blind file system runs it
+/// as `Claude` too), but for the Claude desktop app's own process,
+/// `…/Claude.app/Contents/MacOS/Claude`, which runs no session: the app runs each Claude Code
+/// session it hosts as a process of the `claude` it ships (`…/Application Support/Claude/
+/// claude-code/<version>/…/claude.app/Contents/MacOS/claude`, measured with Claude Code 2.1.335),
+/// which writes its record as any `claude` does. Taken for a `claude` with no record, the app left
+/// every absent Claude session unknown on a Mac running it. Claude Code installed by npm runs as
+/// its interpreter (`node /opt/homebrew/bin/claude …`), so a `node`, `bun` or `deno` whose script
+/// is a `claude` or Claude Code's `cli.js` is Claude's too. Codex is an executable named `codex`.
+fn agent_of(argv: &str, is_file: &dyn Fn(&str) -> bool) -> Option<Agent> {
+    let exe = probe::exe_path(argv, is_file);
+    let base = exe.rsplit('/').next().unwrap_or("");
+    if base == "codex" {
+        return Some(Agent::CODEX);
     }
+    if base.eq_ignore_ascii_case("claude") {
+        return (!exe.ends_with(".app/Contents/MacOS/Claude")).then_some(Agent::CLAUDE);
+    }
+    if matches!(base, "node" | "bun" | "deno") {
+        // `exe_path` reads from the line's first word, so its length counts from there.
+        let rest = argv.trim_start().get(exe.len()..).unwrap_or("");
+        let script = rest
+            .split_whitespace()
+            .find(|word| !word.starts_with('-'))
+            .unwrap_or("");
+        let name = script.rsplit('/').next().unwrap_or("");
+        if name.eq_ignore_ascii_case("claude") || script.contains("claude-code/cli.") {
+            return Some(Agent::CLAUDE);
+        }
+    }
+    None
+}
+
+/// The starts probe's rows by pid: the owner's UID and the start, or `None` for a row `ps` listed
+/// and the look could not read.
+fn start_rows(text: &str) -> HashMap<u32, Option<(u32, String)>> {
+    let mut rows = HashMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let Some(Ok(pid)) = words.next().map(str::parse::<u32>) else {
+            continue;
+        };
+        let owner = words.next().and_then(|w| w.parse::<u32>().ok());
+        let start = words.collect::<Vec<_>>().join(" ");
+        rows.insert(pid, owner.filter(|_| !start.is_empty()).map(|o| (o, start)));
+    }
+    rows
 }
 
 /// A Codex rollout's name: `rollout-…jsonl`.
@@ -294,9 +384,17 @@ mod tests {
     /// [`START`] as the look reports it: its words joined by single spaces.
     const START_WORDS: &str = "Mon Dec 7 08:04:12 2026";
 
+    /// The looking process's pid in every case.
+    const ME: u32 = 999;
+
     fn uid() -> u32 {
         // SAFETY: geteuid only reads this process's effective UID.
         unsafe { libc::geteuid() }
+    }
+
+    /// The starts probe's row for the look's own process.
+    fn me_row() -> String {
+        format!("{ME:>5} {:>5} {START}\n", uid())
     }
 
     /// The text each probe gives, `None` for one that gave no answer.
@@ -310,10 +408,10 @@ mod tests {
 
     impl Probes {
         /// Processes by pid and command line, each started at [`START`] by this user, with an
-        /// empty environment; no files open.
+        /// empty environment; no files open. The starts probe lists the look's own process too.
         fn of(procs: &[(u32, &str)]) -> Self {
             let mut table = String::from("    1 /sbin/launchd\n");
-            let mut starts = String::new();
+            let mut starts = me_row();
             let mut env = String::new();
             for (pid, argv) in procs {
                 table.push_str(&format!("{pid:>5} {argv}\n"));
@@ -395,10 +493,19 @@ mod tests {
         }
 
         fn look(&self, probes: &Probes) -> SessionProcesses {
+            self.look_as(probes, uid())
+        }
+
+        /// A look run as `look_uid`.
+        fn look_as(&self, probes: &Probes, look_uid: u32) -> SessionProcesses {
             let run = |args: &[&str], env: &[(&str, &str)]| match args {
                 ["ps", "-axo", "pid=,command="] => probes.table.clone(),
-                ["ps", "-p", _, "-o", "pid=,uid=,lstart="] => {
+                ["ps", "-p", pids, "-o", "pid=,uid=,lstart="] => {
                     assert_eq!(env, claude_registry::STARTS_ENV, "the client's form");
+                    assert!(
+                        pids.split(',').any(|pid| pid == ME.to_string()),
+                        "the look asks for its own start: {pids}"
+                    );
                     probes.starts.clone()
                 }
                 ["ps", "eww", "-o", "pid=,command=", "-p", _] => probes.env.clone(),
@@ -406,11 +513,14 @@ mod tests {
                 other => panic!("a probe the look does not run: {other:?}"),
             };
             let home = self.home();
+            // A path is a file where it has no space in it, so a path joined back from words
+            // (#s266) never names one here.
             SessionProcesses::look(&Look {
                 run: &run,
-                is_file: &|_| true,
+                is_file: &|path| !path.contains(' '),
                 default_claude_home: &home,
-                uid: uid(),
+                uid: look_uid,
+                me: ME,
             })
         }
     }
@@ -441,6 +551,11 @@ mod tests {
             "/opt/homebrew/bin/claude --resume x",
         )]));
         assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]));
+        assert_eq!(
+            found.liveness(Agent::CLAUDE, &SID.to_uppercase()),
+            alive(&[4242]),
+            "an id is asked about in any case"
+        );
         assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
         assert_eq!(
             found.running().collect::<Vec<_>>(),
@@ -520,6 +635,29 @@ mod tests {
                 "starts",
                 Probes {
                     starts: None,
+                    ..probes.clone()
+                },
+            ),
+            // A `ps` that finished and printed nothing (a usage error, a signal): read as an
+            // answer, every Claude process would have gone and every session ended.
+            (
+                "empty starts",
+                Probes {
+                    starts: Some(String::new()),
+                    ..probes.clone()
+                },
+            ),
+            (
+                "starts without the look's own row",
+                Probes {
+                    starts: Some(format!(" 4242 {:>5} {START}\n", uid())),
+                    ..probes.clone()
+                },
+            ),
+            (
+                "a start the look cannot read",
+                Probes {
+                    starts: Some(format!("{} 4242 {:>5}\n", me_row(), uid())),
                     ..probes.clone()
                 },
             ),
@@ -610,6 +748,17 @@ mod tests {
         ]));
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
         assert_eq!(found.liveness(Agent::CLAUDE, NEW), alive(&[4300]));
+        assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
+        // With the job's engine out of sight (gone, or a `claude` not yet written its record),
+        // the pane could still be running the session itself: nothing absent has ended.
+        let found = world.look(&Probes::of(&[(4242, "claude --resume x")]));
+        assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Unknown);
+        assert_eq!(found.liveness(Agent::CLAUDE, NEW), Liveness::Unknown);
+        // A `parkedJobId` that is no job's eight digits is no field, as in the monitor: an
+        // ordinary pane, running the session it names.
+        world.record_in(&world.home(), 4242, SID, START, &[("parkedJobId", "")]);
+        let found = world.look(&Probes::of(&[(4242, "claude --resume x")]));
+        assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]));
     }
 
     #[test]
@@ -648,9 +797,57 @@ mod tests {
     fn processes_of_another_user_or_gone_since_the_table_run_nothing_here() {
         let world = World::new("not-ours");
         let mut probes = Probes::of(&[(4242, "claude"), (4250, "claude")]);
-        probes.starts = Some(format!(" 4242 {:>5} {START}\n", uid() + 1));
+        probes.starts = Some(format!("{} 4242 {:>5} {START}\n", me_row(), uid() + 1));
         let found = world.look(&probes);
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
+    }
+
+    /// Root is no other user: `sudo claude` may keep this user's home and run one of its
+    /// sessions. And a look run as root cannot tell its own processes from the user's.
+    #[test]
+    fn root_s_claude_and_a_look_as_root_end_nothing() {
+        let world = World::new("root");
+        world.record(4242, SID);
+        let mut probes = Probes::of(&[(4242, "claude"), (4250, "claude")]);
+        probes.starts = Some(format!(
+            "{} 4242 {:>5} {START}\n 4250     0 {START}\n",
+            me_row(),
+            uid()
+        ));
+        let found = world.look(&probes);
+        assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]));
+        assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Unknown);
+        let found = world.look_as(&Probes::of(&[]), 0);
+        assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Unknown);
+    }
+
+    /// Claude Code installed by npm runs as its interpreter, and a case-blind file system runs it
+    /// as `Claude` too: each is a Claude process, tied by its record or leaving absent sessions
+    /// unknown.
+    #[test]
+    fn claude_code_run_by_its_interpreter_or_in_another_case_is_claude() {
+        let world = World::new("interpreter");
+        for argv in [
+            "node /opt/homebrew/bin/claude --resume x",
+            "/usr/local/bin/node --no-warnings /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+            "bun /Users/x/.bun/bin/claude",
+            "/Users/x/.local/bin/Claude",
+        ] {
+            let found = world.look(&Probes::of(&[(4242, argv)]));
+            assert_eq!(
+                found.liveness(Agent::CLAUDE, OTHER),
+                Liveness::Unknown,
+                "{argv}: no record, so it could be running any session"
+            );
+            world.record(4242, SID);
+            let found = world.look(&Probes::of(&[(4242, argv)]));
+            assert_eq!(found.liveness(Agent::CLAUDE, SID), alive(&[4242]), "{argv}");
+            assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended, "{argv}");
+            std::fs::remove_file(world.home().join("sessions/4242.json")).unwrap();
+        }
+        // An interpreter running anything else is no agent.
+        let found = world.look(&Probes::of(&[(4242, "node /srv/app/server.js claude")]));
+        assert_eq!(found.liveness(Agent::CLAUDE, OTHER), Liveness::Ended);
     }
 
     /// The executable is known by its whole path, so a helper whose path holds a space and an
@@ -676,12 +873,15 @@ mod tests {
             is_file: &|path| path == helper || path == "/usr/bin/vim" || path == desktop,
             default_claude_home: &home,
             uid: uid(),
+            me: ME,
         });
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
     }
 
-    /// The look against this machine answers, and never finds a session nobody could run.
+    /// The look against this machine answers, and never finds a session nobody could run. It
+    /// reads this machine's processes and their records, so it is for a person to run.
     #[test]
+    #[ignore = "reads this machine's processes and Claude records"]
     fn a_look_at_this_machine_answers() {
         let found = SessionProcesses::scan();
         assert!(!matches!(

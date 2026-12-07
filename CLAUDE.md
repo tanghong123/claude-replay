@@ -2359,10 +2359,14 @@ boundary enforces "core is presentation-agnostic".
 bounded runner and its `ps`/`lsof` parsers, moved here so both share them, its `None` never read as
 an empty answer), and `liveness(agent, id)` answers `Alive` (each process's pid and `lstart` start),
 `Ended` or `Unknown`. A Claude process is tied by its verified record (`claude_registry`, moved here
-from the monitor), a parked pane's record (#s294) to no session; a Codex one by the rollout it holds
-open. `Ended` is earned: only Claude answers it, and only when every probe answered and every Claude
-process of this user was tied, since one untied process could be running any session; Codex is
-alive or unknown until its processes that run a session without holding its rollout open are
+from the monitor), a parked pane's record (#s294) to no session, and only while the job's engine is
+seen running the session its eight digits begin; a Codex one by the rollout it holds open. A Claude
+process is a `claude` in any case but the desktop app's own `…/Claude.app/Contents/MacOS/Claude`,
+or an interpreter running a `claude` or Claude Code's `cli.js` (npm). `Ended` is earned: only
+Claude answers it, and only when every probe answered (a starts `ps` that leaves out the look's own
+pid gave no answer) and every Claude process that could run this user's sessions was tied (root's
+counts; a look as root ends nothing), since one untied process could be running any session; Codex
+is alive or unknown until its processes that run a session without holding its rollout open are
 measured.
 - **Shared engine** (agent-neutral): `model.rs` the `Block` data-model vocabulary + block
   classification (`block_kind`/`fold_key`) · `engine/` `replay` (the L2 `Replayer`/`Shaping`

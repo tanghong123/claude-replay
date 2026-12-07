@@ -258,7 +258,7 @@ pub fn process_starts(pids: &[u32], uid: u32) -> Option<HashMap<u32, String>> {
 }
 
 /// `pid uid lstart` lines → each start of a process this user owns.
-pub(crate) fn parse_process_starts(text: &str, uid: u32) -> HashMap<u32, String> {
+fn parse_process_starts(text: &str, uid: u32) -> HashMap<u32, String> {
     text.lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
