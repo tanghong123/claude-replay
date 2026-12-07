@@ -10,7 +10,7 @@ import { rememberCap, resultBodyHtml } from "./shared/parts.js";
 import { interactionHtml } from "./shared/interaction.js";
 import { headStepOf, headStepState, nextHeadStep } from "./shared/tool-head.js";
 import { fmtTime, turnReading } from "./shared/time.js";
-import { inboxChips, INBOX_DO_LABEL } from "./shared/inbox.js";
+import { inboxChips, INBOX_DO_LABEL, relayHead } from "./shared/inbox.js";
 
 const element = html => {
   const template = document.createElement("template");
@@ -410,7 +410,13 @@ export function renderUnit(unit, state) {
     // Another session's message (#s79, Hong's choice: a card from the left). It counts as a turn,
     // but it is not the person's: no right-hand bubble, no "exactly as typed" raw toggle.
     const peer = unit.view.peer;
-    html = `<div class="turn peer" style="--peer-hue:${peerHue(peer.from)}" data-kind="peer" data-record-kind="peer" data-record-id="${escapeText(unit.view?.id || "")}" data-block-index="${unit.from}" data-turn="${unit.turn}"><div class="peer-card"><div class="peer-head"><span class="peer-glyph" aria-hidden="true">⇄</span><span class="peer-from">${escapeText(peer.from)}</span><span class="peer-what">another session</span>${peer.mode ? `<span class="peer-mode" title="The sending session's permission mode">${escapeText(peer.mode)}</span>` : ""}</div><div class="body markdown">${unit.view.html}</div>${renderPromptAttachments(unit.attachments)}</div>${turnTime(unit)}${spot}${promptNoticesHtml(unit.attachments)}</div>`;
+    // #s890: a message agent-monitor relay typed is the same card, saying it was relayed, from
+    // where, and the task whose note (signed by its sender) holds it.
+    const relay = peer.relay ? relayHead(peer.relay) : null;
+    const what = relay
+      ? `<span class="peer-what" data-relay title="${escapeText(relay.whatTitle)}">${escapeText(relay.what)}</span>${relay.chips.map(c => `<span class="peer-mode" data-relay-chip="${escapeText(c.cls)}" title="${escapeText(c.title)}">${escapeText(c.text)}</span>`).join("")}`
+      : `<span class="peer-what">another session</span>`;
+    html = `<div class="turn peer" style="--peer-hue:${peerHue(peer.from)}" data-kind="peer" data-record-kind="peer" data-record-id="${escapeText(unit.view?.id || "")}" data-block-index="${unit.from}" data-turn="${unit.turn}"><div class="peer-card"><div class="peer-head"><span class="peer-glyph" aria-hidden="true">⇄</span><span class="peer-from">${escapeText(peer.from)}</span>${what}${peer.mode ? `<span class="peer-mode" title="The sending session's permission mode">${escapeText(peer.mode)}</span>` : ""}</div><div class="body markdown">${unit.view.html}</div>${renderPromptAttachments(unit.attachments)}</div>${turnTime(unit)}${spot}${promptNoticesHtml(unit.attachments)}</div>`;
   }
   else if (unit.type === "user" && unit.view.inbox) {
     // A relayed message from the person, verified (#s272): their bubble, headed by what the relay

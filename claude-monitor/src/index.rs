@@ -9,10 +9,11 @@
 //! durable entry — because cost gated on visits under-reported a project 20× (measured:
 //! $121 shown of $2,421 real).
 
-use crate::claude_registry::Identity;
 use anyhow::Result;
+use claude_replay_core::claude_registry::Identity;
 use claude_replay_core::engine::meta_stream::{MaterializedMeta, FOLD_VERSION};
 use claude_replay_core::liveness::{inflight_tool_in_tail, latest_tree_activity};
+use claude_replay_core::probe::ClaudeHome;
 use claude_replay_core::{adapters, discover, metrics, Agent};
 use claude_replay_present::cache::{admit, MetaReader, Presentation};
 use serde_json::{json, Value};
@@ -3796,7 +3797,7 @@ fn apply_registry(procs: &mut [Proc], default_home: &Path) {
             (p.pid, home.join("sessions"))
         })
         .collect();
-    let mut found = crate::claude_registry::scan(&targets);
+    let mut found = claude_replay_core::claude_registry::scan(&targets);
     let dirs: HashMap<u32, PathBuf> = targets.into_iter().collect();
     for p in procs.iter_mut() {
         let record = found.remove(&p.pid).unwrap_or_default();
@@ -3977,13 +3978,7 @@ pub(crate) fn trailing_uuid(stem: &str) -> Option<String> {
     is_uuid(tail).then(|| tail.to_string())
 }
 
-pub(crate) fn is_uuid(t: &str) -> bool {
-    t.len() == 36
-        && t.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
-}
+pub(crate) use claude_replay_core::discover::is_uuid;
 
 /// Environment variable holding extra agent-recognition patterns, comma-separated. Each entry
 /// is `basename:<name>`, `argv:<substring>`, or a bare `<name>` (same as `basename:`).
@@ -4194,115 +4189,25 @@ fn nest(procs: &mut [Proc], parents: HashMap<u32, ParentRow>) {
     }
 }
 
-/// The probe's `lsof`. `-n -P` keep it from turning every network socket's address and port
-/// into names, which the probe never reads (only `cwd` and `.jsonl` paths): one QwenWork app
-/// with 23 connections took 30 s per scan on a slow DNS, and the session list sat on
-/// "Scanning…" behind it (#s205); with the flags, 0.08 s for every agent process at once.
-fn lsof_argv(pids: &str) -> [&str; 6] {
-    ["lsof", "-n", "-P", "-p", pids, "-Fpfn"]
-}
+pub(crate) use claude_replay_core::probe::{
+    exe_path, lsof_argv, probes_given_up, SCAN_PROBE_LIMIT,
+};
 
-/// How long one scan subprocess (`ps`, `lsof`) may take before its answer is given up on.
-pub(crate) const SCAN_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// How many scan probes this process has given up on, or not started because one of their
-/// program was still abandoned (#s819): a lookup that saw this move knows its scan went on
-/// without a source, so what it did not find may be there.
-static PROBES_GIVEN_UP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// See [`PROBES_GIVEN_UP`].
-pub(crate) fn probes_given_up() -> u64 {
-    PROBES_GIVEN_UP.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-/// The programs whose last probe was given up on and is still running (#s266).
-fn abandoned_probes() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static ABANDONED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-        std::sync::OnceLock::new();
-    ABANDONED.get_or_init(Default::default)
-}
-
-/// One scan subprocess's stdout, or nothing when it has not finished within `limit` (#s266,
-/// collab #s298). A probe can hang where no flag helps — `lsof -p` blocked in the kernel on
-/// Chromium's network-service process, 210 s at a time (`-b` too) — and an unbounded wait froze
-/// every refresh with it: the page sat at "Scanning sessions…". Past the limit the child is
-/// killed and left to a thread to reap, and the scan goes on without that one source. A child
-/// stuck in the kernel dies only when it leaves it, so while one program's abandoned probe is
-/// still running (its process not reaped or its output still open) no other probe of that
-/// program is started: each refresh would otherwise leave one more behind.
+/// One scan subprocess's stdout, or nothing when it gave no answer
+/// ([`claude_replay_core::probe::run_bounded_env`], #s266): the scan goes on without that source,
+/// and a missing source reads as no link.
 fn run_bounded(args: &[&str], limit: std::time::Duration) -> String {
     run_bounded_env(args, &[], limit)
 }
 
-/// [`run_bounded`] with variables set in the child's environment (the registry's `ps` needs the C
-/// locale and UTC). It shares the abandoned-probe rule: a hung `ps` of either kind holds off both.
+/// [`run_bounded`] with variables set in the child's environment. It shares the abandoned-probe
+/// rule with every probe this process runs, a liveness look's included.
 pub(crate) fn run_bounded_env(
     args: &[&str],
     env: &[(&str, &str)],
     limit: std::time::Duration,
 ) -> String {
-    use std::process::{Command, Stdio};
-    let program = args[0].to_string();
-    if abandoned_probes().lock().unwrap().contains(&program) {
-        PROBES_GIVEN_UP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        return String::new();
-    }
-    let Ok(mut child) = Command::new(args[0])
-        .args(&args[1..])
-        .envs(env.iter().copied())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return String::new();
-    };
-    let stdout = child.stdout.take();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        if let Some(mut stdout) = stdout {
-            let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
-        }
-        let _ = tx.send(out);
-    });
-    if let Ok(out) = rx.recv_timeout(limit) {
-        let _ = child.wait();
-        return String::from_utf8_lossy(&out).into_owned();
-    }
-    PROBES_GIVEN_UP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    abandoned_probes().lock().unwrap().insert(program.clone());
-    let _ = child.kill();
-    std::thread::spawn(move || {
-        let _ = child.wait();
-        let _ = rx.recv();
-        abandoned_probes().lock().unwrap().remove(&program);
-    });
-    String::new()
-}
-
-/// The executable's path at the head of a `ps` command line (#s266). `ps` joins argv with
-/// spaces, so a path that HOLDS one splits mid-path: ChatGPT's helpers live under
-/// `…/Frameworks/Codex Framework.framework/…/Codex (Service)`, whose first word ends `…/Codex` —
-/// an agent's basename. Every helper (the network service, renderers, crashpad) then passed as
-/// Codex and went to the per-agent `lsof`, where the network service hung it. When the first word
-/// is an absolute path naming no file, the words are joined back one at a time until they name
-/// one; when none does (a binary replaced under a running process), the first word stands.
-fn exe_path<'a>(argv: &'a str, is_file: &dyn Fn(&str) -> bool) -> &'a str {
-    let first = argv.split_whitespace().next().unwrap_or("");
-    if !first.starts_with('/') || is_file(first) {
-        return first;
-    }
-    let head = argv.trim_start();
-    let skip = argv.len() - head.len();
-    head.match_indices(' ')
-        .map(|(i, _)| i)
-        .chain(std::iter::once(head.len()))
-        .filter(|&end| end > first.len())
-        .take(16)
-        .map(|end| &argv[skip..skip + end])
-        .find(|path| is_file(path))
-        .unwrap_or(first)
+    claude_replay_core::probe::run_bounded_env(args, env, limit).unwrap_or_default()
 }
 
 /// `pid command…` lines → bare [`Proc`]s (identity facts only). Every first word is taken for the
@@ -4468,41 +4373,24 @@ fn apply_env(procs: &mut [Proc], out: &str) {
         p.parent_session = session.filter(|_| child);
         // #s301: the client's home, read from the ENVIRONMENT alone (`ps eww` prints the command
         // first, and a prompt may hold "CLAUDE_CONFIG_DIR=…"); a relative one is no answer at all.
-        let env = rest
-            .trim_start()
-            .strip_prefix(p.argv.as_str())
-            .unwrap_or(rest);
-        p.claude_home = None;
-        p.claude_home_unknown = false;
-        for tok in env.split_whitespace() {
-            if let Some(v) = tok.strip_prefix("CLAUDE_CONFIG_DIR=") {
-                p.claude_home_unknown = !v.starts_with('/');
-                p.claude_home = Some(v.to_string()).filter(|v| v.starts_with('/'));
-            }
-        }
+        let home = claude_replay_core::probe::claude_home_from_env(rest, &p.argv);
+        p.claude_home_unknown = home == ClaudeHome::Unknown;
+        p.claude_home = match home {
+            ClaudeHome::At(home) => Some(home.to_string_lossy().into_owned()),
+            ClaudeHome::Default | ClaudeHome::Unknown => None,
+        };
     }
 }
 
 /// `lsof -Fpfn` records → per-pid cwd (the `cwd` fd) and open `.jsonl` paths (the Codex
 /// rollout link). Field format: `p<pid>`, then repeating `f<fd>` + `n<name>` pairs.
 fn apply_lsof(procs: &mut [Proc], out: &str) {
-    let mut cur: Option<u32> = None;
-    let mut fd = String::new();
-    for line in out.lines() {
-        if let Some(pid) = line.strip_prefix('p') {
-            cur = pid.parse().ok();
-        } else if let Some(f) = line.strip_prefix('f') {
-            fd = f.to_string();
-        } else if let Some(name) = line.strip_prefix('n') {
-            let Some(pid) = cur else { continue };
-            let Some(p) = procs.iter_mut().find(|p| p.pid == pid) else {
-                continue;
-            };
-            if fd == "cwd" {
-                p.cwd = Some(name.to_string());
-            } else if name.ends_with(".jsonl") && fd.chars().all(|c| c.is_ascii_digit()) {
-                p.open_jsonl.push(name.to_string());
+    for (pid, files) in claude_replay_core::probe::parse_lsof(out) {
+        if let Some(p) = procs.iter_mut().find(|p| p.pid == pid) {
+            if files.cwd.is_some() {
+                p.cwd = files.cwd;
             }
+            p.open_jsonl.extend(files.jsonl);
         }
     }
 }
@@ -6810,70 +6698,6 @@ mod tests {
             first_word_reads_codex > 0,
             "the first word alone read some as Codex"
         );
-    }
-
-    /// #s266: a scan subprocess that does not finish is given up on within the limit, and the scan
-    /// gets nothing from it rather than waiting; one that finishes is read as before.
-    #[test]
-    fn a_hung_scan_probe_is_given_up_on() {
-        let start = Instant::now();
-        let out = run_bounded(&["sleep", "30"], Duration::from_millis(300));
-        assert_eq!(out, "");
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "waited {:?}",
-            start.elapsed()
-        );
-        assert_eq!(
-            run_bounded(&["echo", "p42"], Duration::from_secs(10)),
-            "p42\n"
-        );
-        assert_eq!(run_bounded(&["/no/such/probe"], Duration::from_secs(1)), "");
-    }
-
-    /// #s266: while a program's abandoned probe is still running, no second probe of it starts —
-    /// a child stuck in the kernel dies only when it leaves it, and each refresh would otherwise
-    /// leave one more. Here the abandoned `sh` leaves a `sleep` holding its output open for a
-    /// second; until that closes, `sh` is not run again, and then it is.
-    #[test]
-    fn an_abandoned_scan_probe_is_not_started_again_while_it_runs() {
-        let started = Instant::now();
-        let given_up = probes_given_up();
-        assert_eq!(
-            run_bounded(
-                &["sh", "-c", "sleep 1 & exec sleep 30"],
-                Duration::from_millis(200)
-            ),
-            ""
-        );
-        // #s819: a lookup can tell its scan went on without this probe.
-        let after_cut = probes_given_up();
-        assert!(after_cut > given_up, "a probe given up on is counted");
-        let marker = std::env::temp_dir().join(format!("cm-probe-guard-{}", std::process::id()));
-        let touch = format!("echo ran > {}", marker.display());
-        assert_eq!(
-            run_bounded(&["sh", "-c", &touch], Duration::from_secs(5)),
-            ""
-        );
-        assert!(
-            probes_given_up() > after_cut,
-            "a probe not started while its program is abandoned is counted too"
-        );
-        assert!(
-            !marker.exists(),
-            "a second sh probe ran while the first was abandoned"
-        );
-        assert!(
-            started.elapsed() < Duration::from_millis(900),
-            "{:?}",
-            started.elapsed()
-        );
-        let ran = (0..60).any(|_| {
-            std::thread::sleep(Duration::from_millis(100));
-            run_bounded(&["sh", "-c", "echo again"], Duration::from_secs(5)) == "again\n"
-        });
-        assert!(ran, "sh is probed again once its abandoned probe has ended");
-        let _ = std::fs::remove_file(&marker);
     }
 
     /// The #112 parsers and link precedence, against fixture strings shaped exactly like

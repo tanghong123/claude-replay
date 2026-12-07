@@ -398,6 +398,41 @@ pub struct Notice {
     pub asks: Vec<String>,
 }
 
+/// What a message another session sent through `agent-monitor relay` (#s819) says of itself
+/// besides its sender's name and its words (#s890, [`Block::PeerText`]'s `relay`): the sender's
+/// Mac, the agent it is for, the transport that typed it, its id, and where it is kept as a note
+/// signed by its sender. Each field is what the envelope wrote, unescaped; an attribute it left
+/// out is `None`. The envelope itself is unsigned: the note on `task` is its proof (#s819), which
+/// is why the pages name that note on the card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Relay {
+    /// The sender's Mac, by its tailnet name (`from-box`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_box: Option<String>,
+    /// The agent it is meant for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The transport that typed it: `herdr` or `tmux`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// The sender's id for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The task whose note holds the same text, signed by its sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// That note's time, as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// How to answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    /// The turn as it was typed (the client's paste, fenced as any paste is): `--json` keeps it as
+    /// the line's `text`, beside this, as a notice's line keeps its prompt (#s754).
+    #[serde(default)]
+    pub typed: String,
+}
+
 /// Words a [`Notice`] quotes: `of` is `draft` (what a person had typed, unsent, when the session
 /// was stopped) or `answering` (the prompt the session was answering when the move ended its turn).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -453,12 +488,19 @@ pub enum Block {
     /// permission mode when the record says (`bypass`, …). `addr` is the address it came from
     /// (`uds:/tmp/cc-socks/<pid>.sock`, `bridge:session_…`), which a reply names as its `to`
     /// (#s355): the fold learns the sender's name for that address from here.
+    ///
+    /// `relay` is set for a message another session sent through `agent-monitor relay` (#s890):
+    /// it reached the session as the person's typed turn, an envelope the relay pasted, and is
+    /// read as Hong decided on #s819, "the same as x-session messages". `from` is the envelope's
+    /// `from-name`, `text` its body, and `relay` the rest of what it says of itself.
     PeerText {
         from: String,
         mode: Option<String>,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         addr: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<Box<Relay>>,
     },
     /// A mid-turn prompt the human submitted while the agent was busy — recorded as
     /// a `queue-operation` `enqueue`, shown as a dim `⧗ queued: …` marker at submit

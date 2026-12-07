@@ -29,7 +29,7 @@
 use crate::fold::FoldPolicy;
 use crate::model::{
     AgentStatus, AttachmentContent, AttachmentKind, Block, BlockKind, CompactTrigger, Hunk,
-    NoticeQuote, SubAgent,
+    NoticeQuote, Relay, SubAgent,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -111,7 +111,7 @@ pub const CLAIMS: &[KindClaim] = &[
         kind: "peer",
         parts: &["md"],
         why: "the `PeerText` arm (#s79) pushes exactly one `md` part, the message, and the \
-              sender rides the head",
+              sender rides the head, as what a relayed message says of itself does (#s890)",
     },
     KindClaim {
         kind: "queue",
@@ -244,6 +244,25 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
             text: "skua-HD here: the release is out.\n\n- pin it with `vendor.sh`\n- then re-run the gate"
                 .into(),
             addr: None,
+            relay: None,
+        },
+        // A message agent-monitor relay typed (#s890): the same card, saying where it came from
+        // and naming the note that proves it.
+        Block::PeerText {
+            from: "Aries".into(),
+            mode: None,
+            text: "Aries, for Hong: the queue has ready work.\n\nRun `taskq claim --next`.".into(),
+            addr: None,
+            relay: Some(Box::new(Relay {
+                from_box: Some("hong-devserver".into()),
+                to: Some("di-agentdev".into()),
+                via: Some("herdr".into()),
+                id: Some("T6698".into()),
+                task: Some("agentdev#s1649".into()),
+                note: Some("2026-12-07T02:15:49Z".into()),
+                reply: Some("note on agentdev#s1649".into()),
+                typed: "typed".into(),
+            })),
         }],
         Queue => vec![Block::QueueEvent {
             text: "and re-run the gate when that lands".into(),

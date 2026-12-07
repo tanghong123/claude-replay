@@ -106,8 +106,10 @@ impl Line<'_> {
         );
         // #s754: a notice from agent-accounts keeps the kind its prompt had (Hong's option 2 on
         // s752), beside the `notice` field below; it opens no turn, as in the fold.
+        // #s890: a message agent-monitor relay typed keeps its line as it was before the fold read
+        // it, the person's prompt as typed: how `--json` should state it is Hong's (#s892).
         let kind = match b {
-            Block::AccountNotice { .. } => "user",
+            Block::AccountNotice { .. } | Block::PeerText { relay: Some(_), .. } => "user",
             _ => block_kind(b).html(),
         };
         o.insert("kind".into(), json!(kind));
@@ -154,6 +156,12 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         }
         Block::QueueEvent { text } => {
             o.insert("text".into(), json!(text));
+        }
+        // #s890: a message agent-monitor relay typed is the line it was before the fold read it,
+        // kind `user` (above) and `text` the turn as typed, and nothing more, until Hong rules on
+        // how the stream states it (#s892).
+        Block::PeerText { relay: Some(r), .. } => {
+            o.insert("text".into(), json!(r.typed));
         }
         Block::PeerText { from, mode, text, .. } => {
             o.insert("text".into(), json!(text));
@@ -441,6 +449,55 @@ mod tests {
         assert_eq!(after["turn"], 0);
         let second = lines.iter().find(|v| v["text"] == "second").unwrap();
         assert_eq!(second["turn"], 1, "the turn after keeps its number");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// #s890: a message agent-monitor relay typed keeps on `--json` the line it was before the fold
+    /// read it, the person's prompt as typed: kind `user`, `text` the turn, and no other key. How
+    /// the stream should state it is Hong's (#s892).
+    #[test]
+    fn a_relayed_message_is_the_user_line_it_was() {
+        let envelope = "<relayed-session-message from-name=\"Aries\" from-box=\"hong-devserver\" to=\"di-agentdev\" via=\"herdr\" id=\"T6698\" task=\"agentdev#s1649\" note=\"2026-12-07T02:15:49Z\" reply=\"note on agentdev#s1649\">\nAries: the queue has ready work.\n</relayed-session-message>";
+        let pasted =
+            format!("\n\n<pasted_content id=\"a1\">\n{envelope}\n</pasted_content id=\"a1\">\n");
+        let user = |text: &str, at: &str| {
+            serde_json::json!({"type": "user", "cwd": "/r", "timestamp": at, "origin": {"kind": "human"}, "message": {"role": "user", "content": text}}).to_string()
+        };
+        let reply = |text: &str, at: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}).to_string()
+        };
+        let p = tmp("relay.jsonl");
+        let lines = [
+            user("first", "2026-12-07T02:00:00Z"),
+            reply("reply one", "2026-12-07T02:00:01Z"),
+            user(&pasted, "2026-12-07T02:15:50Z"),
+            reply("claimed", "2026-12-07T02:15:51Z"),
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let lines: Vec<Value> = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 4, "{lines:#?}");
+        let r = &lines[2];
+        let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["i", "kind", "text", "turn", "turn_ts"],
+            "no key but a prompt's: {r}"
+        );
+        assert_eq!(r["kind"], "user", "the kind its prompt had");
+        assert_eq!(r["turn"], 1, "a turn of its own: {lines:#?}");
+        assert_eq!(
+            r["text"].as_str().unwrap(),
+            format!("\n\n```pasted\n{envelope}\n```\n"),
+            "the turn as typed, its paste a fence as any prompt's: {r}"
+        );
         let _ = std::fs::remove_file(&p);
     }
 

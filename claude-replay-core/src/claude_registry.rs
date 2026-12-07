@@ -6,6 +6,10 @@
 //! the output of `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>`, which the client runs on every platform).
 //! A record counts only while that pid still has that start, so a record left by an earlier
 //! process with a reused pid names nothing. No peer credential file is read.
+//!
+//! The monitor's scan reads it to link a process to its session (#s258), and
+//! [`crate::session_processes`] to say which sessions a live process runs (#s889); it moved here
+//! from the monitor so both believe a record by the same rule.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,8 +19,9 @@ use std::path::{Path, PathBuf};
 /// The client's own bound on the record it writes (262144 bytes).
 const RECORD_LIMIT: u64 = 256 * 1024;
 
+/// Which session a Claude process's own record says it runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Identity {
+pub enum Identity {
     /// No usable record: none written (an older client), or one that could not be verified
     /// (a pid or start that does not match, a file caught mid-write, a file over the bound).
     /// Discovery then works as it did before the record was read.
@@ -30,7 +35,8 @@ pub(crate) enum Identity {
 }
 
 impl Identity {
-    pub(crate) fn session(&self) -> Option<&str> {
+    /// The session this process runs now, the continuation applied.
+    pub fn session(&self) -> Option<&str> {
         match self {
             Self::Verified(session) | Self::Continued { session, .. } => Some(session),
             Self::Missing => None,
@@ -38,7 +44,7 @@ impl Identity {
     }
 
     /// The verified file's identity, before applying any in-memory transcript continuation.
-    pub(crate) fn recorded_session(&self) -> Option<&str> {
+    pub fn recorded_session(&self) -> Option<&str> {
         match self {
             Self::Verified(session) => Some(session),
             Self::Continued { source, .. } => Some(source),
@@ -47,7 +53,7 @@ impl Identity {
     }
 
     /// Whether this process may be the one writing `session`: anything without a record may.
-    pub(crate) fn permits(&self, session: &str) -> bool {
+    pub fn permits(&self, session: &str) -> bool {
         self.session()
             .is_none_or(|registered| registered == session)
     }
@@ -55,13 +61,17 @@ impl Identity {
 
 /// Facts from one record verified against the current PID and process start.
 #[derive(Default)]
-pub(crate) struct Record {
-    pub(crate) identity: Identity,
-    pub(crate) parked_job: Option<String>,
+pub struct Record {
+    /// The session the record names, [`Identity::Missing`] when it could not be verified.
+    pub identity: Identity,
+    /// `parkedJobId` (#s294): the first eight hex digits of the background job the process's
+    /// pane moved its conversation into. The process then shows Claude Code's background-session
+    /// view, and the job's own engine runs that session.
+    pub parked_job: Option<String>,
     /// The session's name as the person gave it (`name`, #s819): what `agent-monitor relay --to`
     /// finds a session by. A name the client made up (`nameSource: derived`) is no name here;
     /// measured on Claude Code 2.1.335, a name set with `--name` or `/rename` says `user`.
-    pub(crate) name: Option<String>,
+    pub name: Option<String>,
 }
 
 /// The name a record gives its session (#s819): `name`, unless the client derived it.
@@ -80,10 +90,10 @@ fn given_name(record: &Value) -> Option<String> {
 /// ended with background shells still running), `waiting`, as Claude Code 2.1.335 writes it. Read
 /// fresh, with the process's start, and only while the record still names `session`: `None` when
 /// the record cannot be verified, `Some("unknown")` when it carries no status.
-pub(crate) fn status_now(dir: &Path, pid: u32, session: &str) -> Option<String> {
+pub fn status_now(dir: &Path, pid: u32, session: &str) -> Option<String> {
     // SAFETY: geteuid has no preconditions and only reads this process's effective UID.
     let uid = unsafe { libc::geteuid() };
-    let starts = process_starts(&[pid], uid);
+    let starts = process_starts(&[pid], uid).unwrap_or_default();
     let path = dir.join(format!("{pid}.json"));
     let record = retry_partial(|| attempt(&path, uid))?;
     let named = validated_session(&record, pid, starts.get(&pid).map(String::as_str))?;
@@ -100,8 +110,9 @@ pub(crate) fn status_now(dir: &Path, pid: u32, session: &str) -> Option<String> 
 }
 
 /// Read the record of each `(pid, sessions directory)` pair, for processes already known to be
-/// Claude. The starts come from one bounded `ps`; a process `ps` does not report reads Missing.
-pub(crate) fn scan(targets: &[(u32, PathBuf)]) -> HashMap<u32, Record> {
+/// Claude. The starts come from one bounded `ps`; a process `ps` does not report reads Missing,
+/// and so does every process when that `ps` gave no answer.
+pub fn scan(targets: &[(u32, PathBuf)]) -> HashMap<u32, Record> {
     if targets.is_empty() {
         return HashMap::new();
     }
@@ -109,7 +120,7 @@ pub(crate) fn scan(targets: &[(u32, PathBuf)]) -> HashMap<u32, Record> {
     // `libc`'s, so the UID is known without creating a probe file in a scratch directory.
     let uid = unsafe { libc::geteuid() };
     let pids: Vec<u32> = targets.iter().map(|(pid, _)| *pid).collect();
-    let starts = process_starts(&pids, uid);
+    let starts = process_starts(&pids, uid).unwrap_or_default();
     targets
         .iter()
         .map(|(pid, dir)| {
@@ -129,7 +140,9 @@ enum Attempt {
     Record(Value),
 }
 
-fn read_record(dir: &Path, pid: u32, uid: u32, start: Option<&str>) -> Option<Record> {
+/// The record `dir/<pid>.json`, verified against `pid` and its `start` as [`process_starts`]
+/// reads it, in a file `uid` owns. `None` when there is no usable record.
+pub(crate) fn read_record(dir: &Path, pid: u32, uid: u32, start: Option<&str>) -> Option<Record> {
     let path = dir.join(format!("{pid}.json"));
     let record = retry_partial(|| attempt(&path, uid))?;
     let session = validated_session(&record, pid, start)?;
@@ -216,24 +229,32 @@ fn validated_session(record: &Value, pid: u32, start: Option<&str>) -> Option<St
         return None;
     }
     let session = record.get("sessionId")?.as_str()?;
-    crate::index::is_uuid(session).then(|| session.to_string())
+    crate::discover::is_uuid(session).then(|| session.to_string())
+}
+
+/// The `ps` that reads each pid's start, as [`process_starts`] runs it: the C locale and UTC.
+pub(crate) const STARTS_ENV: [(&str, &str); 2] = [("TZ", "UTC"), ("LC_ALL", "C")];
+
+/// The arguments of that `ps` for `pids`, joined with commas.
+pub(crate) fn starts_argv(pids: &str) -> [&str; 5] {
+    ["ps", "-p", pids, "-o", "pid=,uid=,lstart="]
 }
 
 /// Each pid's start as `ps -o lstart=` prints it in the C locale and UTC, the form the client
-/// stores, on macOS and Linux alike. Bounded like every scan probe (`run_bounded`): a `ps` that
-/// does not answer gives no starts, and every record reads Missing for that scan.
-fn process_starts(pids: &[u32], uid: u32) -> HashMap<u32, String> {
+/// stores, on macOS and Linux alike, for the processes this user owns. Bounded like every scan
+/// probe ([`crate::probe::run_bounded_env`]): `None` when that `ps` did not answer.
+pub fn process_starts(pids: &[u32], uid: u32) -> Option<HashMap<u32, String>> {
     let pids = pids
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let out = crate::index::run_bounded_env(
-        &["ps", "-p", &pids, "-o", "pid=,uid=,lstart="],
-        &[("TZ", "UTC"), ("LC_ALL", "C")],
-        crate::index::SCAN_PROBE_LIMIT,
-    );
-    parse_process_starts(&out, uid)
+    let out = crate::probe::run_bounded_env(
+        &starts_argv(&pids),
+        &STARTS_ENV,
+        crate::probe::SCAN_PROBE_LIMIT,
+    )?;
+    Some(parse_process_starts(&out, uid))
 }
 
 /// `pid uid lstart` lines → each start of a process this user owns.

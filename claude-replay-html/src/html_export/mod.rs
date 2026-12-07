@@ -17,7 +17,7 @@ use crate::diff::{diff_row_groups, DiffKind};
 use crate::fold::FoldPolicy;
 use crate::highlight;
 use crate::model::{
-    AssistantPhase, AttachmentContent, Block, Inbox, LoadedAttachment, Notice, ReplyContext,
+    AssistantPhase, AttachmentContent, Block, Inbox, LoadedAttachment, Notice, Relay, ReplyContext,
     ReplyResponse, ToolStatus,
 };
 use crate::present::{
@@ -866,6 +866,26 @@ fn peer_label(from: &str, text: &str, max: usize) -> String {
     }
 }
 
+/// What a relayed message says of itself, for its card's head (#s890): each field the envelope
+/// gave, under the envelope's own names. What was typed (the envelope) stays in the transcript.
+fn relay_json(r: &Relay) -> Value {
+    let mut o = Map::new();
+    for (k, v) in [
+        ("box", &r.from_box),
+        ("to", &r.to),
+        ("via", &r.via),
+        ("id", &r.id),
+        ("task", &r.task),
+        ("note", &r.note),
+        ("reply", &r.reply),
+    ] {
+        if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+            o.insert(k.into(), json!(v));
+        }
+    }
+    Value::Object(o)
+}
+
 fn label_of(text: &str, max: usize) -> String {
     let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= max {
@@ -1408,7 +1428,11 @@ impl Emitter<'_> {
             // nothing that means "what the person typed" (the `u:` class, the right-hand bubble)
             // claims it. The body is the message alone, rendered as Markdown like a reply.
             Block::PeerText {
-                from, mode, text, ..
+                from,
+                mode,
+                text,
+                relay,
+                ..
             } => {
                 self.turn += 1;
                 let id = format!("t{}", self.turn);
@@ -1421,6 +1445,12 @@ impl Emitter<'_> {
                 head.insert("from".into(), json!(from));
                 if let Some(m) = mode {
                     head.insert("mode".into(), json!(m));
+                }
+                // #s890: a message agent-monitor relay typed says where it came from and where the
+                // note that proves it is; the card shows both. What was typed is the envelope, kept
+                // in the transcript, so it is not repeated here.
+                if let Some(r) = relay {
+                    head.insert("relay".into(), relay_json(r));
                 }
                 body.push(json!({ "p": "md", "h": md_html(text) }));
             }
@@ -7862,6 +7892,7 @@ mod tests {
                 mode: None,
                 text: "hello".into(),
                 addr: None,
+                relay: None,
             },
             Block::UserText("untimed".into()),
         ];

@@ -45,4 +45,37 @@ function inboxChips(inbox, fmtTime) {
 /** What the folded instructions' control says. */
 const INBOX_DO_LABEL = "Instructions for the agent";
 
-export { inboxOf, inboxChips, INBOX_DO_LABEL };
+/** A message another session sent through `agent-monitor relay` (#s890), drawn as another
+ *  session's message: the peer record's `head.relay` when a page can draw it, else null. Its
+ *  fields are the envelope's (`box`, `to`, `via`, `id`, `task`, `note`, `reply`), each present only
+ *  where the envelope gave it. */
+function relayOf(head) {
+  const v = head && head.relay;
+  return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+
+/** What a relayed message's card head says beside its sender: `what`, in place of "another
+ *  session", and its chips, `{ text, title, cls }`: the task whose note holds it, signed by its
+ *  sender (the envelope itself is unsigned), and how to answer where that is not a note on the
+ *  same task. */
+function relayHead(relay) {
+  const s = v => (typeof v === "string" ? v : "");
+  let what = "relayed";
+  if (s(relay.box)) what += " from " + relay.box;
+  if (s(relay.via)) what += " via " + relay.via;
+  const whatTitle = "Typed into this session by agent-monitor relay" + (s(relay.to) ? ", for " + relay.to : "") + (s(relay.id) ? " (" + relay.id + ")" : "");
+  const chips = [];
+  if (s(relay.task)) {
+    chips.push({
+      text: relay.task,
+      title: "Its sender's note on " + relay.task + " holds the same text, signed" + (s(relay.note) ? " (" + relay.note + ")" : ""),
+      cls: "task",
+    });
+  }
+  if (s(relay.reply) && relay.reply !== "note on " + s(relay.task)) {
+    chips.push({ text: "reply: " + relay.reply, title: "How to answer it", cls: "reply" });
+  }
+  return { what, whatTitle, chips };
+}
+
+export { inboxOf, inboxChips, INBOX_DO_LABEL, relayOf, relayHead };

@@ -623,10 +623,46 @@ fn push_inbox(
             mode: p.mode,
             text: p.text,
             addr: p.addr,
+            relay: None,
         });
     } else {
         out.push(Block::UserText(text));
     }
+}
+
+/// #s890 mirror of the fold's `PeerText` arm for a message agent-monitor relay typed: a queued
+/// copy popped by the text it would otherwise be, then the session's message it is.
+#[cfg(test)]
+fn push_relay(
+    m: Message,
+    out: &mut Vec<Block>,
+    queue: Option<(&mut Vec<QueueItem>, &mut Vec<BlockIndex>)>,
+) {
+    let Message::PeerText {
+        from,
+        mode,
+        text,
+        queued,
+        addr,
+        relay,
+    } = m
+    else {
+        return;
+    };
+    if let (Some((queue, suppress)), Some(raw)) = (queue, queued.as_deref()) {
+        if let Some(pos) = queue.iter().position(|q| q.content == raw.trim()) {
+            if let Some(mi) = queue.remove(pos).marker_idx {
+                suppress.push(mi);
+            }
+        }
+    }
+    out.push(Block::PeerText {
+        from,
+        mode,
+        text,
+        addr,
+        relay,
+    });
 }
 
 /// #s754 mirror of the fold's `AccountNotice` arm: the queued copy popped by its text, then the
@@ -6226,16 +6262,20 @@ fn decode_record(
                     text: p.body,
                     queued: None,
                     addr: p.addr,
+                    relay: None,
                 });
                 return;
             }
             // #s272: a relayed message from the person, verified, is the whole prompt; and so is a
-            // notice from agent-accounts, verified (#s754).
+            // notice from agent-accounts, verified (#s754), and a message agent-monitor relay typed
+            // (#s890).
             if let Some(m) = (injected == Injected::No && relayable(v))
                 .then(|| {
                     let s = content.as_str()?;
                     let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                    inbox_message(s, text).or_else(|| notice_message(s, text, false))
+                    inbox_message(s, text)
+                        .or_else(|| notice_message(s, text, false))
+                        .or_else(|| relay_message(s, text))
                 })
                 .flatten()
             {
@@ -6476,17 +6516,21 @@ fn decode_record(
                                     text: peer.body,
                                     queued: Some(fence_pasted(p).into_owned()),
                                     addr: peer.addr,
+                                    relay: None,
                                 }),
                         );
                     } else if let Some(m) = (!meta && relayable(v) && a.is_some_and(relayable))
                         .then(|| {
                             let text = || fence_pasted(p).into_owned();
-                            inbox_message(p, text).or_else(|| notice_message(p, text, true))
+                            inbox_message(p, text)
+                                .or_else(|| notice_message(p, text, true))
+                                .or_else(|| relay_message(p, text))
                         })
                         .flatten()
                     {
                         // #s272: picked up mid-turn, which is how most of them arrive; and a
-                        // notice typed while the agent works (#s754).
+                        // notice typed while the agent works (#s754), or a relayed message
+                        // (#s890).
                         msgs.push(m);
                     } else {
                         msgs.push(Message::AttachmentPrompt {
@@ -8056,16 +8100,19 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         mode: p.mode,
                         text: p.body,
                         addr: p.addr,
+                        relay: None,
                     });
                     continue;
                 }
                 // #s272 mirror of the decode's `UserInbox`, and of the fold's first-id rule; #s754
-                // mirror of its `AccountNotice`.
+                // mirror of its `AccountNotice`; #s890 of a relayed message's `PeerText`.
                 if let Some(m) = (injection == Injected::No && relayable(&v))
                     .then(|| {
                         let s = content.as_str()?;
                         let text = || fence_pasted(&strip_caveat(s)).into_owned();
-                        inbox_message(s, text).or_else(|| notice_message(s, text, false))
+                        inbox_message(s, text)
+                            .or_else(|| notice_message(s, text, false))
+                            .or_else(|| relay_message(s, text))
                     })
                     .flatten()
                 {
@@ -8074,6 +8121,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         Message::AccountNotice { .. } => {
                             push_notice(m, &mut out, queued, &mut notice_ids)
                         }
+                        Message::PeerText { .. } => push_relay(m, &mut out, queued),
                         _ => push_inbox(m, &mut out, queued, &mut inbox_ids),
                     }
                     continue;
@@ -8424,20 +8472,26 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                         mode: peer.mode,
                                         text: peer.body,
                                         addr: peer.addr,
+                                        relay: None,
                                     }),
                                 },
                                 // #s272 mirror: a relayed message picked up mid-turn; #s754: a
-                                // notice typed while the agent works.
+                                // notice typed while the agent works; #s890: a message
+                                // agent-monitor relay typed.
                                 None => match (!meta && relayable(&v) && a.is_some_and(relayable))
                                     .then(|| {
                                         let text = || p.to_string();
                                         inbox_message(raw, text)
                                             .or_else(|| notice_message(raw, text, true))
+                                            .or_else(|| relay_message(raw, text))
                                     })
                                     .flatten()
                                 {
                                     Some(m @ Message::AccountNotice { .. }) => {
                                         push_notice(m, &mut out, None, &mut notice_ids)
+                                    }
+                                    Some(m @ Message::PeerText { .. }) => {
+                                        push_relay(m, &mut out, None)
                                     }
                                     Some(m) => push_inbox(m, &mut out, None, &mut inbox_ids),
                                     None => out.push(Block::UserText(p.into_owned())),
@@ -9272,6 +9326,23 @@ fn notice_message(raw: &str, text: impl FnOnce() -> String, mid_turn: bool) -> O
         text: text(),
         notice: Box::new(notice),
         mid_turn,
+    })
+}
+
+/// A message another session sent through `agent-monitor relay` (#s890), when `raw` is its
+/// envelope ([`super::relay::read`]): another session's message from the envelope's `from-name`,
+/// as Hong decided on #s819 ("the same as x-session messages"), never the person's prompt. It
+/// reached the session as a typed prompt, so a queued copy of it is popped by the text it would
+/// otherwise be (#52), whether it arrived as the user record or the pickup.
+fn relay_message(raw: &str, text: impl FnOnce() -> String) -> Option<Message> {
+    let r = super::relay::read(raw, text)?;
+    Some(Message::PeerText {
+        from: r.from,
+        mode: None,
+        text: r.body,
+        queued: Some(r.relay.typed.clone()),
+        addr: None,
+        relay: Some(Box::new(r.relay)),
     })
 }
 
@@ -11524,6 +11595,101 @@ mod tests {
         assert!(
             streamed.iter().any(|b| output(b)
                 || matches!(b, Block::Thinking { tools, .. } if tools.iter().any(output))),
+            "inside a tool result it is output: {streamed:#?}"
+        );
+    }
+
+    /// #s890: a message agent-monitor relay typed is its sender's, another session's message, on
+    /// both parse paths: typed between turns as a whole paste (the shape measured on 2026-12-07,
+    /// every one of the 70 on the Mac they reach), or picked up mid-turn with no queued marker
+    /// left. A sub-agent's prompt, a pickup of another origin, words around the paste, and the
+    /// envelope inside a tool's output stay what they were.
+    #[test]
+    fn a_message_agent_monitor_relay_typed_is_its_senders_on_both_parse_paths() {
+        use crate::agents::claude::relay::tests::REAL;
+        let wrapped = |s: &str| {
+            format!("\n\n<pasted_content id=\"608f\">\n{s}\n</pasted_content id=\"608f\">\n")
+        };
+        let second = REAL
+            .replace("T6698-1796609746605", "T6699")
+            .replace("You are idle", "Still idle");
+        let user = |at: &str, content: &str| {
+            serde_json::json!({"type": "user", "timestamp": at, "origin": {"kind": "human"}, "promptSource": "typed", "turnOrigin": "human", "entrypoint": "cli", "message": {"role": "user", "content": content}}).to_string()
+        };
+        let lines = [
+            user("2026-12-07T02:15:50.000Z", &wrapped(REAL)),
+            r#"{"type":"assistant","timestamp":"2026-12-07T02:15:55.000Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_r1","name":"Bash","input":{"command":"taskq claim --next"}}]}}"#.to_string(),
+            serde_json::json!({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-07T02:15:56.000Z", "content": wrapped(&second)}).to_string(),
+            serde_json::json!({"type": "user", "timestamp": "2026-12-07T02:15:57.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": REAL}]}}).to_string(),
+            serde_json::json!({"type": "attachment", "timestamp": "2026-12-07T02:15:58.000Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": wrapped(&second)}}).to_string(),
+            r#"{"type":"assistant","timestamp":"2026-12-07T02:15:59.000Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"claimed"}]}}"#.to_string(),
+            // Words around the paste: the person's prompt quoting one.
+            user("2026-12-07T02:16:00.000Z", &format!("look at this:{}", wrapped(REAL))),
+            // A sub-agent's prompt, and a pickup whose origin is not a person: never a relay.
+            serde_json::json!({"type": "user", "timestamp": "2026-12-07T02:17:00.000Z", "isSidechain": true, "message": {"role": "user", "content": wrapped(REAL)}}).to_string(),
+            serde_json::json!({"type": "attachment", "timestamp": "2026-12-07T02:18:00.000Z", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "task-notification"}, "prompt": wrapped(REAL)}}).to_string(),
+        ];
+        let jsonl = lines.join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(lines.iter(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+
+        let relays: Vec<(&str, &str, &Relay)> = streamed
+            .iter()
+            .filter_map(|b| match b {
+                Block::PeerText {
+                    from,
+                    text,
+                    relay: Some(r),
+                    ..
+                } => Some((from.as_str(), text.as_str(), &**r)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(relays.len(), 2, "{streamed:#?}");
+        let (from, text, r) = relays[0];
+        assert_eq!(from, "Aries");
+        assert!(text.starts_with("Aries: [Aries] You are idle"), "{text}");
+        assert!(!text.contains("relayed-session-message"), "{text}");
+        assert_eq!(
+            (r.from_box.as_deref(), r.task.as_deref(), r.via.as_deref()),
+            (
+                Some("hong-devserver"),
+                Some("agentdev#s1649"),
+                Some("herdr")
+            )
+        );
+        assert!(r.typed.contains("<relayed-session-message"), "{}", r.typed);
+        assert_eq!(relays[1].2.id.as_deref(), Some("T6699"));
+        assert!(relays[1].1.starts_with("Aries: [Aries] Still idle"));
+        assert!(
+            r.typed.contains("```pasted\n<relayed-session-message"),
+            "what was typed is kept as the paste it was, a fence as any prompt's: {}",
+            r.typed
+        );
+        assert!(
+            !streamed
+                .iter()
+                .any(|b| matches!(b, Block::QueueEvent { .. })),
+            "a relay picked up mid-turn leaves no queued marker: {streamed:#?}"
+        );
+        // Each relay is a turn, the person's prompt after them a turn of their own; a sub-agent's
+        // prompt and a task notification's pickup stay the text they were.
+        let turns: Vec<&Block> = streamed.iter().filter(|b| b.opens_turn()).collect();
+        assert_eq!(turns.len(), 5, "{turns:#?}");
+        assert!(
+            matches!(turns[0], Block::PeerText { relay: Some(_), .. })
+                && matches!(turns[1], Block::PeerText { relay: Some(_), .. })
+                && matches!(turns[2], Block::UserText(t) if t.starts_with("look at this:"))
+                && turns[3..].iter().all(
+                    |b| matches!(b, Block::UserText(t) if t.contains("<relayed-session-message"))
+                ),
+            "{turns:#?}"
+        );
+        assert!(
+            streamed.iter().any(|b| matches!(b, Block::ToolResult(t) if t.contains("<relayed-session-message"))
+                || matches!(b, Block::Thinking { tools, .. } if tools.iter().any(|t| format!("{t:?}").contains("relayed-session-message")))
+                || format!("{b:?}").contains("toolu_r1") && format!("{b:?}").contains("relayed-session-message")),
             "inside a tool result it is output: {streamed:#?}"
         );
     }
