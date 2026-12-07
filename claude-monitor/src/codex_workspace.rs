@@ -2,12 +2,183 @@
 //! Monitor readers available. Execution policy belongs to `codex_gateway`.
 
 use crate::codex_gateway::runtime::{NativeRuntime, RuntimeConfig};
-use crate::codex_gateway::Config;
+use crate::codex_gateway::{Config, Gateway, ReceiptUsage};
 use crate::index::Index;
 use claude_replay_core::Agent;
 use claude_replay_html::{HttpReply, HttpResponse, Request, RouteHandler, StreamingRouteHandler};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How often the receipt store's usage is read while native mode is activated (#s771). Activation
+/// and every native write read it too, so this clock is there for what this Monitor does not do
+/// itself: another Monitor writing the same store, and a store that stops answering. A store
+/// grows by one identity per native action, and the warning comes 10,000 identities before the
+/// cap, so a minute is far finer than the store can move; and each read is one SQLite count,
+/// which costs nothing at that rate.
+pub const RECEIPT_WATCH_INTERVAL: Duration = Duration::from_secs(60);
+
+/// A reading older than this is served as stale, and the page treats it as one it could not make:
+/// three missed clock reads mean the reads themselves are stuck (one waits on the store's lock).
+const RECEIPT_STALE_AFTER: Duration = Duration::from_secs(3 * 60);
+
+/// What can say how full the receipt store is: the gateway, or a test's stand-in.
+pub trait ReceiptSource: Send + Sync {
+    fn receipt_usage(&self) -> anyhow::Result<ReceiptUsage>;
+}
+
+impl ReceiptSource for Gateway {
+    fn receipt_usage(&self) -> anyhow::Result<ReceiptUsage> {
+        Gateway::receipt_usage(self)
+    }
+}
+
+/// The latest reading of the receipt store's usage, kept for the status route (#s771).
+///
+/// The design (`design/codex-native-permissions.md`, "Durable receipts and compatibility") has the
+/// host read [`Gateway::receipt_usage`] after activation, after completed actions and on a clock
+/// while activated, and keeps `status()` free of database I/O. So the reads happen at those
+/// points, never on the status route, which serves what the last one found ([`ReceiptWatch::json`]).
+/// A read is made outside the lock and stored under it, so the status route never waits on the
+/// store. A failed read replaces the last success and carries no counts: what is served is never
+/// room nobody read.
+#[derive(Default)]
+pub struct ReceiptWatch {
+    state: Mutex<WatchState>,
+    tickets: AtomicU64,
+}
+
+#[derive(Default)]
+struct WatchState {
+    latest: Option<Reading>,
+    /// When the last successful read was made, and whether it warned. A failed read keeps the
+    /// warning: nothing frees room in the store by itself, so a store that was nearly full is
+    /// still nearly full when a read fails.
+    last_success: Option<(SystemTime, bool)>,
+    /// The ticket of the reading stored, and the first ticket a reading may have to be stored at
+    /// all: a read that started before a stop is never stored after it, and an older read that
+    /// ends late never replaces a newer one.
+    stored: u64,
+    floor: u64,
+}
+
+struct Reading {
+    at: SystemTime,
+    clock: Instant,
+    result: Result<ReceiptUsage, String>,
+}
+
+fn epoch_ms(at: SystemTime) -> u64 {
+    at.duration_since(SystemTime::UNIX_EPOCH)
+        .map(|age| age.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl ReceiptWatch {
+    /// Read the store's usage through `read` and keep what it says, success or failure.
+    pub fn observe(&self, read: impl FnOnce() -> anyhow::Result<ReceiptUsage>) {
+        let ticket = self.tickets.fetch_add(1, Ordering::SeqCst) + 1;
+        let result = read().map_err(|error| format!("{error:#}"));
+        let reading = Reading {
+            at: SystemTime::now(),
+            clock: Instant::now(),
+            result,
+        };
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if ticket < state.floor || ticket <= state.stored {
+            return;
+        }
+        state.stored = ticket;
+        if let Ok(usage) = &reading.result {
+            state.last_success = Some((reading.at, usage.should_warn()));
+        }
+        state.latest = Some(reading);
+    }
+
+    /// Forget every reading: native mode was switched off, and what it read says nothing about
+    /// the store the next activation opens.
+    pub fn clear(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.floor = self.tickets.load(Ordering::SeqCst) + 1;
+        state.latest = None;
+        state.last_success = None;
+    }
+
+    /// What the status route serves as `receiptUsage`: `null` before a first reading; else the
+    /// reading, `ok` saying whether it succeeded, when it was made (`observedAtMs`, and its age on
+    /// the server's own clock, `ageSeconds`, with `stale` past three missed clock reads), and
+    /// `shouldWarn`. A success carries the counts; a failure carries `error` and no counts, its
+    /// `shouldWarn` being the last success's (`lastReadAtMs`), since a failed read cannot say the
+    /// store has room again.
+    pub fn json(&self) -> Value {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(reading) = &state.latest else {
+            return Value::Null;
+        };
+        let age = reading.clock.elapsed();
+        let mut value = json!({
+            "observedAtMs": epoch_ms(reading.at),
+            "ageSeconds": age.as_secs(),
+            "stale": age > RECEIPT_STALE_AFTER,
+        });
+        match &reading.result {
+            Ok(usage) => {
+                value["ok"] = json!(true);
+                value["actionIdentities"] = json!(usage.action_identities);
+                value["queueSteerIdentities"] = json!(usage.queue_steer_identities);
+                value["limitPerStore"] = json!(usage.limit_per_store);
+                value["warningAt"] = json!(usage.warning_at);
+                value["shouldWarn"] = json!(usage.should_warn());
+            }
+            Err(error) => {
+                value["ok"] = json!(false);
+                value["error"] = json!(error);
+                value["shouldWarn"] = json!(state.last_success.is_some_and(|(_, warn)| warn));
+                value["lastReadAtMs"] = json!(state.last_success.map(|(at, _)| epoch_ms(at)));
+            }
+        }
+        value
+    }
+}
+
+/// Read the store on a clock while native mode is activated (#s771). `source` answers `None` once
+/// the runtime is gone, which ends the thread, and `Some(None)` while native mode is off, when
+/// nothing is read.
+pub fn spawn_receipt_ticker(
+    watch: Arc<ReceiptWatch>,
+    interval: Duration,
+    source: impl Fn() -> Option<Option<Arc<dyn ReceiptSource>>> + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("codex-receipt-watch".to_owned())
+        .spawn(move || loop {
+            std::thread::sleep(interval);
+            match source() {
+                None => return,
+                Some(None) => {}
+                Some(Some(store)) => watch.observe(|| store.receipt_usage()),
+            }
+        })
+}
+
+/// The runtime's gateway as the ticker reads it: `None` once the runtime is gone.
+fn ticker_source(runtime: Weak<NativeRuntime>) -> Option<Option<Arc<dyn ReceiptSource>>> {
+    let runtime = runtime.upgrade()?;
+    Some(
+        runtime
+            .gateway()
+            .map(|gateway| gateway as Arc<dyn ReceiptSource>),
+    )
+}
+
+/// `status` with the latest receipt reading merged in, as every native lifecycle reply carries it.
+fn with_receipts(mut status: Value, watch: &ReceiptWatch) -> Value {
+    if status.is_object() {
+        status["receiptUsage"] = watch.json();
+    }
+    status
+}
 
 /// Only static Home Screen icons and manifests bypass authentication.
 /// The ordinary gate's 401 page links to its built-in pairing page.
@@ -46,6 +217,25 @@ pub fn handler(
     index: Arc<Index>,
     paired: claude_replay_html::PairLatch,
 ) -> StreamingRouteHandler {
+    let watch = Arc::new(ReceiptWatch::default());
+    let weak = Arc::downgrade(&runtime);
+    if let Err(error) = spawn_receipt_ticker(watch.clone(), RECEIPT_WATCH_INTERVAL, move || {
+        ticker_source(weak.clone())
+    }) {
+        // Activation and every native write still read the store; only the clock is lost.
+        eprintln!("agent-monitor: cannot start the native receipt usage clock: {error}");
+    }
+    handler_with(legacy, runtime, index, paired, watch)
+}
+
+/// [`handler`] with the receipt reading it serves given, and no clock started (a test's).
+fn handler_with(
+    legacy: RouteHandler,
+    runtime: Arc<NativeRuntime>,
+    index: Arc<Index>,
+    paired: claude_replay_html::PairLatch,
+    watch: Arc<ReceiptWatch>,
+) -> StreamingRouteHandler {
     struct Ownership(std::sync::Weak<NativeRuntime>);
     impl crate::index::NativeSessions for Ownership {
         fn is_active(&self) -> bool {
@@ -81,7 +271,9 @@ pub fn handler(
                 if !request.origin_ok {
                     return HttpResponse::forbidden("cross-origin native status refused").into();
                 }
-                return HttpResponse::json(runtime.status().to_string()).into();
+                // The last reading only: this route never reads the receipt store (#s771).
+                return HttpResponse::json(with_receipts(runtime.status(), &watch).to_string())
+                    .into();
             }
             if let Some(deny) = request.deny_write() {
                 return deny.into();
@@ -90,7 +282,8 @@ pub fn handler(
                 return match runtime.deactivate() {
                     Ok(status) => {
                         index.native_sessions_changed();
-                        HttpResponse::json(status.to_string()).into()
+                        watch.clear();
+                        HttpResponse::json(with_receipts(status, &watch).to_string()).into()
                     }
                     Err(error) => {
                         let busy = matches!(error, claude_monitor_codex::DisconnectError::Busy(_));
@@ -121,7 +314,10 @@ pub fn handler(
             return match runtime.activate(body["startIfMissing"].as_bool().expect("validated")) {
                 Ok(status) => {
                     index.native_sessions_changed();
-                    HttpResponse::json(status.to_string()).into()
+                    if let Some(gateway) = runtime.gateway() {
+                        watch.observe(|| gateway.receipt_usage());
+                    }
+                    HttpResponse::json(with_receipts(status, &watch).to_string()).into()
                 }
                 Err(error) => {
                     let mut reply = HttpResponse::json(json!({"ok":false,"error":{"code":"native_start_failed","message":format!("{error:#}")}}).to_string());
@@ -148,6 +344,11 @@ pub fn handler(
                 return HttpReply::events(initial, receiver);
             }
             if let Some(reply) = gateway.route(request) {
+                // Every native write the gateway answered may have claimed an identity, or been
+                // refused at the cap: read the store again once it has (#s771).
+                if request.method == "POST" {
+                    watch.observe(|| gateway.receipt_usage());
+                }
                 return reply.into();
             }
             if let Some(reply) = deny_legacy_codex_write(request, |id| {
@@ -679,6 +880,258 @@ mod tests {
         assert_eq!(render_route(&request).code, "400 Bad Request");
         request.origin_ok = false;
         assert_eq!(render_route(&request).code, "403 Forbidden");
+    }
+
+    fn inert_runtime(root: &std::path::Path) -> Arc<NativeRuntime> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        NativeRuntime::new(RuntimeConfig {
+            gateway: Config {
+                endpoint: format!("ws://127.0.0.1:{port}"),
+                allowed_roots: vec![root.to_owned()],
+                state_path: root.join("receipts.sqlite3"),
+            },
+            binary: root.join("missing-codex"),
+            home: root.join("codex-home"),
+            log_path: root.join("native.log"),
+        })
+        .unwrap()
+    }
+
+    fn ask(serve: &StreamingRouteHandler, method: &'static str, name: &'static str) -> Value {
+        match serve(&Request {
+            method,
+            name,
+            query: "",
+            body: b"",
+            authenticated: true,
+            origin_ok: true,
+            masked: false,
+        }) {
+            HttpReply::Buffered(reply) => {
+                assert!(
+                    reply.code.starts_with("200"),
+                    "{name}: {} {}",
+                    reply.code,
+                    String::from_utf8_lossy(&reply.body)
+                );
+                serde_json::from_slice(&reply.body).unwrap()
+            }
+            HttpReply::Events(_) => panic!("{name} answered with an event stream"),
+        }
+    }
+
+    fn usage(action_identities: u64, queue_steer_identities: u64) -> ReceiptUsage {
+        ReceiptUsage {
+            action_identities,
+            queue_steer_identities,
+            limit_per_store: 100_000,
+            warning_at: 90_000,
+        }
+    }
+
+    /// #s771: the status and stop replies say what the receipt store was last read to hold, as
+    /// `receiptUsage`, `null` while native mode is off and nothing has been read.
+    #[test]
+    fn native_status_and_stop_replies_carry_the_receipt_reading() {
+        let root = std::env::temp_dir().join(format!("cm-native-receipts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("static")).unwrap();
+        let index = Arc::new(Index::new(root.clone(), root.join("state"), Vec::new()));
+        let fallback = root.join("static");
+        let legacy: RouteHandler = Arc::new(move |request: &Request| {
+            claude_replay_html::service_routes(None, &fallback, request)
+        });
+        let serve = handler(
+            legacy,
+            inert_runtime(&root),
+            index,
+            claude_replay_html::PairLatch::with_token("t"),
+        );
+        let status = ask(&serve, "GET", "api/codex/status");
+        assert_eq!(
+            status.get("receiptUsage"),
+            Some(&Value::Null),
+            "a status with nothing read says so: {status}"
+        );
+        let stopped = ask(&serve, "POST", "api/codex/stop");
+        assert_eq!(stopped.get("receiptUsage"), Some(&Value::Null), "{stopped}");
+        assert!(
+            !root.join("receipts.sqlite3").exists(),
+            "neither reply opened the receipt store"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s771: the status route serves the last reading as it was kept, never reading the store
+    /// itself; a failed read is served as a failure with no counts, keeping the last warning; and
+    /// switching native mode off forgets the reading.
+    #[test]
+    fn the_status_route_serves_the_kept_reading_and_stop_forgets_it() {
+        let root =
+            std::env::temp_dir().join(format!("cm-native-receipt-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("static")).unwrap();
+        let index = Arc::new(Index::new(root.clone(), root.join("state"), Vec::new()));
+        let fallback = root.join("static");
+        let legacy: RouteHandler = Arc::new(move |request: &Request| {
+            claude_replay_html::service_routes(None, &fallback, request)
+        });
+        let watch = Arc::new(ReceiptWatch::default());
+        let serve = handler_with(
+            legacy,
+            inert_runtime(&root),
+            index,
+            claude_replay_html::PairLatch::with_token("t"),
+            watch.clone(),
+        );
+        watch.observe(|| Ok(usage(90_000, 12)));
+        let reading = &ask(&serve, "GET", "api/codex/status")["receiptUsage"];
+        assert_eq!(reading["ok"], true);
+        assert_eq!(reading["actionIdentities"], 90_000);
+        assert_eq!(reading["queueSteerIdentities"], 12);
+        assert_eq!(reading["limitPerStore"], 100_000);
+        assert_eq!(reading["warningAt"], 90_000);
+        assert_eq!(reading["shouldWarn"], true);
+        assert_eq!(reading["stale"], false);
+        assert!(reading["observedAtMs"].as_u64().unwrap() > 0);
+        assert_eq!(
+            ask(&serve, "GET", "api/codex/status")["receiptUsage"],
+            *reading,
+            "a second status read the same reading, not the store"
+        );
+        watch.observe(|| Err(anyhow::anyhow!("database is locked")));
+        let failed = ask(&serve, "GET", "api/codex/status")["receiptUsage"].clone();
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["error"], "database is locked");
+        assert_eq!(
+            failed["shouldWarn"], true,
+            "a failed read keeps the warning"
+        );
+        assert_eq!(failed["lastReadAtMs"], reading["observedAtMs"]);
+        for count in [
+            "actionIdentities",
+            "queueSteerIdentities",
+            "limitPerStore",
+            "warningAt",
+        ] {
+            assert!(
+                failed.get(count).is_none(),
+                "a failed read shows no {count}"
+            );
+        }
+        assert_eq!(
+            ask(&serve, "POST", "api/codex/stop")["receiptUsage"],
+            Value::Null
+        );
+        assert_eq!(
+            ask(&serve, "GET", "api/codex/status")["receiptUsage"],
+            Value::Null
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s771: a failure before any success warns of nothing it read; a later success replaces it.
+    #[test]
+    fn a_failed_first_read_claims_no_warning_and_a_success_replaces_it() {
+        let watch = ReceiptWatch::default();
+        assert_eq!(watch.json(), Value::Null);
+        watch.observe(|| Err(anyhow::anyhow!("unable to open database file")));
+        let failed = watch.json();
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["shouldWarn"], false);
+        assert_eq!(failed["lastReadAtMs"], Value::Null);
+        watch.observe(|| Ok(usage(10, 0)));
+        let read = watch.json();
+        assert_eq!(
+            (read["ok"].clone(), read["shouldWarn"].clone()),
+            (json!(true), json!(false))
+        );
+        assert!(read.get("error").is_none());
+        watch.observe(|| Ok(usage(0, 90_000)));
+        assert_eq!(watch.json()["shouldWarn"], true, "either store warns");
+    }
+
+    /// #s771: a read that ends after a newer one, or after native mode was switched off, is
+    /// dropped rather than replacing what is newer.
+    #[test]
+    fn a_late_read_never_replaces_a_newer_one_or_outlives_a_stop() {
+        let watch = ReceiptWatch::default();
+        watch.observe(|| {
+            watch.observe(|| Ok(usage(20, 0)));
+            Ok(usage(10, 0))
+        });
+        assert_eq!(watch.json()["actionIdentities"], 20);
+        watch.observe(|| {
+            watch.clear();
+            Ok(usage(30, 0))
+        });
+        assert_eq!(watch.json(), Value::Null, "a read started before the stop");
+        watch.observe(|| Ok(usage(40, 0)));
+        assert_eq!(watch.json()["actionIdentities"], 40, "one started after it");
+    }
+
+    /// #s771: a reading the clock has not renewed in three intervals is served as stale.
+    #[test]
+    fn an_old_reading_is_served_as_stale() {
+        let watch = ReceiptWatch::default();
+        watch.observe(|| Ok(usage(1, 0)));
+        assert_eq!(watch.json()["stale"], false);
+        let old = Instant::now()
+            .checked_sub(RECEIPT_STALE_AFTER + Duration::from_secs(1))
+            .unwrap();
+        watch.state.lock().unwrap().latest.as_mut().unwrap().clock = old;
+        let reading = watch.json();
+        assert_eq!(reading["stale"], true);
+        assert!(reading["ageSeconds"].as_u64().unwrap() > RECEIPT_STALE_AFTER.as_secs());
+    }
+
+    /// #s771: the clock reads the store while native mode is on, reads nothing while it is off,
+    /// and ends once the runtime is gone.
+    #[test]
+    fn the_clock_reads_only_while_activated_and_ends_with_the_runtime() {
+        struct Counting(std::sync::atomic::AtomicU64);
+        impl ReceiptSource for Counting {
+            fn receipt_usage(&self) -> anyhow::Result<ReceiptUsage> {
+                let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 2 {
+                    anyhow::bail!("disk I/O error")
+                }
+                Ok(usage(n, 0))
+            }
+        }
+        let store = Arc::new(Counting(Default::default()));
+        let watch = Arc::new(ReceiptWatch::default());
+        let ticks = Arc::new(AtomicU64::new(0));
+        let (source, counted) = (store.clone(), ticks.clone());
+        let ticker =
+            spawn_receipt_ticker(
+                watch.clone(),
+                Duration::from_millis(1),
+                move || match counted.fetch_add(1, Ordering::SeqCst) {
+                    0 | 1 => Some(None),
+                    2..=4 => Some(Some(source.clone() as Arc<dyn ReceiptSource>)),
+                    _ => None,
+                },
+            )
+            .unwrap();
+        ticker.join().unwrap();
+        assert_eq!(
+            ticks.load(Ordering::SeqCst),
+            6,
+            "it stopped at the first None"
+        );
+        assert_eq!(
+            store.0.load(Ordering::SeqCst),
+            3,
+            "it read only while activated"
+        );
+        assert_eq!(
+            watch.json()["actionIdentities"],
+            3,
+            "the last read is the one kept, a success after a failure"
+        );
     }
 
     /// #s426: a native build's body limits: its send, and the table's for the rest.
