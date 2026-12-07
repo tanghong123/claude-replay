@@ -1045,7 +1045,9 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 ///
 /// - waits, each racing a wall clock: `harness::frame_then` and [`harness::TWO_FRAMES`]; the
 ///   `frames()` helpers in `walk_the_whole_session`, the iOS-ride case and the held-scroll case;
-///   the `still` reading; and the settle in the code-block-foot case. (The two-frame step in the
+///   the `still` reading; the settle in the code-block-foot case; and `files.rs`'s
+///   `PANE_GLIDE_STEPS` (#s887), which lets two frames pass before it steps the paused glide, so
+///   mdrev's size observer has run. (The two-frame step in the
 ///   tree-move helper is a wait too, but it interpolates `TWO_FRAMES` and so names the call
 ///   nowhere — it is not one of the lines counted below. Nor is `walk_the_whole_session`'s clock
 ///   the same number: it keeps its own second, both because its wait sits inside a per-step loop
@@ -1053,9 +1055,9 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 ///   after its `await frames()` absorbs an early resolution — the thin margin that makes one
 ///   second wrong elsewhere costs nothing there.)
 ///
-/// The value itself is written out five times — [`harness::TWO_FRAMES`] and the four inline
+/// The value itself is written out six times — [`harness::TWO_FRAMES`] and the five inline
 /// waits — because a JS string cannot interpolate a Rust number. Only `TWO_FRAMES` is held to
-/// [`harness::TWO_FRAME_PATIENCE`] by a test; the four are not, and a change to the constant
+/// [`harness::TWO_FRAME_PATIENCE`] by a test; the five are not, and a change to the constant
 /// has to find them by hand.
 /// - not waits, and none of them a call that can hang: `__record` (six frames, polled by
 ///   [`harness::until`], which has its own deadline), the `__s489` sampler (self-bounded, at
@@ -1082,7 +1084,7 @@ fn a_two_frame_wait_still_waits_for_the_second_frame() {
 #[test]
 fn no_wait_in_the_crate_resolves_only_from_a_frame() {
     // Every line of code naming the call, waits and non-waits alike (the doc above says which).
-    const RAF_SITES: usize = 20;
+    const RAF_SITES: usize = 21;
     // Built from pieces: spelt out, these needles would match this very function, and a guard
     // that finds itself is a guard that passes for the wrong reason.
     let raf = concat!("request", "AnimationFrame");
