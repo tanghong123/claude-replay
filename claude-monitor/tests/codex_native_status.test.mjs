@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { appendDesktopHelp, renderNativeMenu, renderNativeServerStatus, nativeServerPresentation, positionNativeMenu, readNativeStatus } from "../src/codex-ui/native-menu.js";
+import { appendDesktopHelp, renderNativeMenu, renderNativeServerStatus, nativeServerPresentation, positionNativeMenu, readNativeStatus, receiptNotice, receiptNoticeNode } from "../src/codex-ui/native-menu.js";
 
 const source = await readFile(new URL("../src/codex-ui/native-mode.js", import.meta.url), "utf8");
 // #s429: the modules reach the page through view-root.js, whose import is stripped below; the real
@@ -19,8 +19,11 @@ function fixture(initial, clipboard) {
     replaceChildren(...children) { this.children = children; }, append(...children) { this.children.push(...children); } });
   const nodes = new Map();
   const document = { createElement: node, getElementById: id => { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); } };
-  const calls = [], toasts = [];
-  const context = { appendDesktopHelp, renderNativeMenu, renderNativeServerStatus, positionNativeMenu, readNativeStatus, document, navigator: { clipboard },
+  const calls = [], toasts = [], timers = [];
+  const context = { appendDesktopHelp, renderNativeMenu, renderNativeServerStatus, positionNativeMenu, readNativeStatus, receiptNotice, receiptNoticeNode, document, navigator: { clipboard },
+    // #s771: native mode's receipt poll; a case runs a timer by hand.
+    setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; },
+    clearTimeout: id => { if (timers[id - 1]) timers[id - 1].cleared = true; },
     usesNativeControls: () => false, isCodexSession: () => false, fetch: async (path, options) => { calls.push({ path, options }); return response; },
     // #s416: the page reaches its server through the backend handle; here it is this context's fetch.
     backend: () => ({ fetch: (path, init) => context.fetch(path, init), url: path => path }) };
@@ -29,7 +32,7 @@ function fixture(initial, clipboard) {
     actions: { write: { on: () => true, confirm: async () => null }, selectedId: () => null, selectedRow: () => null, toast(message) { toasts.push(message); } },
     choice: node(), button: node(), newButton: node(), menu: Object.assign(node(), { ownerDocument: document }), appendDesktopHelp() {}, positionMenu() {},
     enable() { starts++; }, disable() { stops++; } });
-  return { controller, calls, toasts, get starts() { return starts; }, get stops() { return stops; }, respond(value) { response = value; } };
+  return { controller, calls, toasts, timers, document, node, get starts() { return starts; }, get stops() { return stops; }, respond(value) { response = value; } };
 }
 
 for (const clipboardAllowed of [true, false]) test(`shared App help renders and copies only the setup prompt (clipboard allowed: ${clipboardAllowed})`, async () => {
@@ -172,4 +175,93 @@ test("server readiness updates the existing switch and description before a slow
   f.controller.mode = "off"; f.controller.paint();
   assert.equal(action.disabled, false); assert.equal(action.attributes["aria-checked"], "false");
   assert.equal(f.controller.menu.querySelector("#nativeEnable"), action);
+});
+
+// #s771: what the server last read of the receipt store, as native mode shows it.
+const nearlyFull = { ok: true, observedAtMs: 1, ageSeconds: 3, stale: false, actionIdentities: 91000, queueSteerIdentities: 0, limitPerStore: 100000, warningAt: 90000, shouldWarn: true };
+const roomy = { ...nearlyFull, actionIdentities: 120, shouldWarn: false };
+const activated = usage => ({ ok: true, json: async () => ({ ...available, runtime: "activated", connection: "connected", receiptUsage: usage }) });
+/** Native mode's compose body, holding what is put in it in order. */
+function composeBody() {
+  const body = { children: [], inserts: 0, get firstChild() { return this.children[0] ?? null; } };
+  const adopt = child => {
+    child.parentNode = body;
+    child.remove = () => { body.children.splice(body.children.indexOf(child), 1); child.parentNode = null; };
+    child.replaceWith = next => { body.children[body.children.indexOf(child)] = next; child.parentNode = null; adopt(next); };
+  };
+  body.insertBefore = (child, ref) => { body.inserts++; adopt(child); const at = ref ? body.children.indexOf(ref) : -1; if (at < 0) body.children.push(child); else body.children.splice(at, 0, child); };
+  return body;
+}
+const notices = body => body.children.filter(child => child.id === "nativeReceiptNotice");
+
+test("an enabled native mode warns of a nearly full receipt store on its control and above its compose field", async () => {
+  const f = fixture(activated(nearlyFull)), body = composeBody();
+  f.controller.mode = "on";
+  f.controller.native = { composeBody: body, error: null, sessionReadFailure: () => null };
+  await f.controller.checkStatus();
+  assert.equal(f.controller.button.dataset.receiptNotice, "full");
+  assert.match(f.controller.button.title, /^Native receipt store nearly full\. Codex native enabled$/);
+  const [notice] = notices(body);
+  assert.ok(notice, "the notice sits in the compose body");
+  assert.equal(notice.dataset.kind, "full"); assert.equal(notice.attributes.role, "status");
+  assert.equal(notice.children[0].textContent, "Native receipt store nearly full");
+  assert.match(notice.children[1].textContent, /91,000 of the 100,000 write records it can hold are used/);
+  f.controller.paint(); f.controller.paint();
+  assert.equal(body.inserts, 1, "an unchanged notice is not written again");
+  assert.equal(notices(body)[0], notice);
+  // The status read itself fails: the warning stays, saying it could not be checked now.
+  f.respond({ ok: false, status: 503 });
+  await f.controller.checkStatus();
+  assert.equal(f.controller.button.dataset.receiptNotice, "full", "a failed read never hides the warning");
+  const [kept] = notices(body);
+  assert.match(kept.children[0].textContent, /nearly full, and not checked now/);
+  assert.match(kept.children[1].textContent, /Agent Monitor did not answer: Native status HTTP 503/);
+  assert.doesNotMatch(kept.children[1].textContent, /91,000/, "it shows no count it did not just read");
+  assert.equal(notices(body).length, 1);
+});
+
+test("a receipt store the server could not read is shown as not checked, claiming no room", async () => {
+  const f = fixture(activated({ ok: false, observedAtMs: 1, ageSeconds: 1, stale: false, error: "database is locked", shouldWarn: false, lastReadAtMs: null }));
+  const body = composeBody();
+  f.controller.mode = "on";
+  f.controller.native = { composeBody: body, error: null, sessionReadFailure: () => null };
+  await f.controller.checkStatus();
+  assert.equal(f.controller.button.dataset.receiptNotice, "unread");
+  const [notice] = notices(body);
+  assert.equal(notice.dataset.kind, "unread");
+  assert.match(notice.children[1].textContent, /the read failed: database is locked/);
+  assert.match(notice.children[1].textContent, /cannot say how much room is left/);
+  // The menu says the same while native mode is on, and nothing while it is off.
+  renderNativeMenu(f.controller.menu, { enabled: true, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
+  const section = f.controller.menu.querySelector("#nativeServerStatus");
+  assert.equal(section.children.at(-1).className, "production-receipt-notice");
+  assert.equal(section.children.at(-1).dataset.kind, "unread");
+  renderNativeMenu(f.controller.menu, { enabled: false, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
+  assert.ok(!f.controller.menu.querySelector("#nativeServerStatus").children.some(child => child.className === "production-receipt-notice"));
+});
+
+test("activation carries the first reading and native mode asks again every minute until it is off", async () => {
+  const f = fixture(activated(roomy)), body = composeBody();
+  f.controller.ensureNative = async () => {};
+  f.controller.actions.refreshIndex = () => {};
+  await f.controller.adopt({ ...available, runtime: "activated", connection: "connected", receiptUsage: nearlyFull });
+  f.controller.native = { composeBody: body, error: null, sessionReadFailure: () => null }; f.controller.paint();
+  assert.equal(f.controller.button.dataset.receiptNotice, "full", "the activation's own reading");
+  const waiting = () => f.timers.filter(timer => !timer.cleared && !timer.ran);
+  const fire = async () => { const [timer] = waiting(); timer.ran = true; await timer.fn(); };
+  assert.deepEqual(waiting().map(timer => timer.ms), [60000], "one poll, a minute out");
+  await fire();
+  assert.equal("receiptNotice" in f.controller.button.dataset, false, "a reading with room clears the warning");
+  assert.equal(notices(body).length, 0);
+  assert.equal(f.calls.filter(call => call.path === "/api/codex/status").length, 1, "the poll read the status route once");
+  assert.deepEqual(waiting().map(timer => timer.ms), [60000], "and set the next poll");
+  f.respond(activated(nearlyFull));
+  await fire();
+  assert.equal(f.controller.button.dataset.receiptNotice, "full");
+  assert.equal(notices(body).length, 1);
+  f.controller.finishDisable();
+  assert.equal("receiptNotice" in f.controller.button.dataset, false, "off, nothing is said");
+  assert.equal(f.controller.receiptUsage, null);
+  assert.equal(notices(body).length, 0);
+  assert.deepEqual(waiting(), [], "no poll is left waiting");
 });

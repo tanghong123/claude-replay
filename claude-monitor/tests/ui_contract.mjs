@@ -6732,3 +6732,44 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   ], "each agent's project is dated by its whole group, as the server dates it");
   console.log("#s615 merged order cases passed");
 }
+
+// #s771: native mode's notice about its receipt store, read from the status's `receiptUsage`. A
+// reading that found the store nearly full warns, naming how full and that recovery is an operator
+// task; a reading that failed or went stale says the store was not checked, claims no room, and
+// keeps the warning the last good reading gave.
+{
+  const { receiptNotice } = await import("../../claude-monitor/src/codex-ui/native-menu.js");
+  const read = (actions, queued, extra = {}) => ({ ok: true, observedAtMs: 1, ageSeconds: 5, stale: false, actionIdentities: actions, queueSteerIdentities: queued,
+    limitPerStore: 100000, warningAt: 90000, shouldWarn: actions >= 90000 || queued >= 90000, ...extra });
+  assert.equal(receiptNotice(null), null, "nothing read, nothing said");
+  assert.equal(receiptNotice(undefined), null, "a server from before #s771 says nothing either");
+  assert.equal(receiptNotice(read(89999, 0)), null, "below the warning, no notice");
+  const full = receiptNotice(read(90512, 3));
+  assert.equal(full.kind, "full");
+  assert.equal(full.unread, false);
+  assert.match(full.title, /nearly full/);
+  assert.match(full.text, /90,512 of the 100,000 write records/, "it says how full, in plain numbers");
+  assert.match(full.text, /Native writes stop when it is full/, "what happens at the cap");
+  assert.match(full.text, /whoever runs this Monitor/, "who recovers it");
+  assert.match(full.text, /Do not delete or replace the receipt database/, "and what never to do");
+  assert.doesNotMatch(full.text, /https?:|href/, "linking nothing that does not exist");
+  assert.match(receiptNotice(read(10, 95000)).text, /95,000 of the 100,000 queued-message records/, "either store warns, named as itself");
+  const failed = receiptNotice({ ok: false, observedAtMs: 2, ageSeconds: 1, stale: false, error: "database is locked", shouldWarn: false, lastReadAtMs: null });
+  assert.equal(failed.kind, "unread");
+  assert.equal(failed.unread, true);
+  assert.match(failed.title, /not checked/);
+  assert.match(failed.text, /database is locked/, "the failure says why");
+  assert.match(failed.text, /cannot say how much room is left/);
+  assert.doesNotMatch(failed.text, /\d{1,3},\d{3}/, "and shows no count it did not read");
+  const failedFull = receiptNotice({ ok: false, error: "disk I/O error", shouldWarn: true, lastReadAtMs: 1 });
+  assert.equal(failedFull.kind, "full", "a failed read keeps the last warning");
+  assert.equal(failedFull.unread, true);
+  assert.match(failedFull.text, /last reading found it nearly full/);
+  const stale = receiptNotice(read(100, 0, { stale: true, ageSeconds: 600 }));
+  assert.equal(stale.kind, "unread", "a stale reading is one that could not be made");
+  assert.match(stale.text, /10 minutes old/);
+  assert.doesNotMatch(stale.text, /\b100\b/, "its counts are not shown as current");
+  assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 600 })).kind, "full", "a stale warning still warns");
+  assert.equal(receiptNotice({ ok: true, stale: false, shouldWarn: false }), null);
+  console.log("#s771 receipt notice cases passed");
+}

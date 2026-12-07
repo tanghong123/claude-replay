@@ -131,6 +131,42 @@ export function nativeServerPresentation({ enabled, status, pending = false, clo
       : "Turning off releases Monitor sessions. This externally managed server and its work keep running." };
 }
 
+const count = value => Number(value).toLocaleString("en-US");
+const RECOVERY = "Native writes stop when it is full. Making room is a task for whoever runs this Monitor, and Agent Monitor offers no tool for it yet. "
+  + "Do not delete or replace the receipt database: an old message could then be delivered twice.";
+
+/**
+ * What native mode says about its receipt store (#s771), from the status's `receiptUsage`: null
+ * while there is nothing to say. Monitor keeps a record of every native write so none is delivered
+ * twice, and its store holds a fixed number of them. `kind` is `full` when a reading found it nearly
+ * full and `unread` otherwise; `unread: true` when the last reading failed or is stale, which never
+ * claims room nobody read and stays `full` when the last good reading said so.
+ */
+export function receiptNotice(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const unread = usage.ok !== true || usage.stale === true, warn = usage.shouldWarn === true;
+  if (!unread && !warn) return null;
+  if (!unread) {
+    const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
+    const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
+    return { kind: "full", unread: false, title: "Native receipt store nearly full",
+      text: `Monitor keeps a record of every native write so none is delivered twice. ${count(used)} of the ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records it can hold are used. ${RECOVERY}` };
+  }
+  const why = usage.ok === true ? `its last reading is ${Math.max(1, Math.round((Number(usage.ageSeconds) || 0) / 60))} minutes old`
+    : usage.error ? `the read failed: ${usage.error}` : "the read failed";
+  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Native receipt store nearly full, and not checked now" : "Native receipt store not checked",
+    text: `Monitor could not check how full its native receipt store is (${why}), so it cannot say how much room is left.${warn ? " The last reading found it nearly full." : ""} ${RECOVERY}` };
+}
+
+/** The notice as a node: its title, then what to do. */
+export function receiptNoticeNode(document, notice, tag = "div") {
+  const node = document.createElement(tag); node.className = "production-receipt-notice"; node.dataset.kind = notice.kind;
+  const title = document.createElement("strong"); title.textContent = notice.title;
+  const text = document.createElement("span"); text.textContent = notice.text;
+  node.append(title, text);
+  return node;
+}
+
 /** Keep the focused control and avoid repeating unchanged live-region announcements. */
 export function renderNativeServerStatus(menu, options) {
   const action = menu.querySelector("#nativeEnable");
@@ -146,7 +182,8 @@ export function renderNativeServerStatus(menu, options) {
   const section = menu.querySelector("#nativeServerStatus");
   if (!section) return;
   const document = menu.ownerDocument, state = nativeServerPresentation(options);
-  const presentation = JSON.stringify(state);
+  const receipt = options.enabled ? receiptNotice(options.receiptUsage) : null;
+  const presentation = JSON.stringify({ ...state, receipt });
   if (section.dataset.presentation === presentation) return;
   section.dataset.presentation = presentation;
   section.dataset.state = state.state;
@@ -161,11 +198,12 @@ export function renderNativeServerStatus(menu, options) {
     children.push(transport);
   }
   if (state.note) { const note = document.createElement("p"); note.className = "production-server-note"; note.textContent = state.note; children.push(note); }
+  if (receipt) children.push(receiptNoticeNode(document, receipt, "p"));
   section.replaceChildren(...children);
 }
 
 /** A switch communicates the mode; status text explains when toggling will start a server. */
-export function renderNativeMenu(menu, { enabled, status, pending = false }, activate) {
+export function renderNativeMenu(menu, { enabled, status, pending = false, receiptUsage = null }, activate) {
   const document = menu.ownerDocument;
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = "Write mode";
@@ -193,6 +231,6 @@ export function renderNativeMenu(menu, { enabled, status, pending = false }, act
   const server = document.createElement("section"); server.id = "nativeServerStatus"; server.className = "production-server-status";
   server.setAttribute("aria-label", "Codex app-server status"); server.setAttribute("role", "status"); server.setAttribute("aria-live", "polite");
   menu.append(heading, action, description, server);
-  renderNativeServerStatus(menu, { enabled, status, pending });
+  renderNativeServerStatus(menu, { enabled, status, pending, receiptUsage });
   return action;
 }

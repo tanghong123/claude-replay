@@ -1,9 +1,13 @@
-import { appendDesktopHelp, mountNativeMenu, renderNativeMenu, renderNativeServerStatus, positionNativeMenu, readNativeStatus, ownsNativeServer, confirmNativeShutdown } from "./native-menu.js";
+import { appendDesktopHelp, mountNativeMenu, renderNativeMenu, renderNativeServerStatus, positionNativeMenu, readNativeStatus, ownsNativeServer, confirmNativeShutdown, receiptNotice, receiptNoticeNode } from "./native-menu.js";
 import { backend } from "./backend.js";
 import { page, viewRoot } from "./view-root.js";
 
 const byId = viewRoot.byId;
 import { isCodexSession, usesNativeControls } from "./native-policy.js";
+
+/** How often an enabled native mode asks its server how full the receipt store is (#s771): the
+ *  server reads the store on the same clock, and after every native write. */
+const RECEIPT_POLL_MS = 60_000;
 
 /** Native mode's mark, on the page's body, which the app, the compose box and native mode's own
  *  stylesheet read, and on the session view's element, which the view's stylesheet reads (#s429
@@ -151,21 +155,67 @@ export class NativeModeControls {
     this.button.hidden = !this.writing;
     this.button.dataset.nativeEnabled = String(this.enabled);
     if (!this.writing && this.menu.matches(":popover-open")) this.menu.hidePopover();
-    this.button.title = this.mode === "confirming" ? "Checking Codex shutdown…" : this.mode === "disabling" ? "Closing Codex native…" : this.pending ? "Connecting to Codex…" : this.status?.statusError ? this.status.statusError
+    const buttonTitle = this.mode === "confirming" ? "Checking Codex shutdown…" : this.mode === "disabling" ? "Closing Codex native…" : this.pending ? "Connecting to Codex…" : this.status?.statusError ? this.status.statusError
       : this.enabled ? "Codex native enabled" : this.status?.serverListening ? "Connect to the running Codex server"
         : this.status?.serverListening === false ? "Server is not running; click to start and enable" : "Check Codex server status";
     this.button.disabled = this.pending;
+    this.paintReceipts(buttonTitle);
     const projectUiKey = String(this.projectActions);
     if (this.projectUiKey !== projectUiKey) { this.projectUiKey = projectUiKey; this.actions.renderTree?.(); }
     if (this.menu.matches(":popover-open")) renderNativeServerStatus(this.menu,
-      { enabled: this.enabled, status: this.nativeActive ? { ...this.status, connection: this.native.state.connection } : this.status, pending: this.pending, closing: this.mode === "disabling", confirming: this.mode === "confirming", activationFailed: this.activationFailed });
+      { enabled: this.enabled, status: this.nativeActive ? { ...this.status, connection: this.native.state.connection } : this.status, pending: this.pending, closing: this.mode === "disabling", confirming: this.mode === "confirming", activationFailed: this.activationFailed, receiptUsage: this.receiptUsage });
+  }
+  /** The receipt store's notice (#s771), while native mode is on: a mark on the Write row's native
+   *  control, whose title says it, and the notice itself above native mode's compose field, where
+   *  native writes are made. Each is written only when what it says changes (#s753). */
+  paintReceipts(buttonTitle) {
+    const notice = this.enabled ? receiptNotice(this.receiptUsage) : null;
+    const key = notice ? JSON.stringify(notice) : "";
+    const title = notice ? `${notice.title}. ${buttonTitle}` : buttonTitle;
+    if (this.button.title !== title) this.button.title = title;
+    if (notice) { if (this.button.dataset.receiptNotice !== notice.kind) this.button.dataset.receiptNotice = notice.kind; }
+    else if ("receiptNotice" in this.button.dataset) delete this.button.dataset.receiptNotice;
+    const body = this.native?.composeBody;
+    if (!body) return;
+    const node = this.receiptNode;
+    if (node?.dataset.notice === key && node.parentNode === body) return;
+    if (!notice) { node?.remove(); this.receiptNode = null; return; }
+    const next = receiptNoticeNode(document, notice);
+    next.id = "nativeReceiptNotice"; next.dataset.notice = key; next.setAttribute("role", "status");
+    if (node?.parentNode) node.replaceWith(next);
+    else body.insertBefore(next, this.native.error?.parentNode === body ? this.native.error.nextSibling : body.firstChild);
+    this.receiptNode = next;
+  }
+  /** Keep what the server last said of the receipt store. A status read that fails says nothing of
+   *  the store, so it is shown as a reading that could not be made, keeping a warning already shown. */
+  noteReceipts(status, error = null) {
+    if (error) this.receiptUsage = { ok: false, error: `Agent Monitor did not answer: ${error.message}`, shouldWarn: this.receiptUsage?.shouldWarn === true };
+    else if (status && typeof status === "object" && "receiptUsage" in status) this.receiptUsage = status.receiptUsage;
+  }
+  /** Ask the server again every minute while native mode is on. */
+  watchReceipts() {
+    if (this.receiptTimer) { clearTimeout(this.receiptTimer); this.receiptTimer = null; }
+    if (!this.enabled) return;
+    this.receiptTimer = setTimeout(async () => {
+      this.receiptTimer = null;
+      if (!this.enabled) return;
+      if (!this.pending) {
+        try { const status = await readNativeStatus(backend().fetch); if (!this.pending && this.enabled) { this.status = status; this.noteReceipts(status); } }
+        catch (error) { if (this.enabled) this.noteReceipts(null, error); }
+        this.paint();
+      }
+      this.watchReceipts();
+    }, RECEIPT_POLL_MS);
   }
   async checkStatus() {
     this.checking = true;
     try {
       const status = await readNativeStatus(backend().fetch);
-      this.status = status; this.activationFailed = false;
-    } catch (error) { this.status = { statusError: `Cannot check Codex server status: ${error.message}`, cause: error }; }
+      this.status = status; this.activationFailed = false; this.noteReceipts(status);
+    } catch (error) {
+      this.status = { statusError: `Cannot check Codex server status: ${error.message}`, cause: error };
+      if (this.enabled) this.noteReceipts(null, error);
+    }
     finally { this.checking = false; this.paint(); }
   }
   async openMenu() {
@@ -174,7 +224,7 @@ export class NativeModeControls {
     this.showMenu();
   }
   showMenu() {
-    const action = renderNativeMenu(this.menu, { enabled: this.enabled, status: this.status, pending: this.pending },
+    const action = renderNativeMenu(this.menu, { enabled: this.enabled, status: this.status, pending: this.pending, receiptUsage: this.receiptUsage },
       () => this.enabled ? this.disable() : this.status?.statusError ? this.openMenu() : this.enable());
     this.appendConnectionHelp();
     this.menu.showPopover();
@@ -205,6 +255,8 @@ export class NativeModeControls {
   }
   async adopt(status) {
     this.status = status; this.mode = "on";
+    // The activation's reply carries the store's first reading, made as native mode came on.
+    this.noteReceipts(status); this.watchReceipts();
     this.actions.nativeEnabled?.();
     await this.ensureNative();
     // Activation is ready before the full history inventory finishes scanning.
@@ -242,6 +294,7 @@ export class NativeModeControls {
   }
   finishDisable() {
     this.mode = "off"; this.intent = "none";
+    this.receiptUsage = null; this.watchReceipts();
     if (this.menu.matches(":popover-open")) this.menu.hidePopover();
     this.paint(); this.actions.nativeDisabled?.(); this.actions.refreshIndex();
   }
