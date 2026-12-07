@@ -1883,24 +1883,39 @@ fn native_wide_phone_unix_lifecycle() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_mode_warns_of_a_nearly_full_receipt_store() {
-    receipt_warning(false);
+    receipt_warning(None);
 }
 
-/// #s771 review: on a phone held upright the notice sits in native mode's composer too, which is
-/// measured again with it, so the field and its send stay on the screen.
+/// #s771 review: on a phone held upright the notice sits in native mode's composer too, whole,
+/// with the field and its send on the screen, and so does the longer "not checked" notice.
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_warns_of_a_nearly_full_receipt_store() {
-    receipt_warning(true);
+    receipt_warning(Some((390, 844)));
 }
 
-fn receipt_warning(mobile: bool) {
+/// #s771 re-review: held sideways native mode's composer starts folded, and a folded composer
+/// shows its field alone, so the notice folds away with it: the mark on the Write row's native
+/// control and the menu's line carry the warning, and the notice shows once the composer opens.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_phone_sideways_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(Some((874, 402)));
+}
+
+fn receipt_warning(size: Option<(u32, u32)>) {
     let _serial = serial();
-    let port = if mobile { 19847 } else { 19846 };
-    let root = base(if mobile {
-        "native-phone-receipts"
-    } else {
-        "native-receipts"
+    let mobile = size.is_some();
+    let sideways = size.is_some_and(|(width, height)| width > height);
+    let port = match (mobile, sideways) {
+        (false, _) => 19846,
+        (true, false) => 19847,
+        (true, true) => 19848,
+    };
+    let root = base(match (mobile, sideways) {
+        (false, _) => "native-receipts",
+        (true, false) => "native-phone-receipts",
+        (true, true) => "native-sideways-receipts",
     });
     let stores = Stores::new(&root);
     let project = root.join("project");
@@ -1951,9 +1966,16 @@ fn receipt_warning(mobile: bool) {
         .unwrap();
     drop(store);
     let (_browser, tab) = chrome_tab();
-    if mobile {
-        phone(&tab, 390, 844);
-        harness::safe_area(&tab, harness::PORTRAIT_INSETS);
+    if let Some((width, height)) = size {
+        phone(&tab, width, height);
+        harness::safe_area(
+            &tab,
+            if sideways {
+                harness::SIDEWAYS_INSETS
+            } else {
+                harness::PORTRAIT_INSETS
+            },
+        );
     } else {
         harness::resize(&tab, 1280.0, 900.0);
     }
@@ -2022,6 +2044,18 @@ fn receipt_warning(mobile: bool) {
         &tab,
         "/90,000 of 100,000 write records used[\\s\\S]*whoever runs this Monitor/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
     );
+    // The mark on the control is drawn, and the menu's line is on the screen: on a phone held
+    // sideways these two are what carry the warning while the composer is folded.
+    let marks = probe(
+        &tab,
+        "(() => { const b = document.getElementById('codexNativeButton'), dot = getComputedStyle(b, '::after'), line = document.querySelector('#nativeServerStatus .production-receipt-notice'); return JSON.stringify({ dot: dot.content !== 'none' && dot.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(dot.width) > 0, line: !!line && line.checkVisibility() && line.getBoundingClientRect().height > 0 }); })()",
+    );
+    let marks: serde_json::Value = serde_json::from_str(marks.as_str().unwrap()).unwrap();
+    assert_eq!(
+        marks,
+        serde_json::json!({"dot": true, "line": true}),
+        "the mark and the menu's line warn"
+    );
     tab.press_key("Escape").unwrap();
     wait(
         &tab,
@@ -2029,7 +2063,28 @@ fn receipt_warning(mobile: bool) {
     );
     click(&tab, "[data-session=rollout-native-receipts]");
     wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show')");
-    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'), s = document.getElementById('sendBtn'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(), g = s.getBoundingClientRect(); const onScreen = e => e.height > 0 && e.top >= -0.5 && e.bottom <= innerHeight + 0.5; return JSON.stringify({ inside: c.contains(n), shown: r.height > 0 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5, field: onScreen(f) && f.height >= 20, send: onScreen(g), whole: n.scrollHeight <= n.clientHeight + 1, height: Math.round(r.height), kind: n.dataset.kind, text: n.innerText, tip: n.title }); })()";
+    if sideways {
+        // Folded, the composer shows its field alone, and the notice folds away with it.
+        wait(
+            &tab,
+            "document.getElementById('composer').dataset.sharedCollapsed === 'true' && !!document.getElementById('nativeReceiptNotice')",
+        );
+        assert_eq!(
+            probe(
+                &tab,
+                "document.getElementById('nativeReceiptNotice').checkVisibility()"
+            ),
+            false,
+            "the folded composer hides the notice"
+        );
+        tap(&tab, "#composeInput");
+        wait(
+            &tab,
+            "document.getElementById('composer').dataset.sharedCollapsed === 'false'",
+        );
+    }
+    // Shown means drawn inside the composer and on the screen, whole: not cut by either.
+    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'), s = document.getElementById('sendBtn'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(), g = s.getBoundingClientRect(); const onScreen = e => e.height > 0 && e.top >= -0.5 && e.bottom <= innerHeight + 0.5; return JSON.stringify({ inside: c.contains(n), shown: n.checkVisibility() && r.height > 0, field: onScreen(f) && f.height >= 20, send: onScreen(g), whole: r.top >= Math.max(0, b.top) - 0.5 && r.bottom <= Math.min(innerHeight, b.bottom) + 0.5 && r.left >= Math.max(0, b.left) - 0.5 && r.right <= Math.min(innerWidth, b.right) + 0.5, height: Math.round(r.height), kind: n.dataset.kind, text: n.innerText, tip: n.title }); })()";
     until(
         &tab,
         &format!("(() => {{ const g = {notice}; return g !== 'none' && JSON.parse(g).inside && JSON.parse(g).shown && JSON.parse(g).field && JSON.parse(g).send; }})()"),
@@ -2042,10 +2097,13 @@ fn receipt_warning(mobile: bool) {
     assert_eq!(seen["kind"], "full", "{seen}");
     let text = seen["text"].as_str().unwrap();
     assert!(
-        text.contains("Native writes stop when it is full"),
+        text.contains("Writes stop when full; see the menu"),
         "{text}"
     );
-    assert!(seen["whole"] == true, "the notice is drawn whole: {seen}");
+    assert!(
+        seen["whole"] == true,
+        "the notice is drawn whole, inside the composer and the screen: {seen}"
+    );
     assert!(
         seen["tip"]
             .as_str()
@@ -2057,6 +2115,19 @@ fn receipt_warning(mobile: bool) {
         assert!(
             seen["height"].as_u64().unwrap() <= 90,
             "a short notice on a phone: {seen}"
+        );
+        // The longest notice, a warning the last read could not renew, drawn where the notice
+        // is by the page's own module, is as short.
+        let unread = eval(
+            &tab,
+            "import('/monitor-ui/native-menu.js').then(m => { const n = m.receiptNoticeNode(document, m.receiptNotice({ ok: false, error: 'database is locked', shouldWarn: true, lastReadAtMs: 1 })); document.getElementById('nativeReceiptNotice').after(n); const h = n.getBoundingClientRect().height, text = n.innerText; n.remove(); return JSON.stringify({ h, text }); })",
+        );
+        let unread: serde_json::Value = serde_json::from_str(unread.as_str().unwrap()).unwrap();
+        assert!(
+            unread["text"].as_str().unwrap().contains("not checked")
+                && unread["h"].as_f64().unwrap() > 0.0
+                && unread["h"].as_f64().unwrap() <= 90.0,
+            "a short 'not checked' notice on a phone: {unread}"
         );
         // The rest of the case is the server's and runs on the desktop.
         return;
