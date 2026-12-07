@@ -1875,3 +1875,145 @@ fn native_phone_landscape_lifecycle() {
 fn native_wide_phone_unix_lifecycle() {
     run_sized(true, true, 926, 428);
 }
+
+/// #s771: a receipt store already past the warning line when native mode comes on is said at once,
+/// from the reading the activation itself made: the status carries it, the Write row's native control
+/// wears the mark, the menu says it under the server's status, and the notice sits above native
+/// mode's compose field, where the writes it is about are made.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_mode_warns_of_a_nearly_full_receipt_store() {
+    let _serial = serial();
+    let root = base("native-receipts");
+    let stores = Stores::new(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let history = [
+        serde_json::json!({"type":"session_meta","payload":{"id":"native-receipts","cwd":project,"originator":"codex_cli_rs"}}),
+        serde_json::json!({"timestamp":"2026-10-19T04:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"a question"}]}}),
+        serde_json::json!({"timestamp":"2026-10-19T04:00:01Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the answer holds."}]}}),
+    ]
+    .iter()
+    .map(|value| value.to_string() + "\n")
+    .collect::<String>();
+    let rollout = stores.codex_session("native-receipts", &history);
+    let native = native::NativeServer::start(&project, &root.join("state-19846"), &rollout);
+    let endpoint = native.endpoint.clone();
+    let args = vec![
+        "--codex-server-url",
+        endpoint.as_str(),
+        "--codex-allowed-root",
+        project.to_str().unwrap(),
+    ];
+    let monitor = Monitor::spawn_with_args(
+        Kind::V1,
+        19846,
+        &root,
+        Some(&stores),
+        true,
+        &[
+            ("HOME", root.to_str().unwrap()),
+            (
+                "CODEX_NATIVE_BINARY",
+                "/nonexistent/native-fixture-must-not-launch-codex",
+            ),
+        ],
+        &args,
+    );
+    // The store as an earlier run left it: 90,000 retired action ids, the warning line. The gateway
+    // opens it at activation and lays the rest of its tables out around this one.
+    std::fs::create_dir_all(&monitor.state).unwrap();
+    let store = rusqlite::Connection::open(monitor.state.join("codex-gateway.sqlite3")).unwrap();
+    store
+        .execute_batch(
+            "CREATE TABLE retired_actions (action_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
+            WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<90000)
+            INSERT INTO retired_actions SELECT 'old-' || k, 'hash' FROM n;",
+        )
+        .unwrap();
+    drop(store);
+    let (_browser, tab) = chrome_tab();
+    harness::resize(&tab, 1280.0, 900.0);
+    monitor.pair(&tab);
+    monitor.open(&tab, "/?ui=app");
+    wait(
+        &tab,
+        "!!document.getElementById('codexNativeButton') && innerWidth >= 1200",
+    );
+    click(&tab, "#filterBtn");
+    click(&tab, "[data-filter-reset]");
+    click(&tab, "#filterBtn");
+    click(&tab, "#writeSwitch");
+    wait(&tab, "!document.getElementById('codexNativeButton').hidden");
+    assert_eq!(
+        probe(
+            &tab,
+            "'receiptNotice' in document.getElementById('codexNativeButton').dataset"
+        ),
+        false,
+        "native mode off says nothing of the store"
+    );
+    click(&tab, "#codexNativeButton");
+    wait(
+        &tab,
+        "document.getElementById('nativeEnable')?.getAttribute('aria-checked') === 'false'",
+    );
+    click(&tab, "#nativeEnable");
+    wait(
+        &tab,
+        "document.getElementById('codexNativeButton')?.dataset.nativeEnabled === 'true'",
+    );
+    // The status the page reads carries the activation's reading.
+    let usage: serde_json::Value = serde_json::from_str(
+        eval(
+            &tab,
+            "fetch('/api/codex/status').then(r => r.json()).then(s => JSON.stringify(s.receiptUsage))",
+        )
+        .as_str()
+        .unwrap_or("null"),
+    )
+    .unwrap();
+    assert_eq!(usage["ok"], true, "{usage}");
+    assert_eq!(usage["actionIdentities"], 90000, "{usage}");
+    assert_eq!(usage["shouldWarn"], true, "{usage}");
+    wait(
+        &tab,
+        "document.getElementById('codexNativeButton').dataset.receiptNotice === 'full'",
+    );
+    let title = probe(&tab, "document.getElementById('codexNativeButton').title");
+    assert!(
+        title
+            .as_str()
+            .unwrap()
+            .starts_with("Native receipt store nearly full."),
+        "{title}"
+    );
+    wait(
+        &tab,
+        "/90,000 of the 100,000 write records/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
+    );
+    tab.press_key("Escape").unwrap();
+    wait(
+        &tab,
+        "!!document.querySelector('[data-session=rollout-native-receipts]')",
+    );
+    click(&tab, "[data-session=rollout-native-receipts]");
+    wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show')");
+    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(); return JSON.stringify({ inside: c.contains(n), shown: r.height > 0 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5, kind: n.dataset.kind, text: n.innerText }); })()";
+    until(
+        &tab,
+        &format!("(() => {{ const g = {notice}; return g !== 'none' && JSON.parse(g).inside && JSON.parse(g).shown; }})()"),
+        "the receipt notice to show inside native mode's composer",
+        Duration::from_secs(10),
+        notice,
+    );
+    let seen: serde_json::Value =
+        serde_json::from_str(probe(&tab, notice).as_str().unwrap()).unwrap();
+    assert_eq!(seen["kind"], "full", "{seen}");
+    let text = seen["text"].as_str().unwrap();
+    assert!(
+        text.contains("Native writes stop when it is full"),
+        "{text}"
+    );
+    assert!(text.contains("whoever runs this Monitor"), "{text}");
+}
