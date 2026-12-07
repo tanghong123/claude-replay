@@ -149,13 +149,19 @@ impl SessionProcesses {
     /// The session this process runs in, as [`Self::liveness`] asks for it: the agent and its id,
     /// in lowercase, from what that agent puts in the environment of every command it runs, Claude
     /// Code its session's id (`CLAUDE_CODE_SESSION_ID`) and Codex its thread's (`CODEX_THREAD_ID`).
-    /// `None` where neither is set, or empty.
+    /// `None` where neither names a session id (a uuid): unset, empty, or something else.
     ///
     /// One agent started from the other's command inherits the other's variable, so where both
     /// are set the nearest agent up this process's parent chain decides, read with one bounded
-    /// `ps`; where that `ps` gives no answer, or no agent is on the chain, it is `None`. Where one
-    /// is set, no probe runs. A process outlives the command that started it, so a long-lived one
-    /// names the session it was started in, whatever that agent runs now.
+    /// `ps`; where that `ps` gives no answer, or no agent is on the chain, it is `None`. That `ps`
+    /// blocks for as long as it takes, up to [`probe::SCAN_PROBE_LIMIT`], and one given up on
+    /// holds back the next `ps` of any look in this process while it still runs, as
+    /// [`Self::scan`]'s does. Where one is set, no probe runs, which trusts every agent between
+    /// this process and that one to set its own: an agent that sets neither (one the look does
+    /// not read, or a Codex that does not export its thread) passes on its starter's, so a
+    /// command it runs is named as its starter's session. A process outlives the command that
+    /// started it, so a long-lived one names the session it was started in, whatever that agent
+    /// runs now.
     ///
     /// Measured (#s898, Claude Code 2.1.337): in a Bash command the variable named the session the
     /// nearest `claude`'s own record names, after the session had been moved between accounts and
@@ -178,7 +184,9 @@ impl SessionProcesses {
     /// session by the id its rollout's head names, read as a look reads a rollout Codex holds
     /// open. `None` for a transcript a look ties to no process of its own: a Claude sub-agent's,
     /// which runs in its root session's process (ask for the root), one whose name or head names
-    /// no id, and any other agent's.
+    /// no id, and any other agent's. The agent is [`crate::discover::detect_agent`]'s, which takes
+    /// a transcript in Claude's format that no store holds and no head claims for Claude's, so
+    /// such a file named by a uuid gets a Claude key no process runs.
     ///
     /// Measured (#s898) over every Claude transcript in one Mac's stores: where a top-level
     /// transcript's first 50 lines name a session (3,256 of 3,267), it is the file's own name; and
@@ -188,10 +196,10 @@ impl SessionProcesses {
     pub fn session_of(transcript: &Path) -> Option<(Agent, String)> {
         let agent = crate::discover::detect_agent(transcript);
         if agent == Agent::CLAUDE {
-            if transcript
-                .components()
-                .any(|part| part.as_os_str() == "subagents")
-            {
+            // `<project>/<root>/subagents/agent-<id>.jsonl`: the folder it sits in, not any folder
+            // up its path, which a home may be under.
+            let parent = transcript.parent().and_then(Path::file_name);
+            if parent.is_some_and(|name| name == "subagents") {
                 return None;
             }
             let id = crate::source::stem(transcript)?;
@@ -403,7 +411,7 @@ fn current_in(
     let set = |name: &str| {
         var(name)
             .map(|value| value.trim().to_ascii_lowercase())
-            .filter(|value| !value.is_empty())
+            .filter(|value| crate::discover::is_uuid(value))
     };
     let claude = set(CLAUDE_SESSION_VAR).map(|id| (Agent::CLAUDE, id));
     let codex = set(CODEX_THREAD_VAR).map(|id| (Agent::CODEX, id));
@@ -1049,8 +1057,6 @@ mod tests {
         assert_eq!(found.liveness(Agent::CLAUDE, SID), Liveness::Ended);
     }
 
-    /// The look against this machine answers, and never finds a session nobody could run. It
-    /// reads this machine's processes and their records, so it is for a person to run.
     /// The parent chain probe's text: (pid, parent, command line) rows, padded as `ps` pads them.
     fn chain(rows: &[(u32, u32, &str)]) -> String {
         let mut text = String::from("    1     0 /sbin/launchd\n");
@@ -1101,6 +1107,23 @@ mod tests {
                 None
             ),
             (codex(), false)
+        );
+        // A value is a session id only as a uuid, padding aside.
+        assert_eq!(
+            current(
+                &[("CLAUDE_CODE_SESSION_ID", "test"), ("CODEX_THREAD_ID", NEW)],
+                None
+            ),
+            (codex(), false)
+        );
+        assert_eq!(
+            current(&[("CLAUDE_CODE_SESSION_ID", "sess-1")], None),
+            (None, false)
+        );
+        let padded = format!(" {SID}\n");
+        assert_eq!(
+            current(&[("CLAUDE_CODE_SESSION_ID", &padded)], None),
+            (claude(), false)
         );
         let both = [("CLAUDE_CODE_SESSION_ID", SID), ("CODEX_THREAD_ID", NEW)];
         // Codex started from Claude's Bash: a command Codex runs is Codex's.
@@ -1168,6 +1191,16 @@ mod tests {
             .join(SID)
             .join("subagents/agent-a1b2c3d4e5f6a7b8.jsonl");
         std::fs::write(&sub, line(SID)).unwrap();
+        // One named like a session is still a sub-agent by the folder it sits in...
+        let sub_named = project.join(SID).join(format!("subagents/{NEW}.jsonl"));
+        std::fs::write(&sub_named, line(SID)).unwrap();
+        // ...and a session in a home under a folder of that name is still a session.
+        let homed = world
+            .root
+            .join("subagents/.claude/projects/-fixture-project")
+            .join(format!("{OTHER}.jsonl"));
+        std::fs::create_dir_all(homed.parent().unwrap()).unwrap();
+        std::fs::write(&homed, line(OTHER)).unwrap();
         let unnamed = project.join("notes.jsonl");
         std::fs::write(&unnamed, line(SID)).unwrap();
         // A Codex rollout, one whose head names its id in capitals, and one naming none.
@@ -1192,7 +1225,11 @@ mod tests {
             SessionProcesses::session_of(&shouting),
             Some((Agent::CODEX, OTHER.to_string()))
         );
-        for none in [&sub, &unnamed, &headless] {
+        assert_eq!(
+            SessionProcesses::session_of(&homed),
+            Some((Agent::CLAUDE, OTHER.to_string()))
+        );
+        for none in [&sub, &sub_named, &unnamed, &headless] {
             assert_eq!(
                 SessionProcesses::session_of(none),
                 None,
@@ -1221,6 +1258,8 @@ mod tests {
         }
     }
 
+    /// The look against this machine answers, and never finds a session nobody could run. It
+    /// reads this machine's processes and their records, so it is for a person to run.
     #[test]
     #[ignore = "reads this machine's processes and Claude records"]
     fn a_look_at_this_machine_answers() {
