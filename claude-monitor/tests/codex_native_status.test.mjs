@@ -205,7 +205,7 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   assert.ok(notice, "the notice sits in the compose body");
   assert.equal(notice.dataset.kind, "full"); assert.equal(notice.attributes.role, "status");
   assert.equal(notice.children[0].textContent, "Receipt store nearly full");
-  assert.match(notice.children[1].textContent, /^91,000 of 100,000 write records used\. Native writes stop when it is full\.$/);
+  assert.match(notice.children[1].textContent, /^91,000 of 100,000 write records used\. Writes stop when full; see the menu\.$/);
   assert.equal(notice.children.length, 2, "the detail is not drawn above the compose field");
   assert.match(notice.title, /whoever runs this Monitor/, "it is the notice's tooltip");
   f.controller.paint(); f.controller.paint();
@@ -216,7 +216,8 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   await f.controller.checkStatus();
   assert.equal(f.controller.button.dataset.receiptNotice, "full", "a failed read never hides the warning");
   const [kept] = notices(body);
-  assert.match(kept.children[0].textContent, /nearly full, not checked now/);
+  assert.equal(kept.children[0].textContent, "Receipt store not checked");
+  assert.match(kept.children[1].textContent, /it was nearly full/);
   assert.match(kept.title, /Agent Monitor did not answer: Native status HTTP 503/);
   for (const part of [kept.children[1].textContent, kept.title]) assert.doesNotMatch(part, /91,000/, "it shows no count it did not just read");
   assert.equal(notices(body).length, 1);
@@ -231,7 +232,7 @@ test("a receipt store the server could not read is shown as not checked, claimin
   assert.equal(f.controller.button.dataset.receiptNotice, "unread");
   const [notice] = notices(body);
   assert.equal(notice.dataset.kind, "unread");
-  assert.match(notice.children[1].textContent, /The read failed\. Room left is unknown\./);
+  assert.match(notice.children[1].textContent, /The read failed; room left is unknown\. See the menu\./);
   assert.match(notice.title, /The read failed: database is locked/);
   assert.match(notice.title, /cannot say how much room is left/);
   // The menu says the same, with the detail drawn, while native mode is on, and nothing while it is off.
@@ -286,11 +287,23 @@ async function enabledWith(usage) {
 test("a poll that changes nothing writes nothing to the page", async () => {
   const { f, body, counts, poll } = await enabledWith(nearlyFull);
   assert.equal(notices(body).length, 1);
-  // Count every write to the control, its dataset and the compose body from here on.
+  // The menu is open, as the native control's menu is drawn for it.
+  const menu = f.controller.menu;
+  menu.matches = selector => selector === ":popover-open";
+  renderNativeMenu(menu, { enabled: true, status: f.controller.status, receiptUsage: f.controller.receiptUsage }, () => {});
+  f.controller.paint();
+  // Count every write to the control, its dataset, the menu's parts and the compose body from here on.
   const writes = [], watch = (target, name) => new Proxy(target, {
     set(object, key, value) { writes.push(`${name}.${String(key)}`); object[key] = value; return true; },
     deleteProperty(object, key) { writes.push(`delete ${name}.${String(key)}`); delete object[key]; return true; },
   });
+  const counted = (node, name) => {
+    node.setAttribute = (key, value) => { writes.push(`${name}@${key}`); node.attributes[key] = value; };
+    node.replaceChildren = (...children) => { writes.push(`${name} children`); node.children = children; };
+    node.dataset = watch(node.dataset, `${name}.dataset`);
+    return watch(node, name);
+  };
+  menu.children = menu.children.map(child => counted(child, child.id || child.tagName));
   f.controller.button.dataset = watch(f.controller.button.dataset, "dataset");
   f.controller.button = watch(f.controller.button, "button");
   const inserts = body.inserts;

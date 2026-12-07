@@ -6749,20 +6749,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(full.unread, false);
   assert.match(full.title, /nearly full/);
   assert.match(full.text, /90,512 of 100,000 write records used/, "it says how full, in plain numbers");
-  assert.match(full.text, /Native writes stop when it is full/, "what happens at the cap");
+  assert.match(full.text, /Writes stop when full/, "what happens at the cap");
+  assert.match(full.text, /see the menu/, "and where the rest is, since a finger cannot reach a tooltip");
+  assert.match(full.detail, /Native writes stop when it is full/);
   assert.match(full.detail, /whoever runs this Monitor/, "who recovers it, in the detail");
   assert.match(full.detail, /Do not delete or replace the receipt database/, "and what never to do");
   for (const part of [full.title, full.text, full.detail]) assert.doesNotMatch(part, /https?:|href/, "linking nothing that does not exist");
   // The notice above the compose field is its title and text: short enough for a phone held
   // sideways, where the composer has a few lines.
-  assert.ok(full.title.length + full.text.length <= 110, `${full.title} ${full.text}`);
   assert.match(receiptNotice(read(10, 95000)).text, /95,000 of 100,000 queued-message records used/, "either store warns, named as itself");
   const failed = receiptNotice({ ok: false, observedAtMs: 2, ageSeconds: 1, stale: false, error: "database is locked", shouldWarn: false, lastReadAtMs: null });
   assert.equal(failed.kind, "unread");
   assert.equal(failed.unread, true);
   assert.match(failed.title, /not checked/);
   assert.match(failed.text, /read failed/);
-  assert.match(failed.text, /Room left is unknown/);
+  assert.match(failed.text, /room left is unknown\. See the menu/);
   assert.match(failed.detail, /database is locked/, "the detail says why");
   assert.match(failed.detail, /cannot say how much room is left/);
   for (const part of [failed.text, failed.detail]) assert.doesNotMatch(part, /\d{1,3},\d{3}/, "and shows no count it did not read");
@@ -6770,10 +6771,17 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(failedFull.kind, "full", "a failed read keeps the last warning");
   assert.equal(failedFull.unread, true);
   assert.match(failedFull.text, /nearly full/);
+  assert.match(failedFull.text, /see the menu/);
   const stale = receiptNotice(read(100, 0, { stale: true, ageSeconds: 600 }));
   assert.equal(stale.kind, "unread", "a stale reading is one that could not be made");
-  assert.match(stale.text, /10 minutes old/);
-  assert.match(receiptNotice(read(100, 0, { stale: true, ageSeconds: 70 })).text, /\b1 minute old/, "one minute, singular");
+  assert.match(stale.text, /10 minutes ago/);
+  assert.match(receiptNotice(read(100, 0, { stale: true, ageSeconds: 70 })).text, /\b1 minute ago/, "one minute, singular");
+  // The notice above the compose field is its title and text: short enough for a phone, where the
+  // composer has a few lines. Every kind, a day-old reading's included.
+  for (const notice of [full, receiptNotice(read(10, 95000)), failed, failedFull, stale,
+    receiptNotice(read(95000, 0, { stale: true, ageSeconds: 86400 })),
+    receiptNotice({ ok: false, error: "x".repeat(300), shouldWarn: true, lastReadAtMs: 1 })])
+    assert.ok(notice.title.length + notice.text.length <= 110, `${notice.title} ${notice.text}`);
   assert.doesNotMatch(stale.text, /\b100\b/, "its counts are not shown as current");
   assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 600 })).kind, "full", "a stale warning still warns");
   assert.equal(receiptNotice({ ok: true, stale: false, shouldWarn: false }), null);

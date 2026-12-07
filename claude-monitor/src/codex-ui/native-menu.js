@@ -152,14 +152,14 @@ export function receiptNotice(usage) {
     const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
     const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
     return { kind: "full", unread: false, title: "Receipt store nearly full",
-      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records used. Native writes stop when it is full.`,
+      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records used. Writes stop when full; see the menu.`,
       detail: `${ABOUT} Native writes stop when it is full. ${RECOVERY}` };
   }
   const minutes = Math.max(1, Math.round((Number(usage.ageSeconds) || 0) / 60));
-  const why = usage.ok === true ? `Its last reading is ${minutes} minute${minutes === 1 ? "" : "s"} old.` : "The read failed.";
+  const why = usage.ok === true ? `Last read ${minutes} minute${minutes === 1 ? "" : "s"} ago` : "The read failed";
   const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
-  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
-    text: warn ? `${why} It was nearly full; native writes stop when it is full.` : `${why} Room left is unknown.`,
+  return { kind: warn ? "full" : "unread", unread: true, title: "Receipt store not checked",
+    text: warn ? `${why}; it was nearly full. Writes stop when full; see the menu.` : `${why}; room left is unknown. See the menu.`,
     detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
 }
 
@@ -175,17 +175,20 @@ export function receiptNoticeNode(document, notice, tag = "div", { detail = fals
   return node;
 }
 
-/** Keep the focused control and avoid repeating unchanged live-region announcements. */
+/** Keep the focused control and avoid repeating unchanged live-region announcements. Each part is
+ *  written only when it changes (#s753): a poll that changes nothing writes nothing. */
 export function renderNativeServerStatus(menu, options) {
   const action = menu.querySelector("#nativeEnable");
   if (action) {
-    action.disabled = !!options.pending;
-    if (action.getAttribute("role") === "switch") action.setAttribute("aria-checked", String(options.enabled));
+    const disabled = !!options.pending, checked = String(options.enabled);
+    if (action.disabled !== disabled) action.disabled = disabled;
+    if (action.getAttribute("role") === "switch" && action.getAttribute("aria-checked") !== checked) action.setAttribute("aria-checked", checked);
     const description = menu.querySelector("#nativeModeDescription");
-    description.textContent = options.status?.statusError || (options.enabled
+    const text = options.status?.statusError || (options.enabled
       ? "Choose Codex models and reasoning in the conversation. Claude uses ordinary Write mode."
       : options.status?.serverListening ? "Use the running Codex server for native conversation controls."
         : "Starts a local Codex server when enabled. Claude uses ordinary Write mode.");
+    if (description.textContent !== text) description.textContent = text;
   }
   const section = menu.querySelector("#nativeServerStatus");
   if (!section) return;
@@ -194,7 +197,7 @@ export function renderNativeServerStatus(menu, options) {
   const presentation = JSON.stringify({ ...state, receipt });
   if (section.dataset.presentation === presentation) return;
   section.dataset.presentation = presentation;
-  section.dataset.state = state.state;
+  if (section.dataset.state !== state.state) section.dataset.state = state.state;
   const heading = document.createElement("div"); heading.className = "production-server-heading";
   const title = document.createElement("span"); title.textContent = "Codex app-server";
   const value = document.createElement("strong"); value.textContent = state.label;

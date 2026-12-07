@@ -166,7 +166,7 @@ export class NativeModeControls {
       : this.enabled ? "Codex native enabled" : this.status?.serverListening ? "Connect to the running Codex server"
         : this.status?.serverListening === false ? "Server is not running; click to start and enable" : "Check Codex server status";
   }
-  /** The open menu's server status, which writes only what changed. */
+  /** The open menu's server status; `renderNativeServerStatus` writes only what changed. */
   paintMenuStatus() {
     if (this.menu.matches(":popover-open")) renderNativeServerStatus(this.menu,
       { enabled: this.enabled, status: this.nativeActive ? { ...this.status, connection: this.native.state.connection } : this.status, pending: this.pending, closing: this.mode === "disabling", confirming: this.mode === "confirming", activationFailed: this.activationFailed, receiptUsage: this.receiptUsage });
@@ -174,7 +174,9 @@ export class NativeModeControls {
   /** The receipt store's notice (#s771), while native mode is on: a mark on the Write row's native
    *  control, whose title says it, and the notice itself above native mode's compose field, where
    *  native writes are made. Each is written only when what it says changes (#s753), and the
-   *  composer is measured again when the notice comes or goes, as it changes the composer's height. */
+   *  composer is measured again when the notice comes or goes, as it changes the composer's height.
+   *  Held sideways the notice folds away with the composer, and hides while the keyboard squeezes
+   *  it: there the mark and the menu's line carry the warning. */
   paintReceipts() {
     const notice = this.enabled ? receiptNotice(this.receiptUsage) : null;
     const key = notice ? JSON.stringify(notice) : "";
