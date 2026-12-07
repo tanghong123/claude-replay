@@ -2871,6 +2871,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "…and every input marks intent, counted as a move of the view only where it can make one (#s886)");
   {
     const control = { closest: selector => (/button/.test(selector) ? {} : null) }, text = { closest: () => null };
+    const link = { closest: selector => (selector.split(",").includes("a") ? {} : null) };
     for (const [event, moves, what] of [
       [{ type: "wheel" }, true, "a wheel"],
       [{ type: "touchmove" }, true, "a finger's move"],
@@ -2883,6 +2884,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       [{ type: "keydown", key: "Enter", target: text }, false, "Enter"],
       [{ type: "keydown", key: "Tab", target: text }, false, "Tab"],
       [{ type: "keydown", key: " ", target: control }, false, "Space on a button"],
+      [{ type: "keydown", key: " ", target: link }, true, "Space on a link (a link takes Enter; Space scrolls the page)"],
     ]) assert.equal(inputMovesView(event), moves, `${what} ${moves ? "can" : "cannot"} move the view (#s886)`);
   }
   {

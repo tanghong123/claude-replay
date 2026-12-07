@@ -374,6 +374,7 @@ export class Viewport extends VirtualWindow {
     // mounted until the window ran out (WebKit: 15 frames, about 230 ms). So is a move of the old
     // view whose event never came. Input from here on is the reader's on this session, as before.
     this.lastUserInput = -1e9;
+    this.lastMoveInput = -1e9;
     this.lastInputStamp = -1e9;
     this.unheard = null;
     // The reader's choices come back with the first batch (#114): a fold they opened, a turn

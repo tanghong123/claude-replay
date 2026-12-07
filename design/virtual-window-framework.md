@@ -157,7 +157,7 @@ column that is no longer the width `P` was read at. There the record at the old 
 one the records above the reader grew over (on CI, five units above them, 2,000px from the tail), so
 `P` is taken as stored, and a move since it was read is added only where an input of the reader's
 that can move the view (a wheel, a key, a finger's move, a drag; never a press, a tap, or Enter,
-Tab, Escape or Space on a control: `inputMovesView`) came after
+Tab, Escape or Space on a button: `inputMovesView`) came after
 it, or is still under way (a held thumb, the intent window, the app shell's touch glide); without
 one, the browser moved the offset (a clamp as the page got shorter). One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would

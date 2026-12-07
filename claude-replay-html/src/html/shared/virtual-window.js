@@ -203,13 +203,16 @@ function traceWanted(search, stored) {
 /** Can this input move the view (#s886, the engine's `lastMoveInput`)? A wheel, a finger's move and
  *  a key can. A press, a pointer's drag over the text and a tap cannot (a finger moves the view from
  *  its first `touchmove`, #s25), nor can a key that activates or leaves a control: Enter, Tab,
- *  Escape, or Space on a button or a link. Pure, so the contract can ask it without a browser. */
+ *  Escape, or Space on a button. Space on a link scrolls the page, as on the text (a link takes
+ *  Enter alone). A Tab that brings a control below the fold into view moves it by a scroll the
+ *  engine hears and reads `P` at before any relayout. Pure, so the contract can ask it without a
+ *  browser. */
 function inputMovesView(event) {
   if (/^pointer/.test(event.type) || event.type === "touchstart") return false;
   if (event.type !== "keydown") return true;
   if (/^(Enter|Tab|Escape)$/.test(event.key)) return false;
   const target = event.target;
-  return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,a,summary,select,[role=button]"));
+  return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
 
 /** The viewport history's bound (design/viewport-history.md §2): an hour, or what a case asks for
