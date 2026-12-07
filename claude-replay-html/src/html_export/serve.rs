@@ -169,7 +169,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // new domain again, so every record carrying one is rendered again.
     // v36: #s890 — a message agent-monitor relay typed is a `peer` record whose head carries
     // `relay` (where it came from, its task and note), where it was the person's prompt.
-    const RECORD_SCHEMA: u16 = 36;
+    // v37: #s895 — a turn's label reads as its card renders its Markdown (`**ready**` is
+    // `ready`), so every turn opener's record is rendered again.
+    const RECORD_SCHEMA: u16 = 37;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

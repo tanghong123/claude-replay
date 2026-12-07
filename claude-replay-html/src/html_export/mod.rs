@@ -350,8 +350,54 @@ fn user_body_parts(text: &str) -> Vec<Value> {
     parts
 }
 
+/// The Markdown every card is parsed with, and every label read from a card's source.
+const MD_OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH);
+
+/// The words Markdown `src` shows once its card renders it, for a label (#s895): the card's own
+/// parse ([`MD_OPTIONS`]), keeping text, code and raw HTML as written (a card shows raw HTML as
+/// literal text) and dropping the marks — the `**`, the backticks, a link's target, a heading's
+/// `#`, a bullet — so a turn reads in the Turns pane and the sticky strip as its card reads. An
+/// ordered item keeps its number, as the card draws it; a picture is `[image]`, as the card's
+/// link to it opens. Blocks end in a space, which [`label_of`] folds with the rest.
+fn md_plain(src: &str) -> String {
+    let mut out = String::new();
+    // Each open list's next number, `None` for a bulleted one.
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    for ev in Parser::new_ext(src, MD_OPTIONS) {
+        match ev {
+            Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
+                out.push_str(&t)
+            }
+            Event::Start(Tag::List(first)) => lists.push(first),
+            Event::End(TagEnd::List(_)) => {
+                lists.pop();
+            }
+            Event::Start(Tag::Item) => {
+                if let Some(Some(n)) = lists.last_mut() {
+                    out.push_str(&format!("{n}. "));
+                    *n += 1;
+                }
+            }
+            Event::Start(Tag::Image { .. }) => out.push_str("[image] "),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item
+                | TagEnd::CodeBlock
+                | TagEnd::BlockQuote(_)
+                | TagEnd::TableCell,
+            ) => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}
+
 fn md_html_inner(src: &str, hard_breaks: bool) -> String {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let opts = MD_OPTIONS;
     let mut out = String::new();
     // Fenced-code accumulator: (language token, body).
     let mut fence: Option<(String, String)> = None;
@@ -807,7 +853,8 @@ fn is_fold(b: &Block) -> bool {
 /// A short single-line label for the sidebar / sticky bar.
 /// A prompt's words for the Turns pane and the sticky strip: a pasted block (#s79, the fence the
 /// adapter writes for the client's `<pasted_content>`) is one `[pasted]` there, never its fence or
-/// its lines — what the person TYPED names the turn.
+/// its lines — what the person TYPED names the turn — and the rest reads as its card renders it
+/// ([`md_plain`], #s895).
 fn prompt_label(text: &str, reply: Option<&ReplyContext>, max: usize) -> String {
     if let Some(item) = reply.and_then(|context| context.items.first()) {
         let response = match &item.response {
@@ -817,16 +864,16 @@ fn prompt_label(text: &str, reply: Option<&ReplyContext>, max: usize) -> String 
             None => "",
         };
         return label_of(
-            if response.trim().is_empty() {
+            &md_plain(if response.trim().is_empty() {
                 &item.quote
             } else {
                 response
-            },
+            }),
             max,
         );
     }
     if !text.contains("pasted") {
-        return label_of(text, max);
+        return label_of(&md_plain(text), max);
     }
     let mut kept: Vec<&str> = Vec::new();
     let mut fence: Option<&str> = None;
@@ -837,14 +884,19 @@ fn prompt_label(text: &str, reply: Option<&ReplyContext>, max: usize) -> String 
             None => match line.strip_suffix("pasted") {
                 Some(f) if f.len() >= 3 && f.chars().all(|c| c == '`') => {
                     fence = Some(f);
-                    kept.push("[pasted]");
+                    // A paragraph of its own, so the parse joins it to no line around it.
+                    kept.extend(["", PASTED, ""]);
                 }
                 _ => kept.push(line),
             },
         }
     }
-    label_of(&kept.join("\n"), max)
+    label_of(&md_plain(&kept.join("\n")), max)
 }
+
+/// What a paste is in a label. Its brackets are escaped for the parse, which would otherwise read
+/// `[pasted]` and a link definition of that name anywhere in the prompt as a link.
+const PASTED: &str = "\\[pasted\\]";
 
 /// The label of a prompt of pictures alone (#s617): `[image]`, or `[N images]`.
 fn images_label(n: usize) -> String {
@@ -855,12 +907,14 @@ fn images_label(n: usize) -> String {
     }
 }
 
-/// The Turns-pane label of another session's message (#s79): its sender, then the message —
-/// unless the message already opens with the sender's name, as these agents' do ("skua-HD here:
-/// …"), when the name is not said twice.
+/// The Turns-pane label of another session's message (#s79): its sender, then the message as its
+/// card reads ([`md_plain`], #s895) — unless the message already opens with the sender's name, as
+/// these agents' do ("skua-HD here: …", or `**skua-HD**` in bold), when the name is not said
+/// twice.
 fn peer_label(from: &str, text: &str, max: usize) -> String {
+    let text = md_plain(text);
     if text.trim_start().starts_with(from) {
-        label_of(text, max)
+        label_of(&text, max)
     } else {
         label_of(&format!("{from}: {text}"), max)
     }
@@ -3865,6 +3919,91 @@ mod tests {
             let record: Value = serde_json::from_str(&lines[0]).unwrap();
             assert_eq!(record["label"], expected);
         }
+    }
+
+    /// #s895: a turn's label reads as its card renders it — a prompt's, a relayed one's, another
+    /// session's and a reply's — the Markdown's marks gone and what they mark kept, and what the
+    /// card shows as written (an identifier, a glob, raw HTML) shown as written.
+    #[test]
+    fn a_turn_label_reads_as_its_card_renders_it() {
+        use crate::model::{ReplyContext, ReplyItem};
+        let label_of_block = |block: Block| {
+            let lines = render_blocks(
+                &[block],
+                &[Some(1.0)],
+                &[],
+                &[],
+                &FoldPolicy::default(),
+                "",
+                false,
+                false,
+                None,
+                None,
+                &mut EmitState::default(),
+            );
+            let record: Value = serde_json::from_str(&lines[0]).unwrap();
+            record["label"].as_str().unwrap().to_string()
+        };
+        let prompt = |text: &str| label_of_block(Block::UserText(text.into()));
+        let peer = |from: &str, text: &str| {
+            label_of_block(Block::PeerText {
+                from: from.into(),
+                mode: None,
+                text: text.into(),
+                addr: None,
+                relay: None,
+            })
+        };
+        assert_eq!(
+            prompt("**ready** to land `0d2410e7`, see [the run](https://example.com/run)"),
+            "ready to land 0d2410e7, see the run"
+        );
+        assert_eq!(
+            prompt("## Plan\n- *first* the gate\n- ~~then~~ the suite"),
+            "Plan first the gate then the suite"
+        );
+        assert_eq!(
+            prompt("1. read\n2. walk\n\n```rust\nfn main() {}\n```"),
+            "1. read 2. walk fn main() {}"
+        );
+        // What the card shows as written stays: an identifier, a glob, a tag, an escape.
+        assert_eq!(
+            prompt("rename foo_bar_baz in src/*.rs and *.md, keep <div> and \\*"),
+            "rename foo_bar_baz in src/*.rs and *.md, keep <div> and *"
+        );
+        assert_eq!(prompt("a ![chart](c.png) here"), "a [image] chart here");
+        // A paste is `[pasted]` beside what was typed, never a link, even with a definition
+        // of that name in the prompt.
+        assert_eq!(
+            prompt("look at **this**\n```pasted\n**raw** paste\n```\n\n[pasted]: /x"),
+            "look at this [pasted]"
+        );
+        // Another session's message: the name said once, bold or not.
+        assert_eq!(
+            peer("skua-HD", "**skua-HD** here: `v1.623.0` is out"),
+            "skua-HD here: v1.623.0 is out"
+        );
+        assert_eq!(
+            peer("skua-HD", "**ready** for review"),
+            "skua-HD: ready for review"
+        );
+        // A reply's label is its response, or the quote it answers, read the same way.
+        let context = ReplyContext {
+            version: 1,
+            items: vec![ReplyItem {
+                quote: "the **gate** passed".into(),
+                response: None,
+            }],
+            request: None,
+            context: String::new(),
+        };
+        assert_eq!(
+            label_of_block(Block::UserReply {
+                text: "envelope".into(),
+                context,
+            }),
+            "the gate passed"
+        );
     }
 
     /// The overwhelming majority of turns hold no art at all, and those must emit exactly
