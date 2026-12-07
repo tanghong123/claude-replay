@@ -32,10 +32,11 @@ pub(crate) trait ReceiptSource: Send + Sync {
 /// (or the runtime is gone). A test hands in its own.
 pub(crate) type ReceiptGate = Arc<dyn Fn() -> Option<Arc<dyn ReceiptSource>> + Send + Sync>;
 
-/// Which source a reading came from, so one made of a gateway since closed is never served as the
-/// current gateway's.
-fn source_key(source: &Arc<dyn ReceiptSource>) -> usize {
-    Arc::as_ptr(source) as *const () as usize
+/// Whether a reading kept of `kept` is a reading of `current`. The reading holds its source weakly,
+/// which keeps the source's allocation, so no source made later can sit at its address: a reading
+/// of a gateway since closed is never served as the current gateway's.
+fn same_source(kept: &Weak<dyn ReceiptSource>, current: &Arc<dyn ReceiptSource>) -> bool {
+    std::ptr::addr_eq(kept.as_ptr(), Arc::as_ptr(current))
 }
 
 impl ReceiptSource for Gateway {
@@ -63,28 +64,28 @@ pub(crate) struct ReceiptWatch {
 #[derive(Default)]
 struct WatchState {
     latest: Option<Reading>,
-    /// The last successful read: its ticket, its source, when it was made and whether it warned.
+    /// The last successful read: its order, its source, when it was made and whether it warned.
     /// A failed read keeps the warning: nothing frees room in the store by itself, so a store that
     /// was nearly full is still nearly full when a read fails.
     last_success: Option<Success>,
-    /// The ticket of the reading stored, and the first ticket a reading may have to be stored at
-    /// all: a read that started before a stop is never stored after it, and an older read that
-    /// ends late never replaces a newer one.
+    /// The order of the reading stored, so an older read that ends late never replaces a newer
+    /// one; and the first fence a read may have to be stored at all, so a read that started
+    /// before a stop or an activation is never stored after it.
     stored: u64,
     floor: u64,
 }
 
 struct Reading {
-    source: usize,
+    source: Weak<dyn ReceiptSource>,
     at: SystemTime,
     clock: Instant,
     result: Result<ReceiptUsage, String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Success {
-    ticket: u64,
-    source: usize,
+    order: u64,
+    source: Weak<dyn ReceiptSource>,
     at: SystemTime,
     warn: bool,
 }
@@ -96,60 +97,75 @@ fn epoch_ms(at: SystemTime) -> u64 {
 }
 
 impl ReceiptWatch {
-    /// A read's place in line. Taken BEFORE the read resolves which source it reads, so a stop
-    /// that closes that source in between ([`ReceiptWatch::clear`]) always sees it as earlier.
+    /// A number from the watch's one line: a read's FENCE, taken before the read resolves which
+    /// source it reads, so a stop or an activation in between ([`ReceiptWatch::clear`]) always
+    /// sees it as earlier; and its ORDER, taken just before it reads the store, which says which
+    /// of two readings is newer. A write's fence is taken before the gateway answers it, which
+    /// can take seconds, so its fence says nothing of how new its reading is.
     pub(crate) fn ticket(&self) -> u64 {
         self.tickets.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// Keep what a read with `ticket` of `source` said, success or failure. A read that started
-    /// before the last stop is dropped. One older than the reading kept does not replace it, but a
-    /// success still renews the last success if it is newer than that one, so a slow success
-    /// ending after a newer failure still says how full the store was found.
+    /// Keep what a read fenced at `fence` and ordered at `order` found of `source`, success or
+    /// failure. A read fenced before the last stop or activation is dropped. One ordered before
+    /// the reading kept does not replace it, but a success still renews the last success if it
+    /// is newer than that one, so a slow success ending after a newer failure still says how full
+    /// the store was found.
     pub(crate) fn store(
         &self,
-        ticket: u64,
+        fence: u64,
+        order: u64,
         source: &Arc<dyn ReceiptSource>,
         result: anyhow::Result<ReceiptUsage>,
     ) {
         let reading = Reading {
-            source: source_key(source),
+            source: Arc::downgrade(source),
             at: SystemTime::now(),
             clock: Instant::now(),
             result: result.map_err(|error| format!("{error:#}")),
         };
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if ticket < state.floor {
+        if fence < state.floor {
             return;
         }
         if let Ok(usage) = &reading.result {
-            if state.last_success.is_none_or(|kept| ticket > kept.ticket) {
+            if state
+                .last_success
+                .as_ref()
+                .is_none_or(|kept| order > kept.order)
+            {
                 state.last_success = Some(Success {
-                    ticket,
-                    source: reading.source,
+                    order,
+                    source: reading.source.clone(),
                     at: reading.at,
                     warn: usage.should_warn(),
                 });
             }
         }
-        if ticket <= state.stored {
+        if order <= state.stored {
             return;
         }
-        state.stored = ticket;
+        state.stored = order;
         state.latest = Some(reading);
     }
 
+    /// Read `source`, fenced at `fence`: the order is taken now, just before the store is read.
+    pub(crate) fn read_fenced(&self, fence: u64, source: &Arc<dyn ReceiptSource>) {
+        let order = self.ticket();
+        self.store(fence, order, source, source.receipt_usage());
+    }
+
     /// Read the current source's usage, if native mode has one, and keep what it says. The
-    /// ticket comes first, then the source.
+    /// fence comes first, then the source.
     pub(crate) fn read(&self, gate: &dyn Fn() -> Option<Arc<dyn ReceiptSource>>) {
-        let ticket = self.ticket();
+        let fence = self.ticket();
         if let Some(source) = gate() {
-            self.store(ticket, &source, source.receipt_usage());
+            self.read_fenced(fence, &source);
         }
     }
 
-    /// Forget every reading: native mode was switched off, and what it read says nothing about
-    /// the store the next activation opens.
+    /// Forget every reading: native mode was switched off, or on with a new gateway, and what was
+    /// read before says nothing about the store it has now.
     pub(crate) fn clear(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.floor = self.tickets.load(Ordering::SeqCst) + 1;
@@ -165,14 +181,21 @@ impl ReceiptWatch {
     /// counts, its `shouldWarn` being the last success's (`lastReadAtMs`), since a failed read
     /// cannot say the store has room again.
     pub(crate) fn json(&self, current: Option<&Arc<dyn ReceiptSource>>) -> Value {
-        let Some(current) = current.map(source_key) else {
+        let Some(current) = current else {
             return Value::Null;
         };
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(reading) = state.latest.as_ref().filter(|r| r.source == current) else {
+        let Some(reading) = state
+            .latest
+            .as_ref()
+            .filter(|r| same_source(&r.source, current))
+        else {
             return Value::Null;
         };
-        let success = state.last_success.filter(|s| s.source == current);
+        let success = state
+            .last_success
+            .as_ref()
+            .filter(|s| same_source(&s.source, current));
         let age = reading.clock.elapsed();
         let mut value = json!({
             "observedAtMs": epoch_ms(reading.at),
@@ -226,6 +249,49 @@ fn runtime_gate(runtime: Weak<NativeRuntime>) -> ReceiptGate {
             .gateway()
             .map(|gateway| gateway as Arc<dyn ReceiptSource>)
     })
+}
+
+/// Whether two lookups of native mode's source found the same one (both held, so neither address
+/// can be reused).
+fn same_gateway(
+    before: Option<&Arc<dyn ReceiptSource>>,
+    after: Option<&Arc<dyn ReceiptSource>>,
+) -> bool {
+    matches!((before, after), (Some(a), Some(b)) if std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b)))
+}
+
+/// Turn native mode on with `activate`, then read its store. A new gateway forgets what was read
+/// before (none of it is of its store) and drops any read fenced before now, even where a stop
+/// that ran meanwhile kept the old reading because this activation's gateway was already there;
+/// an activation that kept the gateway it had keeps its reading, and its warning.
+fn activate_reading<T, E>(
+    activate: impl FnOnce() -> Result<T, E>,
+    watch: &ReceiptWatch,
+    gate: &ReceiptGate,
+) -> Result<T, E> {
+    let before = gate();
+    let result = activate();
+    if result.is_ok() {
+        if !same_gateway(before.as_ref(), gate().as_ref()) {
+            watch.clear();
+        }
+        watch.read(&**gate);
+    }
+    result
+}
+
+/// Turn native mode off with `deactivate`, then forget what was read whenever it left no source,
+/// whatever it returned: a stop can close the gateway and still fail (stopping a server it owned).
+fn stop_forgetting<T, E>(
+    deactivate: impl FnOnce() -> Result<T, E>,
+    watch: &ReceiptWatch,
+    gate: &ReceiptGate,
+) -> Result<T, E> {
+    let result = deactivate();
+    if gate().is_none() {
+        watch.clear();
+    }
+    result
 }
 
 /// `status` with the latest receipt reading merged in, as every native lifecycle reply carries it.
@@ -349,13 +415,7 @@ fn handler_with(
                 return deny.into();
             }
             if request.name == "api/codex/stop" {
-                let result = runtime.deactivate();
-                // A stop can close the gateway and still fail (stopping an owned server): what
-                // was read of it is forgotten whenever native mode has no gateway after it.
-                if gate().is_none() {
-                    watch.clear();
-                }
-                return match result {
+                return match stop_forgetting(|| runtime.deactivate(), &watch, &gate) {
                     Ok(status) => {
                         index.native_sessions_changed();
                         HttpResponse::json(with_receipts(status, &watch, &gate).to_string()).into()
@@ -386,10 +446,10 @@ fn handler_with(
                 )
                 .into();
             }
-            return match runtime.activate(body["startIfMissing"].as_bool().expect("validated")) {
+            let start_if_missing = body["startIfMissing"].as_bool().expect("validated");
+            return match activate_reading(|| runtime.activate(start_if_missing), &watch, &gate) {
                 Ok(status) => {
                     index.native_sessions_changed();
-                    watch.read(&*gate);
                     HttpResponse::json(with_receipts(status, &watch, &gate).to_string()).into()
                 }
                 Err(error) => {
@@ -402,9 +462,10 @@ fn handler_with(
         if request.name == "api/codex/render" {
             return render_route(request).into();
         }
-        // A write's read of the store takes its place in line before it resolves the gateway, so a
-        // stop that closes that gateway meanwhile drops what the write reads of it (#s771).
-        let write_ticket = (request.method == "POST").then(|| watch.ticket());
+        // A write's read of the store is fenced before it resolves the gateway, so a stop that
+        // closes that gateway meanwhile drops what the write reads of it; its order is taken only
+        // once the gateway has answered (#s771).
+        let write_fence = (request.method == "POST").then(|| watch.ticket());
         if let Some(gateway) = runtime.gateway() {
             if request.name == "api/codex/events" {
                 if request.method != "GET" {
@@ -422,9 +483,8 @@ fn handler_with(
             if let Some(reply) = gateway.route(request) {
                 // Every native write the gateway answered may have claimed an identity, or been
                 // refused at the cap: read the store again once it has (#s771).
-                if let Some(ticket) = write_ticket {
-                    let source: Arc<dyn ReceiptSource> = gateway.clone();
-                    watch.store(ticket, &source, source.receipt_usage());
+                if let Some(fence) = write_fence {
+                    watch.read_fenced(fence, &(gateway.clone() as Arc<dyn ReceiptSource>));
                 }
                 return reply.into();
             }
@@ -1041,6 +1101,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    impl ReceiptWatch {
+        /// Keep a reading whose fence and order are one ticket.
+        fn store_at(
+            &self,
+            ticket: u64,
+            source: &Arc<dyn ReceiptSource>,
+            result: anyhow::Result<ReceiptUsage>,
+        ) {
+            self.store(ticket, ticket, source, result);
+        }
+    }
+
     /// A receipt store a test can count reads of and answer as it is told.
     struct Fake {
         reads: AtomicU64,
@@ -1214,7 +1286,105 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(watch);
-        ticker.join().unwrap();
+        // A clock that never ends fails here rather than hanging the run.
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || ended.send(ticker.join().is_ok()));
+        assert_eq!(
+            end.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "the clock ended with its handler"
+        );
+    }
+
+    /// #s771 review: a stop that closes the gateway and then fails (stopping a server it owned)
+    /// still forgets what was read, so a gateway seen again is unread until it is read.
+    #[test]
+    fn a_stop_that_fails_after_closing_the_gateway_forgets_the_reading() {
+        let fake = Fake::new(Ok(usage(95_000, 0)));
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gate = gate_to(&fake, &on);
+        let watch = ReceiptWatch::default();
+        watch.read(&*gate);
+        assert_eq!(watch.json(gate().as_ref())["shouldWarn"], true);
+        let stopped: Result<(), &str> = stop_forgetting(
+            || {
+                on.store(false, Ordering::SeqCst);
+                Err("the owned server did not stop")
+            },
+            &watch,
+            &gate,
+        );
+        assert!(stopped.is_err());
+        on.store(true, Ordering::SeqCst);
+        assert_eq!(
+            watch.json(gate().as_ref()),
+            Value::Null,
+            "the failed stop forgot the reading"
+        );
+        // A stop that fails with the gateway still there forgets nothing.
+        watch.read(&*gate);
+        let kept: Result<(), &str> = stop_forgetting(|| Err("busy"), &watch, &gate);
+        assert!(kept.is_err());
+        assert_eq!(watch.json(gate().as_ref())["actionIdentities"], 95_000);
+    }
+
+    /// #s771 review: a write's reading is ordered when it reads the store, after the gateway has
+    /// answered it, so a clock read made while the gateway worked on the write never outranks it.
+    #[test]
+    fn a_writes_reading_outranks_a_clock_read_made_while_the_write_waited() {
+        let fake = Fake::new(Ok(usage(89_999, 0)));
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gate = gate_to(&fake, &on);
+        let watch = ReceiptWatch::default();
+        let fence = watch.ticket(); // the write arrives
+        watch.read(&*gate); // the clock reads while the gateway answers the write
+        fake.answer(Ok(usage(90_000, 0))); // the write claimed the 90,000th identity
+        watch.read_fenced(fence, &gate().unwrap());
+        let reading = watch.json(gate().as_ref());
+        assert_eq!(reading["actionIdentities"], 90_000, "{reading}");
+        assert_eq!(reading["shouldWarn"], true, "{reading}");
+    }
+
+    /// #s771 review: an activation that brings a new gateway drops a read of the old one fenced
+    /// before it, even one ordered after the new gateway's first reading; one that keeps its
+    /// gateway keeps its warning through a failed read.
+    #[test]
+    fn an_activation_with_a_new_gateway_drops_reads_of_the_old() {
+        let (old, new) = (Fake::new(Ok(usage(91_000, 0))), Fake::new(Ok(usage(10, 0))));
+        let current = Arc::new(Mutex::new(old.clone() as Arc<dyn ReceiptSource>));
+        let gate: ReceiptGate = {
+            let current = current.clone();
+            Arc::new(move || Some(current.lock().unwrap().clone()))
+        };
+        let watch = ReceiptWatch::default();
+        let late = watch.ticket(); // a write to the old gateway, still out
+        let activated: Result<(), ()> = activate_reading(
+            || {
+                *current.lock().unwrap() = new.clone();
+                Ok(())
+            },
+            &watch,
+            &gate,
+        );
+        assert!(activated.is_ok());
+        assert_eq!(watch.json(gate().as_ref())["actionIdentities"], 10);
+        watch.read_fenced(late, &(old.clone() as Arc<dyn ReceiptSource>));
+        assert_eq!(
+            watch.json(gate().as_ref())["actionIdentities"],
+            10,
+            "the old gateway's late reading does not hide the new one's"
+        );
+        new.answer(Ok(usage(92_000, 0)));
+        watch.read(&*gate);
+        new.answer(Err("database is locked".into()));
+        let again: Result<(), ()> = activate_reading(|| Ok(()), &watch, &gate);
+        assert!(again.is_ok());
+        let reading = watch.json(gate().as_ref());
+        assert_eq!(reading["ok"], false);
+        assert_eq!(
+            reading["shouldWarn"], true,
+            "the same gateway keeps its warning"
+        );
     }
 
     /// #s771: a failure before any success warns of nothing it read; a later success replaces it.
@@ -1255,18 +1425,18 @@ mod tests {
         let source = Fake::new(Ok(usage(0, 0))) as Arc<dyn ReceiptSource>;
         let watch = ReceiptWatch::default();
         let (older, newer) = (watch.ticket(), watch.ticket());
-        watch.store(newer, &source, Ok(usage(20, 0)));
-        watch.store(older, &source, Ok(usage(10, 0)));
+        watch.store_at(newer, &source, Ok(usage(20, 0)));
+        watch.store_at(older, &source, Ok(usage(10, 0)));
         assert_eq!(watch.json(Some(&source))["actionIdentities"], 20);
         let before_stop = watch.ticket();
         watch.clear();
-        watch.store(before_stop, &source, Ok(usage(30, 0)));
+        watch.store_at(before_stop, &source, Ok(usage(30, 0)));
         assert_eq!(
             watch.json(Some(&source)),
             Value::Null,
             "a read started before the stop"
         );
-        watch.store(watch.ticket(), &source, Ok(usage(40, 0)));
+        watch.store_at(watch.ticket(), &source, Ok(usage(40, 0)));
         assert_eq!(
             watch.json(Some(&source))["actionIdentities"],
             40,
@@ -1281,8 +1451,8 @@ mod tests {
         let source = Fake::new(Ok(usage(0, 0))) as Arc<dyn ReceiptSource>;
         let watch = ReceiptWatch::default();
         let (slow, quick) = (watch.ticket(), watch.ticket());
-        watch.store(quick, &source, Err(anyhow::anyhow!("database is locked")));
-        watch.store(slow, &source, Ok(usage(95_000, 0)));
+        watch.store_at(quick, &source, Err(anyhow::anyhow!("database is locked")));
+        watch.store_at(slow, &source, Ok(usage(95_000, 0)));
         let reading = watch.json(Some(&source));
         assert_eq!(
             reading["ok"], false,
@@ -1294,9 +1464,9 @@ mod tests {
         );
         assert!(reading["lastReadAtMs"].as_u64().is_some());
         let (older, newest) = (watch.ticket(), watch.ticket());
-        watch.store(newest, &source, Ok(usage(10, 0)));
-        watch.store(older, &source, Ok(usage(96_000, 0)));
-        watch.store(
+        watch.store_at(newest, &source, Ok(usage(10, 0)));
+        watch.store_at(older, &source, Ok(usage(96_000, 0)));
+        watch.store_at(
             watch.ticket(),
             &source,
             Err(anyhow::anyhow!("disk I/O error")),
@@ -1329,10 +1499,24 @@ mod tests {
             Fake::new(Ok(usage(0, 0))) as Arc<dyn ReceiptSource>,
         );
         let watch = ReceiptWatch::default();
-        watch.store(watch.ticket(), &old, Ok(usage(93_000, 0)));
+        watch.store_at(watch.ticket(), &old, Ok(usage(93_000, 0)));
         assert_eq!(watch.json(Some(&old))["actionIdentities"], 93_000);
         assert_eq!(watch.json(Some(&new)), Value::Null);
         assert_eq!(watch.json(None), Value::Null);
+    }
+
+    /// #s771 review: a source made after the one a reading was of is never taken for it, even
+    /// where the allocator hands it the closed source's address.
+    #[test]
+    fn a_source_at_a_closed_sources_address_is_not_that_source() {
+        let watch = ReceiptWatch::default();
+        for _ in 0..64 {
+            let old = Fake::new(Ok(usage(0, 0))) as Arc<dyn ReceiptSource>;
+            watch.store_at(watch.ticket(), &old, Ok(usage(94_000, 0)));
+            drop(old);
+            let new = Fake::new(Ok(usage(0, 0))) as Arc<dyn ReceiptSource>;
+            assert_eq!(watch.json(Some(&new)), Value::Null);
+        }
     }
 
     /// #s771: a reading the clock has not renewed in three intervals is served as stale.
