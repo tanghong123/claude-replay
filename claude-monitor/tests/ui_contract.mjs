@@ -6821,6 +6821,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(stale.menu, "Last read 10 minutes ago.");
   assert.equal(failed.menu, "");
   assert.equal(failedFull.menu, "");
+  assert.equal(receiptNotice({ ok: false, shouldWarn: false }).menu, "The read failed.", "a failure that names no cause still says the read failed");
   assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 86400 })).menu, "Last read 24 hours ago.");
   for (const notice of [full, stale, failed, failedFull]) assert.doesNotMatch(notice.menu + notice.detail, /Write menu/, `${notice.title}: the menu points at no menu`);
   console.log("#s771 receipt notice cases passed");

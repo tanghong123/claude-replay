@@ -296,7 +296,8 @@ Write row's native control and a line in that menu (`native-menu.js`
 `receiptNotice`, styled in `native-entry.css`). In the menu the line sits right
 under the server's heading, where a phone held sideways shows it as the menu
 opens, and says the facts without pointing at the menu it is in (#s897): how
-full, or how old the reading is, then the detail. On a phone held sideways
+full, or how old the reading is, then the detail; for a read that failed the
+detail alone, which names the failure. On a phone held sideways
 native mode's composer starts folded to its field alone, as it folds again
 after a send, and wherever it is folded (a wide phone's too) it keeps the notice
 as one line above the field, its title alone (amber while nearly full, plain

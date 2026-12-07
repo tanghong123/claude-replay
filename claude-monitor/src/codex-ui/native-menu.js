@@ -142,7 +142,8 @@ const RECOVERY = "Making room is a task for whoever runs this Monitor, and Agent
  * field (a phone has a few lines for it, and a folded composer held sideways shows the title
  * alone); `detail` says the rest, shown in the Write menu's native section and as the notice's
  * tooltip. In that menu `menu` stands for `text`: its facts without the pointer to the menu the
- * reader is in (#s897), empty where the detail already says them (a read that failed). `kind` is
+ * reader is in (#s897), empty where the detail already says them (a read that failed and said
+ * why). `kind` is
  * `full` when a reading found the store nearly full and `unread` otherwise;
  * `unread: true` when the last reading failed or is stale, which never claims room nobody read and
  * stays `full` when the last good reading said so.
@@ -164,7 +165,7 @@ export function receiptNotice(usage) {
   const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
   return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
     text: warn ? `${why}. Writes stop when full; ${more}` : `${why}; room left is unknown. See the Write menu.`,
-    menu: usage.ok === true ? `${why}.` : "",
+    menu: usage.ok === true ? `${why}.` : error ? "" : `${why}.`,
     detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
 }
 

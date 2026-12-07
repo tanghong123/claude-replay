@@ -2211,8 +2211,9 @@ fn receipt_warning(size: Option<(u32, u32)>) {
         // #s897: a squeezing keyboard and input-only mode still hide the notice. With the field
         // focused the visual viewport is shortened step by step, as a keyboard and Safari's bars
         // shorten it: wherever the composer is squeezed (the keyboard up and the composer
-        // constrained, or input-only) the notice is not drawn, and anywhere else it is. The steps
-        // must meet all three states, or the check proves nothing.
+        // constrained, or input-only, which hides it with or without the keyboard) the notice is
+        // not drawn, and anywhere else it is. The steps must meet all three states, or the check
+        // proves nothing.
         tap(&tab, "#composeInput");
         wait(
             &tab,
@@ -2232,7 +2233,7 @@ fn receipt_warning(size: Option<(u32, u32)>) {
             let at: serde_json::Value =
                 serde_json::from_str(probe(&tab, state).as_str().unwrap()).unwrap();
             let squeeze =
-                at["keyboard"] == true && (at["constrained"] == true || at["inputOnly"] == true);
+                at["inputOnly"] == true || (at["keyboard"] == true && at["constrained"] == true);
             assert_eq!(
                 at["shown"] == true,
                 !squeeze,

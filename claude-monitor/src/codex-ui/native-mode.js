@@ -175,10 +175,11 @@ export class NativeModeControls {
    *  control, whose title says it, and the notice itself above native mode's compose field, where
    *  native writes are made. Each is written only when what it says changes (#s753), and the
    *  composer is measured again when the notice comes or goes, as it changes the composer's height.
-   *  Held sideways a folded composer keeps it as one line, its title alone, since below the wide
-   *  phone's column the list (and with it the mark and the menu) is a drawer shut while the reader
-   *  writes; in input-only mode and while the keyboard squeezes the composer it hides, the folded
-   *  composer having shown it a moment before. */
+   *  Held sideways a folded composer keeps it as one line, its title alone, wherever it folds (a
+   *  wide phone's too); below the wide phone's column that line is all that warns, since the list
+   *  (and with it the mark and the menu) is a drawer shut while the reader writes. In input-only
+   *  mode and while the keyboard squeezes the composer it hides, the folded composer having shown
+   *  it a moment before. */
   paintReceipts() {
     const notice = this.enabled ? receiptNotice(this.receiptUsage) : null;
     const key = notice ? JSON.stringify(notice) : "";
