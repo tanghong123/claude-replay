@@ -105,11 +105,11 @@ impl Line<'_> {
             json!(turn.and_then(|t| self.times.get(t).copied().flatten())),
         );
         // #s754: a notice from agent-accounts keeps the kind its prompt had (Hong's option 2 on
-        // s752), beside the `notice` field below; it opens no turn, as in the fold.
-        // #s890: a message agent-monitor relay typed keeps its line as it was before the fold read
-        // it, the person's prompt as typed: how `--json` should state it is Hong's (#s892).
+        // s752), beside the `notice` field below; it opens no turn, as in the fold. A message
+        // agent-monitor relay typed is kind `peer`, as another session's message is (#s901,
+        // Hong's option 1 on #s892).
         let kind = match b {
-            Block::AccountNotice { .. } | Block::PeerText { relay: Some(_), .. } => "user",
+            Block::AccountNotice { .. } => "user",
             _ => block_kind(b).html(),
         };
         o.insert("kind".into(), json!(kind));
@@ -126,6 +126,18 @@ impl Line<'_> {
         // turn as it was typed.
         if let Block::AccountNotice { notice, .. } = b {
             o.insert("notice".into(), json!(notice));
+        }
+        // #s901 (Hong's option 1 on #s892): a message agent-monitor relay typed is stated as
+        // another session's message is, its sender in `from` and its body in `text`, with what
+        // the envelope says of itself besides (the sender's box, the agent it is for, the
+        // transport, its id, the task and note that hold it, how to answer). The turn as typed
+        // stays out: it is the envelope, which those fields state.
+        if let Block::PeerText { relay: Some(r), .. } = b {
+            let mut relay = json!(r);
+            if let Some(fields) = relay.as_object_mut() {
+                fields.remove("typed");
+            }
+            o.insert("relay".into(), relay);
         }
         self.i += 1;
         out.write_all(Value::Object(o).to_string().as_bytes())?;
@@ -157,14 +169,8 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         Block::QueueEvent { text } => {
             o.insert("text".into(), json!(text));
         }
-        // #s890: a message agent-monitor relay typed is the line it was before the fold read it,
-        // kind `user` (above) and `text` the turn as typed, and nothing more, until Hong rules on
-        // how the stream states it (#s892). The one difference (#s894): an envelope typed without
-        // being recorded as a paste (none measured) whose body holds a client tag such as
-        // `<command-name>` folded to that tag's block before, and is this line now.
-        Block::PeerText { relay: Some(r), .. } => {
-            o.insert("text".into(), json!(r.typed));
-        }
+        // Another session's message, and since #s901 one agent-monitor relay typed (its
+        // envelope's other attributes go in `relay`, above).
         Block::PeerText { from, mode, text, .. } => {
             o.insert("text".into(), json!(text));
             o.insert("from".into(), json!(from));
@@ -454,11 +460,12 @@ mod tests {
         let _ = std::fs::remove_file(&p);
     }
 
-    /// #s890: a message agent-monitor relay typed keeps on `--json` the line it was before the fold
-    /// read it, the person's prompt as typed: kind `user`, `text` the turn, and no other key. How
-    /// the stream should state it is Hong's (#s892).
+    /// #s901 (Hong's option 1 on #s892): a message agent-monitor relay typed is stated on `--json`
+    /// as another session's message is, kind `peer`, its sender in `from` and its body in `text`,
+    /// never the person's prompt; what the envelope says of itself besides is in `relay`, and the
+    /// turn as typed is not stated.
     #[test]
-    fn a_relayed_message_is_the_user_line_it_was() {
+    fn a_relayed_message_is_a_peer_line_as_another_sessions_is() {
         let envelope = "<relayed-session-message from-name=\"Aries\" from-box=\"hong-devserver\" to=\"di-agentdev\" via=\"herdr\" id=\"T6698\" task=\"agentdev#s1649\" note=\"2026-12-07T02:15:49Z\" reply=\"note on agentdev#s1649\">\nAries: the queue has ready work.\n</relayed-session-message>";
         let pasted =
             format!("\n\n<pasted_content id=\"a1\">\n{envelope}\n</pasted_content id=\"a1\">\n");
@@ -490,15 +497,30 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            ["i", "kind", "text", "turn", "turn_ts"],
-            "no key but a prompt's: {r}"
+            ["from", "i", "kind", "relay", "text", "turn", "turn_ts"],
+            "a peer's keys and the relay's: {r}"
         );
-        assert_eq!(r["kind"], "user", "the kind its prompt had");
+        assert_eq!(
+            r["kind"], "peer",
+            "another session's message, not the person's prompt"
+        );
+        assert_eq!(r["from"], "Aries");
+        assert_eq!(
+            r["text"], "Aries: the queue has ready work.",
+            "the body alone: {r}"
+        );
         assert_eq!(r["turn"], 1, "a turn of its own: {lines:#?}");
         assert_eq!(
-            r["text"].as_str().unwrap(),
-            format!("\n\n```pasted\n{envelope}\n```\n"),
-            "the turn as typed, its paste a fence as any prompt's: {r}"
+            r["relay"],
+            json!({"from_box": "hong-devserver", "to": "di-agentdev", "via": "herdr", "id": "T6698",
+                "task": "agentdev#s1649", "note": "2026-12-07T02:15:49Z", "reply": "note on agentdev#s1649"}),
+            "every attribute but the sender's name, which is `from`, and not the turn as typed: {r}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["kind"] != "user" || l["text"] == "first"),
+            "the person's only prompt is their own: {lines:#?}"
         );
         let _ = std::fs::remove_file(&p);
     }

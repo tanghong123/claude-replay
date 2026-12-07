@@ -1977,18 +1977,19 @@ own tag name in the body. It is unsigned, so it is never his and never `verified
 queued copy by `typed` as a prompt is popped. Pages draw #s79's card, its head saying "relayed from
 <box> via <transport>" in place of "another session", with the task as a chip whose title names the
 signed note (`shared/inbox.js` `relayHead` for both pages, the TUI's header `relay_head` after it),
-and a reply only where it is not a note on that task. `--json` keeps the line as it was, the
-person's prompt as typed (kind `user`, `text`), until Hong rules on how the stream states it (#s892).
-One envelope could read otherwise than before (#s894): one short enough to be typed without being
-recorded as a paste (none of the 70 measured was) whose body holds a client tag such as
-`<command-name>`, `<local-command-stdout>` or `<task-notification>` folded to that tag's block, and
-is this `user` line now.
+and a reply only where it is not a note on that task. `--json` states it as another session's
+message (#s901, Hong's option 1 on #s892, "Kind peer, like x-session messages"): kind `peer`, `from`
+the sender, `text` the body, and `relay` the envelope's other attributes (`from_box`, `to`, `via`,
+`id`, `task`, `note`, `reply`), never the turn as typed. Before #s901 it was the person's prompt as
+typed, kind `user`; an envelope short enough to be typed without being recorded as a paste (none of
+the 70 measured was) whose body held a client tag such as `<command-name>` had folded to that tag's
+block before #s890 (#s894).
 Being unsigned, an envelope a person pastes whole (to ask about one) reads as its sender's card too.
 `TYPED_BY_A_TOOL` still names the tag, so none of it gives a file. Cases:
 `agents::claude::relay::tests`,
 `a_message_agent_monitor_relay_typed_is_its_senders_on_both_parse_paths`,
 `the_envelope_folds_back_to_the_senders_message` (the monitor's own `envelope`, through the fold),
-`a_relayed_message_is_the_user_line_it_was`,
+`a_relayed_message_is_a_peer_line_as_another_sessions_is`,
 `a_relayed_message_is_its_senders_card_saying_it_was_relayed` (TUI) and
 `*_shows_a_relayed_message_as_its_senders_card`.
 

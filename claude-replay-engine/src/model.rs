@@ -427,8 +427,9 @@ pub struct Relay {
     /// How to answer it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
-    /// The turn as it was typed (the client's paste, fenced as any paste is): `--json` keeps it as
-    /// the line's `text`, beside this, as a notice's line keeps its prompt (#s754).
+    /// The turn as it was typed (the client's paste, fenced as any paste is), by which a queued
+    /// copy is popped. `--json` does not state it (#s901): the line is the sender's, its body
+    /// in `text` and these other fields beside it.
     #[serde(default)]
     pub typed: String,
 }
