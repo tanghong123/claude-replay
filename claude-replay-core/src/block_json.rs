@@ -132,12 +132,14 @@ impl Line<'_> {
         // the envelope says of itself besides (the sender's box, the agent it is for, the
         // transport, its id, the task and note that hold it, how to answer). The turn as typed
         // stays out: it is the envelope, which those fields state.
+        // An envelope that gave nothing but its sender's name says nothing more: no `relay`.
         if let Block::PeerText { relay: Some(r), .. } = b {
-            let mut relay = json!(r);
-            if let Some(fields) = relay.as_object_mut() {
+            if let Value::Object(mut fields) = json!(r) {
                 fields.remove("typed");
+                if !fields.is_empty() {
+                    o.insert("relay".into(), Value::Object(fields));
+                }
             }
-            o.insert("relay".into(), relay);
         }
         self.i += 1;
         out.write_all(Value::Object(o).to_string().as_bytes())?;
@@ -475,12 +477,25 @@ mod tests {
         let reply = |text: &str, at: &str| {
             serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}).to_string()
         };
+        // Another session's message, as Claude Code records one, and an envelope that gave only
+        // its sender's name.
+        let peer = serde_json::json!({"type": "user", "cwd": "/r", "timestamp": "2026-12-07T02:20:00Z",
+            "isMeta": true, "promptSource": "system", "turnOrigin": "peer",
+            "origin": {"kind": "peer", "from": "uds:/tmp/s.sock", "verifiedPeerPid": 1, "msg_id": "m1",
+                "name": "skua-HD", "fromMode": "bypass", "body": "skua-HD here: the release is out."},
+            "message": {"role": "user", "content": "Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"skua-HD\" from-mode=\"bypass\">\nskua-HD here: the release is out.\n</cross-session-message>"}})
+        .to_string();
+        let bare = "<relayed-session-message from-name=\"tern\">\nnothing more to say\n</relayed-session-message>";
         let p = tmp("relay.jsonl");
         let lines = [
             user("first", "2026-12-07T02:00:00Z"),
             reply("reply one", "2026-12-07T02:00:01Z"),
             user(&pasted, "2026-12-07T02:15:50Z"),
             reply("claimed", "2026-12-07T02:15:51Z"),
+            peer,
+            reply("noted", "2026-12-07T02:20:01Z"),
+            user(bare, "2026-12-07T02:25:00Z"),
+            reply("ok", "2026-12-07T02:25:01Z"),
         ];
         std::fs::write(&p, lines.join("\n") + "\n").unwrap();
         let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
@@ -491,12 +506,38 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
-        assert_eq!(lines.len(), 4, "{lines:#?}");
-        let r = &lines[2];
-        let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();
-        keys.sort_unstable();
+        assert_eq!(lines.len(), 8, "{lines:#?}");
+        let keys = |v: &Value| -> Vec<String> {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort_unstable();
+            k
+        };
+        // Another session's message, as it always was: kind `peer`, its sender, mode and body.
+        let m = &lines[4];
         assert_eq!(
-            keys,
+            keys(m),
+            ["from", "i", "kind", "mode", "text", "turn", "turn_ts"],
+            "{m}"
+        );
+        assert_eq!(m["kind"], "peer");
+        assert_eq!(m["from"], "skua-HD");
+        assert_eq!(m["mode"], "bypass");
+        assert_eq!(m["text"], "skua-HD here: the release is out.");
+        assert_eq!(m["turn"], 2);
+        // An envelope that gave only its sender's name is a peer's line with nothing more.
+        let b = &lines[6];
+        assert_eq!(
+            keys(b),
+            ["from", "i", "kind", "text", "turn", "turn_ts"],
+            "{b}"
+        );
+        assert_eq!(b["kind"], "peer");
+        assert_eq!(b["from"], "tern");
+        assert_eq!(b["text"], "nothing more to say");
+        assert_eq!(b["turn"], 3);
+        let r = &lines[2];
+        assert_eq!(
+            keys(r),
             ["from", "i", "kind", "relay", "text", "turn", "turn_ts"],
             "a peer's keys and the relay's: {r}"
         );

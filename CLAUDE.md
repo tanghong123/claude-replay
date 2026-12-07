@@ -1980,10 +1980,10 @@ signed note (`shared/inbox.js` `relayHead` for both pages, the TUI's header `rel
 and a reply only where it is not a note on that task. `--json` states it as another session's
 message (#s901, Hong's option 1 on #s892, "Kind peer, like x-session messages"): kind `peer`, `from`
 the sender, `text` the body, and `relay` the envelope's other attributes (`from_box`, `to`, `via`,
-`id`, `task`, `note`, `reply`), never the turn as typed. Before #s901 it was the person's prompt as
-typed, kind `user`; an envelope short enough to be typed without being recorded as a paste (none of
-the 70 measured was) whose body held a client tag such as `<command-name>` had folded to that tag's
-block before #s890 (#s894).
+`id`, `task`, `note`, `reply`; left out when the envelope gave none of them), never the turn as typed.
+Before #s901 it was the person's prompt as typed, kind `user`. An envelope typed without being
+recorded as a paste (none of the 70 measured was) whose body holds a client tag such as
+`<command-name>` folded to that tag's block before #s890, and is a `peer` line now too (#s894).
 Being unsigned, an envelope a person pastes whole (to ask about one) reads as its sender's card too.
 `TYPED_BY_A_TOOL` still names the tag, so none of it gives a file. Cases:
 `agents::claude::relay::tests`,
