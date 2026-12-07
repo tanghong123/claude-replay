@@ -139,28 +139,36 @@ const RECOVERY = "Making room is a task for whoever runs this Monitor, and Agent
 /**
  * What native mode says about its receipt store (#s771), from the status's `receiptUsage`: null
  * while there is nothing to say. `title` and `text` are short, for the notice above the compose
- * field (a phone held sideways has a few lines for it); `detail` says the rest, shown in the menu
- * and as the notice's tooltip. `kind` is `full` when a reading found the store nearly full and
- * `unread` otherwise; `unread: true` when the last reading failed or is stale, which never claims
- * room nobody read and stays `full` when the last good reading said so.
+ * field (a phone has a few lines for it, and a folded composer held sideways shows the title
+ * alone); `detail` says the rest, shown in the Write menu's native section and as the notice's
+ * tooltip. `kind` is `full` when a reading found the store nearly full and `unread` otherwise;
+ * `unread: true` when the last reading failed or is stale, which never claims room nobody read and
+ * stays `full` when the last good reading said so.
  */
 export function receiptNotice(usage) {
   if (!usage || typeof usage !== "object") return null;
   const unread = usage.ok !== true || usage.stale === true, warn = usage.shouldWarn === true;
   if (!unread && !warn) return null;
+  const more = "see the Write menu.";
   if (!unread) {
     const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
     const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
     return { kind: "full", unread: false, title: "Receipt store nearly full",
-      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records used. Writes stop when full; see the menu.`,
+      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records. Writes stop when full; ${more}`,
       detail: `${ABOUT} Native writes stop when it is full. ${RECOVERY}` };
   }
-  const minutes = Math.max(1, Math.round((Number(usage.ageSeconds) || 0) / 60));
-  const why = usage.ok === true ? `Last read ${minutes} minute${minutes === 1 ? "" : "s"} ago` : "The read failed";
+  const why = usage.ok === true ? `Last read ${ageWords(usage.ageSeconds)} ago` : "The read failed";
   const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
-  return { kind: warn ? "full" : "unread", unread: true, title: "Receipt store not checked",
-    text: warn ? `${why}; it was nearly full. Writes stop when full; see the menu.` : `${why}; room left is unknown. See the menu.`,
+  return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
+    text: warn ? `${why}. Writes stop when full; ${more}` : `${why}; room left is unknown. See the Write menu.`,
     detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
+}
+
+/** How old a reading is, in plain words: minutes up to 90 of them, hours up to 48, then days. */
+export function ageWords(seconds) {
+  const minutes = Math.max(1, Math.round((Number(seconds) || 0) / 60));
+  const [n, unit] = minutes <= 90 ? [minutes, "minute"] : minutes <= 48 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / (24 * 60)), "day"];
+  return `${count(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 /** The notice as a node: its title, then what it means; the rest in the menu (`detail`) or as its

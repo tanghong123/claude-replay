@@ -205,7 +205,7 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   assert.ok(notice, "the notice sits in the compose body");
   assert.equal(notice.dataset.kind, "full"); assert.equal(notice.attributes.role, "status");
   assert.equal(notice.children[0].textContent, "Receipt store nearly full");
-  assert.match(notice.children[1].textContent, /^91,000 of 100,000 write records used\. Writes stop when full; see the menu\.$/);
+  assert.match(notice.children[1].textContent, /^91,000 of 100,000 write records\. Writes stop when full; see the Write menu\.$/);
   assert.equal(notice.children.length, 2, "the detail is not drawn above the compose field");
   assert.match(notice.title, /whoever runs this Monitor/, "it is the notice's tooltip");
   f.controller.paint(); f.controller.paint();
@@ -216,8 +216,9 @@ test("an enabled native mode warns of a nearly full receipt store on its control
   await f.controller.checkStatus();
   assert.equal(f.controller.button.dataset.receiptNotice, "full", "a failed read never hides the warning");
   const [kept] = notices(body);
-  assert.equal(kept.children[0].textContent, "Receipt store not checked");
-  assert.match(kept.children[1].textContent, /it was nearly full/);
+  assert.equal(kept.children[0].textContent, "Receipt store nearly full, not checked now");
+  assert.match(f.controller.button.title, /^Receipt store nearly full, not checked now\. /, "the control's tooltip still says nearly full");
+  assert.match(kept.children[1].textContent, /^The read failed\. Writes stop when full; see the Write menu\.$/);
   assert.match(kept.title, /Agent Monitor did not answer: Native status HTTP 503/);
   for (const part of [kept.children[1].textContent, kept.title]) assert.doesNotMatch(part, /91,000/, "it shows no count it did not just read");
   assert.equal(notices(body).length, 1);
@@ -232,7 +233,7 @@ test("a receipt store the server could not read is shown as not checked, claimin
   assert.equal(f.controller.button.dataset.receiptNotice, "unread");
   const [notice] = notices(body);
   assert.equal(notice.dataset.kind, "unread");
-  assert.match(notice.children[1].textContent, /The read failed; room left is unknown\. See the menu\./);
+  assert.match(notice.children[1].textContent, /The read failed; room left is unknown\. See the Write menu\./);
   assert.match(notice.title, /The read failed: database is locked/);
   assert.match(notice.title, /cannot say how much room is left/);
   // The menu says the same, with the detail drawn, while native mode is on, and nothing while it is off.
