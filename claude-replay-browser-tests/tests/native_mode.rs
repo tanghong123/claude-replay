@@ -2083,9 +2083,14 @@ fn receipt_warning(size: Option<(u32, u32)>) {
         let seen: serde_json::Value =
             serde_json::from_str(probe(&tab, folded).as_str().unwrap()).unwrap();
         assert_eq!(seen["title"], "Receipt store nearly full", "{seen}");
+        eval(
+            &tab,
+            "document.getElementById('nativeReceiptNotice').style.display = 'none'",
+        );
+        eval(&tab, harness::TWO_FRAMES);
         let without = eval(
             &tab,
-            "new Promise(done => { const n = document.getElementById('nativeReceiptNotice'); n.style.display = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { const h = document.getElementById('composer').getBoundingClientRect().height; n.style.display = ''; done(h); })); })",
+            "(() => { const h = document.getElementById('composer').getBoundingClientRect().height; document.getElementById('nativeReceiptNotice').style.display = ''; return h; })()",
         );
         let grown = seen["composer"].as_f64().unwrap() - without.as_f64().unwrap();
         assert!(
