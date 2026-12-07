@@ -2263,6 +2263,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    draws it and folds the file's actions into it. */
 .preview-more-wrap{display:none}
 @media(pointer:coarse) and (max-height:500px){
+  /* #s891, Hong on #A1955 ("Drop the × on iPhone sideways too?": "yes"): beside the pane the session's
+     top bar keeps the pane's toggle in reach, so the head draws no ×, as #s888 has it where the pane is a
+     column on a desktop. At the whole screen (⤢) the toggle is under the pane and the × stays, and
+     beside a wide phone's list column (below) the pane covers the session and its toggle. Upright the
+     pane is the whole screen and keeps its ×. */
+  #sessionView:not(.preview-full) #closePreview{display:none}
   #sessionView:not(.preview-off)>.workspace{width:50%}
   #sessionView:not(.preview-off)>.preview{left:50%;right:0;width:auto;--pane-safe-left:0px;box-shadow:-1px 0 0 var(--line)}
   #sessionView:not(.preview-off) .transcript{padding-right:0}
@@ -2284,6 +2290,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
      is its own selector, so the open one still outweighs the view's sideways `left:50%`. */
   #app:not(.phone-column-off):not(.preview-off)>:where(.session-view)>.preview,#app:not(.phone-column-off).preview-off>:where(.session-view)>.preview{left:0}
   #app:not(.phone-column-off):not(.preview-off) .phone-dock{display:none}
+  /* #s891: over the session beside the list, the pane covers the toggle too, so its × is drawn. */
+  #app:not(.phone-column-off) #sessionView #closePreview{display:grid}
   /* The handle by the title stays reachable over the pane (it hides the list, which turns the pane
      into the second column), the pane's head making room for it; at the whole screen it waits. */
   #app:not(.phone-column-off):not(.preview-off):not(.preview-full) .drawer-handle{z-index:56}

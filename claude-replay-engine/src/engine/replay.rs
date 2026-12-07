@@ -523,6 +523,7 @@ impl<'a> Replayer<'a> {
                             mode: p.mode.clone(),
                             text: p.text.clone(),
                             addr: p.addr.clone(),
+                            relay: None,
                         });
                     } else {
                         self.out.push(Block::UserText(text.clone()));
@@ -569,6 +570,7 @@ impl<'a> Replayer<'a> {
                     text,
                     queued,
                     addr,
+                    relay,
                 } => {
                     if let Some(a) = addr {
                         self.peer_names.insert(a.clone(), from.clone());
@@ -590,6 +592,7 @@ impl<'a> Replayer<'a> {
                         mode: mode.clone(),
                         text: text.clone(),
                         addr: addr.clone(),
+                        relay: relay.clone(),
                     });
                 }
                 Message::SystemNote { text, .. } => {

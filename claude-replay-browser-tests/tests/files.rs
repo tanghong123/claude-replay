@@ -3318,8 +3318,10 @@ fn the_pane_slides_out_and_in_and_never_lays_its_document_out_narrower() {
 /// redundant, there is a pane open/close toggle on the top left corner of my screen capture does the
 /// same." Where the pane is a column beside the session, the session's top bar keeps the toggle in
 /// reach and the head draws no ×; where the pane covers the session (a narrower window here) the
-/// toggle is under it, and the × is drawn and closes the pane. A phone keeps its × (the phone cases
-/// tap it). Both presses are the mouse's, at the control's centre.
+/// toggle is under it, and the × is drawn and closes the pane. A phone upright keeps its × (the phone
+/// cases tap it); held sideways it follows the same rule (#s891,
+/// `a_phone_held_sideways_opens_the_pane_as_a_second_column`). Both presses are the mouse's, at the
+/// control's centre.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_pane_s_close_is_drawn_only_where_its_toggle_is_out_of_reach() {

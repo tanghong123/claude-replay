@@ -292,7 +292,11 @@ each of six open files' names is whole on an iPhone 17 Pro held sideways
 controls through More, never by waiting for them in the head. They fold exactly where the view is the
 phone reader (`pl-phone`); any view it does not take (a mouse's view of 490px or more, a touch screen's
 over 760px wide and over 500px tall: an iPad, a desktop window, a host's pane) keeps them in the head.
-An open More closes as the phone turns, since its rows are the hold's.
+An open More closes as the phone turns, since its rows are the hold's. Held sideways the head draws no
+close where the pane sits beside the session, whose top bar holds the pane's toggle (#s891, Hong on
+#A1955: "Drop the × on iPhone sideways too?", "yes"), as #s888 has it on a desktop; it keeps the close
+over the session beside a wide phone's list and at the whole screen, where the toggle is under the
+pane (`a_phone_held_sideways_opens_the_pane_as_a_second_column`).
 **The shell's phone rules for its own top bar are scoped to `.workspace>.topbar`** (#s49): mdrev's
 toolbar in the pane is a `header.topbar` too, and `#app .topbar` outranked mdrev's own rules there
 (no wrap, the row spread, the shell's padding) — the owner saw the toolbar wrap beside a cut title,
@@ -1956,6 +1960,33 @@ the person's text. `agent-replay` and the monitor's route handler install the ke
 (`claude_notice::install_key_source`), and the browser harness gives every case's stores the test
 key. Cases: `agents::claude::notice::tests`, `tests/account_notices.rs` (every resume point, the
 2.1.332 pickup in either order) and `*_shows_an_agent_accounts_notice_as_the_tools_divider`.
+
+**A message `agent-monitor relay` typed is its sender's, another session's message** (#s890; Hong's
+#s819 asked for it to read "the same as x-session messages", and on 2026-12-07 showed one drawn as
+his own bubble around a `pasted` box of raw envelope). The relay's envelope (above) reaches the
+session as the person's typed prompt: measured over the 70 on the Mac they reach (Claude Code 2.1.334
+to 2.1.337), each a `user` record of a person's origin whose text is wholly one paste that is the
+element; none was queued. `agents/claude/relay.rs` reads it where the inbox and the notice are read,
+on their terms (the element opens the turn, or the turn is wholly one paste of it; no sub-agent wrote
+it, its origin a person's or none; a typed record or a queued pickup), and further: a `from-name`, no
+attribute twice, a newline after the tag, nothing after its first closing tag, a body that is not
+empty. Its attributes are unescaped (`& < > "`), and so is the writer's `&lt;` before the element's
+own tag name in the body. It is unsigned, so it is never his and never `verified_body`'s: it becomes
+`Block::PeerText` from its `from-name`, its body as `text`, and `relay` (`Relay`: `from_box`, `to`,
+`via`, `id`, `task`, `note`, `reply`, and `typed`, the turn as it would have been shown), popping a
+queued copy by `typed` as a prompt is popped. Pages draw #s79's card, its head saying "relayed from
+<box> via <transport>" in place of "another session", with the task as a chip whose title names the
+signed note (`shared/inbox.js` `relayHead` for both pages, the TUI's header `relay_head` after it),
+and a reply only where it is not a note on that task. `--json` keeps the line exactly as it was, the
+person's prompt as typed (kind `user`, `text`), until Hong rules on how the stream states it (#s892).
+Being unsigned, an envelope a person pastes whole (to ask about one) reads as its sender's card too.
+`TYPED_BY_A_TOOL` still names the tag, so none of it gives a file. Cases:
+`agents::claude::relay::tests`,
+`a_message_agent_monitor_relay_typed_is_its_senders_on_both_parse_paths`,
+`the_envelope_folds_back_to_the_senders_message` (the monitor's own `envelope`, through the fold),
+`a_relayed_message_is_the_user_line_it_was`,
+`a_relayed_message_is_its_senders_card_saying_it_was_relayed` (TUI) and
+`*_shows_a_relayed_message_as_its_senders_card`.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving

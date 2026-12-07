@@ -12,6 +12,7 @@ import { costDisplay, reportedCostDisplay } from "../../claude-replay-html/src/h
 import { fleetGroups } from "../../claude-replay-html/src/html/shared/fleet.js";
 import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "../../claude-replay-html/src/html/shared/runtime.js";
 import { snipId } from "../../claude-replay-html/src/html/shared/ids.js";
+import { relayHead, relayOf } from "../../claude-replay-html/src/html/shared/inbox.js";
 import { recordTextSize, LIVE_SEARCH_LIMIT, recordText, recordTextParts, parsePrefix, scopeLetters, activeLetters, scopeMask, stripTags, countOcc, wholeAt, directMask, CLASS_BIT } from "../../claude-monitor/src/codex-ui/shared/search.js";
 import { fmtTime, fmtDur } from "../../claude-monitor/src/codex-ui/shared/time.js";
 import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/shared/parts.js";
@@ -3070,6 +3071,28 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const classic = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
   assert.match(classic, /function isTurnKind\(b\) \{ return b\.kind === "user" \|\| b\.kind === "command" \|\| b\.kind === "peer"; \}/, "the classic page counts it as a turn too");
   console.log("#s79 peer message cases passed");
+}
+
+// #s890: a message agent-monitor relay typed is a peer record whose head carries `relay`; the view
+// carries it to the card, whose head says it was relayed, from where and how, with the task whose
+// note holds it, and a reply only where it is not a note on that task.
+{
+  const relay = { box: "hong-devserver", to: "di-agentdev", via: "herdr", id: "T6698", task: "agentdev#s1649", note: "2026-12-07T02:15:49Z", reply: "note on agentdev#s1649" };
+  const records = [
+    { kind: "peer", id: "t1", turn: 1, label: "Aries: the queue has ready work", head: { from: "Aries", relay }, body: [{ p: "md", h: "<p>the queue has ready work</p>" }] },
+  ];
+  const p = new Projection();
+  p.rebuild(records, 0);
+  const [turn] = p.units.filter(unit => unit.type === "user");
+  assert.deepEqual(turn.view.peer, { from: "Aries", mode: "", relay }, "the view carries the relay to the card");
+  assert.deepEqual(relayHead(relay), {
+    what: "relayed from hong-devserver via herdr",
+    whatTitle: "Typed into this session by agent-monitor relay, for di-agentdev (T6698)",
+    chips: [{ text: "agentdev#s1649", title: "Its sender's note on agentdev#s1649 holds the same text, signed (2026-12-07T02:15:49Z)", cls: "task" }],
+  }, "a reply that is a note on the task is not said twice");
+  assert.deepEqual(relayHead({ ...relay, reply: "aries-tell Aries" }).chips.map(c => c.text), ["agentdev#s1649", "reply: aries-tell Aries"], "another reply is said");
+  assert.equal(relayOf({ from: "skua-HD" }), null, "a peer message no relay typed has none");
+  console.log("#s890 relayed message cases passed");
 }
 
 // #s138, Hong: in the Turns pane a turn another session opened is told from the person's own, and
