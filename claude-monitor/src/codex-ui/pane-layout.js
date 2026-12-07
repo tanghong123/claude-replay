@@ -222,6 +222,8 @@ export function mountPaneLayout(element, { signal, onChange, inputs, onArrange, 
     // or a case sets reaches the pane there.
     if (arrangement.pane === "column") element.style.setProperty("--preview-fit", `${arrangement.paneWidth}px`);
     else element.style.removeProperty("--preview-fit");
+    // #s887: a pane sliding open takes the width this decision gives its column (`holdPane`, below).
+    if (arrangement.pane === "column" && element.classList.contains("pl-sliding")) element.style.setProperty("--pl-slide-width", `${arrangement.paneWidth}px`);
     writePlace();
     // A share of the height is the window's own unit while the view is as tall as the window (always
     // in the app, whose grid is 100dvh: iOS gives `innerHeight` that height too), so iPhone Safari's
@@ -313,21 +315,28 @@ export function mountPaneLayout(element, { signal, onChange, inputs, onArrange, 
   // 2026-12-06: "it first narrows the pane to a very small one, and then closed it"; measured: mdrev's
   // toolbar wrapped from 46px to 100px tall on the way). The width is the arrangement's open column on
   // whichever side of the toggle the pane is open, read from the decisions, never from the page (the
-  // shut arrangement drops `--preview-fit` at the toggle); the hold ends with the column's glide, and a
-  // toggle during it takes the hold over.
+  // shut arrangement drops `--preview-fit` at the toggle); the hold ends once the column glides no more,
+  // and a toggle during it takes the hold over. A decision during the glide (a resize, the resizer's
+  // drag) sends the column elsewhere, which cancels its glide and starts another: the hold waits that
+  // one out too, at the width the decision gave an open column (`decideAt`).
   let held = 0;
+  const columnGlides = () => element.getAnimations().filter(glide => typeof CSSTransition !== "undefined" && glide instanceof CSSTransition && glide.transitionProperty === "grid-template-columns");
+  const letGo = () => {
+    element.classList.remove("pl-sliding");
+    element.style.removeProperty("--pl-slide-width");
+  };
   const holdPane = width => {
     const mine = ++held;
-    const release = () => {
-      if (mine !== held) return;
-      element.classList.remove("pl-sliding");
-      element.style.removeProperty("--pl-slide-width");
-    };
-    if (!(width > 0)) { release(); return; }
+    if (!(width > 0)) { letGo(); return; }
     element.style.setProperty("--pl-slide-width", `${width}px`);
     element.classList.add("pl-sliding");
-    const glides = element.getAnimations().filter(glide => typeof CSSTransition !== "undefined" && glide instanceof CSSTransition && glide.transitionProperty === "grid-template-columns");
-    Promise.allSettled(glides.map(glide => glide.finished)).then(release);
+    const settle = () => {
+      if (mine !== held || signal?.aborted) return;
+      const glides = columnGlides();
+      if (glides.length) Promise.allSettled(glides.map(glide => glide.finished)).then(settle);
+      else letGo();
+    };
+    settle();
   };
   const toggled = change => {
     const read = measure(), was = arranged;
