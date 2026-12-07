@@ -239,9 +239,21 @@ test("a receipt store the server could not read is shown as not checked, claimin
   // The menu says the same, with the detail drawn, while native mode is on, and nothing while it is off.
   renderNativeMenu(f.controller.menu, { enabled: true, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
   const section = f.controller.menu.querySelector("#nativeServerStatus");
-  assert.equal(section.children.at(-1).className, "production-receipt-notice");
-  assert.equal(section.children.at(-1).dataset.kind, "unread");
-  assert.match(section.children.at(-1).children[2].textContent, /database is locked.*whoever runs this Monitor/);
+  // Right under the heading (#s897), so a short menu held sideways shows it as it opens.
+  const line = section.children[1];
+  assert.equal(section.children[0].className, "production-server-heading");
+  assert.equal(line.className, "production-receipt-notice");
+  assert.equal(line.dataset.kind, "unread");
+  // Its title, then the detail: a failed read has no facts to give before it, and nothing there
+  // points at the menu the reader is in.
+  assert.deepEqual(line.children.map(child => child.className || child.tagName.toLowerCase()), ["strong", "production-receipt-detail"]);
+  assert.match(line.children[1].textContent, /database is locked.*whoever runs this Monitor/);
+  for (const child of line.children) assert.doesNotMatch(child.textContent, /Write menu/);
+  // A nearly full reading gives its count there, the detail after it.
+  renderNativeMenu(f.controller.menu, { enabled: true, status: available, receiptUsage: nearlyFull }, () => {});
+  const counted = f.controller.menu.querySelector("#nativeServerStatus").children[1];
+  assert.equal(counted.children[1].textContent, "91,000 of 100,000 write records.");
+  assert.equal(counted.children[2].className, "production-receipt-detail");
   renderNativeMenu(f.controller.menu, { enabled: false, status: available, receiptUsage: f.controller.receiptUsage }, () => {});
   assert.ok(!f.controller.menu.querySelector("#nativeServerStatus").children.some(child => child.className === "production-receipt-notice"));
 });

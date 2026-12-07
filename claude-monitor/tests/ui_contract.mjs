@@ -6814,5 +6814,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(stale.text, /\b100\b/, "its counts are not shown as current");
   assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 600 })).kind, "full", "a stale warning still warns");
   assert.equal(receiptNotice({ ok: true, stale: false, shouldWarn: false }), null);
+  // #s897: in the Write menu the notice says its facts and never points at the menu it is in; a
+  // failed read says none there, since the detail drawn after it names the failure.
+  assert.equal(full.menu, "90,512 of 100,000 write records.");
+  assert.equal(receiptNotice(read(10, 95000)).menu, "95,000 of 100,000 queued-message records.");
+  assert.equal(stale.menu, "Last read 10 minutes ago.");
+  assert.equal(failed.menu, "");
+  assert.equal(failedFull.menu, "");
+  assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 86400 })).menu, "Last read 24 hours ago.");
+  for (const notice of [full, stale, failed, failedFull]) assert.doesNotMatch(notice.menu + notice.detail, /Write menu/, `${notice.title}: the menu points at no menu`);
   console.log("#s771 receipt notice cases passed");
 }

@@ -1887,7 +1887,8 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
 }
 
 /// #s771 review: on a phone held upright the notice sits in native mode's composer too, whole,
-/// with the field and its send on the screen, and so does the longer "not checked" notice.
+/// with the field and its send on the screen, and so does the longer "not checked" notice. A
+/// squeezing keyboard and input-only mode hide it, and nothing else does (#s897).
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_warns_of_a_nearly_full_receipt_store() {
@@ -1897,7 +1898,8 @@ fn native_phone_warns_of_a_nearly_full_receipt_store() {
 /// #s771 third review: held sideways below the wide phone's column, the list (and with it the mark
 /// on the Write row's native control and its menu) is a drawer shut while the reader writes, and
 /// native mode's composer starts folded: the folded composer keeps the notice as one line above
-/// its field, and the whole notice shows once the composer opens.
+/// its field, plain when not checked and cut by an ellipsis when long (#s897), and the whole notice
+/// shows once the composer opens. The menu, a short box there, opens with its line in sight.
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_sideways_warns_of_a_nearly_full_receipt_store() {
@@ -2056,6 +2058,27 @@ fn receipt_warning(size: Option<(u32, u32)>) {
         serde_json::json!({"dot": true, "line": true}),
         "the mark and the menu's line warn"
     );
+    // #s897: the menu's line sits right under the server's heading and says its facts without
+    // pointing at the menu it is in. Opened again, its title and facts are inside the menu's box and
+    // on the screen at once, with nothing scrolled: held sideways the menu is a short box that
+    // scrolls, and at the section's end the line opened below its edge.
+    tab.press_key("Escape").unwrap();
+    wait(
+        &tab,
+        "!document.querySelector('.production-native-menu')?.matches(':popover-open')",
+    );
+    click(&tab, "#codexNativeButton");
+    let opened = "(() => { const menu = document.querySelector('.production-native-menu'), line = document.querySelector('#nativeServerStatus .production-receipt-notice'); if (!menu || !menu.matches(':popover-open') || !line) return 'none'; const m = menu.getBoundingClientRect(), inside = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= Math.max(0, m.top) - 0.5 && r.bottom <= Math.min(innerHeight, m.bottom) + 0.5; }; return JSON.stringify({ after: line.previousElementSibling?.className, scrolled: menu.scrollTop, title: inside(line.children[0]), facts: inside(line.children[1]), text: line.children[1].textContent }); })()";
+    until(
+        &tab,
+        &format!("(() => {{ const g = {opened}; if (g === 'none') return false; const s = JSON.parse(g); return s.after === 'production-server-heading' && s.scrolled === 0 && s.title && s.facts; }})()"),
+        "the reopened menu to show its receipt line under the heading, title and facts on the screen",
+        Duration::from_secs(10),
+        opened,
+    );
+    let seen: serde_json::Value =
+        serde_json::from_str(probe(&tab, opened).as_str().unwrap()).unwrap();
+    assert_eq!(seen["text"], "90,000 of 100,000 write records.", "{seen}");
     tab.press_key("Escape").unwrap();
     wait(
         &tab,
@@ -2096,6 +2119,42 @@ fn receipt_warning(size: Option<(u32, u32)>) {
         assert!(
             (0.0..=26.0).contains(&grown),
             "the notice adds one line to the folded composer, {grown}px: {seen}"
+        );
+        // #s897: the fold's other two looks, drawn by the page's own module in the notice's place
+        // and the real one put back: the plain "not checked" title, and the longest title, which
+        // stays one line, cut short by an ellipsis, where the field is narrow.
+        let looks = eval(
+            &tab,
+            "import('/monitor-ui/native-menu.js').then(m => { const real = document.getElementById('nativeReceiptNotice'); const paint = n => { const s = getComputedStyle(n), t = getComputedStyle(n.firstElementChild); return { kind: n.dataset.kind, title: n.innerText, height: n.getBoundingClientRect().height, ink: t.color, fill: s.backgroundColor, cut: n.scrollWidth > n.clientWidth, overflow: s.textOverflow, wrap: s.whiteSpace }; }; const look = (usage, width) => { const n = m.receiptNoticeNode(document, m.receiptNotice(usage)); n.id = 'nativeReceiptNotice'; if (width) n.style.maxWidth = width; real.replaceWith(n); const seen = paint(n); n.replaceWith(real); return seen; }; return JSON.stringify({ full: paint(real), plain: look({ ok: false, error: 'database is locked', shouldWarn: false }), long: look({ ok: false, error: 'database is locked', shouldWarn: true, lastReadAtMs: 1 }, '120px') }); })",
+        );
+        let looks: serde_json::Value = serde_json::from_str(looks.as_str().unwrap()).unwrap();
+        let (full, plain, long) = (&looks["full"], &looks["plain"], &looks["long"]);
+        assert_eq!(plain["kind"], "unread", "{looks}");
+        assert_eq!(plain["title"], "Receipt store not checked", "{looks}");
+        assert!(
+            plain["height"].as_f64().unwrap() <= 24.0
+                && plain["ink"] != full["ink"]
+                && plain["fill"] != full["fill"],
+            "the folded 'not checked' line is one plain line, not the nearly-full amber: {looks}"
+        );
+        assert_eq!(
+            long["title"], "Receipt store nearly full, not checked now",
+            "{looks}"
+        );
+        assert!(
+            long["height"].as_f64().unwrap() <= 24.0
+                && long["cut"] == true
+                && long["overflow"] == "ellipsis"
+                && long["wrap"] == "nowrap",
+            "the longest title stays one line, cut short by an ellipsis: {looks}"
+        );
+        assert_eq!(
+            probe(
+                &tab,
+                "document.querySelectorAll('#nativeReceiptNotice').length === 1 && document.getElementById('nativeReceiptNotice').dataset.kind === 'full'"
+            ),
+            true,
+            "the real notice is back in its place"
         );
         tap(&tab, "#composeInput");
         wait(
@@ -2149,6 +2208,50 @@ fn receipt_warning(size: Option<(u32, u32)>) {
                 && unread["h"].as_f64().unwrap() <= 90.0,
             "a short 'not checked' notice on a phone: {unread}"
         );
+        // #s897: a squeezing keyboard and input-only mode still hide the notice. With the field
+        // focused the visual viewport is shortened step by step, as a keyboard and Safari's bars
+        // shorten it: wherever the composer is squeezed (the keyboard up and the composer
+        // constrained, or input-only) the notice is not drawn, and anywhere else it is. The steps
+        // must meet all three states, or the check proves nothing.
+        tap(&tab, "#composeInput");
+        wait(
+            &tab,
+            "document.activeElement === document.getElementById('composeInput')",
+        );
+        let state = "(() => { const c = document.getElementById('composer'), n = document.getElementById('nativeReceiptNotice'); return JSON.stringify({ keyboard: document.getElementById('sessionView').classList.contains('keyboard-up'), constrained: c.dataset.sharedConstrained === 'true', inputOnly: c.dataset.sharedInputOnly === 'true', shown: !!n && n.checkVisibility() && n.getBoundingClientRect().height > 0, height: visualViewport.height }); })()";
+        let (mut open, mut squeezed, mut input_only) = (false, false, false);
+        for share in [
+            0.85, 0.7, 0.55, 0.45, 0.38, 0.32, 0.26, 0.2, 0.14, 0.08, 0.0,
+        ] {
+            eval(
+                &tab,
+                &format!("(() => {{ const h = Math.max(16, Math.round(innerHeight * {share})); Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: () => h }}); visualViewport.dispatchEvent(new Event('resize')); return true; }})()"),
+            );
+            eval(&tab, harness::TWO_FRAMES);
+            eval(&tab, harness::TWO_FRAMES);
+            let at: serde_json::Value =
+                serde_json::from_str(probe(&tab, state).as_str().unwrap()).unwrap();
+            let squeeze =
+                at["keyboard"] == true && (at["constrained"] == true || at["inputOnly"] == true);
+            assert_eq!(
+                at["shown"] == true,
+                !squeeze,
+                "the notice shows exactly where the composer is not squeezed: {at}"
+            );
+            open |= at["keyboard"] == true && !squeeze;
+            squeezed |=
+                at["keyboard"] == true && at["constrained"] == true && at["inputOnly"] == false;
+            input_only |= at["inputOnly"] == true;
+        }
+        assert!(
+            open && squeezed && input_only,
+            "the steps met the keyboard up with room, a squeeze and input-only: {open} {squeezed} {input_only}"
+        );
+        eval(
+            &tab,
+            "(() => { delete visualViewport.height; document.activeElement.blur(); visualViewport.dispatchEvent(new Event('resize')); return true; })()",
+        );
+        wait(&tab, "(() => { const n = document.getElementById('nativeReceiptNotice'); return !document.getElementById('sessionView').classList.contains('keyboard-up') && !!n && n.checkVisibility(); })()");
         // The rest of the case is the server's and runs on the desktop.
         return;
     }

@@ -293,18 +293,23 @@ off is dropped. While `shouldWarn` is true it shows a persistent notice above
 native mode's compose field (a short title and one line that points to the
 Write menu; the composer is measured again as it comes and goes), a mark on the
 Write row's native control and a line in that menu (`native-menu.js`
-`receiptNotice`, styled in `native-entry.css`). On a phone held sideways below
-the wide phone's 900px, the list, and with it the control's mark and its menu,
-is a drawer that is shut while the reader writes, and native mode's composer
-starts folded to its field alone, as it folds again after a send: the folded
-composer keeps the notice as one line above the field, its title alone (amber
-while nearly full, plain while not checked), and the whole notice shows once the
-composer is opened. In input-only mode (under 40px of room) and while the
-keyboard squeezes the composer the notice hides, the folded composer having shown
-it a moment before. A reading that failed or went stale is shown as "not
-checked", claiming no room; one that failed while the last good reading warned
-is titled "nearly full, not checked now", and an old reading's age reads in
-minutes, hours past 90 minutes and days past 48 hours.
+`receiptNotice`, styled in `native-entry.css`). In the menu the line sits right
+under the server's heading, where a phone held sideways shows it as the menu
+opens, and says the facts without pointing at the menu it is in (#s897): how
+full, or how old the reading is, then the detail. On a phone held sideways
+native mode's composer starts folded to its field alone, as it folds again
+after a send, and wherever it is folded (a wide phone's too) it keeps the notice
+as one line above the field, its title alone (amber while nearly full, plain
+while not checked), cut short by an ellipsis where the field is narrow; the
+whole notice shows once the composer is opened. Below the wide phone's 900px
+that line is all that warns while the reader writes, since the list, and with
+it the control's mark and its menu, is a drawer that is shut. In input-only
+mode (under 40px of room) and while the keyboard squeezes the composer the
+notice hides, the folded composer having shown it a moment before. A reading
+that failed or went stale is shown as "not checked", claiming no room; one that
+failed or went stale while the last good reading warned is titled "nearly full,
+not checked now", and an old reading's age reads in minutes, hours past 90
+minutes and days past 48 hours.
 The notice says the store is nearly full and that native writes stop at the cap;
 the menu and the notice's tooltip add that recovery is an operator task the
 Monitor does not offer yet, and that the receipt database must not be deleted or

@@ -141,7 +141,9 @@ const RECOVERY = "Making room is a task for whoever runs this Monitor, and Agent
  * while there is nothing to say. `title` and `text` are short, for the notice above the compose
  * field (a phone has a few lines for it, and a folded composer held sideways shows the title
  * alone); `detail` says the rest, shown in the Write menu's native section and as the notice's
- * tooltip. `kind` is `full` when a reading found the store nearly full and `unread` otherwise;
+ * tooltip. In that menu `menu` stands for `text`: its facts without the pointer to the menu the
+ * reader is in (#s897), empty where the detail already says them (a read that failed). `kind` is
+ * `full` when a reading found the store nearly full and `unread` otherwise;
  * `unread: true` when the last reading failed or is stale, which never claims room nobody read and
  * stays `full` when the last good reading said so.
  */
@@ -153,14 +155,16 @@ export function receiptNotice(usage) {
   if (!unread) {
     const queued = usage.queueSteerIdentities >= usage.warningAt && !(usage.actionIdentities >= usage.warningAt);
     const used = queued ? usage.queueSteerIdentities : usage.actionIdentities;
+    const records = `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records.`;
     return { kind: "full", unread: false, title: "Receipt store nearly full",
-      text: `${count(used)} of ${count(usage.limitPerStore)} ${queued ? "queued-message" : "write"} records. Writes stop when full; ${more}`,
+      text: `${records} Writes stop when full; ${more}`, menu: records,
       detail: `${ABOUT} Native writes stop when it is full. ${RECOVERY}` };
   }
   const why = usage.ok === true ? `Last read ${ageWords(usage.ageSeconds)} ago` : "The read failed";
   const error = usage.ok !== true && usage.error ? ` The read failed: ${usage.error}.` : "";
   return { kind: warn ? "full" : "unread", unread: true, title: warn ? "Receipt store nearly full, not checked now" : "Receipt store not checked",
     text: warn ? `${why}. Writes stop when full; ${more}` : `${why}; room left is unknown. See the Write menu.`,
+    menu: usage.ok === true ? `${why}.` : "",
     detail: `${ABOUT}${error} Monitor cannot say how much room is left. Native writes stop when it is full. ${RECOVERY}` };
 }
 
@@ -171,13 +175,14 @@ export function ageWords(seconds) {
   return `${count(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
-/** The notice as a node: its title, then what it means; the rest in the menu (`detail`) or as its
- *  tooltip. */
+/** The notice as a node: its title, then what it means; the rest in the menu (`detail`, after the
+ *  facts that point to no menu) or as its tooltip. */
 export function receiptNoticeNode(document, notice, tag = "div", { detail = false } = {}) {
   const node = document.createElement(tag); node.className = "production-receipt-notice"; node.dataset.kind = notice.kind;
   const title = document.createElement("strong"); title.textContent = notice.title;
-  const text = document.createElement("span"); text.textContent = notice.text;
-  node.append(title, text);
+  node.append(title);
+  const words = detail ? notice.menu : notice.text;
+  if (words) { const text = document.createElement("span"); text.textContent = words; node.append(text); }
   if (detail) { const more = document.createElement("span"); more.className = "production-receipt-detail"; more.textContent = notice.detail; node.append(more); }
   else node.title = notice.detail;
   return node;
@@ -211,13 +216,14 @@ export function renderNativeServerStatus(menu, options) {
   const value = document.createElement("strong"); value.textContent = state.label;
   heading.append(title, value);
   const detail = document.createElement("p"); detail.textContent = state.detail;
-  const children = [heading, detail];
+  // The receipt notice comes right under the heading (#s897): held sideways the menu is a short
+  // box that scrolls, and at the section's end the notice opened below its edge.
+  const children = receipt ? [heading, receiptNoticeNode(document, receipt, "p", { detail: true }), detail] : [heading, detail];
   if (state.transport) {
     const transport = document.createElement("span"); transport.className = "production-server-transport"; transport.textContent = state.transport;
     children.push(transport);
   }
   if (state.note) { const note = document.createElement("p"); note.className = "production-server-note"; note.textContent = state.note; children.push(note); }
-  if (receipt) children.push(receiptNoticeNode(document, receipt, "p", { detail: true }));
   section.replaceChildren(...children);
 }
 
