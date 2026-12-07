@@ -2398,7 +2398,10 @@ Claude answers it, and only when every probe answered (a starts `ps` that leaves
 pid gave no answer) and every Claude process that could run this user's sessions was tied (root's
 counts; a look as root ends nothing), since one untied process could be running any session; Codex
 is alive or unknown until its processes that run a session without holding its rollout open are
-measured.
+measured. `SessionProcesses::reads_ended(agent)` names the agents a look can end at all (#s898),
+so a caller tells a look that could not tell (an untied process, a probe with no answer) from an
+agent it never reads ended; a test holds it to what a look that tied everything answers for every
+registered agent.
 - **Shared engine** (agent-neutral): `model.rs` the `Block` data-model vocabulary + block
   classification (`block_kind`/`fold_key`) · `engine/` `replay` (the L2 `Replayer`/`Shaping`
   fold + `parse_stream` driver that *builds* blocks) · `message` (L1↔L2 log) ·
