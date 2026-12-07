@@ -1883,8 +1883,25 @@ fn native_wide_phone_unix_lifecycle() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_mode_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(false);
+}
+
+/// #s771 review: on a phone held upright the notice sits in native mode's composer too, which is
+/// measured again with it, so the field and its send stay on the screen.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_phone_warns_of_a_nearly_full_receipt_store() {
+    receipt_warning(true);
+}
+
+fn receipt_warning(mobile: bool) {
     let _serial = serial();
-    let root = base("native-receipts");
+    let port = if mobile { 19847 } else { 19846 };
+    let root = base(if mobile {
+        "native-phone-receipts"
+    } else {
+        "native-receipts"
+    });
     let stores = Stores::new(&root);
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -1897,7 +1914,8 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
     .map(|value| value.to_string() + "\n")
     .collect::<String>();
     let rollout = stores.codex_session("native-receipts", &history);
-    let native = native::NativeServer::start(&project, &root.join("state-19846"), &rollout);
+    let native =
+        native::NativeServer::start(&project, &root.join(format!("state-{port}")), &rollout);
     let endpoint = native.endpoint.clone();
     let args = vec![
         "--codex-server-url",
@@ -1907,7 +1925,7 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
     ];
     let monitor = Monitor::spawn_with_args(
         Kind::V1,
-        19846,
+        port,
         &root,
         Some(&stores),
         true,
@@ -1933,12 +1951,21 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
         .unwrap();
     drop(store);
     let (_browser, tab) = chrome_tab();
-    harness::resize(&tab, 1280.0, 900.0);
+    if mobile {
+        phone(&tab, 390, 844);
+        harness::safe_area(&tab, harness::PORTRAIT_INSETS);
+    } else {
+        harness::resize(&tab, 1280.0, 900.0);
+    }
     monitor.pair(&tab);
     monitor.open(&tab, "/?ui=app");
     wait(
         &tab,
-        "!!document.getElementById('codexNativeButton') && innerWidth >= 1200",
+        if mobile {
+            "!!document.getElementById('codexNativeButton')"
+        } else {
+            "!!document.getElementById('codexNativeButton') && innerWidth >= 1200"
+        },
     );
     click(&tab, "#filterBtn");
     click(&tab, "[data-filter-reset]");
@@ -1988,12 +2015,12 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
         title
             .as_str()
             .unwrap()
-            .starts_with("Native receipt store nearly full."),
+            .starts_with("Receipt store nearly full."),
         "{title}"
     );
     wait(
         &tab,
-        "/90,000 of the 100,000 write records/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
+        "/90,000 of 100,000 write records used[\\s\\S]*whoever runs this Monitor/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
     );
     tab.press_key("Escape").unwrap();
     wait(
@@ -2002,10 +2029,10 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
     );
     click(&tab, "[data-session=rollout-native-receipts]");
     wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show')");
-    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(); return JSON.stringify({ inside: c.contains(n), shown: r.height > 0 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5, kind: n.dataset.kind, text: n.innerText }); })()";
+    let notice = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'), s = document.getElementById('sendBtn'); if (!n) return 'none'; const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(), g = s.getBoundingClientRect(); const onScreen = e => e.height > 0 && e.top >= -0.5 && e.bottom <= innerHeight + 0.5; return JSON.stringify({ inside: c.contains(n), shown: r.height > 0 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5, field: onScreen(f) && f.height >= 20, send: onScreen(g), whole: n.scrollHeight <= n.clientHeight + 1, height: Math.round(r.height), kind: n.dataset.kind, text: n.innerText, tip: n.title }); })()";
     until(
         &tab,
-        &format!("(() => {{ const g = {notice}; return g !== 'none' && JSON.parse(g).inside && JSON.parse(g).shown; }})()"),
+        &format!("(() => {{ const g = {notice}; return g !== 'none' && JSON.parse(g).inside && JSON.parse(g).shown && JSON.parse(g).field && JSON.parse(g).send; }})()"),
         "the receipt notice to show inside native mode's composer",
         Duration::from_secs(10),
         notice,
@@ -2018,7 +2045,22 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
         text.contains("Native writes stop when it is full"),
         "{text}"
     );
-    assert!(text.contains("whoever runs this Monitor"), "{text}");
+    assert!(seen["whole"] == true, "the notice is drawn whole: {seen}");
+    assert!(
+        seen["tip"]
+            .as_str()
+            .unwrap()
+            .contains("whoever runs this Monitor"),
+        "{seen}"
+    );
+    if mobile {
+        assert!(
+            seen["height"].as_u64().unwrap() <= 90,
+            "a short notice on a phone: {seen}"
+        );
+        // The rest of the case is the server's and runs on the desktop.
+        return;
+    }
 
     // The status route serves the reading it kept and never reads the store itself: rows added
     // behind its back do not show in it. Only a native write the gateway answers reads the store
