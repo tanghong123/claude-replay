@@ -260,9 +260,9 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             continue;
         }
         // A line indented past its choice's number continues it: its description, or its label
-        // wrapped. "Next" closes a list of ticks, and 2.1.339's "Submit" (#s903).
+        // wrapped. "Next" closes a list of ticks.
         let indent = line.len() - line.trim_start().len();
-        if (t == "Next" || t == "Submit") && indent > base {
+        if t == "Next" && indent > base {
             end = i;
             continue;
         }
@@ -435,16 +435,27 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     // The written answer's choice: by its label, or by its PLACE once typing has replaced the label
     // with the text — a question's is the one just above "Chat about this", a plan's the one that
     // says it approves with this feedback.
-    // 2.1.339's is its last choice, with no "Chat about this" after it (#s903).
+    // 2.1.339's is its last choice, with no "Chat about this" after it (#s903), and the place
+    // alone is not taken for it: it says "Type something else", or, once something is typed
+    // there, the typed text replaces those words, the cursor is on it and the foot offers
+    // "Enter to submit" (measured; a narrow pane may wrap the foot, so it is read joined).
     let chat = d.choices.iter().position(|c| c.label == "Chat about this");
     let last = d.choices.len() - 1;
+    let submits = foot
+        .iter()
+        .map(|l| l.trim())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .contains("Enter to submit");
     let kind = d.kind;
     for (i, c) in d.choices.iter_mut().enumerate() {
         c.free_text = match kind {
             Kind::Question => {
                 c.label.trim_end_matches('.') == "Type something"
                     || (!multi && chat == Some(i + 1))
-                    || (asked_339 && i == last)
+                    || (asked_339
+                        && i == last
+                        && (c.label == "Type something else" || (c.cursor && submits)))
             }
             Kind::Plan => {
                 c.description.contains("approve with this feedback")
@@ -1210,11 +1221,48 @@ mod tests {
     /// #s903: 2.1.339's question with ticks submits from a `Submit` row (Tab moves the cursor
     /// there, Enter on a choice flips its tick, measured), which the steps above do not reach: so
     /// it is no dialog here, and the card says to answer it in the session. Nor is the client's
-    /// "Exit plan mode?" with no plan file, which no layout here ever read.
+    /// "Exit plan mode?" with no plan file: as captured it draws no `─` rule, so no top is found,
+    /// and under a rule further up (a stale box, a reply's) what it asks, "Claude wants to exit
+    /// plan mode", is no question, permission or plan this reads.
     #[test]
     fn a_2_1_339_question_with_ticks_and_a_bare_exit_from_plan_mode_are_no_dialog() {
         assert_eq!(parse(&fixture("question-339-multi.txt")), None);
-        assert_eq!(parse(&fixture("plan-exit-no-file-339.txt")), None);
+        let exit = fixture("plan-exit-no-file-339.txt");
+        assert_eq!(parse(&exit), None);
+        let rule: String = std::iter::repeat_n('\u{2500}', 119).collect();
+        assert_eq!(parse(&format!("{rule}\n{exit}")), None);
+    }
+
+    /// #s903 review: 2.1.339's written answer is its last choice only where that choice says so,
+    /// or holds typed text with the cursor on it and "Enter to submit" in the foot: a last choice
+    /// that is an ordinary answer is never typed into.
+    #[test]
+    fn a_2_1_339_last_choice_is_the_written_answer_only_where_it_says_so() {
+        let plain = fixture("question-339-single.txt").replace("Type something else", "West ridge");
+        let d = parse(&plain).expect("a dialog");
+        assert_eq!(d.choices[3].label, "West ridge");
+        assert!(d.choices.iter().all(|c| !c.free_text));
+        // Typed text with the foot still offering a choice, not a submit: an ordinary answer too.
+        let typed = fixture("question-339-typed.txt");
+        let unsubmitted = typed.replace(
+            "Enter to submit \u{b7} ctrl+g to edit in VS Code",
+            "Enter to select",
+        );
+        let d = parse(&unsubmitted).expect("a dialog");
+        assert!(!d.choices[3].free_text);
+        // Nor with the cursor elsewhere.
+        let away = typed
+            .replace("  \u{276f} 4. Start", "    4. Start")
+            .replace("    1. North", "  \u{276f} 1. North");
+        let d = parse(&away).expect("a dialog");
+        assert!(d.choices[0].cursor);
+        assert!(!d.choices[3].free_text);
+        // A foot the pane wrapped still says it.
+        let wrapped = typed.replace(
+            "Enter to submit \u{b7} ctrl+g",
+            "Enter to\n  submit \u{b7} ctrl+g",
+        );
+        assert!(parse(&wrapped).expect("a dialog").choices[3].free_text);
     }
 
     /// #s903: 2.1.339's permission prompts, whose foot opens with "Tab to amend": Yes and No alone.
