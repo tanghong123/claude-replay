@@ -288,14 +288,21 @@ The page asks for the status every 60 s while native mode is on
 (`native-mode.js`), repaints only the notice and the open menu, and writes only
 what changed; an answer to a poll begun before native mode was last turned on or
 off is dropped. While `shouldWarn` is true it shows a persistent notice above
-native mode's compose field (a short title and one line, sized for a phone held
-sideways; the composer is measured again as it comes and goes), a mark on the
-Write row's native control and a line in its menu (`native-menu.js`
-`receiptNotice`, styled in `native-entry.css`). A reading that failed or went
-stale is shown as "not checked", claiming no room. The notice says the store is
-nearly full and that native writes stop at the cap; its tooltip and the menu add
-that recovery is an operator task the Monitor does not offer yet, and that the
-receipt database must not be deleted or replaced.
+native mode's compose field (a short title and one line that points to the menu;
+the composer is measured again as it comes and goes), a mark on the Write row's
+native control and a line in its menu (`native-menu.js` `receiptNotice`, styled
+in `native-entry.css`). On a phone held sideways native mode's composer starts
+folded to its field alone, and the notice folds away with it, as it hides while
+the keyboard squeezes the composer: there the mark and the menu's line carry the
+warning, and the notice shows while the composer is open with the keyboard down.
+A reading that failed or went stale is shown as "not checked", claiming no room.
+The notice says the store is nearly full and that native writes stop at the cap;
+the menu and the notice's tooltip add that recovery is an operator task the
+Monitor does not offer yet, and that the receipt database must not be deleted or
+replaced. The server's reading is ordered by when it read the store, so a write
+that crosses the warning line says so at once, and each reading is kept with the
+gateway it read (held weakly, so no later gateway can be taken for it); an
+activation that brings a new gateway forgets what was read before.
 
 **Capacity recovery is still open.** Before exposing native writes, a tested
 operator recovery path that preserves rejection of old action IDs and queued
