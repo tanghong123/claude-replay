@@ -19,7 +19,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -2868,7 +2868,23 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // a column of another width says so for a position that recorded one. A move is the reader's only
   // after an input of theirs that can move the view: a press on a control that relays the page is not.
   assert.match(src, /this\.transact\("remeasure", \{\n(?:.*\n){0,8}?\s*relaid: true,/, "a remeasure tells the transaction the page was laid out anew (#s886)");
-  assert.match(src, /this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);/, "…and a press or a pointer's drag over the text marks intent without counting as a move of the view (#s886)");
+  assert.match(src, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "…and every input marks intent, counted as a move of the view only where it can make one (#s886)");
+  {
+    const control = { closest: selector => (/button/.test(selector) ? {} : null) }, text = { closest: () => null };
+    for (const [event, moves, what] of [
+      [{ type: "wheel" }, true, "a wheel"],
+      [{ type: "touchmove" }, true, "a finger's move"],
+      [{ type: "keydown", key: "PageDown", target: text }, true, "a key that scrolls"],
+      [{ type: "keydown", key: " ", target: text }, true, "Space on the page"],
+      [{ type: "keydown", key: "j", target: text }, true, "a key a page moves by"],
+      [{ type: "pointerdown" }, false, "a press"],
+      [{ type: "pointermove", buttons: 1 }, false, "a pointer's drag over the text"],
+      [{ type: "touchstart", touches: [{}] }, false, "a tap's first finger (#s25: a glide begins at its touchmove)"],
+      [{ type: "keydown", key: "Enter", target: text }, false, "Enter"],
+      [{ type: "keydown", key: "Tab", target: text }, false, "Tab"],
+      [{ type: "keydown", key: " ", target: control }, false, "Space on a button"],
+    ]) assert.equal(inputMovesView(event), moves, `${what} ${moves ? "can" : "cannot"} move the view (#s886)`);
+  }
   {
     const now = performance.now();
     const engineAt = (width, fields = {}) => Object.assign(Object.create(VirtualWindow.prototype), {
@@ -3862,7 +3878,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(1300, 1475);
       assert.equal(vw.following, false, "…and the drag back up to reread stays the reader's");
     }
-    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
+    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
     // A transaction that meets the spring-back before its event (the turn under the finger rendering
     // as the band settles) reads it as the scroll handler does: no move of the reader's.
     {
@@ -4711,7 +4727,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
   assert.match(engine, /const smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
   // The commanded hold: kept while the anchor resolves at its index, released on the reader's signal.
-  assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); return; \}/, "a landing the reader asked for is held through every later transaction");
+  assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); held\.width = this\.mount\.getBoundingClientRect\(\)\.width; held\.seen = performance\.now\(\); return; \}/, "a landing the reader asked for is held through every later transaction, read at its width and time as any `P` is (#s886)");
   assert.match(engine, /anchorResolves\(position\) \{\n\s*if \(position\.source !== "anchor"\) return false;/, "…never through the fallback (a held model form across measures is #191 again)");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*\/\/[^\n]*\n\s*this\.releaseHold\(\);\n\s*const at = event/, "…released by the reader's own scroll");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*this\.releaseHold\(\);\n\s*\}/, "…and by any input");
@@ -4923,7 +4939,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   for (const name of ["noteInput(", "noteAction(", "topBelief(", "stateEntry(", "tailSnapshot(", "closeDelta("]) assert.ok(pushPath.includes(name), `${name} is on the push path`);
   assert.doesNotMatch(pushPath, /scrollTop\(\)|scrollHeight\(\)|clientHeight\(\)|getBoundingClientRect|getComputedStyle|offsetHeight|offsetTop/, "the history's push path makes no layout read (the #192 lesson)");
   assert.match(engine, /this\.trace\(cause, summary\);\n(?:\s*\/\/.*\n)*\s*this\.record\("states", this\.stateEntry\(cause, summary\)\);\n\s*if \(this\.pendingDelta\) this\.closeDelta\(\);/, "the state after every transaction is one entry, and a records change closes its delta there");
-  assert.match(engine, /this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
+  assert.match(engine, /this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
   assert.match(engine, /if \(last && last\.until != null && last\.kind === kind && \(last\.key == null \? null : last\.key\) === key && t - last\.until <= HISTORY_COALESCE_MS\) \{/, "…coalesced per gesture");
   assert.match(engine, /const key = kind === "key" \? \(event\.key === " " \? "Space" : String\(event\.key\)\.length > 1 \? String\(event\.key\) : "char"\) : null;/, "a key is named only when it is not a character — the history carries no content");
   assert.match(engine, /if \(event\.type === "keydown" && event\.target && \(\/\^\(INPUT\|TEXTAREA\)\$\/\.test\(event\.target\.tagName\) \|\| event\.target\.isContentEditable\)\) return;/, "…and a key in a field or an editable element is not the reader's input at all");

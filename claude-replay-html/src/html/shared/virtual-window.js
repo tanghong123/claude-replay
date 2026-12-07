@@ -200,6 +200,18 @@ function traceWanted(search, stored) {
   return stored === "1";
 }
 
+/** Can this input move the view (#s886, the engine's `lastMoveInput`)? A wheel, a finger's move and
+ *  a key can. A press, a pointer's drag over the text and a tap cannot (a finger moves the view from
+ *  its first `touchmove`, #s25), nor can a key that activates or leaves a control: Enter, Tab,
+ *  Escape, or Space on a button or a link. Pure, so the contract can ask it without a browser. */
+function inputMovesView(event) {
+  if (/^pointer/.test(event.type) || event.type === "touchstart") return false;
+  if (event.type !== "keydown") return true;
+  if (/^(Enter|Tab|Escape)$/.test(event.key)) return false;
+  const target = event.target;
+  return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,a,summary,select,[role=button]"));
+}
+
 /** The viewport history's bound (design/viewport-history.md §2): an hour, or what a case asks for
  *  with `?historyMs=<n>` — the one way a scenario can prove that entries age out. */
 const HISTORY_MS = 3600000;
@@ -549,7 +561,7 @@ class VirtualWindow {
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
       if ((event.type === "touchstart" && event.touches && event.touches.length === 1) || event.type === "keydown" || (event.type === "wheel" && event.deltaY < 0)) this.springEnd = this.springPeak = null;
-      this.markIntent(event.timeStamp, !/^pointer/.test(event.type));
+      this.markIntent(event.timeStamp, inputMovesView(event));
       this.noteInput(event);
     };
     for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove", "keydown"]) {
@@ -943,7 +955,8 @@ class VirtualWindow {
     if (!this.laidOut()) return;
     if (this.following || this.dragging || !this.count) { this.position = null; return; }
     const held = this.position && this.position.commanded ? this.position : null;
-    if (held && this.anchorResolves(held)) { held.at = this.inFlight() ? this.wrote.to : this.readTop(); return; }
+    // A held landing is read at its width and time as any `P` is, for `movedByReader` once released (#s886).
+    if (held && this.anchorResolves(held)) { held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }
     // The browser echoing an earlier write (#s568) shows a layout the reader never moved to: `P` stays
     // where the transaction placed it, at the write.
     if (this.position && Math.abs(this.position.at - this.wrote) <= 1 && this.echoOf(this.frame.scrollTop())) { this.position.at = this.wrote; return; }
@@ -2821,4 +2834,4 @@ function mountEverythingRequested(search) {
   }
 }
 
-export { mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted };
+export { mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView };
