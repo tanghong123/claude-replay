@@ -1894,9 +1894,10 @@ fn native_phone_warns_of_a_nearly_full_receipt_store() {
     receipt_warning(Some((390, 844)));
 }
 
-/// #s771 re-review: held sideways native mode's composer starts folded, and a folded composer
-/// shows its field alone, so the notice folds away with it: the mark on the Write row's native
-/// control and the menu's line carry the warning, and the notice shows once the composer opens.
+/// #s771 third review: held sideways below the wide phone's column, the list (and with it the mark
+/// on the Write row's native control and its menu) is a drawer shut while the reader writes, and
+/// native mode's composer starts folded: the folded composer keeps the notice as one line above
+/// its field, and the whole notice shows once the composer opens.
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_sideways_warns_of_a_nearly_full_receipt_store() {
@@ -2042,10 +2043,9 @@ fn receipt_warning(size: Option<(u32, u32)>) {
     );
     wait(
         &tab,
-        "/90,000 of 100,000 write records used[\\s\\S]*whoever runs this Monitor/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
+        "/90,000 of 100,000 write records\\.[\\s\\S]*whoever runs this Monitor/.test(document.getElementById('nativeServerStatus')?.innerText || '')",
     );
-    // The mark on the control is drawn, and the menu's line is on the screen: on a phone held
-    // sideways these two are what carry the warning while the composer is folded.
+    // The mark on the control is drawn, and the menu's line is on the screen.
     let marks = probe(
         &tab,
         "(() => { const b = document.getElementById('codexNativeButton'), dot = getComputedStyle(b, '::after'), line = document.querySelector('#nativeServerStatus .production-receipt-notice'); return JSON.stringify({ dot: dot.content !== 'none' && dot.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(dot.width) > 0, line: !!line && line.checkVisibility() && line.getBoundingClientRect().height > 0 }); })()",
@@ -2064,18 +2064,33 @@ fn receipt_warning(size: Option<(u32, u32)>) {
     click(&tab, "[data-session=rollout-native-receipts]");
     wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show')");
     if sideways {
-        // Folded, the composer shows its field alone, and the notice folds away with it.
+        // Below the wide phone's column the list is a drawer, shut once a session is chosen, so the
+        // control's mark and its menu are out of sight while the reader writes. The folded composer
+        // keeps the notice as one line, its title alone, above a field still in reach, and grows by
+        // no more than that line.
         wait(
             &tab,
-            "document.getElementById('composer').dataset.sharedCollapsed === 'true' && !!document.getElementById('nativeReceiptNotice')",
+            "document.getElementById('app').classList.contains('mobile-detail') && document.getElementById('composer').dataset.sharedCollapsed === 'true' && !!document.getElementById('nativeReceiptNotice')",
         );
-        assert_eq!(
-            probe(
-                &tab,
-                "document.getElementById('nativeReceiptNotice').checkVisibility()"
-            ),
-            false,
-            "the folded composer hides the notice"
+        let folded = "(() => { const n = document.getElementById('nativeReceiptNotice'), c = document.getElementById('composer'), i = document.getElementById('composeInput'); const r = n.getBoundingClientRect(), b = c.getBoundingClientRect(), f = i.getBoundingClientRect(); const x = f.left + f.width / 2, y = f.top + f.height / 2; return JSON.stringify({ shown: n.checkVisibility() && r.height > 0, line: r.height <= 24, title: n.innerText, whole: r.top >= Math.max(0, b.top) - 0.5 && r.bottom <= Math.min(innerHeight, b.bottom) + 0.5 && r.left >= Math.max(0, b.left) - 0.5 && r.right <= Math.min(innerWidth, b.right) + 0.5, field: f.height >= 20 && f.top >= r.bottom - 0.5 && f.bottom <= innerHeight + 0.5 && document.elementFromPoint(x, y) === i, composer: Math.round(b.height) }); })()";
+        until(
+            &tab,
+            &format!("(() => {{ const g = JSON.parse({folded}); return g.shown && g.line && g.whole && g.field; }})()"),
+            "the folded composer to keep the notice as one line above its field",
+            Duration::from_secs(10),
+            folded,
+        );
+        let seen: serde_json::Value =
+            serde_json::from_str(probe(&tab, folded).as_str().unwrap()).unwrap();
+        assert_eq!(seen["title"], "Receipt store nearly full", "{seen}");
+        let without = eval(
+            &tab,
+            "new Promise(done => { const n = document.getElementById('nativeReceiptNotice'); n.style.display = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { const h = document.getElementById('composer').getBoundingClientRect().height; n.style.display = ''; done(h); })); })",
+        );
+        let grown = seen["composer"].as_f64().unwrap() - without.as_f64().unwrap();
+        assert!(
+            (0.0..=26.0).contains(&grown),
+            "the notice adds one line to the folded composer, {grown}px: {seen}"
         );
         tap(&tab, "#composeInput");
         wait(
@@ -2097,7 +2112,7 @@ fn receipt_warning(size: Option<(u32, u32)>) {
     assert_eq!(seen["kind"], "full", "{seen}");
     let text = seen["text"].as_str().unwrap();
     assert!(
-        text.contains("Writes stop when full; see the menu"),
+        text.contains("Writes stop when full; see the Write menu"),
         "{text}"
     );
     assert!(
