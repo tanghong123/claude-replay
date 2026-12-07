@@ -29280,8 +29280,10 @@ fn the_app_grants_a_live_pane_through_its_own_confirm_layer_and_passcode_field()
 
 /// The page's side of a dialog in a herdr pane (#s298): the row says `dialog`, `/api/dialog` gives
 /// what it asks, `/api/answer` takes the answer. `window.__dialog` is what the next read returns and
-/// `window.__answers` what was answered; `window.__since` stands for a new wait.
-const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) return reply(window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null })); if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
+/// `window.__answers` what was answered; `window.__since` stands for a new wait. With
+/// `window.__closeOnAnswer` set, an answer closes the dialog, as the client's does: a case that
+/// closed it by hand before its tap raced the next sessions poll, which took the card away first.
+const STUB_DIALOG: &str = "(function(){ window.__answers = []; window.__since = '1'; var real = window.fetch; var reply = function (v) { return Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; window.fetch = function (url, init) { var u = String(url); if (u.indexOf('/api/dialog') === 0) return reply(window.__dialogReply || (window.__dialog ? { ok: true, open: true, dialog: window.__dialog } : { ok: true, open: false, dialog: null })); if (u.indexOf('/api/answer') === 0) { window.__answers.push(JSON.parse(String(init && init.body || '{}'))); if (window.__closeOnAnswer) { window.__dialog = null; window.__asking = false; } return reply({ ok: true }); } if (u.indexOf('/api/sessions') === 0) { return real.apply(this, arguments).then(function (r) { return r.json().then(function (d) { (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.id === '__SID__') { v.state = 'growing'; v.injectable = true; v.consented = true; v.term = 'herdr'; v.target = 'w1:p2'; v.sendsImages = true; v.stateSince = window.__since; if (window.__asking !== false) v.dialog = 'question'; window.__herdrRow = true; } Object.keys(v).forEach(function (k) { walk(v[k]); }); } })(d); return reply(d); }); }); } return real.apply(this, arguments); }; return 'ok'; })()";
 
 /// The dialogs the stub hands out, as `/api/dialog` gives them (the server offers a permission's
 /// Yes and No only, and no written answer to a question that takes several choices).
@@ -29388,10 +29390,7 @@ fn a_herdr_dialog_is_answered_from_the_compose_box() {
         Duration::from_secs(5),
         permission,
     );
-    harness::eval(
-        &tab,
-        "window.__dialog = null; window.__asking = false; 'ok'",
-    );
+    harness::eval(&tab, "window.__closeOnAnswer = true; 'ok'");
     phone_tap(&tab, "#composeDialog .dialog-instead");
     harness::until(
         &tab,
