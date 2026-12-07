@@ -214,6 +214,12 @@ export class Viewport extends VirtualWindow {
     return super.readerOwnsPosition() || this.touchGlide;
   }
 
+  /** #s886: so a move of the offset across a relayout made while a glide carries on is the reader's,
+   *  though their last touch came before `P` was read. */
+  movedByReader(position) {
+    return super.movedByReader(position) || this.touchGlide;
+  }
+
   /** The rest timer re-arms from the last input, which a glide has none of: during a touch glide
    *  it would spin. `whenStill` runs `rest` when the glide ends instead. */
   armRest() {

@@ -2845,7 +2845,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /if \(!this\.laidOut\(\) \|\| this\.wasHidden\) return this\.position;/, "nor reads a position");
   assert.match(src, /syncPosition\(placed = null\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;/, "nor re-reads one");
   assert.match(src, /let placed = !shown \? "hidden" : quiet && p0 && \(p0\.source === "tail" \|\| holdTail\) && !returning \? "quiet" : this\.placeAfter\(/, "nor places; shown again, it places even the tail");
-  assert.match(src, /const drift = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "and reads no drift of the reader's in the offset the box came back with");
+  assert.match(src, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "and reads no drift of the reader's in the offset the box came back with");
   assert.match(src, /remeasure\(options = \{\}\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;/, "a remeasure without a width keeps every height");
   assert.match(src, /if \(returning && !options\.range\) options = \{ \.\.\.options, range: p => this\.rangeFor\(p\) \};/, "shown again, the window is mounted for the viewport the box came back with");
   assert.match(src, /onScroll\(event\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) return;/, "and an offset the hidden box lost is no scroll of the reader's");
@@ -2862,7 +2862,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.doesNotMatch(src, /restore:deferred|this\.owed|scheduleSettle|settleTimer|bottomTimer|estimatesTimer/, "#196 stage 2: no correction is owed, deferred or dropped any more — a placement lands at once, whatever the reader is doing (framework I7); the tail and the estimates wait for rest on the one timer");
   assert.match(src, /defer\(what\) \{\n    if \(what === "tail"\) this\.pendingTail = true;\n    else this\.estimatesPending = true;\n    this\.armRest\(\);/, "…and that timer is the only thing that waits (framework §4.2)");
   assert.match(src, /this\.updatePads\(\);\n    \/\/ A fresh placeholder[^\n]*\n    this\.fitPlaceholders\(fresh\);\n(?:    \/\/.*\n)*    if \(this\.laidOut\(\)\) this\.afterMount\(again\);\n    else this\.mountedHidden = \[\.\.\.this\.mountedHidden\.filter\(element => element\.isConnected && !again\.includes\(element\)\), \.\.\.again\];\n    this\.measureMounted\(\);\n    this\.updatePads\(\);/, "PAD, then measure (#179): `fitPlaceholders` (#s277: it reads the margins of a placeholder it sizes), `afterMount` (the classic page's clamp pass) and `measureMounted` all force layout, and until the pads are written the page is short by whatever the new window dropped off its top — a browser clamps `scrollTop` to it and a reader on the tail is pulled up by the whole difference (262px on the shell, 228 on the classic page)");
-  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), or a command's hold stands, which only the reader's signal releases (#s767)");
+  assert.match(src, /const held = this\.position && this\.position\.commanded && this\.position\.at != null\n\s*&& Math\.abs\(this\.position\.at - this\.readTop\(\)\) <= 1 && this\.anchorResolves\(this\.position\);\n\s*if \(!this\.position \|\| \(!held && this\.position\.at !== this\.readTop\(\) && !this\.inFlight\(\)\)\) \{\n(?:\s*\/\/.*\n)*\s*if \(this\.position && this\.relaidSince\(this\.position, options\)\) return this\.position;\n\s*this\.position = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "a transaction the engine is about to make re-reads `P` when the offset moved since it was read (#196 stage 2: the reader's scroll moves `P`, it does not erase it) — unless a smooth write of the engine's own is what is moving it (stage 4), a command's hold stands, which only the reader's signal releases (#s767), or the page was laid out anew since, where the record at the old offset is another (#s886)");
+  // #s886, held by what the engine does: when the page counts as laid out anew since `P` was read, and
+  // whose a move across that is. A remeasure says so for any stored position, a command's hold too;
+  // a column of another width says so for a position that recorded one. A move is the reader's only
+  // after an input of theirs that can move the view: a press on a control that relays the page is not.
+  assert.match(src, /this\.transact\("remeasure", \{\n(?:.*\n){0,8}?\s*relaid: true,/, "a remeasure tells the transaction the page was laid out anew (#s886)");
+  assert.match(src, /this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);/, "…and a press or a pointer's drag over the text marks intent without counting as a move of the view (#s886)");
+  {
+    const now = performance.now();
+    const engineAt = (width, fields = {}) => Object.assign(Object.create(VirtualWindow.prototype), {
+      mount: { getBoundingClientRect: () => ({ width }) }, dragging: false, userIntentMs: 300,
+      lastUserInput: -1e9, lastInputStamp: -1e9, lastMoveInput: -1e9, ...fields,
+      keepBelief() {}, forgetWrites() {}, releaseHold() {},
+    });
+    const read = { source: "anchor", width: 600, seen: now - 1000 };
+    assert.equal(engineAt(600).relaidSince(read), false, "a column at the width `P` was read at is the page it was read from (#s886)");
+    assert.equal(engineAt(390).relaidSince(read), true, "…one of another width is laid out anew (#s886)");
+    assert.equal(engineAt(600).relaidSince(read, { relaid: true }), true, "…and so is any page a remeasure meets (#s886)");
+    assert.equal(engineAt(600).relaidSince({ ...read, commanded: true }, { relaid: true }), true, "…a command's hold included (#s886)");
+    assert.equal(engineAt(390).relaidSince({ source: "tail" }, { relaid: true }), false, "the tail is no record to read again (#s886)");
+    assert.equal(engineAt(390).relaidSince({ source: "anchor" }), false, "a position that recorded no width is read as before outside a remeasure (#s886)");
+    assert.equal(engineAt(390).movedByReader(read), false, "with no input since `P` was read, the browser moved the offset (#s886)");
+    const pressed = engineAt(390);
+    pressed.markIntent(now, false);
+    assert.equal(pressed.movedByReader(read), false, "…and a press on a control is no move of the reader's (#s886)");
+    const wheeled = engineAt(390);
+    wheeled.markIntent(now);
+    assert.equal(wheeled.movedByReader(read), true, "a wheel, a key or a finger since `P` was read moved it (#s886)");
+    assert.equal(engineAt(390, { dragging: true }).movedByReader(read), true, "…and so does a thumb still held (#s886)");
+    assert.equal(engineAt(390).movedByReader({ source: "anchor" }), true, "a position that recorded no time counts any move, as before (#s886)");
+  }
   // #213, the owner's rule: a transaction confirms `following` against the OFFSET before it acts on
   // it. Follow is released in the scroll handler, and the browser can deliver that event most of a
   // second after the wheel (measured at the wheel's own clock: 6, 4, 1018, 1019, 939, 7 ms); inside
@@ -2890,11 +2920,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < viewportTop - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const drift = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*const drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.rangeFor\(p0\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   assert.match(src, /if \(position\.source === "model"\) return this\.documentTopOf\(position\.index\) \+ position\.offset;/, "#191: the model form is the record the offset named plus how far into it — the sums' own position, not a replay");
-  assert.match(src, /fallback: this\.modelAnchor\(\) \}/, "…captured alongside every anchor, before any rewrite moves the sums (framework I12)");
+  assert.match(src, /const fallback = this\.modelAnchor\(\);\n\s*const anchor = \{ source: "anchor", [^\n]*, fallback \};/, "…captured alongside every anchor, before any rewrite moves the sums (framework I12)");
   assert.match(src, /const moved = position\.index != null && this\.indexOfIdentity\(position\.key\) !== position\.index;\n      return moved && position\.fallback \? this\.offsetOf\(position\.fallback\) : null;/, "…and placed when the anchor's identity is gone or names another record (#165); merely unmounted stays put");
   assert.match(vpSrc, /export class Viewport extends VirtualWindow \{/, "the app shell's viewport IS the shared engine (#107)");
   assert.match(vpSrc, /frame: elementFrame\(scroller\),/, "…driving it through the element frame");
@@ -3832,7 +3862,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(1300, 1475);
       assert.equal(vw.following, false, "…and the drag back up to reread stays the reader's");
     }
-    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
+    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
     // A transaction that meets the spring-back before its event (the turn under the finger rendering
     // as the band settles) reads it as the scroll handler does: no move of the reader's.
     {
@@ -4616,7 +4646,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // every transaction during an echo reported its distance as an I7 displacement.
   for (const read of [
     "const at = this.readTop(), lag = this.frame.scrollTop() - at;\n    const viewportTop = this.frame.viewportTop() - lag;",
-    "top: child.top - viewportTop, block: null, blockTop: 0, at, fallback: this.modelAnchor() };",
+    "top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };",
     "anchor.blockTop = row.top - viewportTop; }",
     "return rangeForScroll(this.prefix, this.count, this.readTop() - this.contentTop(), this.frame.clientHeight(), this.overscan);",
     "const at = this.readTop(), y = at - this.contentTop();",
@@ -4678,7 +4708,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.equal(rowed(1000, 1675, placeholder).offsetOf(echoed), 1675, `…and names the latest write (#s568)`);
     }
   }
-  assert.match(engine, /const drift = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
+  assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
   assert.match(engine, /const smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
   // The commanded hold: kept while the anchor resolves at its index, released on the reader's signal.
   assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); return; \}/, "a landing the reader asked for is held through every later transaction");
@@ -4893,7 +4923,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   for (const name of ["noteInput(", "noteAction(", "topBelief(", "stateEntry(", "tailSnapshot(", "closeDelta("]) assert.ok(pushPath.includes(name), `${name} is on the push path`);
   assert.doesNotMatch(pushPath, /scrollTop\(\)|scrollHeight\(\)|clientHeight\(\)|getBoundingClientRect|getComputedStyle|offsetHeight|offsetTop/, "the history's push path makes no layout read (the #192 lesson)");
   assert.match(engine, /this\.trace\(cause, summary\);\n(?:\s*\/\/.*\n)*\s*this\.record\("states", this\.stateEntry\(cause, summary\)\);\n\s*if \(this\.pendingDelta\) this\.closeDelta\(\);/, "the state after every transaction is one entry, and a records change closes its delta there");
-  assert.match(engine, /this\.markIntent\(event\.timeStamp\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
+  assert.match(engine, /this\.markIntent\(event\.timeStamp, !\/\^pointer\/\.test\(event\.type\)\);\n\s*this\.noteInput\(event\);/, "every input the frame hears is an action");
   assert.match(engine, /if \(last && last\.until != null && last\.kind === kind && \(last\.key == null \? null : last\.key\) === key && t - last\.until <= HISTORY_COALESCE_MS\) \{/, "…coalesced per gesture");
   assert.match(engine, /const key = kind === "key" \? \(event\.key === " " \? "Space" : String\(event\.key\)\.length > 1 \? String\(event\.key\) : "char"\) : null;/, "a key is named only when it is not a character — the history carries no content");
   assert.match(engine, /if \(event\.type === "keydown" && event\.target && \(\/\^\(INPUT\|TEXTAREA\)\$\/\.test\(event\.target\.tagName\) \|\| event\.target\.isContentEditable\)\) return;/, "…and a key in a field or an editable element is not the reader's input at all");

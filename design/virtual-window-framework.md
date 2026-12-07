@@ -155,8 +155,10 @@ about to make re-reads `P` from the DOM when the offset moved since (the view it
 reader's own), unless the page has been laid out anew since `P` was read (#s886): a remeasure, or a
 column that is no longer the width `P` was read at. There the record at the old offset is whichever
 one the records above the reader grew over (on CI, five units above them, 2,000px from the tail), so
-`P` is taken as stored, and a move since it was read is added only where the reader's input came
-after it; without any, the browser moved the offset (a clamp as the page got shorter). One that
+`P` is taken as stored, and a move since it was read is added only where an input of the reader's
+that can move the view (a wheel, a key, a finger, a drag; never a press on a control) came after
+it, or is still under way (a held thumb, the intent window, the app shell's touch glide); without
+one, the browser moved the offset (a clamp as the page got shorter). One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
@@ -186,7 +188,7 @@ write site); the pages' own writes are stage 4's.
 
 | # | invariant | motivated by | today | framework |
 |---|---|---|---|---|
-| **I1** | **Only the reader sets `P`.** A scroll attributed to them MOVES it: `P` keeps the offset it was read at, the reader's scroll since is drift, and a transaction the engine is about to make re-reads `P` from the DOM first when the offset has moved (a spontaneous one — the observer's — takes it as stored, with the drift; so does one on a page laid out anew since `P` was read, with the drift only where the reader's input came after it, #s886); a drag end, a jump they asked for, a follow acquired or released by their scroll assign it. Nothing else — not a measure, not an estimate, not a mount, not a rewrite. | #98, #132, #138, #194, #s886 | **policy** — `syncAnchor()` re-reads `P` after every path; `scheduleSettle` DROPS an owed correction and re-reads; a model anchor was written from shifted sums (#194) | **construction** — `P` is a field; the only assignments are in the reader's handlers (§4.1) |
+| **I1** | **Only the reader sets `P`.** A scroll attributed to them MOVES it: `P` keeps the offset it was read at, the reader's scroll since is drift, and a transaction the engine is about to make re-reads `P` from the DOM first when the offset has moved (a spontaneous one — the observer's — takes it as stored, with the drift; so does one on a page laid out anew since `P` was read, with the drift only where an input of the reader's that can move the view came after it or is under way, #s886); a drag end, a jump they asked for, a follow acquired or released by their scroll assign it. Nothing else — not a measure, not an estimate, not a mount, not a rewrite. | #98, #132, #138, #194, #s886 | **policy** — `syncAnchor()` re-reads `P` after every path; `scheduleSettle` DROPS an owed correction and re-reads; a model anchor was written from shifted sums (#194) | **construction** — `P` is a field; the only assignments are in the reader's handlers (§4.1) |
 | **I2** | **Every `scrollTop` write is `place()`, derived from `P`.** One call site in the engine, traced with the `P` it wrote from; a page that wants to move the reader asks the engine (`jumpTo`, `pageBy`, `reveal`), which sets `P` first. | #180 ("not writing displaces them by the correction withheld"), #191, #194 | **not held** — three engine sites (`restoreDomAnchor`, `restoreModelAnchor`, `convergeBottom`), and the pages write the same scroller behind the engine's back: the app shell in four places (the jump's landing loop, `viewport.js:279`; a restore, a reveal and the page keys in `app.js`, plus `scrollIntoView` on a head), the classic page in about twelve (`window.scrollTo`/`scrollBy` on its jump, landing, restore, search, spy-click and drag-select paths). A page write carries no input stamp, so `onScroll` reads it as displacement — and heals it if following. | **construction** — `frame.scrollTo` is private to `place()`; the pages' writes become engine calls that set `P` |
 | **I3** | **The sums are a pure function of (heights, applied estimates, skips).** Rebuilt, never patched. | #94, #165 | **construction** (`prefixSums`) | same |
 | **I4** | **The applied estimate changes only inside a transaction that holds `P`.** The sums never read the live mean. | #194 | **policy** — `settleEstimates` applies at rest or arms a timer; the timer captures an anchor, applies, restores; with no anchor and not following it restores nothing (known gap) | **construction** — `apply()` is reachable only from `transact()` (§4.3) |
@@ -437,7 +439,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // out anew since P was read (a remeasure, or a column whose width is
                                // not P's, #s886); else re-read when the offset moved since (I1)
   drift = P0.at != null ? startTop - P0.at : 0                        // the reader's scroll since
-                               // — none across a relayout with no input of theirs since P (#s886)
+                               // — none across a relayout with no move of theirs since P or under
+                               // way (#s886, `movedByReader`)
   mutate()                     // heights, estimates, skips, records
   rebuildPrefix()              // I3
   if mutate: updatePads()      // the pads follow the sums BEFORE a mount decides it has nothing to do;

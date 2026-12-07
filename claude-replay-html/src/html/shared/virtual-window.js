@@ -436,6 +436,10 @@ class VirtualWindow {
     // reader moving, and unpin a fresh page (#89).
     this.lastUserInput = -1e9;
     this.lastInputStamp = -1e9;
+    // The last input that can MOVE the view (a wheel, a finger, a key, a drag, a page moving it on the
+    // reader's behalf), never a press or a pointer's drag over the text: what `movedByReader` asks
+    // (#s886), since a click on a control that relays the page is no move of theirs.
+    this.lastMoveInput = -1e9;
     // A move a transaction met before its scroll event while the reader was not moving the view
     // (`confirmFollow`, #s481): `{at}` until the event arrives, which says whose it was.
     this.unheard = null;
@@ -545,7 +549,7 @@ class VirtualWindow {
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
       if ((event.type === "touchstart" && event.touches && event.touches.length === 1) || event.type === "keydown" || (event.type === "wheel" && event.deltaY < 0)) this.springEnd = this.springPeak = null;
-      this.markIntent(event.timeStamp);
+      this.markIntent(event.timeStamp, !/^pointer/.test(event.type));
       this.noteInput(event);
     };
     for (const type of ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove", "keydown"]) {
@@ -653,7 +657,7 @@ class VirtualWindow {
     // now — before any rewrite moves them. It is the fallback if the anchor's identity is gone or
     // names another record by the time it is placed (framework I12; #165).
     const fallback = this.modelAnchor();
-    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback.width, seen: fallback.seen, fallback };
+    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
@@ -963,22 +967,25 @@ class VirtualWindow {
 
   /** Has the page been laid out again since `position` was read, so that the DOM no longer shows
    *  where it puts the reader (#s886)? A remeasure says so (`relaid`: the layout changed under
-   *  everything), and so does a column whose width is not the one `P` was read at: a transaction
-   *  the reader's scroll batch runs before the page's remeasure reads the new layout too. A
-   *  position with no width recorded (a page's own, a command's) is read as before. */
+   *  everything), for any stored position, a command's hold included; and so does a column whose
+   *  width is not the one `P` was read at, for a position that recorded one: a transaction the
+   *  reader's scroll batch runs before the page's remeasure reads the new layout too. */
   relaidSince(position, options = {}) {
-    if (position.source === "tail" || position.commanded) return false;
+    if (position.source === "tail") return false;
     if (options.relaid) return true;
     return position.width != null && Math.abs(this.mount.getBoundingClientRect().width - position.width) >= 0.5;
   }
 
-  /** Was a move of the offset since `position` was read the reader's (#s886)? Their input since then,
-   *  or a gesture still under way (a fling glides on after its last touch). Without either, the
-   *  browser moved it: a clamp as a layout change shortened the page (measured: the phone step's
-   *  second layout pass took 262px off a reader at the end, with no scroll event before the
-   *  remeasure), or its settling. A position with no time recorded counts any move, as before. */
+  /** Was a move of the offset since `position` was read the reader's (#s886)? An input of theirs
+   *  that can move the view came after it was read (`lastMoveInput`: a press on a control is none),
+   *  or one is still under way (a thumb held, or within the intent window; the app shell adds a
+   *  fling gliding on after its last touch). Without
+   *  either, the browser moved it: a clamp as a layout change shortened the page (measured: the
+   *  phone step's second layout pass took 262px off a reader at the end, with no scroll event
+   *  before the remeasure), or its settling. A position with no time recorded counts any move. */
   movedByReader(position) {
-    return position.seen == null || this.readerOwnsPosition() || this.lastUserInput >= position.seen;
+    if (position.seen == null || this.dragging) return true;
+    return this.lastMoveInput >= position.seen || performance.now() - this.lastMoveInput < this.userIntentMs;
   }
 
   /** Is the reader moving the view right now? While a thumb is held, and for `userIntentMs` after
@@ -1014,9 +1021,10 @@ class VirtualWindow {
    *  behalf where no input event of its own fires — the classic page's drag-select auto-scroll
    *  runs on a 16ms timer while the pointer rests in the band, and without this stamp the engine
    *  reads each of those scrolls as displacement and, while pinned, heals it straight back. */
-  markIntent(stamp) {
+  markIntent(stamp, moves = true) {
     this.lastUserInput = performance.now();
     this.lastInputStamp = stamp || performance.now();
+    if (moves) this.lastMoveInput = this.lastUserInput;
     // The reader touched something: whatever the engine last wrote, the next scroll event is theirs,
     // and a landing they asked for is theirs to leave (§4.10). Where it last put the offset stays its
     // belief, which that event is read against (`keepBelief`).
@@ -1289,7 +1297,7 @@ class VirtualWindow {
     this.position = null;
     this.forgetWrites();
     this.unheard = null;
-    this.lastUserInput = performance.now();
+    this.lastUserInput = this.lastMoveInput = performance.now();
   }
 
   endDrag() {
@@ -1892,11 +1900,12 @@ class VirtualWindow {
       // would have released (`releaseHold`), so the offset moved without them: a pixel of the
       // browser's settling (`positionFor`), or a clamp as the page shrank, where the hold is placed
       // on its line again rather than the clamp's move added to the anchor's own. So is a move made
-      // while the page was laid out again (#s886, `relaidSince`) with no input of the reader's
+      // while the page was laid out again (#s886, `relaidSince`) with no move of the reader's
       // (`movedByReader`): the browser clamping the offset as the page got shorter, which added to
       // `P` would carry a reader at the end up by the clamp. The history names such a move (`moved`).
+      // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
-      const across = !!moved && p0 === this.position && this.relaidSince(p0, options);
+      const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
       const drift = across && !this.movedByReader(p0) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
