@@ -5791,11 +5791,15 @@ mod tests {
         // was read; the engine's own mutations re-read it first, and every transaction re-reads
         // it where it left the reader).
         assert!(engine.contains("if (options.spontaneous) return this.position;"));
+        // A page laid out anew since `P` was read is not read again (#s886).
         assert!(engine.contains(
-            "if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) this.position = this.captureDomAnchor() || this.modelAnchor();"
+            "if (!this.position || (!held && this.position.at !== this.readTop() && !this.inFlight())) {"
         ));
         assert!(engine.contains(
-            "if (held && this.anchorResolves(held)) { held.at = this.inFlight() ? this.wrote.to : this.readTop(); return; }"
+            "if (this.position && this.relaidSince(this.position, options)) return this.position;\n      this.position = this.captureDomAnchor() || this.modelAnchor();"
+        ));
+        assert!(engine.contains(
+            "if (held && this.anchorResolves(held)) { held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }"
         ));
         // …and this page hands over the two elements whose size changes carry it: the mounted
         // run, and the whole document for a growth in the chrome AROUND it.
