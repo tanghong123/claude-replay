@@ -798,15 +798,12 @@ impl<'a> Replayer<'a> {
                     // automatic compaction takes one; one asked for by hand was not the client's
                     // doing. The divider is in the open window, since nothing between them opens
                     // a turn.
-                    let at = self
-                        .out
-                        .iter()
-                        .rposition(|b| {
-                            !matches!(
-                                b,
-                                Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
-                            )
-                        });
+                    let at = self.out.iter().rposition(|b| {
+                        !matches!(
+                            b,
+                            Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
+                        )
+                    });
                     if let Some(rel) = at {
                         if let Block::Compaction {
                             cause,

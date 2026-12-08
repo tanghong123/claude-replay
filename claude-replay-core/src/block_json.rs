@@ -681,7 +681,9 @@ mod tests {
         std::fs::write(&p, body).unwrap();
         let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
         assert!(
-            s.blocks().iter().any(|b| matches!(b, Block::Thinking { tools, .. }
+            s.blocks()
+                .iter()
+                .any(|b| matches!(b, Block::Thinking { tools, .. }
                 if matches!(tools.as_slice(), [Block::ToolUse { .. }, Block::TaskNotice(_)]))),
             "premise: the mid-turn notice is a row of the Bash run: {:#?}",
             s.blocks()
@@ -709,9 +711,15 @@ mod tests {
             [
                 line("user", "count the nests"),
                 line("assistant", "Counting."),
-                line("tool", "Background command \"first\" completed (exit code 0)"),
+                line(
+                    "tool",
+                    "Background command \"first\" completed (exit code 0)"
+                ),
                 line("act", ""),
-                line("tool", "Background command \"second\" completed (exit code 0)"),
+                line(
+                    "tool",
+                    "Background command \"second\" completed (exit code 0)"
+                ),
                 line("assistant", "Forty nests."),
             ],
             "{lines:#?}"
@@ -727,7 +735,10 @@ mod tests {
             "the run's tools are its calls: {lines:#?}"
         );
         assert_eq!(
-            lines.iter().map(|v| v["i"].as_u64().unwrap()).collect::<Vec<_>>(),
+            lines
+                .iter()
+                .map(|v| v["i"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
             (0..lines.len() as u64).collect::<Vec<_>>()
         );
         let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();

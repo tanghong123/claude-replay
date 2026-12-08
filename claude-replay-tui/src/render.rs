@@ -2293,7 +2293,10 @@ mod tests {
         );
         assert_eq!(
             texts(&render_collapsed(&with)),
-            texts(&render_collapsed(&run(vec![bash("echo b1"), bash("echo b2")]))),
+            texts(&render_collapsed(&run(vec![
+                bash("echo b1"),
+                bash("echo b2")
+            ]))),
             "the closed run's line counts its calls"
         );
     }

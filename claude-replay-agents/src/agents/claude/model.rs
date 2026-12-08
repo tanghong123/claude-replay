@@ -8039,16 +8039,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     cause,
                     trigger: CompactTrigger::Auto,
                     ..
-                }) = out
-                    .iter_mut()
-                    .rev()
-                    .find(|b| {
-                        !matches!(
-                            b,
-                            Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
-                        )
-                    })
-                {
+                }) = out.iter_mut().rev().find(|b| {
+                    !matches!(
+                        b,
+                        Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
+                    )
+                }) {
                     if cause.is_none() {
                         *cause = why;
                     }
