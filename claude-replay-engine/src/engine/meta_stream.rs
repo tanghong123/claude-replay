@@ -575,7 +575,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// with no run open it is its own line. The meta record's, between turns, stay the plain lines
 /// they were in v122. A v122 fold draws nothing of a mid-turn notice, and its blocks hold no
 /// `TaskNotice`.
-pub const FOLD_VERSION: u16 = 123;
+///
+/// v124: #s925 — a Bash result of `kind` "backgrounded" whose `initialOutput` is not blank (the
+/// Qoder CLI, client 1.1.86-hotfix.17) carries that output in its card's text, after the client's
+/// notice and under its label. A v123 fold's card holds the notice alone.
+pub const FOLD_VERSION: u16 = 124;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
