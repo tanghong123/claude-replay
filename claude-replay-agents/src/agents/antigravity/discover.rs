@@ -82,6 +82,29 @@ struct ParentCache {
     /// consumed by the paired `store_subagent_transcripts_across` pass so both halves of a scan
     /// always share one partition — even on a cold-start lock followed by an immediate unlock.
     last_scan: HashMap<PathBuf, HashMap<String, String>>,
+    /// The catalog error last logged per canonical home. A broken catalog is read on every scan,
+    /// twice, so it is said once, and again only when its error changes or after it has read
+    /// cleanly (#s909).
+    logged: HashMap<PathBuf, String>,
+    /// How many times each home's catalog error was logged, for the cases.
+    #[cfg(test)]
+    logs: HashMap<PathBuf, usize>,
+}
+
+impl ParentCache {
+    /// Whether a read of `key`'s catalog that failed with `msg` is news: the first failure, or one
+    /// whose error differs from the last one logged.
+    fn first_report(&mut self, key: &Path, msg: &str) -> bool {
+        if self.logged.get(key).is_some_and(|last| last == msg) {
+            return false;
+        }
+        self.logged.insert(key.to_path_buf(), msg.to_string());
+        #[cfg(test)]
+        {
+            *self.logs.entry(key.to_path_buf()).or_default() += 1;
+        }
+        true
+    }
 }
 
 static PARENT_CACHE: OnceLock<Mutex<ParentCache>> = OnceLock::new();
@@ -160,7 +183,7 @@ fn read_parent_rows(
 /// Attempt to read child-to-parent conversation IDs from `<root>/conversation_summaries.db`.
 /// Distinguishes missing DB / minimal schema (`Ok(empty)`), transient SQLite lock contention
 /// (`Busy`, eligible for cached reuse), and permanent corruption / IO errors (`Error`, logged
-/// once and never pinned to a stale cache).
+/// once per home until it changes or reads cleanly, and never pinned to a stale cache).
 fn try_parent_map(root: &Path) -> ParentMapRead {
     let db_path = root.join("conversation_summaries.db");
     match fs::metadata(&db_path) {
@@ -213,6 +236,7 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
     match try_parent_map(root) {
         ParentMapRead::Ok(fresh) => {
             if let Ok(mut guard) = cache.lock() {
+                guard.logged.remove(&key);
                 guard.last_good.insert(key.clone(), fresh.clone());
                 if record_scan {
                     guard.last_scan.insert(key, fresh.clone());
@@ -231,8 +255,11 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
             used
         }
         ParentMapRead::Error(msg) => {
-            eprintln!("antigravity: failed to read parent catalog ({msg})");
-            if let Ok(mut guard) = cache.lock() {
+            let mut guard = cache.lock().ok();
+            if guard.as_mut().is_none_or(|g| g.first_report(&key, &msg)) {
+                eprintln!("antigravity: failed to read parent catalog ({msg})");
+            }
+            if let Some(guard) = guard.as_mut() {
                 guard.last_good.remove(&key);
                 if record_scan {
                     guard.last_scan.insert(key, HashMap::new());
@@ -677,6 +704,26 @@ fn resolve_id_across(brains: &[PathBuf], id: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// How many times `root`'s catalog error has been logged in this process.
+    fn catalog_logs(root: &Path) -> usize {
+        PARENT_CACHE
+            .get()
+            .and_then(|cache| cache.lock().ok())
+            .and_then(|guard| guard.logs.get(&canonical_home_key(root)).copied())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_broken_catalog_is_reported_again_only_when_its_error_changes() {
+        let mut cache = ParentCache::default();
+        let here = Path::new("/nowhere/antigravity");
+        assert!(cache.first_report(here, "file is not a database"));
+        assert!(!cache.first_report(here, "file is not a database"));
+        assert!(cache.first_report(here, "permission denied"));
+        assert!(!cache.first_report(here, "permission denied"));
+        assert!(cache.first_report(Path::new("/elsewhere/antigravity"), "permission denied"));
+    }
+
     #[test]
     fn antigravity_discovers_one_log_per_conversation_and_decodes_workspace_uris() {
         let root = std::env::temp_dir().join(format!("cr-agy-store-{}", std::process::id()));
@@ -1095,8 +1142,20 @@ mod tests {
         fs::write(&db_path, b"not a sqlite database").unwrap();
         assert!(matches!(try_parent_map(&ide), ParentMapRead::Error(_)));
         assert!(parent_map(&ide).is_empty());
+        // It says so once, however often a scan reads it (#s909).
+        assert!(!store_transcripts_across(&homes).is_empty());
+        assert!(store_subagent_transcripts_across(&homes).is_empty());
+        assert!(parent_map(&ide).is_empty());
+        assert_eq!(catalog_logs(&ide), 1);
 
-        // Deleting the catalog clears the cached map cleanly as well.
+        // Deleting the catalog clears the cached map cleanly as well, and what it logged: the
+        // catalog broken again is news again.
+        fs::remove_file(&db_path).unwrap();
+        assert!(parent_map(&ide).is_empty());
+        fs::write(&db_path, b"not a sqlite database").unwrap();
+        assert!(parent_map(&ide).is_empty());
+        assert!(parent_map(&ide).is_empty());
+        assert_eq!(catalog_logs(&ide), 2);
         fs::remove_file(&db_path).unwrap();
         assert!(parent_map(&ide).is_empty());
 
