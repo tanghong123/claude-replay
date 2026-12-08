@@ -550,7 +550,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// calls, report decided `ToolResult.is_error` outcomes (including `run_command` non-zero exit
 /// codes, `ERROR`, and `INVALID` steps), and mark `ask_question` as interactive. A v118 stream or
 /// cursor holds none of those facts.
-pub const FOLD_VERSION: u16 = 119;
+///
+/// v120: an Antigravity sub-agent whose launch names its child reads `AsyncLaunched` (running)
+/// until the parent's `SYSTEM_MESSAGE` reports on it, which folds to an `AgentDone` (completed,
+/// failed or killed), and the linker's cursor state carries the children it launched (#s909). A
+/// v119 stream reads every launched child as ended at its launch.
+pub const FOLD_VERSION: u16 = 120;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

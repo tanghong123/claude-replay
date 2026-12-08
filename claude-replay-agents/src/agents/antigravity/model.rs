@@ -231,18 +231,96 @@ fn result_is_error(value: &Value, text: Option<&str>, is_command: bool) -> Optio
     }
 }
 
+/// What a planner step's call is, as far as linking its result needs to know.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Call {
+    /// `run_command`, whose result header carries the exit code.
+    Command,
+    /// `invoke_subagent`, with the `Role` its args name: the child it launches reports back
+    /// later, and its done line names it by that role.
+    Spawn(String),
+    Other,
+}
+
+/// A report a parent's `SYSTEM_MESSAGE` step makes about one of its sub-agents.
+#[derive(Debug, PartialEq)]
+struct Report<'a> {
+    child: &'a str,
+    status: AgentStatus,
+    result: Option<&'a str>,
+}
+
+/// Read a parent's `SYSTEM_MESSAGE` step for what it says about a sub-agent. Measured by the
+/// author of MR !31885796 over 22 real conversations holding 16 sub-agents: such a step comes
+/// from `source: SYSTEM`, its `content` wraps one `<SYSTEM_MESSAGE>…</SYSTEM_MESSAGE>` whose
+/// first line is `[Message] timestamp=<RFC3339> sender=<sender> priority=<priority> content=…`,
+/// and the text runs on to the closing tag. A child reports back once per round of work (the
+/// launch and each `send_message` to it, 38 of 38 reports naming it as the sender); an error
+/// or a cancel comes from `sender=system` in two fixed wordings that name the child by id.
+/// Everything else, the browser host facts a browser sub-agent sends (`sender=system`,
+/// `[BROWSER_HOST_FACTS subagent=<id>] …`) among them, says nothing about a child's state.
+fn report<'a>(content: &'a str) -> Option<Report<'a>> {
+    const OPEN: &str = "<SYSTEM_MESSAGE>";
+    let start = content.find(OPEN)? + OPEN.len();
+    let (inner, _) = content[start..].rsplit_once("</SYSTEM_MESSAGE>")?;
+    let header = inner.trim_start_matches(['\r', '\n']);
+    let rest = header.strip_prefix("[Message] timestamp=")?;
+    let token = |rest: &'a str, key: &str| -> Option<(&'a str, &'a str)> {
+        let (value, rest) = rest.split_once(' ')?;
+        (!value.is_empty() && !value.contains('\n'))
+            .then_some(())
+            .and_then(|()| rest.strip_prefix(key))
+            .map(|rest| (value, rest))
+    };
+    let (_, rest) = token(rest, "sender=")?;
+    let (sender, rest) = token(rest, "priority=")?;
+    let (_, rest) = token(rest, "content=")?;
+    let text = rest.trim();
+    if sender != "system" {
+        return Some(Report {
+            child: sender,
+            status: AgentStatus::Completed,
+            result: (!text.is_empty()).then_some(text),
+        });
+    }
+    if let Some(after) = text.strip_prefix("Subagent \"") {
+        let (child, tail) = after.split_once('"')?;
+        return tail
+            .starts_with(" has been explicitly canceled by the user")
+            .then_some(Report {
+                child,
+                status: AgentStatus::Killed,
+                result: None,
+            });
+    }
+    if text.starts_with("The subagent ") {
+        let (_, after) = text.split_once(" with id \"")?;
+        let (child, tail) = after.split_once('"')?;
+        return tail.starts_with(" encountered an error").then_some(Report {
+            child,
+            status: AgentStatus::Failed,
+            result: Some(text),
+        });
+    }
+    None
+}
+
 /// In the CLI's JSONL projection, each result occupies the step immediately after its
 /// planner step plus the call ordinal. Native call IDs are absent. Use the step position
 /// so an omitted log row cannot shift every subsequent result to the previous call.
 #[derive(Default)]
 pub(crate) struct ResultLinker {
-    /// `(planner_step, Vec<(call_ordinal, is_run_command)>)`
-    batch: Option<(u64, Vec<(usize, bool)>)>,
+    /// `(planner_step, Vec<(call_ordinal, call)>)`
+    batch: Option<(u64, Vec<(usize, Call)>)>,
+    /// The sub-agents this conversation launched, `(conversationId, Role)` in launch order: a
+    /// `SYSTEM_MESSAGE` is read as a report only when it names one of them, so a message from
+    /// anyone else (a parent writing to the child whose transcript this is) is no child's end.
+    children: Vec<(String, String)>,
 }
 
 impl LinePreprocessor for ResultLinker {
     fn state(&self) -> Value {
-        serde_json::json!({ "batch": self.batch })
+        serde_json::json!({ "batch": self.batch, "children": self.children })
     }
 
     fn restore(&mut self, state: &Value) {
@@ -250,6 +328,10 @@ impl LinePreprocessor for ResultLinker {
             .get("batch")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or(None);
+        self.children = state
+            .get("children")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
     }
 
     fn process(&mut self, line: &str) -> PreprocessedLine {
@@ -266,11 +348,40 @@ impl LinePreprocessor for ResultLinker {
         match value["type"].as_str() {
             Some("PLANNER_RESPONSE") => {
                 let ordinals: Vec<_> = calls(&value)
-                    .map(|(ordinal, call)| (ordinal, call["name"].as_str() == Some("run_command")))
+                    .map(|(ordinal, call)| {
+                        let kind = match call["name"].as_str() {
+                            Some("run_command") => Call::Command,
+                            Some("invoke_subagent") => {
+                                Call::Spawn(field(&call["args"], "Role").unwrap_or_default().into())
+                            }
+                            _ => Call::Other,
+                        };
+                        (ordinal, kind)
+                    })
                     .collect();
                 self.batch = (!ordinals.is_empty()).then_some((step, ordinals));
             }
             Some("USER_INPUT" | "ERROR_MESSAGE") => self.batch = None,
+            Some("SYSTEM_MESSAGE") if value["source"] == "SYSTEM" => {
+                let reported = field(&value, "content")
+                    .and_then(report)
+                    .and_then(|report| {
+                        let (_, role) = self.children.iter().find(|(id, _)| id == report.child)?;
+                        Some(Message::Completion {
+                            tool_use_id: String::new(),
+                            task_id: report.child.into(),
+                            status: Some(report.status),
+                            description: role.clone(),
+                            result: report.result.map(Into::into),
+                        })
+                    });
+                if let Some(done) = reported {
+                    return PreprocessedLine::Messages(vec![
+                        Message::LineStart(timestamp(&value)),
+                        done,
+                    ]);
+                }
+            }
             Some("GENERIC") if value["source"] == "MODEL" => {
                 let ts = timestamp(&value);
                 let text = field(&value, "content").or_else(|| field(&value, "error"));
@@ -279,20 +390,32 @@ impl LinePreprocessor for ResultLinker {
                         .checked_sub(*planner_step)
                         .and_then(|distance| distance.checked_sub(1))
                         .and_then(|index| usize::try_from(index).ok());
-                    if let Some((ordinal, is_command, position)) = ordinal.and_then(|i| {
+                    if let Some((ordinal, call, position)) = ordinal.and_then(|i| {
                         ordinals
-                            .binary_search_by_key(&i, |&(ord, _)| ord)
+                            .binary_search_by_key(&i, |(ord, _)| *ord)
                             .ok()
-                            .map(|p| (i, ordinals[p].1, p))
+                            .map(|p| (i, ordinals[p].1.clone(), p))
                     }) {
                         ordinals.drain(..=position);
+                        let is_error = result_is_error(&value, text, call == Call::Command);
+                        // The launch the result confirms, under the same rule `join_result`
+                        // reads it by: a child this conversation will hear back from.
+                        if let (Call::Spawn(role), Some("DONE"), Some(false)) =
+                            (&call, value["status"].as_str(), is_error)
+                        {
+                            if let Some(id) = text.and_then(parse_subagent_id) {
+                                if !self.children.iter().any(|(known, _)| *known == id) {
+                                    self.children.push((id, role.clone()));
+                                }
+                            }
+                        }
                         return PreprocessedLine::Messages(vec![
                             Message::LineStart(ts),
                             Message::ToolResult {
                                 tool_use_id: tool_id(*planner_step, ordinal),
                                 text: text.unwrap_or_default().into(),
                                 tur: value["status"].clone(),
-                                is_error: result_is_error(&value, text, is_command),
+                                is_error,
                             },
                         ]);
                     }
@@ -402,14 +525,17 @@ fn join_result(block: &mut Block, text: &str, status: &Value, is_error: Option<b
                     sa.status = AgentStatus::Failed;
                     sa.result = (!text.is_empty()).then(|| text.into());
                 }
-                // Antigravity's `invoke_subagent` `GENERIC` result only confirms sub-agent
-                // creation and sub-agents are persistent peers with no guaranteed end-of-life
-                // record in the parent transcript. Use `Unknown` (terminal, never claiming
-                // `Completed`) so launched sub-agents do not stay stuck as "running" forever.
+                // The `invoke_subagent` result only confirms the launch: the child then works in
+                // the background and reports back to the parent in a `SYSTEM_MESSAGE` step
+                // (`ResultLinker` reads it as the child's end, see `report`). A launch that names
+                // no child can never be reported on, so it reads `Unknown` (terminal, never
+                // claiming `Completed`) rather than running for good.
                 Some("DONE") => {
-                    sa.status = AgentStatus::Unknown;
                     if sa.agent_id.is_empty() {
+                        sa.status = AgentStatus::Unknown;
                         sa.result = (!text.is_empty()).then(|| text.into());
+                    } else {
+                        sa.status = AgentStatus::AsyncLaunched;
                     }
                 }
                 Some("ERROR" | "INVALID") => {
@@ -1143,14 +1269,13 @@ mod coverage_tests {
         assert_eq!(launched.agent_type, "research");
         assert_eq!(launched.description, "Codebase Researcher");
         assert_eq!(launched.prompt, "Inspect adapter files");
-        assert_eq!(launched.status, AgentStatus::Unknown);
-        assert!(
-            launched.status.is_terminal(),
-            "launched Antigravity sub-agent must be terminal so it does not stay stuck running"
-        );
-        assert!(
-            sub_map[child_id].status.is_terminal(),
-            "sub_agents index mirrors terminal status"
+        // Launched, and no report back from it yet: it runs in the background (#s909).
+        assert_eq!(launched.status, AgentStatus::AsyncLaunched);
+        assert!(!launched.status.is_terminal());
+        assert_eq!(
+            sub_map[child_id].status,
+            AgentStatus::AsyncLaunched,
+            "sub_agents index mirrors the launch"
         );
         assert!(
             !launched.blocks.is_empty(),
