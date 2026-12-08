@@ -203,8 +203,8 @@ function traceWanted(search, stored) {
 /** Can this input move the view (#s886, the engine's `lastMoveInput`)? A wheel, a finger's move and
  *  a key the browser scrolls with (`NATIVE_SCROLL_KEYS`) can. A press, a pointer's drag over the
  *  text and a tap cannot (a finger moves the view from its first `touchmove`, #s25), nor can any
- *  other key (#s905): Enter, Tab and Escape activate or leave a control, Space on a button presses
- *  it, and a page's shortcut either relays the page without scrolling it (`o` folding the outline,
+ *  other key (#s905): Enter, Tab and Escape activate or leave a control, Space on a button, a
+ *  summary, a select or a `role=button` (the classic page's fold heads) presses it, and a page's shortcut either relays the page without scrolling it (`o` folding the outline,
  *  `\` the list, the wrap and text-size keys) or moves the view through a commanded move that
  *  stamps its own intent (`pageBy`, `reveal`, `jumpTo` with `intent: true`). Space on a link
  *  scrolls the page, as on the text (a link takes Enter alone). A Tab that brings a control below
@@ -2758,7 +2758,7 @@ function documentFrame() {
 
 /** The keys a browser scrolls a box with, natively. Bound here only while no control has the
  *  focus; `inputMovesView` reads them as a move of the reader's wherever they land, but Space on a
- *  button (#s905). */
+ *  button, a summary, a select or a `role=button` (#s905). */
 const NATIVE_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 function elementFrame(scroller) {
