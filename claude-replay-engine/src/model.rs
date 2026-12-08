@@ -645,7 +645,9 @@ pub enum Block {
     /// ([`joins_span`]) and draws as a row of that run, where it came: most arrive mid-turn,
     /// right after a call's result, and as their own line they cut a sub-agent's runs apart
     /// (measured on one page, 66 notices cut 11 runs into 36), while held to the run's end they
-    /// moved a median of 66 s and up to hours. With no run open it is its own line.
+    /// moved a median of 66 s and up to hours. With no run open it is its own line. Only a notice
+    /// picked up MID-turn is one: one picked up between turns is a plain [`Block::ToolResult`],
+    /// which closes a run a turn that ended in thought left open (#s920 review).
     TaskNotice(String),
     /// A reply the safety classifier STOPPED (#s378, Hong's choice on #s371): Claude Code keeps the
     /// stopped reply (in every case measured, its thinking alone; the withheld text never reaches
@@ -1161,8 +1163,10 @@ pub fn block_kind(b: &Block) -> BlockKind {
         Block::AssistantText(_) | Block::AssistantCutOff(_) | Block::AssistantMessage { .. } => {
             Assistant
         }
+        // A run is the calls it made: a task notice in one (#s920) makes no thinking a run, as
+        // the block stream, which writes the run with its calls alone, also says.
         Block::Thinking { tools, .. } => {
-            if tools.is_empty() {
+            if run_calls(tools) == 0 {
                 Think
             } else {
                 Act
@@ -1686,10 +1690,21 @@ mod tests {
             crate::summary::thinking_summary("x", Some(1), &run),
             crate::summary::thinking_summary("x", Some(1), &[call("Bash"), call("Read")])
         );
-        // A thought a notice joined reads as the thought it was.
+        // A thought a notice joined reads as the thought it was, and is classed as one (#s920
+        // review); a run with a call in it is still a run.
         assert_eq!(
             crate::summary::thinking_summary("one\ntwo", None, &[notice("c")]),
             crate::summary::thinking_summary("one\ntwo", None, &[])
+        );
+        let thought = |tools| Block::Thinking {
+            text: "one".into(),
+            duration_secs: None,
+            tools,
+        };
+        assert_eq!(block_kind(&thought(vec![notice("c")])), BlockKind::Think);
+        assert_eq!(
+            block_kind(&thought(vec![notice("c"), call("Read")])),
+            BlockKind::Act
         );
     }
 

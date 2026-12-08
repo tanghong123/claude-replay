@@ -6308,7 +6308,10 @@ fn decode_record(
             }
             // #s918: a sub-agent told of its tasks: each agent's report a completion, each other
             // notice its line (its whole text drew the client's preamble and the markup), the
-            // notices a record joins apart.
+            // notices a record joins apart. This record comes between turns, so its notice is a
+            // plain line that closes any run still open (#s920 review: a turn that ended with
+            // thinking alone leaves one, and a notice joining it pulled the next turn's calls in);
+            // only a notice picked up mid-turn joins its run (`NoteKind::TaskNotice`, below).
             if let Some(found) = content.as_str().and_then(|s| sidechain_notices(v, true, s)) {
                 for el in found {
                     if is_agent_notification(el) {
@@ -6316,7 +6319,7 @@ fn decode_record(
                     } else if let Some(text) = notice_line(el) {
                         msgs.push(Message::SystemNote {
                             text,
-                            kind: NoteKind::TaskNotice,
+                            kind: NoteKind::Plain,
                         });
                     }
                 }
@@ -6591,10 +6594,10 @@ fn decode_record(
             {
                 // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
                 // every one measured, 5,213 on denali): each agent's report a completion, each
-                // other notice its line as between turns. #s920: that line is a task notice, which
-                // joins the run of calls it sits in (`Block::TaskNotice`), since as a plain line it
-                // ended that run (measured on one sub-agent, 66 notices cut 11 runs into 36). A
-                // root's pickup still draws nothing.
+                // other notice its line, as between turns. #s920: here that line is a task notice,
+                // which joins the run of calls it sits in (`Block::TaskNotice`), since as a plain
+                // line it ended that run (measured on one sub-agent, 66 notices cut 11 runs into
+                // 36). A root's pickup still draws nothing.
                 for el in found {
                     if is_agent_notification(el) {
                         msgs.push(completion_of(el));
@@ -8178,7 +8181,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     }
                     continue;
                 }
-                // #s918 mirror: a sub-agent told of its tasks.
+                // #s918 mirror: a sub-agent told of its tasks, between turns, so a plain line that
+                // closes any open run (#s920 review).
                 if let Some(found) = content
                     .as_str()
                     .and_then(|s| sidechain_notices(&v, true, s))
@@ -8187,7 +8191,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         if is_agent_notification(el) {
                             out.push(agent_done_of(el));
                         } else if let Some(line) = notice_line(el) {
-                            out.push(Block::TaskNotice(line));
+                            out.push(Block::ToolResult(line));
                         }
                     }
                     continue;
@@ -12273,9 +12277,9 @@ mod tests {
     /// origin `task-notification`, which can join several notices behind the client's preamble,
     /// or, mid-turn, a `queued_command` attachment of that mode; never by the queue's enqueue a
     /// root reads them from. On a sidechain each agent's report there is a completion, on both
-    /// parse paths; each other notice is its line with no markup, a task notice (#s920): the
-    /// meta record's between turns on its own, the attachment's mid-turn a row of the run it sits
-    /// in; the same records in a root session read as they always did.
+    /// parse paths; each other notice is its line with no markup: the meta record's, between
+    /// turns, a plain line of its own, and the attachment's, mid-turn, a task notice in the run it
+    /// sits in (#s920); the same records in a root session read as they always did.
     #[test]
     fn a_sub_agent_reads_its_childrens_reports_from_the_pickup_on_both_parse_paths() {
         use serde_json::{json, Value};
@@ -12371,8 +12375,8 @@ mod tests {
             [finished("ac918one"), finished("ac918two")],
             "{sub:#?}"
         );
-        // #s920: each other notice is a task notice, between turns its own line and mid-turn a
-        // row of the run it arrived in, after the call it came behind; none is a plain line.
+        // #s920: each other notice is its line: between turns a plain line of its own, and
+        // mid-turn a task notice in the run it arrived in, after the call it came behind.
         let rows: Vec<&Block> = sub
             .iter()
             .flat_map(|b| match b {
@@ -12383,7 +12387,7 @@ mod tests {
         let lines: Vec<&str> = rows
             .iter()
             .filter_map(|b| match b {
-                Block::TaskNotice(t) => Some(t.as_str()),
+                Block::TaskNotice(t) | Block::ToolResult(t) => Some(t.as_str()),
                 _ => None,
             })
             .collect();
@@ -12397,10 +12401,6 @@ mod tests {
             ],
             "each other notice is its line, and an agent's report its completion alone: {sub:#?}"
         );
-        assert!(
-            !rows.iter().any(|b| matches!(b, Block::ToolResult(_))),
-            "{sub:#?}"
-        );
         let run = sub
             .iter()
             .find_map(|b| match b {
@@ -12413,11 +12413,16 @@ mod tests {
             "the mid-turn notice is a row of its run, after its call: {run:#?}"
         );
         assert_eq!(
-            sub.iter()
-                .filter(|b| matches!(b, Block::TaskNotice(_)))
-                .count(),
-            3,
-            "the notices between turns are lines of their own: {sub:#?}"
+            (
+                sub.iter()
+                    .filter(|b| matches!(b, Block::ToolResult(_)))
+                    .count(),
+                sub.iter()
+                    .filter(|b| matches!(b, Block::TaskNotice(_)))
+                    .count()
+            ),
+            (3, 0),
+            "the notices between turns are plain lines of their own: {sub:#?}"
         );
         let drawn = format!("{sub:?}");
         for gone in [
@@ -12445,6 +12450,67 @@ mod tests {
             })
             .collect();
         assert_eq!(root_lines, [joined.trim(), checkin.trim()], "{root:#?}");
+    }
+
+    /// #s920 review: a turn may end with thinking alone, which leaves its run of calls open. A
+    /// notice picked up between turns then closes that run as a plain line, and the next turn's
+    /// calls are a run of their own, on both parse paths. As a task notice it joined the open
+    /// run, and the next turn's Read was drawn inside the turn before.
+    #[test]
+    fn a_notice_between_turns_closes_a_run_left_open_by_a_turn_ending_in_thought() {
+        use serde_json::json;
+        let at = |s: u32| format!("2026-12-08T10:00:{s:02}.000Z");
+        let notice = "[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n<task-notification>\n<task-id>b920</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>";
+        let jsonl = [
+            json!({"type": "user", "timestamp": at(0), "message": {"role": "user", "content": "count the nests"}}),
+            json!({"type": "assistant", "timestamp": at(1), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_b1", "name": "Bash", "input": {"command": "count", "run_in_background": true}}]}}),
+            json!({"type": "user", "timestamp": at(2), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_b1", "content": "started"}]}}),
+            json!({"type": "assistant", "timestamp": at(3), "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "wait for it"}]}}),
+            json!({"type": "user", "timestamp": at(30), "isMeta": true, "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": notice}}),
+            json!({"type": "assistant", "timestamp": at(31), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/count.txt"}}]}}),
+            json!({"type": "user", "timestamp": at(32), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "40"}]}}),
+            json!({"type": "assistant", "timestamp": at(33), "message": {"role": "assistant", "content": [{"type": "text", "text": "Forty."}]}}),
+        ]
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            let o = r.as_object_mut().unwrap();
+            o.insert("isSidechain".into(), true.into());
+            o.insert("agentId".into(), "a920".into());
+            o.insert("sessionId".into(), "s-s920".into());
+            o.insert("version".into(), "2.1.334".into());
+            r.to_string() + "\n"
+        })
+        .collect::<String>();
+        let blocks = both_paths(&jsonl);
+        let shape: Vec<String> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Thinking { tools, .. } if !tools.is_empty() => Some(format!(
+                    "run {}",
+                    tools
+                        .iter()
+                        .map(|t| match t {
+                            Block::ToolUse { name, .. } => name.clone(),
+                            other => format!("{other:?}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )),
+                Block::ToolResult(t) => Some(format!("line {t}")),
+                Block::TaskNotice(t) => Some(format!("notice {t}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "run Bash",
+                "line Background command \"count\" completed (exit code 0)",
+                "run Read",
+            ],
+            "{blocks:#?}"
+        );
     }
 
     /// #s918: a sidechain record that holds an agent's report but is no pickup of the client's (a

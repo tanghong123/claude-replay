@@ -71,7 +71,8 @@ pub enum NoteKind {
     /// the run of calls it arrived in rather than ending it.
     ///
     /// What qualifies today: each notice that is no agent's report in a Claude sub-agent's
-    /// pickup of its tasks' notices, between turns or mid-turn.
+    /// pickup of its tasks' notices mid-turn. One picked up between turns is a plain note, which
+    /// ends a run a turn that ended in thought left open (#s920 review).
     TaskNotice,
 }
 

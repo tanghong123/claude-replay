@@ -651,6 +651,100 @@ mod tests {
         );
     }
 
+    /// #s920 review: a turn that ended with thinking alone leaves its run open; the notice between
+    /// turns still closes it, so the next turn's Read is a run of its own, as on main. And a notice
+    /// picked up mid-turn among edits alone is a line among the edits' own lines.
+    #[test]
+    fn a_notice_between_turns_and_one_among_edits_keep_the_streams_lines() {
+        let notice = |cmd: &str| {
+            format!("<task-notification>\n<task-id>b920</task-id>\n<status>completed</status>\n<summary>Background command \"{cmd}\" completed (exit code 0)</summary>\n</task-notification>")
+        };
+        let side = |mut v: Value| {
+            let o = v.as_object_mut().unwrap();
+            o.insert("isSidechain".into(), json!(true));
+            o.insert("agentId".into(), json!("a920"));
+            v.to_string() + "\n"
+        };
+        let at = |s: u32| format!("2026-12-08T10:00:{s:02}.000Z");
+        let body: String = [
+            json!({"type":"user","cwd":"/r","timestamp":at(0),"message":{"role":"user","content":"count the nests"}}),
+            json!({"type":"assistant","timestamp":at(1),"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"count","run_in_background":true}}]}}),
+            json!({"type":"user","timestamp":at(2),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_b","content":"started"}]}}),
+            json!({"type":"assistant","timestamp":at(3),"message":{"role":"assistant","content":[{"type":"thinking","thinking":"wait for it"}]}}),
+            json!({"type":"user","timestamp":at(30),"isMeta":true,"origin":{"kind":"task-notification"},"message":{"role":"user","content":notice("first")}}),
+            json!({"type":"assistant","timestamp":at(31),"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_r","name":"Read","input":{"file_path":"/r/count.txt"}}]}}),
+            json!({"type":"user","timestamp":at(32),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"40"}]}}),
+            json!({"type":"assistant","timestamp":at(33),"message":{"role":"assistant","content":[{"type":"text","text":"Forty. Noting it."}]}}),
+            json!({"type":"assistant","timestamp":at(34),"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_e","name":"Edit","input":{"file_path":"/r/n.md","old_string":"a","new_string":"b"}}]}}),
+            json!({"type":"attachment","timestamp":at(34),"attachment":{"type":"queued_command","commandMode":"task-notification","prompt":notice("second")}}),
+            json!({"type":"user","timestamp":at(35),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_e","content":"ok"}]}}),
+            json!({"type":"assistant","timestamp":at(36),"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_w","name":"Write","input":{"file_path":"/r/m.md","content":"x"}}]}}),
+            json!({"type":"user","timestamp":at(37),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_w","content":"ok"}]}}),
+            json!({"type":"assistant","timestamp":at(38),"message":{"role":"assistant","content":[{"type":"text","text":"Noted."}]}}),
+        ]
+        .into_iter()
+        .map(side)
+        .collect();
+        let p = tmp("task-notice-between.jsonl");
+        std::fs::write(&p, body).unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let lines: Vec<Value> = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let shape: Vec<(String, String, Vec<String>)> = lines
+            .iter()
+            .map(|v| {
+                (
+                    v["kind"].as_str().unwrap().to_string(),
+                    v["text"].as_str().unwrap_or("").to_string(),
+                    v["tools"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .map(|t| t["kind"].as_str().unwrap().to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        let line = |k: &str, t: &str, calls: &[&str]| {
+            (
+                k.to_string(),
+                t.to_string(),
+                calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            shape,
+            [
+                line("user", "count the nests", &[]),
+                line("act", "wait for it", &["bash"]),
+                line(
+                    "tool",
+                    "Background command \"first\" completed (exit code 0)",
+                    &[]
+                ),
+                line("act", "", &["read"]),
+                line("assistant", "Forty. Noting it.", &[]),
+                line("edit", "", &[]),
+                line(
+                    "tool",
+                    "Background command \"second\" completed (exit code 0)",
+                    &[]
+                ),
+                line("write", "", &[]),
+                line("assistant", "Noted.", &[]),
+            ],
+            "{lines:#?}"
+        );
+    }
+
     /// #s920: a sub-agent's task notice picked up mid-turn is a row of its run on the pages; the
     /// stream states it as the result line a notice between turns is, right after the run, whose
     /// `tools` stay the calls it made.
