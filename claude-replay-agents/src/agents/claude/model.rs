@@ -16534,6 +16534,31 @@ mod tests {
         );
     }
 
+    /// #s926: the Qoder CLI's `isDelegatedTask` (client 1.1.86-hotfix.17), true on the user record
+    /// that opens a sub-agent's transcript, is known to the family's adapters (and the Qoder
+    /// store's) and still new on a Claude Code record. Removing the entry turns this red.
+    #[test]
+    fn is_delegated_task_is_known_to_the_family_but_new_to_claude_code() {
+        let opener: Value = serde_json::from_str(
+            r#"{"parentUuid":null,"isSidechain":true,"promptId":"s-s926-parent","isDelegatedTask":true,"type":"user","message":{"role":"user","content":"Count the nests on the east ridge."},"uuid":"u-s926","timestamp":"2026-12-08T18:00:00Z","sessionId":"s-s926-parent","version":"1.1.86-hotfix.17"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown_record_keys(
+                &opener,
+                "user",
+                crate::agents::qoderwork::discover::FAMILY_RECORD_KEYS
+            ),
+            Vec::<&str>::new(),
+            "for the family, a sub-agent's opening prompt"
+        );
+        assert_eq!(
+            unknown_record_keys(&opener, "user", &[]),
+            vec!["isDelegatedTask"],
+            "on a Claude Code record the key is new"
+        );
+    }
+
     /// #s377: the QoderWork family's `api_retry` folds, for the family's adapters (and the Qoder
     /// store's, #s468) alone, to the one failure note Claude Code's `api_error` folds to, in the
     /// same words; through Claude's own decoder it draws nothing and is still reported as a new

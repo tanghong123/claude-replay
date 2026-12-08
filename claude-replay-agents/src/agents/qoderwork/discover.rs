@@ -154,15 +154,29 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // or Claude Code ever writes it: it is deliberately absent from Claude's
     // `RECORD_KEYS_BY_TYPE`, and a Claude-side sighting means the format moved.
     "compactUsage",
+    // #s926 (Qoder CLI 1.1.86-hotfix.17, measured 2026-12-08 on denali over that box's whole Qoder
+    // store): the boolean true on the user record that opens a sub-agent's transcript, after its
+    // `promptId` (the parent session's id) on a record already marked `isSidechain`. Met on 2
+    // records, line 1 of each of the store's only 2 sub-agent transcripts, both of one session and
+    // each started by one of its 2 Agent calls; never on a main-session record, never another
+    // value. Unread: the Agents pane already names each sub-agent, its type and its prompt, and
+    // with no sub-agent of this client lacking the key it says no more than "this is a sub-agent",
+    // which the transcript says. REVISIT: (1) a false value, or a sub-agent transcript of this
+    // client without the key (it would then tell one kind of sub-agent from another, which the
+    // Agents pane might show); (2) the key on a main-session record, on a record other than a
+    // sub-agent's first prompt, or on a record that is not `user`.
+    "isDelegatedTask",
 ];
 
 /// The keys the family writes inside an answer's `message.usage` beyond Claude Code's own (#s882),
 /// known to the family's adapters and the Qoder store's alone, as `FAMILY_RECORD_KEYS` are: the
 /// shared decoder reports for them under `claude`, so without this list each would read as a
 /// Claude Code key, and a Claude Code record carrying one is still news. No Qoder or QoderWork
-/// store is on denali (2026-12-06), so the Qoder keys come from the shapes the tests pin; the
-/// Qwenwork mirrors there (24 transcripts with their sub-agents, 1,927 usage objects) carry
-/// Claude's four token counts alone.
+/// store was on denali when this list was made (2026-12-06), so the Qoder keys come from the shapes
+/// the tests pin; the Qwenwork mirrors there (24 transcripts with their sub-agents, 1,927 usage
+/// objects) carry Claude's four token counts alone. A Qoder CLI store is on denali since (one
+/// session, client 1.1.86-hotfix.17): the daily review that first read it, on 2026-12-08, filed
+/// a tool result's keys and a record key from it (#s925, #s926) and no usage key.
 pub(crate) const FAMILY_USAGE_KEYS: &[&str] = &[
     // Read: Qoder's and QoderWork's money, the deduction (`design/qoder-credits-usd.md` INV-1).
     crate::agents::claude::metrics::USAGE_CREDITS,
