@@ -6590,10 +6590,10 @@ fn decode_record(
                 .and_then(|p| sidechain_notices(v, false, p))
             {
                 // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
-                // all 5,202 measured): each agent's report a completion. Nothing else is drawn,
-                // as before and as a root's pickup draws nothing: a line here would end the run of
-                // calls it sits in (measured on one sub-agent, 66 notices cut 11 runs into 36).
-                // How such a notice should show is a task of its own.
+                // every one measured, 5,213 on denali): each agent's report a completion. Nothing
+                // else is drawn, as before and as a root's pickup draws nothing: a line here would
+                // end the run of calls it sits in (measured on one sub-agent, 66 notices cut 11
+                // runs into 36). How such a notice should show is #s920.
                 for el in found {
                     if is_agent_notification(el) {
                         msgs.push(completion_of(el));

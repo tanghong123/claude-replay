@@ -295,7 +295,10 @@ struct Report<'a> {
 /// conversation id is taken (a quoted one goes to the cancel's branch, which refuses it). Once a
 /// send can put a child back to work, a round that ends this way would otherwise leave it running
 /// for good. Whether the CLI also sends one after a round the child reported is not known, so the
-/// linker lets one end only a round still open.
+/// linker lets one end only a round still open. Two cases it cannot tell: a round a broadcast to
+/// `@children` started is not open (one call resumes one agent), so its idle notice, and the
+/// response it carries, draw nothing; and a notice of round N that arrives after the send that
+/// opens round N+1 ends N+1 early (#s921).
 fn report<'a>(content: &'a str) -> Option<Report<'a>> {
     const OPEN: &str = "<SYSTEM_MESSAGE>";
     let rest = content.match_indices(OPEN).find_map(|(at, _)| {
