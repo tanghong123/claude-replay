@@ -1,0 +1,22 @@
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   ~/code/petrel
+
+❯ Ask me which plots to count today.
+
+⏺ Let me ask.
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Plots
+
+  Which plots should be counted today?
+    1. [✔] Plot A
+           By the hut.
+    2. [✔] Plot B
+           Below the skua colony.
+    3. [ ] Plot C
+           On the east scree.
+    4. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · Enter to confirm · Esc to cancel

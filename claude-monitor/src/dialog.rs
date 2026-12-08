@@ -18,8 +18,8 @@
 //! Submit`), its written answer "Type something else" and last, no "Chat about this", and a foot
 //! that opens with "↑/↓ to navigate"; a permission's foot opens with "Tab to amend". The keys are
 //! the ones above, but for a question with several choices: there Tab only moves the cursor to a
-//! `Submit` row and Enter on a choice flips its tick, so such a question in that layout is no
-//! dialog here until its submit is built.
+//! `Submit` row and Enter on a choice flips its tick, so its ticks are submitted by Tab and then
+//! one Enter, pressed only once the pane shows the cursor on that row (#s904).
 
 use serde_json::{json, Value};
 
@@ -82,6 +82,9 @@ pub struct Dialog {
     pub choices: Vec<Choice>,
     /// A plan's file, as the screen names it (`~/…/plans/<name>.md`).
     pub plan_file: Option<String>,
+    /// 2.1.339's `Submit` row under a question's ticks (#s904): whether the cursor is on it.
+    /// `None` where there is no such row (2.1.312's ticks close with "Next").
+    pub submit: Option<bool>,
 }
 
 /// The digits a choice may have before its label (`1.`), after the cursor `❯` if it has it.
@@ -230,8 +233,35 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     if lines[first..].iter().any(|l| l.contains(PROMPT)) {
         return None;
     }
+    // The dialog's top: the nearest rule above its first choice that runs the screen's width (the
+    // dialog's own; a plan's is indented, so nine tenths of the widest) and is not inside a `╌` box,
+    // where a preview of a file the call writes is drawn and may hold a rule of its own.
+    let rule_len = |l: &str| {
+        if is_rule(l, '\u{2500}') {
+            l.trim().chars().count()
+        } else {
+            0
+        }
+    };
+    let widest = lines.iter().map(|l| rule_len(l)).max()?;
+    let top = (0..first).rev().find(|&i| {
+        rule_len(lines[i]) * 10 >= widest * 9
+            && lines[i + 1..first]
+                .iter()
+                .filter(|l| is_rule(l, '\u{254c}'))
+                .count()
+                % 2
+                == 0
+    })?;
+    let head: Vec<&str> = lines[top + 1..first].to_vec();
+    // 2.1.339's question (#s903), told by its head: only there do ticks close with a Submit row.
+    let ask_layout = head
+        .iter()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| ask_head(l.trim()).is_some());
     let (base, ..) = choice_line(lines[first])?;
     let mut choices: Vec<Choice> = Vec::new();
+    let mut submit = None;
     let mut end = first;
     for (i, line) in lines.iter().enumerate().skip(first) {
         if let Some((indent, cursor, n, label)) = choice_line(line) {
@@ -266,6 +296,20 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             end = i;
             continue;
         }
+        // 2.1.339's ticks close with a "Submit" row (#s904), drawn `❯    Submit` with the cursor
+        // on it, left of the choices' own indent. It ends the list: a line just like it among the
+        // choices (a description the agent wrote) leaves a choice after it, so no dialog is read.
+        let pointed = t.strip_prefix('\u{276f}');
+        let ticks = choices.iter().any(|c| c.checked.is_some());
+        if ask_layout
+            && ticks
+            && pointed.map_or(t, str::trim_start) == "Submit"
+            && (pointed.is_some() || indent > base)
+        {
+            submit = Some(pointed.is_some());
+            end = i;
+            break;
+        }
         match choices.last_mut() {
             Some(c) if indent > base => {
                 if !c.description.is_empty() {
@@ -286,27 +330,6 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     if choices.len() < 2 || after.is_some_and(|l| !is_foot(l)) {
         return None;
     }
-    // The dialog's top: the nearest rule above its first choice that runs the screen's width (the
-    // dialog's own; a plan's is indented, so nine tenths of the widest) and is not inside a `╌` box,
-    // where a preview of a file the call writes is drawn and may hold a rule of its own.
-    let rule_len = |l: &str| {
-        if is_rule(l, '\u{2500}') {
-            l.trim().chars().count()
-        } else {
-            0
-        }
-    };
-    let widest = lines.iter().map(|l| rule_len(l)).max()?;
-    let top = (0..first).rev().find(|&i| {
-        rule_len(lines[i]) * 10 >= widest * 9
-            && lines[i + 1..first]
-                .iter()
-                .filter(|l| is_rule(l, '\u{254c}'))
-                .count()
-                % 2
-                == 0
-    })?;
-    let head: Vec<&str> = lines[top + 1..first].to_vec();
     // A numbered line between the top and the choices, outside a `╌` box: the run is not the
     // dialog's own (a choice's description numbered "1." took it over, or the dialog has no numbered
     // choices). Inside a box it is the command's or a preview's own text — a commit message that
@@ -336,13 +359,14 @@ pub fn parse(screen: &str) -> Option<Dialog> {
         multi,
         choices,
         plan_file: None,
+        submit,
     };
     // 2.1.339's question (#s903), told by its own head: its last choice is the written answer.
     let mut asked_339 = false;
     // A question's own markers decide first, so one worded "Do you want …?" stays a question.
     if let Some(ask) = ask_head(first_line) {
-        // Its ticks are submitted from a Submit row, which these steps do not yet reach.
-        if multi {
+        // Its ticks are submitted from their Submit row: without one they are no layout known.
+        if multi && submit.is_none() {
             return None;
         }
         asked_339 = true;
@@ -371,11 +395,19 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     } else if let Some(h) = header(first_line) {
         d.title = h.to_string();
         d.text = joined(&head[first_at + 1..]);
-    } else if asked.ends_with("Would you like to proceed?") && asked.contains("plan") {
+    } else if asked.ends_with("Would you like to proceed?")
+        && (asked.contains("plan")
+            // 2.1.339 asks "Would you like to proceed?" alone, over the same choices (#s904).
+            || d
+                .choices
+                .iter()
+                .any(|c| c.description.contains("approve with this feedback")))
+    {
         d.kind = Kind::Plan;
         d.title = "Claude's plan".into();
         // The plan's file: after "ctrl+g to edit in Vim ·", on its line or the next, wrapped by a
-        // narrow pane mid-name onto further lines.
+        // narrow pane mid-name onto further lines. 2.1.339 goes on " · Esc to cancel" after it,
+        // and shortens it with `…` to fit its line, the folder first (#s904).
         let from = foot
             .iter()
             .position(|l| l.trim().starts_with("ctrl+g to edit"));
@@ -389,9 +421,10 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             })
             .unwrap_or_default();
         d.plan_file = tail
-            .split_whitespace()
-            .last()
-            .filter(|p| p.ends_with(".md") && p.contains("/plans/"))
+            .split('\u{b7}')
+            .next()
+            .and_then(|p| p.split_whitespace().last())
+            .filter(|p| p.ends_with(".md") && (p.contains("/plans/") || p.contains('\u{2026}')))
             .map(str::to_string);
         // The plan's own text, where it fits on the screen: between the `╌` rules above the dialog.
         let dashes: Vec<usize> = lines[..top]
@@ -651,12 +684,15 @@ pub enum Step {
     Label(u32, String, String),
     /// Read the pane until exactly these choices are ticked.
     Ticks(Vec<u32>),
+    /// Read the pane until the cursor is on the ticks' Submit row (#s904), these choices still
+    /// exactly the ones ticked: only then may the Enter go, which on a choice flips its tick.
+    OnSubmit(Vec<u32>),
 }
 
 /// How to type an answer to this dialog, or why it cannot be (the choice is not offered). Never
 /// an Enter after a digit: a digit picks at once, and an Enter that outlived its dialog would
-/// submit whatever is in the input box. The only Enter submits a written answer once the pane
-/// shows it in its choice.
+/// submit whatever is in the input box. An Enter submits a written answer once the pane shows it
+/// in its choice, or 2.1.339's ticks once the pane shows the cursor on their Submit row (#s904).
 pub fn steps(d: &Dialog, answer: &Answer) -> Result<Vec<Step>, String> {
     let offered = |n: u32| d.offered().find(|c| c.n == n);
     match answer {
@@ -670,6 +706,20 @@ pub fn steps(d: &Dialog, answer: &Answer) -> Result<Vec<Step>, String> {
         Answer::Choices(ns) => {
             if !d.multi {
                 return Err("this question takes one choice".into());
+            }
+            // 2.1.339 (#s904, measured): with the cursor on the written answer's row a digit is
+            // written into it rather than ticking a choice, and text written there ticks that row
+            // (a digit typed after it ticked nothing). Neither state is answered from here.
+            if d.submit.is_some() {
+                if let Some(last) = d.choices.last() {
+                    let typed = last.checked == Some(true) && last.label != "Type something else";
+                    if last.cursor || typed {
+                        return Err(
+                            "the question's written answer is open or holds text: answer it in the session"
+                                .into(),
+                        );
+                    }
+                }
             }
             let mut out = Vec::new();
             for n in ns {
@@ -695,8 +745,20 @@ pub fn steps(d: &Dialog, answer: &Answer) -> Result<Vec<Step>, String> {
             }
             let mut ticks = ns.clone();
             ticks.sort_unstable();
-            out.push(Step::Ticks(ticks));
-            out.push(Step::Key("tab"));
+            out.push(Step::Ticks(ticks.clone()));
+            match d.submit {
+                None => out.push(Step::Key("tab")),
+                // 2.1.339 (#s904, measured): a digit flips its tick and leaves the cursor where it
+                // was, Tab moves the cursor to Submit, and Enter there submits. What Tab does with
+                // the cursor already there was not measured, so it is not pressed then.
+                Some(on) => {
+                    if !on {
+                        out.push(Step::Key("tab"));
+                    }
+                    out.push(Step::OnSubmit(ticks));
+                    out.push(Step::Key("enter"));
+                }
+            }
             Ok(out)
         }
         Answer::Text(text) => {
@@ -1218,19 +1280,154 @@ mod tests {
         );
     }
 
-    /// #s903: 2.1.339's question with ticks submits from a `Submit` row (Tab moves the cursor
-    /// there, Enter on a choice flips its tick, measured), which the steps above do not reach: so
-    /// it is no dialog here, and the card says to answer it in the session. Nor is the client's
-    /// "Exit plan mode?" with no plan file: as captured it draws no `─` rule, so no top is found,
-    /// and under a rule further up (a stale box, a reply's) what it asks, "Claude wants to exit
-    /// plan mode", is no question, permission or plan this reads.
+    /// #s904: 2.1.339's question with ticks submits from its `Submit` row (measured: a digit flips
+    /// its tick and leaves the cursor, Tab moves the cursor to Submit, Enter there submits, and
+    /// Enter on a choice flips its tick). So the steps set the ticks, Tab, wait for the cursor on
+    /// Submit, and only then press Enter; with the cursor already there, no Tab.
     #[test]
-    fn a_2_1_339_question_with_ticks_and_a_bare_exit_from_plan_mode_are_no_dialog() {
-        assert_eq!(parse(&fixture("question-339-multi.txt")), None);
+    fn a_2_1_339_question_with_ticks_submits_from_its_submit_row() {
+        let d = parse(&fixture("question-339-multi.txt")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Question);
+        assert!(d.multi);
+        assert_eq!(d.submit, Some(false));
+        assert_eq!(d.title, "Plots");
+        assert_eq!(d.text, "Which plots should be counted today?");
+        assert_eq!(labels(&d), [(1, "Plot A"), (2, "Plot B"), (3, "Plot C")]);
+        assert!(
+            d.choices[3].free_text,
+            "its written answer is not a tick offered"
+        );
+        assert_eq!(d.choices[1].checked, Some(true));
+        assert_eq!(
+            steps(&d, &Answer::Choices(vec![3, 1])).unwrap(),
+            [
+                Step::Type("1".into()),
+                Step::Type("2".into()),
+                Step::Type("3".into()),
+                Step::Ticks(vec![1, 3]),
+                Step::Key("tab"),
+                Step::OnSubmit(vec![1, 3]),
+                Step::Key("enter"),
+            ]
+        );
+        assert!(steps(&d, &Answer::Choice(1)).is_err(), "ticks, not a tap");
+
+        let on = parse(&fixture("question-339-multi-on-submit.txt")).expect("a dialog");
+        assert_eq!(on.submit, Some(true));
+        assert!(on.choices.iter().all(|c| !c.cursor));
+        assert_eq!(
+            on.fingerprint(),
+            d.fingerprint(),
+            "the cursor and ticks are not the dialog"
+        );
+        assert_eq!(
+            steps(&on, &Answer::Choices(vec![1, 2])).unwrap(),
+            [
+                Step::Ticks(vec![1, 2]),
+                Step::OnSubmit(vec![1, 2]),
+                Step::Key("enter"),
+            ]
+        );
+        // A list of ticks with no row of its own is no 2.1.339 layout known.
+        let no_row = fixture("question-339-multi.txt").replace("       Submit\n", "");
+        assert_eq!(parse(&no_row), None);
+        // A line just like the row among the choices (a description the agent wrote) leaves a
+        // choice after it: no dialog, whether it is drawn with the cursor or without.
+        for row in ["  \u{276f}    Submit", "           Submit"] {
+            let early = fixture("question-339-multi.txt")
+                .replace("           By the hut.", row)
+                .replace("       Submit\n", "");
+            assert_eq!(parse(&early), None, "{row:?}");
+        }
+        // Only under 2.1.339's head: a 2.1.312 question whose last choice is described "Submit"
+        // keeps its Tab.
+        let described =
+            fixture("question-multi.txt").replace("         On the east scree.", "         Submit");
+        let b = parse(&described).expect("a dialog");
+        assert_eq!(b.submit, None);
+        assert_eq!(b.choices[2].description, "Submit");
+        assert_eq!(
+            steps(&b, &Answer::Choices(vec![1])).unwrap().last(),
+            Some(&Step::Key("tab"))
+        );
+
+        // Measured: with the cursor on the written answer's row a digit is written into it, and
+        // text written there ticks the row. Neither is answered from here, before any key.
+        let in_field = fixture("question-339-multi.txt")
+            .replace("  \u{276f} 1. [ ] Plot A", "    1. [ ] Plot A")
+            .replace(
+                "    4. [ ] Type something else",
+                "  \u{276f} 4. [ ] Type something else",
+            );
+        let open = parse(&in_field).expect("a dialog");
+        assert!(open.choices[3].cursor && open.choices[3].free_text);
+        assert!(steps(&open, &Answer::Choices(vec![1])).is_err());
+        let written = fixture("question-339-multi.txt").replace(
+            "    4. [ ] Type something else",
+            "    4. [\u{2714}] lichens",
+        );
+        let holds = parse(&written).expect("a dialog");
+        assert!(steps(&holds, &Answer::Choices(vec![1])).is_err());
+    }
+
+    /// #s903: the client's "Exit plan mode?" with no plan file is no dialog here: as captured it
+    /// draws no `─` rule, so no top is found, and under a rule further up (a stale box, a reply's)
+    /// what it asks, "Claude wants to exit plan mode", is no question, permission or plan this
+    /// reads.
+    #[test]
+    fn a_2_1_339_bare_exit_from_plan_mode_is_no_dialog() {
         let exit = fixture("plan-exit-no-file-339.txt");
         assert_eq!(parse(&exit), None);
         let rule: String = std::iter::repeat_n('\u{2500}', 119).collect();
         assert_eq!(parse(&format!("{rule}\n{exit}")), None);
+    }
+
+    /// #s904: 2.1.339's plan approval asks "Would you like to proceed?" alone (2.1.312 said a plan
+    /// was written up) over the same choices, and its foot goes on " · Esc to cancel" after the
+    /// plan's path, which it shortens with `…` to fit, the name too at 60 columns (measured).
+    #[test]
+    fn a_2_1_339_plan_approval_reads_as_a_plan() {
+        let d = parse(&fixture("plan-339.txt")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Plan);
+        assert_eq!(d.text, "Would you like to proceed?");
+        assert_eq!(
+            labels(&d),
+            [
+                (1, "Yes, and use auto mode"),
+                (2, "Yes, manually approve edits"),
+                (3, "Tell Claude what to change")
+            ]
+        );
+        assert!(d.choices[2].free_text);
+        assert_eq!(
+            d.plan_file.as_deref(),
+            Some("~/code/petrel/field-seasons/survey-config/\u{2026}/tally-the-petrel-nests.md")
+        );
+        assert!(
+            d.detail.starts_with("Plan: tally the petrel nests"),
+            "{}",
+            d.detail
+        );
+        assert!(d.detail.contains("counts/today.txt"), "{}", d.detail);
+
+        // Feedback typed in its third choice: the same dialog, written there.
+        let typed = parse(&fixture("plan-339-typed.txt")).expect("a dialog");
+        assert_eq!(typed.kind, Kind::Plan);
+        assert_eq!(typed.choices[2].label, "count the burrows on plot C too");
+        assert!(typed.choices[2].free_text && typed.choices[2].cursor);
+        assert_eq!(typed.fingerprint(), d.fingerprint());
+
+        // At 60 columns the name is cut: the screen's words, which name no file.
+        let narrow = parse(&fixture("plan-339-narrow.txt")).expect("a dialog");
+        assert_eq!(narrow.kind, Kind::Plan);
+        assert_eq!(narrow.plan_file.as_deref(), Some("\u{2026}l-nests.md"));
+        assert_eq!(narrow.detail, d.detail);
+
+        // "Would you like to proceed?" over choices that offer no feedback is no plan.
+        let other = fixture("plan-339.txt")
+            .replace("        shift+tab to approve with this feedback\n", "")
+            .replace("Tell Claude what to change", "Not yet");
+        assert_ne!(parse(&other).map(|d| d.kind), Some(Kind::Plan));
     }
 
     /// #s903 review: 2.1.339's written answer is its last choice only where that choice says so,

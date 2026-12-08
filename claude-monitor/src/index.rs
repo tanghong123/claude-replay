@@ -116,6 +116,9 @@ pub struct PaneTarget {
     /// The process names the session exactly in its own argv (#s234): with a herdr pane, a
     /// grant for the same session, pane and server may follow it across a restore.
     pub named: bool,
+    /// The session's transcript: its client home is the folder above the projects store that
+    /// holds it, where a plan the dialog names by a shortened path is read (#s904).
+    pub transcript: std::path::PathBuf,
 }
 
 /// Why a send-prompt was refused — each a distinct, reportable fact (mirrors the §3.1/§4
@@ -287,6 +290,7 @@ fn pane_target_in(st: &State, sid: &str) -> Result<PaneTarget, SendRefusal> {
         client_wait: claude_replay_core::adapter(row.agent)
             .client_wait(&row.path)
             .is_some(),
+        transcript: row.path.clone(),
     })
 }
 

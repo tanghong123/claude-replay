@@ -2274,13 +2274,17 @@ impl Drop for Answering {
 /// `agent_holds_foreground`; `pid` is the process the target resolved to). Later keys are not
 /// checked again: after a Ctrl-Z they may reach the shell's line (more digits, a Tab, a written
 /// answer's text, which carries no newline, `parse_answer`), but never an Enter after text there,
-/// since the `Label` read fails on a frame that no longer changes.
+/// since the `Label` read fails on a frame that no longer changes. `transcript` is the session's,
+/// where a plan the dialog names by a shortened path is found (`plan_text`), as the dialog's read
+/// found it.
+#[allow(clippy::too_many_arguments)]
 pub fn herdr_answer(
     socket: Option<&str>,
     pane: &str,
     sid: &str,
     pid: u32,
     client_wait: bool,
+    transcript: Option<&std::path::Path>,
     fingerprint: &str,
     answer: &dialog::Answer,
 ) -> Result<(), HerdrSendError> {
@@ -2291,6 +2295,7 @@ pub fn herdr_answer(
         sid,
         pid,
         client_wait,
+        transcript,
         fingerprint,
         answer,
         &read_bounded,
@@ -2307,6 +2312,7 @@ fn herdr_answer_with(
     sid: &str,
     pid: u32,
     client_wait: bool,
+    transcript: Option<&std::path::Path>,
     fingerprint: &str,
     answer: &dialog::Answer,
     read_ps: &dyn Fn(&[&str]) -> String,
@@ -2323,7 +2329,10 @@ fn herdr_answer_with(
             "no dialog the monitor can read is open in the session now: nothing was typed".into(),
         ));
     };
-    let plan = shown.plan_file.as_deref().and_then(|f| plan_text(sid, f));
+    let plan = shown
+        .plan_file
+        .as_deref()
+        .and_then(|f| plan_text(sid, f, transcript));
     if shown.fingerprint_with(plan.as_deref()) != fingerprint {
         return Err(HerdrSendError::Held(
             "the dialog changed since it was shown: nothing was typed, so look again".into(),
@@ -2408,6 +2417,25 @@ fn herdr_answer_with(
                     return Err(part_way("the ticks did not take".into()));
                 }
             }
+            dialog::Step::OnSubmit(want) => {
+                // #s904: the Enter that follows submits only from the Submit row; on a choice it
+                // would flip that choice's tick and submit nothing.
+                let ready = herdr_dialog_until(program, &socket, pane, fingerprint, plan, |d| {
+                    let now: Vec<u32> = d
+                        .choices
+                        .iter()
+                        .filter(|c| c.checked == Some(true))
+                        .map(|c| c.n)
+                        .collect();
+                    d.submit == Some(true) && d.choices.iter().all(|c| !c.cursor) && now == want
+                })?;
+                if !ready {
+                    return Err(part_way(
+                        "the ticks are set but the cursor did not reach Submit, so they were not sent"
+                            .into(),
+                    ));
+                }
+            }
         }
     }
     // The answer is in once the screen has moved on: the dialog gone, or another standing (the
@@ -2456,7 +2484,13 @@ fn herdr_answer_with(
 /// session's own client: the screen gives the file's NAME alone, and the folder is the one whose
 /// `sessions/` records this session (Claude Code writes `<home>/sessions/<pid>.json` naming it),
 /// the plans beside it a plain file each. At most 64 KiB.
-pub fn plan_text(sid: &str, shown: &str) -> Option<String> {
+///
+/// 2.1.339 shortens the path with `…` to fit its line, the folder first (#s904, measured:
+/// `~/…/cfg/…/go-fizzy-karp.md`, and at 60 columns `…y-flurry.md`). Then the home is the session's
+/// own, the folder above the projects store that holds its `transcript`, and the path shown must
+/// be that home's `plans/<name>` with pieces left out. A name cut short names no file: the card
+/// keeps the plan's text as the screen draws it.
+pub fn plan_text(sid: &str, shown: &str, transcript: Option<&std::path::Path>) -> Option<String> {
     use std::io::Read;
     let (folder, name) = shown.rsplit_once('/')?;
     let name_ok = name.ends_with(".md")
@@ -2464,12 +2498,34 @@ pub fn plan_text(sid: &str, shown: &str) -> Option<String> {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if !name_ok || !folder.ends_with("/plans") {
+    if !name_ok {
         return None;
     }
-    let home = match folder.strip_suffix("/plans")?.strip_prefix("~/") {
-        Some(rest) => std::path::Path::new(&std::env::var_os("HOME")?).join(rest),
-        None => std::path::PathBuf::from(folder.strip_suffix("/plans")?),
+    let home = if shown.contains('\u{2026}') {
+        let transcript = transcript?;
+        if transcript.file_stem()? != sid {
+            return None;
+        }
+        // `<home>/projects/<slug>/<sid>.jsonl`, by the path's shape, never the folder's name.
+        let home = transcript.parent()?.parent()?.parent()?.to_path_buf();
+        let full = home.join("plans").join(name);
+        let full = full.to_str()?;
+        let tilde = std::env::var("HOME")
+            .ok()
+            .and_then(|h| full.strip_prefix(h.as_str()).map(|rest| format!("~{rest}")))
+            .filter(|t| t.starts_with("~/"));
+        if !elides(shown, full) && !tilde.is_some_and(|t| elides(shown, &t)) {
+            return None;
+        }
+        home
+    } else {
+        if !folder.ends_with("/plans") {
+            return None;
+        }
+        match folder.strip_suffix("/plans")?.strip_prefix("~/") {
+            Some(rest) => std::path::Path::new(&std::env::var_os("HOME")?).join(rest),
+            None => std::path::PathBuf::from(folder.strip_suffix("/plans")?),
+        }
     };
     let records_session = std::fs::read_dir(home.join("sessions"))
         .ok()?
@@ -2492,6 +2548,29 @@ pub fn plan_text(sid: &str, shown: &str) -> Option<String> {
         .read_to_end(&mut bytes)
         .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Whether `shown` is `full` with pieces left out where it says `…` (#s904): its pieces, in
+/// order, from `full`'s start to its end, none overlapping.
+fn elides(shown: &str, full: &str) -> bool {
+    let parts: Vec<&str> = shown.split('\u{2026}').collect();
+    let [first, middle @ .., last] = &parts[..] else {
+        return shown == full;
+    };
+    let Some(rest) = full
+        .strip_prefix(first)
+        .and_then(|rest| rest.strip_suffix(last))
+    else {
+        return false;
+    };
+    let mut rest = rest;
+    for piece in middle {
+        match rest.find(piece) {
+            Some(at) => rest = &rest[at + piece.len()..],
+            None => return false,
+        }
+    }
+    true
 }
 
 /// The live-session send (#133 tmux slice, #s226 herdr): resolve the target as a PROVEN live
@@ -2755,7 +2834,10 @@ pub fn dialog_route(idx: &index::Index, req: &claude_replay_html::Request) -> Ht
         .and_then(|socket| herdr_dialog(&herdr_program(), &socket, pane, &sid, target.client_wait));
     let resp = match read {
         Ok(Shown::Dialog(d)) => {
-            let plan = d.plan_file.as_deref().and_then(|f| plan_text(&sid, f));
+            let plan = d
+                .plan_file
+                .as_deref()
+                .and_then(|f| plan_text(&sid, f, Some(&target.transcript)));
             json!({"ok": true, "sid": sid, "open": true, "dialog": d.to_json(plan.as_deref())})
         }
         Ok(Shown::Nothing) => json!({"ok": true, "sid": sid, "open": false, "dialog": null}),
@@ -2795,6 +2877,7 @@ pub fn answer_route(idx: &index::Index, req: &claude_replay_html::Request) -> Ht
         &sid,
         target.pid,
         target.client_wait,
+        Some(&target.transcript),
         &fingerprint,
         &answer,
     ) {
@@ -3426,7 +3509,7 @@ mod tests {
 
     /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
     /// is. These are the real screens `dialog.rs` is built on (2.1.312's 19: 18 that are no box,
-    /// and `no-dialog.txt`, which is one; and 2.1.339's 8, #s903, none a box), so this is the
+    /// and `no-dialog.txt`, which is one; and 2.1.339's 12, #s903 and #s904, none a box), so this is the
     /// dialog leg of the guard answered from measured screens rather than from shapes I invented.
     ///
     /// It also pins WHICH test does the refusing, because that turned out not to be the one the
@@ -3476,7 +3559,7 @@ mod tests {
                 boxes_found += 1;
             }
         }
-        assert!(seen >= 27, "expected the fixture set, saw {seen}");
+        assert!(seen >= 31, "expected the fixture set, saw {seen}");
         assert!(
             boxes_found >= 9,
             "these screens' rule pairs are accepted and the PROMPT is what refuses them — if \
@@ -3677,9 +3760,10 @@ mod tests {
             );
             dialogs += 1;
         }
-        // 2.1.312's 18 and 2.1.339's 8 (#s903). 2.1.339's "Exit plan mode?" draws no `─` line,
-        // only a `▔` top, which is what the search must stop at.
-        assert_eq!(dialogs, 26, "every real screen that is no box was read");
+        // 2.1.312's 18 and 2.1.339's 12 (#s903, #s904). 2.1.339's "Exit plan mode?" draws no `─`
+        // line, only a `▔` top, which is what the search must stop at; its plan approval draws
+        // its `─` rule indented under one.
+        assert_eq!(dialogs, 30, "every real screen that is no box was read");
         // And only there: such a line ABOVE a live box, as a dialog that went leaves it in the
         // scrollback, leaves the box read as it is.
         let plan_top: String = std::iter::repeat_n('\u{2594}', 119).collect();
@@ -3767,6 +3851,7 @@ mod tests {
     /// A `.later` wins over anything written to the base file afterwards — `serve`'s own rewrite
     /// and `<screen>.txt.keys` both write `screen`, which a `screen.txt.later` then masks — so a
     /// case wanting both a changing screen and a key-driven rewrite must not use `.later` for it.
+    /// A key with a file of its own, `<screen>.txt.keys.<key>` (`tab`, `enter`), writes that one.
     struct HerdrWorld {
         dir: std::path::PathBuf,
         socket: std::path::PathBuf,
@@ -3813,7 +3898,7 @@ mod tests {
             crate::write_script(
                 &w.fake,
                 &format!(
-                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') if [ -f '{screen}.later' ] && [ -f '{screen}.seen' ]; then cat '{screen}.later'; else touch '{screen}.seen'; cat '{screen}'; fi ;;\n  'pane send-keys') if [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
+                    "#!/bin/sh\necho \"$HERDR_SOCKET_PATH $*\" >> '{log}'\ncase \"$1 $2\" in\n  'agent get') if [ -f '{agent}.later' ] && [ -f '{agent}.seen' ]; then cat '{agent}.later'; else touch '{agent}.seen'; cat '{agent}'; fi ;;\n  'pane read') if [ -f '{screen}.later' ] && [ -f '{screen}.seen' ]; then cat '{screen}.later'; else touch '{screen}.seen'; cat '{screen}'; fi ;;\n  'pane send-keys') if [ -f \"{screen}.keys.$4\" ]; then cat \"{screen}.keys.$4\" > '{screen}'; elif [ -f '{screen}.keys' ]; then cat '{screen}.keys' > '{screen}'; fi ;;\nesac\n",
                     log = w.log.display(),
                     agent = w.agent.display(),
                     screen = w.screen.display(),
@@ -5116,6 +5201,7 @@ mod tests {
             },
             client_wait,
             named: false,
+            transcript: std::path::PathBuf::new(),
         }
     }
 
@@ -5491,6 +5577,7 @@ mod tests {
                 SID,
                 PID,
                 false,
+                None,
                 fingerprint,
                 &answer,
                 &read,
@@ -5649,6 +5736,70 @@ mod tests {
         assert!(!calls.contains("enter"), "{calls}");
     }
 
+    /// #s904: 2.1.339's ticks are toggled, seen, then Tab moves the cursor to their Submit row,
+    /// and the one Enter goes only once the pane shows it there, the ticks as asked.
+    #[test]
+    fn a_2_1_339_tick_question_is_submitted_from_its_submit_row() {
+        let w = HerdrWorld::new("sa");
+        let start = dialog_fixture("question-339-multi.txt");
+        w.set(&blocked(), &start);
+        let fp = w.shown().unwrap().fingerprint();
+        let one = start.replacen("[ ] Plot A", "[\u{2714}] Plot A", 1);
+        let server = w.serve_each(vec![(blocked(), one)]);
+        let keys = |key: &str, text: &str| {
+            std::fs::write(w.screen.with_extension(format!("txt.keys.{key}")), text).unwrap()
+        };
+        keys("tab", &dialog_fixture("question-339-multi-on-submit.txt"));
+        keys("enter", &screen("\u{276f}\u{a0}"));
+        let answered = w.answer(&fp, dialog::Answer::Choices(vec![1, 2]));
+        assert!(answered.is_ok(), "{}", shown(&answered));
+        assert_eq!(typed(&server.join().unwrap()), ["1"]);
+        let calls = w.calls();
+        let tab = calls.find("pane send-keys w1:p2 tab").expect(&calls);
+        let enter = calls.find("pane send-keys w1:p2 enter").expect(&calls);
+        assert!(tab < enter, "{calls}");
+        assert_eq!(calls.matches("send-keys").count(), 2, "{calls}");
+    }
+
+    /// #s904: an Enter on a choice flips its tick, so where the pane never shows the cursor on
+    /// Submit (Tab left it on a choice, or a choice still holds it) no Enter goes out, and the
+    /// send says the ticks were left unsent.
+    #[test]
+    fn a_2_1_339_tick_question_whose_cursor_never_reaches_submit_gets_no_enter() {
+        let start = dialog_fixture("question-339-multi.txt");
+        let one = start.replacen("[ ] Plot A", "[\u{2714}] Plot A", 1);
+        let both_pointed = dialog_fixture("question-339-multi-on-submit.txt").replace(
+            "    1. [\u{2714}] Plot A",
+            "  \u{276f} 1. [\u{2714}] Plot A",
+        );
+        for after_tab in [one.clone(), both_pointed] {
+            let w = HerdrWorld::new("sb");
+            w.set(&blocked(), &start);
+            let fp = w.shown().unwrap().fingerprint();
+            let server = w.serve_each(vec![(blocked(), one.clone())]);
+            std::fs::write(w.screen.with_extension("txt.keys.tab"), &after_tab).unwrap();
+            std::fs::write(
+                w.screen.with_extension("txt.keys.enter"),
+                screen("\u{276f}\u{a0}"),
+            )
+            .unwrap();
+            let held = w.answer(&fp, dialog::Answer::Choices(vec![1, 2]));
+            assert!(
+                matches!(held, Err(HerdrSendError::Held(ref why)) if why.contains("part-way") && why.contains("Submit")),
+                "{}",
+                shown(&held)
+            );
+            server.join().unwrap();
+            let calls = w.calls();
+            assert_eq!(
+                calls.matches("pane send-keys w1:p2 tab").count(),
+                1,
+                "{calls}"
+            );
+            assert!(!calls.contains("enter"), "{calls}");
+        }
+    }
+
     /// #s880: a client suspended with Ctrl-Z leaves its last frame drawn, the dialog included, and
     /// herdr's word stays as it was, so the dialog reads as open and unchanged; only `ps` says the
     /// shell holds the pane. So the answer reads the process right before its first key, after
@@ -5733,7 +5884,7 @@ mod tests {
         std::fs::write(root.join("elsewhere.md"), "someone else's").unwrap();
         std::os::unix::fs::symlink(root.join("elsewhere.md"), home.join("plans/linked.md"))
             .unwrap();
-        let at = |name: &str| plan_text(SID, &format!("{}/plans/{name}", home.display()));
+        let at = |name: &str| plan_text(SID, &format!("{}/plans/{name}", home.display()), None);
         assert_eq!(at("tally.md").as_deref(), Some("# Tally the nests\n"));
         assert_eq!(at("linked.md"), None, "a link out of the plans");
         assert_eq!(at("../elsewhere.md"), None, "a name, not a path");
@@ -5741,16 +5892,125 @@ mod tests {
         assert_eq!(
             plan_text(
                 "another-session",
-                &format!("{}/plans/tally.md", home.display())
+                &format!("{}/plans/tally.md", home.display()),
+                None
             ),
             None,
             "a home that does not record this session"
         );
         assert_eq!(
-            plan_text(SID, &format!("{}/notes/tally.md", home.display())),
+            plan_text(SID, &format!("{}/notes/tally.md", home.display()), None),
             None
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s904: a path 2.1.339 shortened with `…` is read only from the session's own home, the
+    /// folder above the projects store that holds its transcript, by the whole name, and only where
+    /// the path shown is that home's `plans/<name>` with pieces left out. Without the transcript,
+    /// or with a cut name, no file is read.
+    #[test]
+    fn a_shortened_plan_path_is_read_only_from_the_sessions_own_home() {
+        let root = std::env::temp_dir().join(format!("cm-plan-short-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("survey-config");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(home.join("plans")).unwrap();
+        std::fs::write(
+            home.join("sessions/4242.json"),
+            format!(r#"{{"pid":4242,"sessionId":"{SID}"}}"#),
+        )
+        .unwrap();
+        std::fs::write(home.join("plans/tally.md"), "# Tally the nests\n").unwrap();
+        std::fs::write(root.join("elsewhere.md"), "someone else's").unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere.md"), home.join("plans/linked.md"))
+            .unwrap();
+        let transcript = home.join(format!("projects/-code-petrel/{SID}.jsonl"));
+        let r = root.display().to_string();
+        let read = |shown: &str| plan_text(SID, shown, Some(&transcript));
+
+        for shown in [
+            format!("{r}/survey-config/\u{2026}/tally.md"),
+            format!("{r}/survey-c\u{2026}/tally.md"),
+            format!("{r}/\u{2026}/\u{2026}/tally.md"),
+            "\u{2026}/tally.md".to_string(),
+        ] {
+            assert_eq!(
+                read(&shown).as_deref(),
+                Some("# Tally the nests\n"),
+                "{shown}"
+            );
+        }
+        for (shown, why) in [
+            ("\u{2026}lly.md".to_string(), "a cut name"),
+            (
+                format!("{r}/survey-config/\u{2026}lly.md"),
+                "a cut name after a folder",
+            ),
+            ("/elsewhere/\u{2026}/tally.md".to_string(), "another folder"),
+            (
+                format!("{r}/survey-config/\u{2026}/notes/tally.md"),
+                "not the plans",
+            ),
+            (
+                format!("{r}/survey-config/plans/\u{2026}/tally.md"),
+                "a folder more",
+            ),
+            ("\u{2026}/linked.md".to_string(), "a link out of the plans"),
+            ("\u{2026}/missing.md".to_string(), "no such plan"),
+        ] {
+            assert_eq!(read(&shown), None, "{why}: {shown}");
+        }
+        assert_eq!(
+            plan_text(SID, "\u{2026}/tally.md", None),
+            None,
+            "no transcript"
+        );
+        let other = home.join("projects/-code-petrel/another-session.jsonl");
+        assert_eq!(
+            plan_text(SID, "\u{2026}/tally.md", Some(&other)),
+            None,
+            "another session's transcript"
+        );
+        std::fs::write(
+            home.join("sessions/4242.json"),
+            r#"{"pid":4242,"sessionId":"x"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read("\u{2026}/tally.md"),
+            None,
+            "a home that does not record this session"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s904: what `…` may stand for.
+    #[test]
+    fn a_shortened_path_is_its_whole_with_pieces_left_out() {
+        let full = "~/code/petrel/cfg/plans/tally.md";
+        for shown in [
+            full,
+            "~/code/petrel/cfg/\u{2026}/tally.md",
+            "~/\u{2026}/cfg/\u{2026}/tally.md",
+            "~/code/petrel/c\u{2026}/tally.md",
+            "\u{2026}y.md",
+        ] {
+            assert!(elides(shown, full), "{shown}");
+        }
+        for shown in [
+            "~/code/petrel/cfg/plans/tally2.md",
+            "~/code/\u{2026}/other/\u{2026}/tally.md",
+            "~/code/petrel/cfg/plans/tally.md\u{2026}x",
+            // The pieces may not overlap: both ends claim the same "/plans/".
+            "~/code/petrel/cfg/plans/\u{2026}/plans/tally.md",
+        ] {
+            assert!(!elides(shown, full), "{shown}");
+        }
+        assert!(
+            !elides("ab\u{2026}bc", "abc"),
+            "the start and the end overlap"
+        );
     }
 
     /// #s298's review: one answer at a time per pane.
