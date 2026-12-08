@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::engine::SessionIndex;
 use crate::metrics::Metrics;
-use crate::model::{AgentId, Block, BlockIndex, EpochSeconds, SubAgentMeta};
+use crate::model::{AgentId, AgentStatus, Block, BlockIndex, EpochSeconds, SubAgentMeta};
 use crate::Agent;
 
 /// Integer counters for valid model answers, kept by the raw model name.
@@ -401,7 +401,16 @@ pub(crate) fn push_sub_agent(map: &mut BTreeMap<AgentId, SubAgentMeta>, at: Bloc
                 m.status = *status;
             }
         }
-        _ => {}
+        // #s912: a finished agent put back to work runs again, in the background, until its next
+        // report, which ends it once more. An agent still running is left as it is.
+        b => {
+            for id in b.resumed_agents() {
+                if let Some(m) = map.get_mut(id).filter(|m| m.status.is_terminal()) {
+                    m.status = AgentStatus::AsyncLaunched;
+                    m.done_at = None;
+                }
+            }
+        }
     }
 }
 
@@ -496,6 +505,13 @@ impl SessionMeta {
                 }
             }
             _ => {}
+        }
+        // #s912: a finished agent put back to work runs until its next report. Read apart from
+        // the match, since the call that resumes it is a tool the arms above count.
+        for id in b.resumed_agents() {
+            for c in self.children.iter_mut().filter(|c| c.id == id) {
+                c.running = true;
+            }
         }
     }
 
@@ -639,6 +655,110 @@ mod tests {
         assert_eq!(batch, incr, "incremental push must equal batch build");
     }
 
+    /// #s912: a call that put a finished sub-agent back to work makes it running again, in the
+    /// index and in the live header, until its next report ends it once more and becomes its
+    /// `done_at`. A resume read inside an activity run counts too; one naming an agent still
+    /// running, or no agent of this session, changes nothing; and a synchronous spawn born
+    /// finished is reopened like any other.
+    #[test]
+    fn a_resumed_agent_runs_until_its_next_report() {
+        use crate::model::{AgentStatus, SubAgent};
+        let spawn = |id: &str, status| {
+            Block::SubAgent(SubAgent {
+                agent_id: id.into(),
+                tool_use_id: format!("t_{id}"),
+                agent_type: "gp".into(),
+                phase: None,
+                description: format!("do {id}"),
+                prompt: "go".into(),
+                status,
+                result: None,
+                output_file: None,
+                blocks: Vec::new(),
+                subtree_cost: None,
+            })
+        };
+        let done = |id: &str| Block::AgentDone {
+            agent_id: id.into(),
+            agent_type: "gp".into(),
+            description: format!("do {id}"),
+            status: AgentStatus::Completed,
+            result: None,
+        };
+        let send = |to: &str, resumes: Option<&str>| Block::ToolUse {
+            name: "SendMessage".into(),
+            target: to.into(),
+            diffs: vec![],
+            output: None,
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: Some("more".into()),
+            sent_to: Some(to.into()),
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: resumes.map(String::from),
+        };
+        let blocks = vec![
+            Block::UserText("hi".into()),            // 0
+            spawn("a1", AgentStatus::AsyncLaunched), // 1
+            spawn("a2", AgentStatus::Completed),     // 2: synchronous, born finished
+            spawn("a3", AgentStatus::Running),       // 3: synchronous, never reports
+            done("a1"),                              // 4
+            send("a1", Some("a1")),                  // 5: a1 back to work
+            Block::Thinking {
+                text: String::new(),
+                duration_secs: None,
+                tools: vec![send("a2", Some("a2"))],
+            }, // 6: a2 back to work, from inside a run
+            send("a3", Some("a3")),                  // 7: a3 still running: nothing to reopen
+            send("ghost", Some("ghost")),            // 8: no such agent
+            send("a1", None),                        // 9: queued for a running a1
+        ];
+        let map = build_sub_agents(&blocks);
+        assert_eq!(map["a1"].status, AgentStatus::AsyncLaunched);
+        assert_eq!(map["a1"].done_at, None, "working again: no report yet");
+        assert_eq!(map["a2"].status, AgentStatus::AsyncLaunched);
+        assert_eq!(map["a3"].status, AgentStatus::Running, "left as it was");
+        assert!(!map.contains_key("ghost"));
+        let meta = SessionMeta::build(&blocks);
+        let running: Vec<(&str, bool)> = meta
+            .children
+            .iter()
+            .map(|c| (c.id.as_str(), c.running))
+            .collect();
+        assert_eq!(running, [("a1", true), ("a2", true), ("a3", true)]);
+
+        // The next reports end them again.
+        let mut ended = blocks.clone();
+        ended.extend([done("a1"), done("a2")]); // 10, 11
+        let map = build_sub_agents(&ended);
+        assert_eq!(map["a1"].status, AgentStatus::Completed);
+        assert_eq!(map["a1"].done_at, Some(10), "the latest report");
+        assert_eq!(map["a2"].done_at, Some(11));
+        let meta = SessionMeta::build(&ended);
+        assert!(!meta.children[0].running && !meta.children[1].running);
+        assert!(meta.children[2].running, "a3 never reported");
+        assert_eq!(meta.tools, 5, "a resuming call is still one tool");
+
+        // Incremental, block by block, equals the batch builds at every length.
+        for n in 0..=ended.len() {
+            let mut incr = BTreeMap::new();
+            let mut m = SessionMeta::default();
+            for (at, b) in ended[..n].iter().enumerate() {
+                push_sub_agent(&mut incr, at, b);
+                m.push(b);
+            }
+            assert_eq!(incr, build_sub_agents(&ended[..n]), "index at {n}");
+            assert_eq!(m, SessionMeta::build(&ended[..n]), "header at {n}");
+        }
+    }
+
     /// `SessionMeta::build` counts exactly as the presenters' `count_turns` / `count_tools` /
     /// `collect_child_refs` do: a tool absorbed into a `Thinking` still counts, a spawn's
     /// `tool_use` is a child (not a tool), children keep block order, and `running` clears on a
@@ -678,6 +798,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let blocks = vec![
             Block::UserText("hi".into()), // turn 1

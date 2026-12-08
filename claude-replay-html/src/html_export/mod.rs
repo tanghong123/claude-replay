@@ -3241,14 +3241,8 @@ pub(super) fn agent_meta(
     tasks: &crate::engine::TaskList,
 ) -> (Value, Vec<ChildRef>) {
     // This agent's spawned children, in launch order, each flagged running (a spawn with
-    // no matching completion yet) vs done — drives the "Agents ▾" menu (active first).
-    let done: std::collections::HashSet<&str> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            Block::AgentDone { agent_id, .. } if !agent_id.is_empty() => Some(agent_id.as_str()),
-            _ => None,
-        })
-        .collect();
+    // no matching completion yet, or one put back to work since its last, #s912) vs done —
+    // drives the "Agents ▾" menu (active first).
     let child_refs = collect_child_refs(blocks);
     let children: Vec<Value> = child_refs
         .iter()
@@ -3258,9 +3252,10 @@ pub(super) fn agent_meta(
             } else {
                 &c.description
             };
-            // Running iff neither completion signal fired: no inline-terminal status
-            // (sync `Agent`) AND no `AgentDone` block (async `Task`).
-            let running = !c.terminal && !done.contains(c.id.as_str());
+            // Running iff the sub-agent index holds it unfinished: neither completion signal
+            // fired (an inline-terminal status for a sync `Agent`, an `AgentDone` for an async
+            // `Task`), or a later call put it back to work (#s912).
+            let running = !c.terminal;
             json!({ "id": c.id, "title": title, "type": c.agent_type, "running": running })
         })
         .collect();
@@ -4232,6 +4227,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             },
             Block::UserText("second question".into()),
             Block::AssistantText("done".into()),
@@ -4347,6 +4343,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let blocks = vec![
             Block::UserText("first".into()),
@@ -4366,6 +4363,32 @@ mod tests {
                 result: None,
             },
             Block::UserText("second".into()),
+            // #s912: a3 reports, then a message puts it back to work.
+            spawn("a3", AgentStatus::AsyncLaunched),
+            Block::AgentDone {
+                agent_id: "a3".into(),
+                agent_type: "gp".into(),
+                description: "do a3".into(),
+                status: AgentStatus::Completed,
+                result: None,
+            },
+            {
+                let mut send = tool();
+                if let Block::ToolUse {
+                    name,
+                    target,
+                    output,
+                    resumes,
+                    ..
+                } = &mut send
+                {
+                    *name = "SendMessage".into();
+                    *target = "a3".into();
+                    *output = None;
+                    *resumes = Some("a3".into());
+                }
+                send
+            },
         ];
         let info = AgentInfo {
             id: "agent-x".into(),
@@ -4405,10 +4428,14 @@ mod tests {
         // Guard the fixture's coverage: the counts exercised the nested/spawn rules.
         assert_eq!(oracle["turns"], 2);
         assert_eq!(
-            oracle["tools"], 3,
+            oracle["tools"], 4,
             "spawns excluded, absorbed tools included"
         );
-        assert_eq!(oracle["children"].as_array().unwrap().len(), 2);
+        assert_eq!(oracle["children"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            oracle["children"][2]["running"], true,
+            "a3 back to work after its report (#s912)"
+        );
         assert_eq!(
             oracle["children"][0]["running"], false,
             "AgentDone cleared a1"
@@ -4455,6 +4482,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }
     }
 
@@ -5152,6 +5180,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }
     }
 
@@ -5250,6 +5279,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }
     }
 
@@ -5281,6 +5311,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(
             &[
@@ -5335,6 +5366,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(
             &[edit(Some(2)), edit(Some(1))],
@@ -6196,6 +6228,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let prose = format!(
             "The user answered: \"Exit code?\"=\"exit 2\" notes: check the installer, \
@@ -6296,6 +6329,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["interaction"].clone()
         };
@@ -6400,6 +6434,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         assert_eq!(out[0]["head"]["interaction"]["kind"], "request_user_input");
@@ -6437,6 +6472,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream_from(std::slice::from_ref(&bash), &FoldPolicy::none(), None);
         let note = out[0]["body"]
@@ -6504,6 +6540,7 @@ mod tests {
             saved_output: saved.map(String::from),
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream_from(
             &[bash(Some("/w/tool-results/b1.txt")), bash(None)],
@@ -6579,6 +6616,7 @@ mod tests {
             saved_output: None,
             background_output: background.map(String::from),
             saved_copy: None,
+            resumes: None,
         };
         let out = stream_from(&[bash(Some(path)), bash(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6649,6 +6687,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: copy.map(String::from),
+            resumes: None,
         };
         let out = stream_from(&[read(Some(path)), read(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6715,6 +6754,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let run = Block::Thinking {
             text: String::new(),
@@ -6798,6 +6838,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             },
             _ => unreachable!(),
         };
@@ -6899,6 +6940,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let diff = out[0]["body"]
@@ -7173,6 +7215,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let num = out[0]["body"]
@@ -7238,6 +7281,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["chips"].clone()
         };
@@ -7375,6 +7419,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             },
             bash("ls -la", "out"),
         ];
@@ -7502,6 +7547,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }];
         let out = stream(&blocks, &FoldPolicy::none());
         assert_eq!(
@@ -7533,6 +7579,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }];
         assert_eq!(
             stream(&odd, &FoldPolicy::none())[0]["head"]["path"],
@@ -7562,6 +7609,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(
             &[
@@ -7604,6 +7652,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(
             &[msg(
@@ -7664,6 +7713,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(
             &[send(&[
@@ -7728,6 +7778,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let stamps = |b: Block| -> Vec<(String, String)> {
             let out = stream(&[b], &FoldPolicy::none());
@@ -7782,6 +7833,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let out = stream(&[read], &FoldPolicy::none());
         let fsig = out[0]["head"]["fsig"].as_str().unwrap_or("");
@@ -7813,6 +7865,7 @@ mod tests {
                 saved_output: None,
                 background_output: None,
                 saved_copy: None,
+                resumes: None,
             },
             bash("ls -la", "out"),
         ];
@@ -7848,6 +7901,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         // reveal = false (the `--dump-html` shape): the header still names the file
         // but carries no absolute `path` for the browser to link/reveal.

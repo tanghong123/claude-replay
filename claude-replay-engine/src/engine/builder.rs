@@ -178,6 +178,10 @@ fn count_into(rec: &mut crate::engine::meta_stream::MetaRecord, b: &Block) {
         }
         _ => {}
     }
+    // #s912: as `SessionMeta::push` reads it, after the match.
+    for id in b.resumed_agents() {
+        rec.agents.push(AgentEvent::Resumed(id.to_string()));
+    }
 }
 
 impl SessionAccumulator<InMemoryStore> {

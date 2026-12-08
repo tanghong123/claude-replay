@@ -605,6 +605,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let fresh = call("Write", vec![("", "a\nb\nc\n")], None);
         let edit = call("Edit", vec![("one\ntwo", "one\nTWO\nthree")], None);

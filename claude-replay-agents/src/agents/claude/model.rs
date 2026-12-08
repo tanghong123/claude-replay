@@ -3393,6 +3393,10 @@ const TOOL_RESULT_READ: &[&str] = &[
     // bytes, to this file. The card says so above what it shows (`persisted_notice`).
     "persistedOutputPath",
     "persistedOutputSize",
+    // #s912: moved OFF the ignored list, deliberately. A SendMessage that put a stopped sub-agent
+    // back to work names it here (#s181: `revivedAgentId` beside it, equal, still ignored); read
+    // onto the call (`ToolUse::resumes`), so the agent reads as running until its next report.
+    "resumedAgentId",
     // #s126: moved OFF the ignored list, deliberately. Beside a non-zero `exitCode` (Qwenwork
     // 1.1.59) it is the client saying the exit was not a failure ("No matches found" for a grep's
     // exit 1): the call is Completed and its card opens with the phrase (`interpreted_exit`).
@@ -3664,7 +3668,6 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "resolvedModel",
     "result",
     "results",
-    "resumedAgentId",
     "retrieval_status",
     // #s181 (client 2.1.303, 8 SendMessage results in one session, measured 2026-10-19): the result
     // is now `{success, message, resumedAgentId, revivedAgentId, pin}`, and `revivedAgentId` equals
@@ -5456,6 +5459,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             saved_output,
             background_output,
             saved_copy,
+            resumes,
             ..
         } => {
             // #280: the reader's answers, from the result's structured half — and #281, why
@@ -5568,6 +5572,16 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     e.status = Some(ToolStatus::Failed);
                 }
             }
+            // #s912: a message that put a stopped sub-agent back to work names it. Measured
+            // 2026-12-08 over the 42 transcripts on denali that call SendMessage: 645 results
+            // carry `resumedAgentId`, and a later report of that agent follows in all but one (its
+            // session still running); a message to a busy agent is queued for it and carries
+            // none, and one that waited for the report (`inlineHandback`, #s456) carries none.
+            *resumes = (name == "SendMessage" && !send_failed(txt, tur))
+                .then(|| tur.get("resumedAgentId").and_then(Value::as_str))
+                .flatten()
+                .filter(|id| !id.trim().is_empty())
+                .map(String::from);
             // #s17 (Qwenwork 1.1.32): its Bash result records the command's exit code, so the head
             // shows it as a Codex head does — `exit N`, a failure when non-zero — and a Qwenwork
             // Bash card reads like a Codex one. A `signal` string is a kill: Cancelled. Success adds
@@ -6935,6 +6949,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }
     }
 }
@@ -7832,6 +7847,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 saved_output: None,
                                 background_output: None,
                                 saved_copy: None,
+                                resumes: None,
                             });
                         }
                         Some("advisor_tool_result") => {
@@ -7929,6 +7945,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     saved_output: None,
                                     background_output: None,
                                     saved_copy: None,
+                                    resumes: None,
                                 });
                             }
                             let idx = out.len() - 1;

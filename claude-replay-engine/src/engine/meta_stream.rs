@@ -555,7 +555,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// until the parent's `SYSTEM_MESSAGE` reports on it, which folds to an `AgentDone` (completed,
 /// failed or killed), and the linker's cursor state carries the children it launched (#s909). A
 /// v119 stream reads every launched child as ended at its launch.
-pub const FOLD_VERSION: u16 = 120;
+///
+/// v121: #s912 — a Claude `SendMessage` whose result names the agent it resumed
+/// (`resumedAgentId`) carries `ToolUse::resumes`, and the stream records `AgentEvent::Resumed`, so
+/// that agent reads as running again until its next report. A v120 stream or cache holds every
+/// resumed agent as ended.
+pub const FOLD_VERSION: u16 = 121;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
@@ -717,6 +722,9 @@ pub enum AgentEvent {
     /// by ordinal: it can refer to a spawn appended many records earlier, and a delta has no
     /// view of the accumulated list.
     Finished(AgentId),
+    /// A finished agent put back to work (#s912, [`Block::resumed_agents`]): sets **every**
+    /// spawn with this id running again, as `SessionMeta::push` does, until a later `Finished`.
+    Resumed(AgentId),
 }
 
 /// Everything known about one sub-agent at spawn time.
@@ -832,6 +840,16 @@ impl MaterializedMeta {
                         .filter(|c| &c.id == id)
                     {
                         c.running = false;
+                    }
+                }
+                AgentEvent::Resumed(id) => {
+                    for c in self
+                        .session_meta
+                        .children
+                        .iter_mut()
+                        .filter(|c| &c.id == id)
+                    {
+                        c.running = true;
                     }
                 }
             }
@@ -1021,6 +1039,29 @@ mod tests {
             AgentEvent::Spawned(spawn("a1", "t2", AgentStatus::Running)),
             AgentEvent::Finished("a1".into()),
         ]));
+        assert!(mm.session_meta.children.iter().all(|c| !c.running));
+    }
+
+    /// #s912: `Resumed` sets every spawn with that id running again, and the next `Finished`
+    /// ends them once more — `SessionMeta::push` over the blocks the events came from. Across two
+    /// records, as a resume replays them, and with one that names no child (nothing happens).
+    #[test]
+    fn resumed_runs_every_spawn_with_that_id_until_the_next_finish() {
+        let mut mm = MaterializedMeta::default();
+        mm.push(&rec_agents(vec![
+            AgentEvent::Spawned(spawn("a1", "t1", AgentStatus::AsyncLaunched)),
+            AgentEvent::Spawned(spawn("a1", "t2", AgentStatus::Completed)),
+            AgentEvent::Spawned(spawn("a2", "t3", AgentStatus::AsyncLaunched)),
+            AgentEvent::Finished("a1".into()),
+            AgentEvent::Finished("a2".into()),
+        ]));
+        mm.push(&rec_agents(vec![
+            AgentEvent::Resumed("a1".into()),
+            AgentEvent::Resumed("ghost".into()),
+        ]));
+        let running: Vec<bool> = mm.session_meta.children.iter().map(|c| c.running).collect();
+        assert_eq!(running, [true, true, false], "a1 resumed, a2 not");
+        mm.push(&rec_agents(vec![AgentEvent::Finished("a1".into())]));
         assert!(mm.session_meta.children.iter().all(|c| !c.running));
     }
 

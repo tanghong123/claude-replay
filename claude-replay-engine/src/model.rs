@@ -625,6 +625,14 @@ pub enum Block {
         /// file; this is the path a page offers as a file. `None` for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_copy: Option<String>,
+        /// The sub-agent this call put back to work after it had reported (#s912): Claude Code's
+        /// `SendMessage` to a stopped agent, whose result names it (`resumedAgentId`). The agent
+        /// works again until its next report, so the sub-agent index and the live header read it
+        /// as running from here ([`Block::resumed_agents`]). Never drawn and not in `--json`: the
+        /// card already says the agent was resumed. `None` for every other call, and for a message
+        /// to an agent still running, which the client queues and which reopens nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resumes: Option<String>,
     },
     /// A tool result with no matching tool_use (rare).
     ToolResult(String),
@@ -1246,6 +1254,20 @@ impl Block {
                 | Block::PeerText { .. }
         )
     }
+
+    /// The sub-agents this block put back to work after they reported (#s912): a call's
+    /// [`resumes`](Block::ToolUse), and those of the calls an activity run holds. The one
+    /// definition the sub-agent index, the live header and the meta stream read, so an agent
+    /// resumed reads as running until its next [`Block::AgentDone`]. Empty for almost every block.
+    pub fn resumed_agents(&self) -> Vec<&str> {
+        match self {
+            Block::ToolUse {
+                resumes: Some(id), ..
+            } if !id.is_empty() => vec![id.as_str()],
+            Block::Thinking { tools, .. } => tools.iter().flat_map(Block::resumed_agents).collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Whether a block can be collapsed/expanded (has foldable body content). The single
@@ -1459,6 +1481,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let think = |text: &str, secs: Option<u64>| Block::Thinking {
             text: text.into(),
@@ -1553,6 +1576,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let blocks = vec![
             Block::Thinking {
@@ -1599,6 +1623,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let hunk = Hunk {
             old_start: 1081,
@@ -1679,6 +1704,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let hunk = Hunk {
             old_start: 1,
@@ -1725,6 +1751,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let img = || {
             Block::Attachment(Attachment {
@@ -1840,6 +1867,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         assert_eq!(fold_key(&mk("Read")), "read");
         assert_eq!(fold_key(&mk("Grep")), "read");
@@ -1925,6 +1953,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         };
         let bare = Block::Thinking {
             text: "x".into(),

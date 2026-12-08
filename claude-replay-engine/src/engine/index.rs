@@ -188,6 +188,7 @@ mod tests {
             saved_output: None,
             background_output: None,
             saved_copy: None,
+            resumes: None,
         }
     }
 
