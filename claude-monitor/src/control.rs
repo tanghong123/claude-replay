@@ -5768,11 +5768,16 @@ mod tests {
     fn a_2_1_339_tick_question_whose_cursor_never_reaches_submit_gets_no_enter() {
         let start = dialog_fixture("question-339-multi.txt");
         let one = start.replacen("[ ] Plot A", "[\u{2714}] Plot A", 1);
-        let both_pointed = dialog_fixture("question-339-multi-on-submit.txt").replace(
+        let on_submit = dialog_fixture("question-339-multi-on-submit.txt");
+        let both_pointed = on_submit.replace(
             "    1. [\u{2714}] Plot A",
             "  \u{276f} 1. [\u{2714}] Plot A",
         );
-        for after_tab in [one.clone(), both_pointed] {
+        // Each half of the wait on its own (#s904 review): no cursor on Submit and none on a
+        // choice; the cursor on Submit but the ticks no longer as asked.
+        let unpointed = on_submit.replace("  \u{276f}    Submit", "       Submit");
+        let other_ticks = on_submit.replace("[\u{2714}] Plot B", "[ ] Plot B");
+        for after_tab in [one.clone(), both_pointed, unpointed, other_ticks] {
             let w = HerdrWorld::new("sb");
             w.set(&blocked(), &start);
             let fp = w.shown().unwrap().fingerprint();

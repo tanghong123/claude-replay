@@ -255,10 +255,12 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     })?;
     let head: Vec<&str> = lines[top + 1..first].to_vec();
     // 2.1.339's question (#s903), told by its head: only there do ticks close with a Submit row.
+    // Its single-question head alone: a Submit row inside a question in parts was not measured
+    // (whether its Enter goes to the next part or submits them all), so there it is no dialog.
     let ask_layout = head
         .iter()
         .find(|l| !l.trim().is_empty())
-        .is_some_and(|l| ask_head(l.trim()).is_some());
+        .is_some_and(|l| matches!(ask_head(l.trim()), Some(Ask::One(_))));
     let (base, ..) = choice_line(lines[first])?;
     let mut choices: Vec<Choice> = Vec::new();
     let mut submit = None;
@@ -328,6 +330,19 @@ pub fn parse(screen: &str) -> Option<Dialog> {
         .iter()
         .find(|l| !l.trim().is_empty() && !is_rule(l, '\u{2500}'));
     if choices.len() < 2 || after.is_some_and(|l| !is_foot(l)) {
+        return None;
+    }
+    // After a Submit row, no choice and no second Submit row (#s904 review): a description the
+    // agent wrote as such a row, a foot-like line after it, would end the list early, and the
+    // real rows below it, the cursor among them, would go unseen.
+    if submit.is_some()
+        && lines[end + 1..].iter().any(|l| {
+            let t = l.trim();
+            choice_line(l).is_some()
+                || t.contains('\u{276f}')
+                || t.trim_start_matches('\u{276f}').trim_start() == "Submit"
+        })
+    {
         return None;
     }
     // A numbered line between the top and the choices, outside a `╌` box: the run is not the
@@ -712,7 +727,8 @@ pub fn steps(d: &Dialog, answer: &Answer) -> Result<Vec<Step>, String> {
             // (a digit typed after it ticked nothing). Neither state is answered from here.
             if d.submit.is_some() {
                 if let Some(last) = d.choices.last() {
-                    let typed = last.checked == Some(true) && last.label != "Type something else";
+                    // Text there, ticked or not (#s904 review).
+                    let typed = last.label != "Type something else";
                     if last.cursor || typed {
                         return Err(
                             "the question's written answer is open or holds text: answer it in the session"
@@ -1331,14 +1347,25 @@ mod tests {
         // A list of ticks with no row of its own is no 2.1.339 layout known.
         let no_row = fixture("question-339-multi.txt").replace("       Submit\n", "");
         assert_eq!(parse(&no_row), None);
-        // A line just like the row among the choices (a description the agent wrote) leaves a
-        // choice after it: no dialog, whether it is drawn with the cursor or without.
+        // A line just like the row among the choices (a description the agent wrote, here under
+        // the second, so two choices are read before it) leaves a choice after it: no dialog,
+        // whether it is drawn with the cursor or without.
         for row in ["  \u{276f}    Submit", "           Submit"] {
             let early = fixture("question-339-multi.txt")
-                .replace("           By the hut.", row)
+                .replace("           Below the skua colony.", row)
                 .replace("       Submit\n", "");
             assert_eq!(parse(&early), None, "{row:?}");
         }
+        // Nor with a foot-like line written after it, the real rows below (#s904 review).
+        let faked = fixture("question-339-multi.txt").replace(
+            "           Below the skua colony.",
+            "  \u{276f}    Submit\n  \u{2191}/\u{2193} to navigate \u{b7} Enter to confirm \u{b7} Esc to cancel",
+        );
+        assert_eq!(parse(&faked), None);
+        // A Submit row in a question in parts was not measured: no dialog.
+        let parts = fixture("question-339-multi.txt")
+            .replace("  Ask \u{b7} Plots", "  Ask  Plots   Sheet   Submit");
+        assert_eq!(parse(&parts), None);
         // Only under 2.1.339's head: a 2.1.312 question whose last choice is described "Submit"
         // keeps its Tab.
         let described =
@@ -1368,6 +1395,11 @@ mod tests {
         );
         let holds = parse(&written).expect("a dialog");
         assert!(steps(&holds, &Answer::Choices(vec![1])).is_err());
+        // Text left there unticked holds too (#s904 review).
+        let unticked = fixture("question-339-multi.txt")
+            .replace("    4. [ ] Type something else", "    4. [ ] lichens");
+        let left = parse(&unticked).expect("a dialog");
+        assert!(steps(&left, &Answer::Choices(vec![1])).is_err());
     }
 
     /// #s903: the client's "Exit plan mode?" with no plan file is no dialog here: as captured it
