@@ -94,8 +94,9 @@ review this way. Design fixtures are written by hand.
 - **The session view reaches the page only through `viewRoot`, and the app's chrome through `page`**,
   never `document`, and it draws no class the collaboration app styles (`app-shell.md`).
 - **The shell's styles never reach into a guest.** A rule for the shell's chrome that names a
-  generic class (`.topbar`, `.iconbtn`) is scoped to the shell's own element: mdrev's toolbar in the
-  pane is a `header.topbar` too, and `#app .topbar` outranked mdrev's own rules (`phone.md`).
+  generic class (`.topbar`, `.iconbtn`) is scoped so it cannot match inside the guest
+  (`.workspace>.topbar`, never `#app .topbar`): mdrev's toolbar in the pane is a `header.topbar` too,
+  and `#app .topbar` outranked mdrev's own rules (`phone.md`).
 - **A phone is one media query, `PHONE_QUERY`** (`shared/capabilities.js`), written in both
   stylesheets and read by every JS check. Every `min-width` rule also carries
   `(min-height:501px)` or `(pointer:fine)`, unless it is `WIDE_PHONE_QUERY` exactly (`phone.md`).
@@ -120,8 +121,9 @@ review this way. Design fixtures are written by hand.
   touch the signing key or the policies on disk: they get fixed values, under `cfg(test)` or, for
   claude-monitor's, its `hermetic-tests` feature, which only dev-dependencies enable since with it
   every stamp is forgeable (`local-files.md`, `qoderwork.md`, `messages-from-others.md`, `relay.md`).
-- **A test's fake secret is assembled at run time**, never written whole: CI's `secrets` check runs
-  gitleaks over every commit, so a key-shaped literal fails it even in a fixture (`local-files.md`).
+- **A test's fake secret is assembled at run time**, never written whole: CI's
+  `secrets · blocked emails` check runs gitleaks over every commit, so a key-shaped literal fails it
+  even in a fixture (`local-files.md`).
 - **A case whose failure is a queued bug carries `known_red_<task>`**, which the gate skips until the
   fix removes the marker. The case is never weakened (`browser-tests.md`).
 - **A viewport bug is reproduced from the shortest synthetic transcript that shows it** before it
