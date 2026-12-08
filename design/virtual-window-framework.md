@@ -677,7 +677,8 @@ one, because two of them are reached by the rendering audit's synthetic clicks (
 the sliver nudge), and v1.254.0 is the record of what an invented stamp on that path does (six
 audit cases red on CI); the page passes it exactly where the old code stamped (`lastUserInput =` in
 `stepHead` / `pageTranscript`, `markIntent()` in the drag tick, `goToId`, `landOn`) and nowhere
-else; drops the pin first (`positionFor` returns the tail while following, and a jump is the reader
+else, save the classic page's `stepHead`, stamped since #s905, once its key stopped counting as a
+move of the view by itself; drops the pin first (`positionFor` returns the tail while following, and a jump is the reader
 choosing a place — I1); sets `P` to the destination, in the anchor form with the model form as
 `fallback` (`{source:"model", index, offset: −top}`, which is what `streamTop()+P()[ti]−top`
 computed); mounts around it (`rangeFor(P)`, with the caller's `dirtyFrom`); places through the one
