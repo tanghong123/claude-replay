@@ -4667,8 +4667,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // every transaction during an echo reported its distance as an I7 displacement.
   for (const read of [
     "const at = this.readTop(), lag = this.frame.scrollTop() - at;\n    const viewportTop = this.frame.viewportTop() - lag;",
-    "top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };",
-    "anchor.blockTop = row.top - viewportTop; }",
+    "top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };",
+    "anchor.blockTop = row.top - viewportTop; anchor.blockHeight = row.height; }",
     "return rangeForScroll(this.prefix, this.count, this.readTop() - this.contentTop(), this.frame.clientHeight(), this.overscan);",
     "const at = this.readTop(), y = at - this.contentTop();",
     "next.getBoundingClientRect().top - this.frame.viewportTop() + this.frame.scrollTop() - at",

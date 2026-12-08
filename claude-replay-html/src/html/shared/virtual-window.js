@@ -673,9 +673,10 @@ class VirtualWindow {
     }
     // Alongside the anchor, the model form of the same position (#191), read from the same sums,
     // now — before any rewrite moves them. It is the fallback if the anchor's identity is gone or
-    // names another record by the time it is placed (framework I12; #165).
+    // names another record by the time it is placed (framework I12; #165). The item and its row are
+    // each read with their height, so a change of width can scale where the reader is inside them
+    // (`rescaled`, #s913).
     const fallback = this.modelAnchor();
-    // Each with its height, so a relayout can scale where the reader is inside it (`rescaled`, #s913).
     const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
