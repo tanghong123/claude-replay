@@ -115,6 +115,10 @@ fn is_rule(line: &str, c: char) -> bool {
 /// it shows, the input box is drawn and no dialog stands in its place.
 const PROMPT: &str = "\u{276f}\u{a0}";
 
+/// The head of the dialog that leaves plan mode with no plan file (#s908), word for word.
+const BARE_EXIT_TITLE: &str = "Exit plan mode?";
+const BARE_EXIT_TEXT: &str = "Claude wants to exit plan mode";
+
 /// The tabs of a question with several parts: `←  ☐ Plots  ☒ Sheet  ✔ Submit  →`.
 fn tabs(line: &str) -> Option<Vec<Tab>> {
     let inner = line
@@ -243,16 +247,37 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             0
         }
     };
-    let widest = lines.iter().map(|l| rule_len(l)).max()?;
-    let top = (0..first).rev().find(|&i| {
-        rule_len(lines[i]) * 10 >= widest * 9
-            && lines[i + 1..first]
-                .iter()
-                .filter(|l| is_rule(l, '\u{254c}'))
-                .count()
-                % 2
-                == 0
-    })?;
+    // Leaving plan mode with no plan file (#s908) is known by its head, the client's two lines and
+    // nothing else, under a `▔` line and no rule (2.1.339) or the indented rule 2.1.337 draws
+    // under that line.
+    let exit_head = |i: usize| {
+        let said: Vec<&str> = lines[i + 1..first]
+            .iter()
+            .map(|l| l.trim())
+            .filter(|t| !t.is_empty())
+            .collect();
+        said == [BARE_EXIT_TITLE, BARE_EXIT_TEXT]
+    };
+    let exit_top = (0..first)
+        .rev()
+        .find(|&i| is_rule(lines[i], '\u{2594}'))
+        .filter(|&i| exit_head(i));
+    let top = match exit_top {
+        Some(i) => i,
+        None => {
+            let widest = lines.iter().map(|l| rule_len(l)).max()?;
+            (0..first).rev().find(|&i| {
+                rule_len(lines[i]) * 10 >= widest * 9
+                    && lines[i + 1..first]
+                        .iter()
+                        .filter(|l| is_rule(l, '\u{254c}'))
+                        .count()
+                        % 2
+                        == 0
+            })?
+        }
+    };
+    let bare_exit = exit_head(top);
     let head: Vec<&str> = lines[top + 1..first].to_vec();
     // 2.1.339's question (#s903), told by its head: only there do ticks close with a Submit row.
     // Its single-question head alone: a Submit row inside a question in parts was not measured
@@ -379,7 +404,13 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     // 2.1.339's question (#s903), told by its own head: its last choice is the written answer.
     let mut asked_339 = false;
     // A question's own markers decide first, so one worded "Do you want …?" stays a question.
-    if let Some(ask) = ask_head(first_line) {
+    if bare_exit {
+        // Its Yes is the leave itself, as a plan's is; a digit picks at once (measured: 1 left
+        // plan mode, 2 stayed in it), so it is answered as a plan with nothing to show.
+        d.kind = Kind::Plan;
+        d.title = BARE_EXIT_TITLE.into();
+        d.text = BARE_EXIT_TEXT.into();
+    } else if let Some(ask) = ask_head(first_line) {
         // Its ticks are submitted from their Submit row: without one they are no layout known.
         if multi && submit.is_none() {
             return None;
@@ -1402,16 +1433,47 @@ mod tests {
         assert!(steps(&left, &Answer::Choices(vec![1])).is_err());
     }
 
-    /// #s903: the client's "Exit plan mode?" with no plan file is no dialog here: as captured it
-    /// draws no `─` rule, so no top is found, and under a rule further up (a stale box, a reply's)
-    /// what it asks, "Claude wants to exit plan mode", is no question, permission or plan this
-    /// reads.
+    /// #s908: the client's "Exit plan mode?" with no plan file is a plan with nothing to show,
+    /// known by its two lines alone, whatever line is drawn over them.
     #[test]
-    fn a_2_1_339_bare_exit_from_plan_mode_is_no_dialog() {
+    fn leaving_plan_mode_with_no_plan_file_is_answered_as_a_plan() {
+        // 2.1.339 draws it under a `▔` line alone, 2.1.337 with an indented rule under that line
+        // and no foot (both measured: a digit picks at once, 1 left plan mode, 2 stayed in it).
+        for name in ["plan-exit-no-file-339.txt", "plan-exit-no-file-337.txt"] {
+            let d = parse(&fixture(name)).expect(name);
+            assert_eq!(d.kind, Kind::Plan, "{name}");
+            assert_eq!(d.title, "Exit plan mode?");
+            assert_eq!(d.text, "Claude wants to exit plan mode");
+            assert_eq!((d.plan_file.as_deref(), d.detail.as_str()), (None, ""));
+            let offered: Vec<u32> = d.offered().map(|c| c.n).collect();
+            assert_eq!(offered, [1, 2], "{name}");
+            assert!(d.choices.iter().all(|c| !c.free_text));
+            assert_eq!(
+                steps(&d, &Answer::Choice(2)).unwrap(),
+                [Step::Type("2".into())],
+                "{name}"
+            );
+            assert!(steps(&d, &Answer::Text("not yet".into())).is_err());
+        }
+        // A wider rule above it, where the screen still holds one, changes nothing.
         let exit = fixture("plan-exit-no-file-339.txt");
-        assert_eq!(parse(&exit), None);
         let rule: String = std::iter::repeat_n('\u{2500}', 119).collect();
-        assert_eq!(parse(&format!("{rule}\n{exit}")), None);
+        let d = parse(&format!("{rule}\n{exit}")).expect("a dialog");
+        assert_eq!(d.kind, Kind::Plan);
+        // Only that head, word for word, is this dialog: a word or a line more is no dialog.
+        for other in [
+            exit.replace("exit plan mode\n", "exit plan mode now\n"),
+            exit.replace(
+                "   Exit plan mode?\n",
+                "   Exit plan mode?\n   And deploy the release.\n",
+            ),
+            fixture("plan-exit-no-file-337.txt").replace(
+                "   Exit plan mode?\n",
+                "   Exit plan mode?\n   And deploy the release.\n",
+            ),
+        ] {
+            assert_eq!(parse(&other), None);
+        }
     }
 
     /// #s904: 2.1.339's plan approval asks "Would you like to proceed?" alone (2.1.312 said a plan

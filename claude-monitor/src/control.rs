@@ -3509,7 +3509,8 @@ mod tests {
 
     /// #s867: no dialog screen in this repository is a box, and the one screen without a dialog
     /// is. These are the real screens `dialog.rs` is built on (2.1.312's 19: 18 that are no box,
-    /// and `no-dialog.txt`, which is one; and 2.1.339's 12, #s903 and #s904, none a box), so this is the
+    /// and `no-dialog.txt`, which is one; 2.1.339's 12, #s903 and #s904, and 2.1.337's "Exit plan
+    /// mode?", #s908, none a box), so this is the
     /// dialog leg of the guard answered from measured screens rather than from shapes I invented.
     ///
     /// It also pins WHICH test does the refusing, because that turned out not to be the one the
@@ -3760,10 +3761,11 @@ mod tests {
             );
             dialogs += 1;
         }
-        // 2.1.312's 18 and 2.1.339's 12 (#s903, #s904). 2.1.339's "Exit plan mode?" draws no `─`
-        // line, only a `▔` top, which is what the search must stop at; its plan approval draws
-        // its `─` rule indented under one.
-        assert_eq!(dialogs, 30, "every real screen that is no box was read");
+        // 2.1.312's 18, 2.1.339's 12 (#s903, #s904) and 2.1.337's "Exit plan mode?" (#s908).
+        // 2.1.339's "Exit plan mode?" draws no `─` line, only a `▔` top, which is what the search
+        // must stop at; its plan approval and 2.1.337's "Exit plan mode?" draw their `─` rule
+        // indented under one.
+        assert_eq!(dialogs, 31, "every real screen that is no box was read");
         // And only there: such a line ABOVE a live box, as a dialog that went leaves it in the
         // scrollback, leaves the box read as it is.
         let plan_top: String = std::iter::repeat_n('\u{2594}', 119).collect();
