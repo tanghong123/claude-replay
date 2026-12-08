@@ -259,12 +259,21 @@ struct Report<'a> {
 /// or a cancel comes from `sender=system` in two fixed wordings that name the child by id.
 /// Everything else, the browser host facts a browser sub-agent sends (`sender=system`,
 /// `[BROWSER_HOST_FACTS subagent=<id>] …`) among them, says nothing about a child's state.
+///
+/// A step holds ONE message (every one of the 38 reports measured was a step of its own), so
+/// only the first header after the open tag is read, and the text runs to the LAST closing tag,
+/// which a report quoting the tag keeps whole. The header is the open tag's that a header
+/// follows, so a preamble naming the tag does not hide it. Anything off the measured shape (a
+/// header split otherwise, another wording of an error or a cancel) reads as no report, which
+/// leaves the child running rather than ending it on a guess.
 fn report<'a>(content: &'a str) -> Option<Report<'a>> {
     const OPEN: &str = "<SYSTEM_MESSAGE>";
-    let start = content.find(OPEN)? + OPEN.len();
-    let (inner, _) = content[start..].rsplit_once("</SYSTEM_MESSAGE>")?;
-    let header = inner.trim_start_matches(['\r', '\n']);
-    let rest = header.strip_prefix("[Message] timestamp=")?;
+    let rest = content.match_indices(OPEN).find_map(|(at, _)| {
+        content[at + OPEN.len()..]
+            .trim_start()
+            .strip_prefix("[Message] timestamp=")
+    })?;
+    let (rest, _) = rest.rsplit_once("</SYSTEM_MESSAGE>")?;
     let token = |rest: &'a str, key: &str| -> Option<(&'a str, &'a str)> {
         let (value, rest) = rest.split_once(' ')?;
         (!value.is_empty() && !value.contains('\n'))
@@ -1298,5 +1307,97 @@ mod coverage_tests {
         assert_eq!(failed.result.as_deref(), Some("spawn quota exceeded"));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::{report, Report};
+    use claude_replay_engine::seam::AgentStatus;
+
+    const CHILD: &str = "aaaaaaaa-1111-2222-3333-444444444444";
+
+    fn wrapped(preamble: &str, header_and_text: &str) -> String {
+        format!("{preamble}<SYSTEM_MESSAGE>\n{header_and_text}\n</SYSTEM_MESSAGE>")
+    }
+
+    fn line(sender: &str, text: &str) -> String {
+        format!(
+            "[Message] timestamp=2026-12-08T09:00:05Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={text}"
+        )
+    }
+
+    fn done(result: Option<&str>) -> Option<Report<'_>> {
+        Some(Report {
+            child: CHILD,
+            status: AgentStatus::Completed,
+            result,
+        })
+    }
+
+    #[test]
+    fn a_report_reads_its_whole_text_to_the_last_closing_tag() {
+        let quoting = wrapped(
+            "",
+            &line(CHILD, "It ends with </SYSTEM_MESSAGE> in a quote.\nDone."),
+        );
+        assert_eq!(
+            report(&quoting),
+            done(Some("It ends with </SYSTEM_MESSAGE> in a quote.\nDone."))
+        );
+        // An empty report still ends the round, with nothing to show.
+        assert_eq!(report(&wrapped("", &line(CHILD, ""))), done(None));
+        // Windows line ends around the header and the text.
+        let crlf = format!(
+            "<SYSTEM_MESSAGE>\r\n{}\r\n</SYSTEM_MESSAGE>",
+            line(CHILD, "ok")
+        );
+        assert_eq!(report(&crlf), done(Some("ok")));
+    }
+
+    #[test]
+    fn a_preamble_naming_the_tag_does_not_hide_the_header() {
+        let content = wrapped(
+            "Messages arrive wrapped in <SYSTEM_MESSAGE> tags.\n",
+            &line(CHILD, "ok"),
+        );
+        assert_eq!(report(&content), done(Some("ok")));
+    }
+
+    #[test]
+    fn anything_off_the_measured_shape_is_no_report() {
+        for content in [
+            // No closing tag.
+            format!("<SYSTEM_MESSAGE>\n{}", line(CHILD, "ok")),
+            // No header after any open tag.
+            "<SYSTEM_MESSAGE>\nplain words\n</SYSTEM_MESSAGE>".to_string(),
+            // The header split otherwise: two spaces, a key out of order.
+            wrapped("", &line(CHILD, "ok").replace(" sender=", "  sender=")),
+            wrapped("", &line(CHILD, "ok").replace(" priority=", " level=")),
+            // A header cut across lines.
+            wrapped("", &line(CHILD, "ok").replace(" priority=", "\npriority=")),
+            // The system's error and cancel wordings with another tail after the id.
+            wrapped(
+                "",
+                &line(
+                    "system",
+                    &format!("The subagent R (research) with id \"{CHILD}\" was paused."),
+                ),
+            ),
+            wrapped(
+                "",
+                &line("system", &format!("Subagent \"{CHILD}\" has been paused.")),
+            ),
+            // Host facts from the system.
+            wrapped(
+                "",
+                &line(
+                    "system",
+                    &format!("[BROWSER_HOST_FACTS subagent={CHILD}] viewport"),
+                ),
+            ),
+        ] {
+            assert_eq!(report(&content), None, "{content:?}");
+        }
     }
 }
