@@ -526,8 +526,9 @@ fn a_preview_whose_history_answers_after_the_first_poll_still_polls_for_nothing(
     polls_for_nothing("mdrev-poll-slow", 3876, Some((8000, 1000)));
 }
 
-/// How many reads of the text one mount of the viewer makes with no tag (the pinned 1.1.95's
-/// client, measured by the frames each read came from and read off its bundle): the client's `doc`
+/// How many reads of the text one mount of the viewer makes with no tag (1.1.95's client, measured
+/// by the frames each read came from and read off its bundle; unchanged at the 1.1.96 pin, #s907,
+/// whose poll cases pass on it): the client's `doc`
 /// twice, the history check twice (the head commit's text, once per page, and the file's), the
 /// watch's first look, and the poll loop's first look when it goes out before that one has
 /// answered. Every other read is a poll with the tag. A viewer that re-read the whole body in a
