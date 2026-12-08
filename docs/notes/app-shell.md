@@ -1,0 +1,137 @@
+# The app shell
+
+How agent-monitor's page is built: the session view and the app around it, how they share a window, the sidebar head, the generated stylesheets, the shared modules, the kit and the node contract. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+`agent-monitor` serves ONE frontend, the **app shell** (`claude-monitor/src/ui.rs` +
+`src/codex-ui/*`). The classic rail-and-iframe page it once switched with, its `ui.json`
+preference, `/api/ui` and `agent-monitor-v2` were retired by #s98 (design/classic-view-deprecation.md
+stage 3, after the v1.376.0 notice): `/` and `?ui=classic` both serve the app shell, a `ui.json` left
+behind is ignored, and `/api/ui` answers 404. Stage 4 (#s99) took `/session`, the session view
+the classic hosts framed, which answers 404 now, with its `PageChrome` options and export.js's
+artifacts mode. "The classic page" below means export.js, the offline viewer's page (`agent-replay --html`,
+`--dump-html`), which stays and is the browser suite's reference.
+**The session view is a module of its own** (#s429, `design/session-view-component.md`, embedding's
+step 4): `session-view.js` holds the transcript, the turn bar and search, the outline panes, the
+artifact pane, the compose box and the phone dock and sheets, behind `mountSessionView(element,
+options)`; `app-mount.js` keeps the app around it (the session list, the drawer and rail, the brand,
+the theme, the session search and the toast) and mounts it, behind `mountApp(element, options)`
+(#s551, `design/app-mount.md`: once per page, never undone, its options one list it refuses any
+other name by, and a refused call draws nothing); the monitor's page carries an empty wrapper,
+`#appMount`, which `app.js` mounts the web app into with the page's own server and version. What a
+host may change is the view's options
+(stage 6; the doc comment over `mountSessionView` is the reference, every name is in `MOUNT_OPTIONS`
+and any other is refused, and the contract's mount interface cases hold them): `theme`; `show`, the
+optional controls by name (`reading`, `history`, `detach`, each shown unless `false`, booleans only;
+a control off is not drawn and takes no key; the app passes none); and `keyboard`, `"engaged"` by
+default (the view binds its keymap in the capture phase and answers, as the pane's image viewer
+does, only while the reader's last press or focus is inside it, as mdrev does, and so does the
+Escape that closes its layers, except a layer a hover holds open and an Escape the focus inside
+the view receives, #s535, #s560) or `"page"`, the
+app's: the view binds none and the app's one keymap at the document routes keys to the handle's
+`keys` (either way a MOUSE's press in the transcript focuses the transcript itself, with no ring, so
+Safari's keys reach it whatever a growth redraws; a finger's or a pen's tap, a press on its scrollbar
+and one inside a box that scrolls on its own, sideways or, under a max-height, down, do not,
+#s488); and `room`, a function answering how much wider the host could make the view by narrowing
+what it lays beside it (the app: its list's width less 232; 0 without it, #s476). What the view
+tells its host comes out as optional handlers with plain data, never a node (`onTitle`, `onTurn`,
+`onInfo`, `onFile`, `onLinkCopied`, `onToast`, and `onOutline`, `{wanted}`, the reader's outline
+choice, said once as the mount returns and on each press that changes it, never for a fold the width
+forced, #s479), through one emitter that reports a handler's throw rather than raising it and holds
+what is said during the mount until it returns: the app passes all seven; its toast and `onOutline`
+(which lays out its list again) do something, and the rest are no-ops: the view draws its own top
+bar in the app as in a host, on a phone too, since the phone reader is the view's own (#s781;
+`the_app_shell_hears_what_its_session_view_tells_its_host` records the events on their way to the
+app's handlers). **The owner's order** decides how the session, the right pane, the outline and the
+list share a window (#s431 stage 3, `design/pane-layout.md`, #s462 and #s472–#s480): the session at `M`
+(480px), the pane beside it at `M`, the outline's glyphs in their column, the list (232px at least),
+the outline (290px), each shown where it fits beside the parts before it, the rest going to the
+session and the pane by the share the pane's drag sets (`am-demo-pane-share`, equal until dragged).
+`pane-layout.js` decides it: `arrangeView` for the view from its own box (its rules read the `pl-*`
+classes it sets), `arrangeApp` for the app's list from the window (`#app.app-drawer`, the rail, or
+the list at a width; the app's phone rules read `app-drawer` and the view's `pl-phone`); the app lays
+its list out again at every change of the root's width, also one no `resize` announces (#s593:
+Safari's page zoom on an iPad fires none), and reads a short screen from the phone query's own
+`max-height:500px`, never `innerHeight`, which the iOS app's web view reported 60 to 90 ms late as the
+keyboard went down, leaving the list a drawer (#s650). With a mouse
+the rail lasts down to 554px and the drawer is below it; a collapse the reader makes is remembered,
+and a fold the width forced comes back with the room. A host's page must still carry the compose box's write-mode and confirm
+elements the doc comment names (stage 7 passes them in). The reading tokens
+(`--code-size`, `--measure`) are the view element's; `grid` (the app's `#app`) is still the box a
+phone's sheets are measured against and the keyboard ride moves. Two rules hold every shell module (`ui.rs`
+`the_shell_reaches_the_page_only_through_its_root`): the view finds its elements, focus, floating
+layers, stylesheets, measured properties and theme through `viewRoot`, and the app's chrome through
+`page` (`view-root.js`), never `document` itself, so it assumes nothing of a host's page (there is no
+shadow root: the owner chose prefixed styles, #s438); and the
+view keeps its own state as classes on its element `#sessionView`, a rule's negated twin reading
+`#sessionView` too. The element is a box (#s431 stage 1, `design/pane-layout.md`): it lays out the
+session, the resizer and the right pane in a grid of its own, in the app as in a host, and its width
+is its track's, never its content's (`contain: inline-size`); `#app`'s grid holds the list and the
+view, and the pane's open, full and resizing states are still copied onto `#app` for the app's rules
+that reach in. Its server's facts
+(paired, version, the mdrev pin) come from the backend handle. **The view imports no store of the
+app's** (#s429 stage 7): `state.js` is the app's (the index, ⌘K's results, write mode), the view
+makes its own as it mounts (`view-state.js`, the compose box's `compose`), and write mode and the
+grant's confirm come in as its `write` option, so a host page carries nothing of ours; every
+listener the view binds on the page takes its `signal`, and its timers and observers go through the
+names `mountSessionView` declares, so `unmount()` stops them all; the modules under it stop their
+own (`destroy`), and work still out when it is called (a send, a grant, a confirm, a dialog's read,
+a download, a server search) checks that the view is still mounted before it touches anything, since
+the view finds its elements by id and a remount in the same element reuses the ids. After the
+unmount every handle member is a no-op (`fenced`). The native frontend tests
+(`codex_*.test.mjs`) run module SOURCE with imports stripped, so a new import needs the real module
+in their context (`VIEW_ROOT` there) and only the workspace `cargo test` runs them.
+**The sidebar head is TWO LINES by construction** (#223): the brand takes the first, the controls
+take the second and wrap within it. They never share a row, at any width. Below `SIDEBAR_TIGHT`
+(272px) the shell wears `sidebar-tight`, which squeezes the head's padding, the gaps and the glyphs
+so all five stay inside the sidebar at its 232px minimum (#210). Nothing is hidden at any width; a
+new control in that row is measured against the minimum, not the default, and the case
+(`the_app_shell_resizes_the_session_list`) hit-tests every control there rather than eyeballing it.
+
+`src/codex-ui/{reference.css,reference-shell.html,icons.js}` are **generated**, extracted
+byte-for-byte from `design/agent-monitor-codex-demo.html` by
+`scripts/extract-agent-monitor-demo.mjs` and checked by two tests. Never hand-edit them: change
+the demo and re-run the script. Production-only chrome (the session filter, the compose box's image
+controls) is layered on at runtime by the shell's own scripts and `production.css`, so the
+extraction stays exact. **The page loads neither `reference.css` nor `production.css`** (#s429 stage
+5b): the same script DERIVES `app-shell.css` (the app's chrome and the page's), `session-list.css`
+(the session list's, every rule hung on `#sessionList`, linked between the two, #s430 stage 3) and
+`session-view.css` (the session view's, every rule hung on `#sessionView`) from those two, through
+`scripts/session-view-css.mjs`, and the contract requires the byte match. A rule is still written in
+`production.css`; then run the script. A new class the app draws goes in one of the classifier's
+lists, which the contract checks against `app-mount.js` and the shell (which the mount draws from
+`app-shell-markup.js`, generated beside `app-shell.html` and held to it byte for byte). **The view draws no class the
+collaboration app styles in its own page** (#s438, where the view sits in a pane and a host's
+`.primary{…}` would reach ours by class): the view's are `sv-session-main`, `sv-task-card` and its
+`sv-task-card-*` family, `sv-pinned` and `sv-primary` (the app's confirm button keeps `.primary`),
+and it draws no `.hint` (the app's ⌘K hint keeps it) and no `.crumbs`; `ui.rs` refuses the six bare
+names in `session-view.css`, and the contract refuses them in the view's modules.
+
+**Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
+`design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
+serves each unchanged as an ES module at `/monitor-ui/shared/<name>.js` (`ui::asset()`), and the
+html crate INLINES each into its self-contained pages ahead of `export.js`
+(`html_export/shared.rs`), where export.js reads it as `window.__shared.<name>`. The inliner is
+textual, so a shared module keeps two conventions, held by tests: no imports, and exactly one
+trailing `export { … };` line. A new module is one row in `SHARED` (`shared.rs`); the monitor's
+import-closure test and the html crate's convention test cover the rest. `claude-monitor/src/codex-ui/shared` is a SYMLINK to that directory, there so
+node (the contract test imports `components.js`, which imports `./shared/…`) and editors resolve the
+relative paths; the served bytes still come from the html crate through `ui::asset()`.
+
+**The kit** (#s432, `design/embedding.md` "Delivery"): each release publishes
+`agent-monitor-kit-<version>.tar.gz` and its `.sha256` (`scripts/kit.sh`, run by the Release
+workflow), the two components for a host to mount from a pinned release. Its `bundle/` is
+`claude-monitor/kit/index.js` and every module that imports, walked from it and taken from `ui::asset()`
+byte for byte (`src/kit.rs`), so a new import joins the kit by itself; the walk also starts from
+`kit/native-app.js`, the second entry (#s551): `mountApp`, the whole web app for the native app,
+which `package.json` does not export and nothing declares (`APP_WITHHELD` in `kit.rs`, kept in step
+with the mount's own `MOUNT_OPTIONS`), with `app-shell.css` beside the two components' stylesheets; a new mount option or optional
+control goes in `kit/index.d.ts` too (`the_declarations_follow_each_components_options` refuses one
+missing), and the guide (`kit/embedding-guide.md`) says it for a host. The kit offers only what the
+owner ruled a host may change and what mounting needs: an option it withholds (`VIEW_WITHHELD`,
+`LIST_WITHHELD`, `DETACHED_WITHHELD` and `HANDLE_WITHHELD` in `kit.rs`: the frame, the app's own
+chrome, `keyboard`'s `"page"` mode, a tab's `assets` and `frame` (#s817), the handle's `local`
+(#s816), each the native app's) is offered only once the owner rules on it.
+
+`claude-monitor/tests/ui_contract.mjs` holds the frontend contract that only JS can answer.
+It runs from `cargo test` (via `tests/ui_contract.rs`, which SKIPS when node is missing) and as
+its own mandatory CI step.

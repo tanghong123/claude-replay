@@ -1,0 +1,134 @@
+# How a session's records reach the page
+
+The append-only stream and its one exception, the tail-first open, records by turn and the turn index, and search on the server. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+The stream is **append-only almost always, and the exception matters** (#165). A live delta
+carries `changed_from` — the index from which records were REWRITTEN — and the one thing that
+routinely makes it non-zero is a QUEUED prompt being picked up: the marker for it disappears and
+every marker still queued behind it shifts up a slot, so `[…, queue"second", queue"third"]`
+becomes `[…, queue"third", user"second"]`. Record ids are `b{n}` from a positional counter, so
+after that rewrite the SAME id names a DIFFERENT record — an anchor held across it resolves, to
+the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
+viewport anchor, a height cache, an incremental index) has to survive this.
+
+**A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the
+owner chose option A): the app shell's first pull asks for the last 512 KB of the committed log
+(`tail=`, honoured on a log over twice that), draws it, and reads the head behind it. Until it lands,
+the head's slots hold the one `PENDING` placeholder and the projection shows them as a short "Loading
+earlier turns" card — the page goes no further up, as a chat app's history does. The head replaces
+the placeholders IN PLACE (record indices never move), but the engine's items are UNITS, so the
+landing is a PREPEND: `recordsChanged` takes `{from, shift}` and translates the reader's `P0` to the
+moved index space (a reader on the card re-anchors on the turn below it). Without that, the anchor's
+key is found at a new index, which reads as the #165 identity shift and falls back to a position
+`shift` units wrong. The history records the shift, and the sandbox counts the landing as part of the
+open. **The landing waits for a STILL view** (#340): on iOS a fling glides on for seconds after the
+finger lifts — scroll events, no input — and an offset written into the glide does not stick (it
+carries on from its old offset, which in the landed page is a turn near the start; the owner's export
+read turn 4, then bounced to 82). So `updateRecords` holds a prepend, and every later snapshot with
+it, until `Viewport.whenStill` (no scroll event for 200 ms, no finger down, and two reads 50 ms apart
+agreeing); `a_phone_fling_keeps_its_turn_when_the_head_lands` emulates the glide on a 16 ms timer.
+**The engine writes nothing into a touch glide** (#372, `design/virtual-window-framework.md` §4.3):
+from the finger's first `touchmove` (#s25: a TAP is not a glide — it began at `touchstart`, and a tap
+that opened the phone pane re-anchored the reader turns back) until `whenStill`, a correction is absorbed into the top pad (`padDebt`, carried by
+`contentTop`) or, if the pad cannot hold it, yielded; estimates and the tail wait, and so does a
+head landing (`updateRecords` holds on `viewport.touchGlide` as well as the scroll clock, which hears a
+glide only as fast as its events arrive — `a_phone_fling_heard_late_still_holds_the_head`); one
+`settle` write pays the debt once still. The owner's export (`fixtures/history/phone-jitter-app.json`, the turn
+swinging 444↔405) replays in `sandbox_phone_jitter_app_replays`; a touch gesture replays as an
+iOS-style glide (`harness::touch_glide`: offset writes from the glide's own position with a scroll
+event per frame — without that event a headless tab hears the glide lazily, which invents failures).
+The preview pane remeasures the transcript only when it changes the transcript's WIDTH (#s25,
+`paneLayoutChanged` in `session-view.js`): on a phone and below 1180px it is an overlay, and a remeasure there
+only threw every measured height away (`a_phone_reader_who_opens_a_file_and_closes_the_pane_…`).
+While the head is still coming the phone's Turns count is the highest turn NUMBER drawn (#342). The
+classic page never asks for a tail and is unchanged. **The head comes in ranges** (#s274, Hong on a
+phone over the tailnet: the head climbed to 48% and fell back to 1%, again and again, because one
+`/records` read of it restarted from the top after every drop): `RecordStore.loadHead` reads at most
+`HEAD_PIECE_BYTES` (1 MiB; `?headPiece=` for a case) a range, parses each record as it completes and
+starts the next range at the first record it has not finished, so the progress only climbs. **A
+`/records` reply is always whole records** (`RecordStore::read_records`): an end inside a record is
+carried on to its end and a start inside one is refused (400), because secret masking (#365) reads a
+JSON string's quotes from the first byte of a reply; a reply cut inside a record carried a private
+key's body to the phone unmasked (`a_masked_piece_of_the_record_log_shows_no_part_of_a_secret`). A
+409, a head that does not parse or one whose count differs starts the session over
+(`app_shell_head_cut_mid_transfer_goes_on_from_the_record_it_was_reading`). **The turn index**
+(#s276, `design/slow-links.md` stage 1) is the log's map: a sidecar `records.index` beside
+`records.jsonl`, one JSON line per committed record (its offset and a fingerprint; a turn opener's
+number, kind, label, time, sender and quoted reply; its tool calls by name, nested ones included;
+a compaction's head; the paths it offers with their stamps; its artifacts), read off the RENDERED
+record by the page's own rules (`turn_index.rs`). It grows in `RecordStore::put` and is cut in
+`cut_to`, the one seam every cut of the log goes through; a log from before it, or one that grew
+while it lagged, is indexed from the log at the next read (117 MB in 0.22 s, measured). `/turn-index
+?session=&epoch=&upto=` answers for the records BELOW `upto` exactly, since a turn can straddle the
+head's boundary (409 on a stale epoch, masked and gzipped like `/records`). The page asks for it
+beside the head and uses it only while the head is out: the Turns pane lists every turn and
+compaction (those still coming marked `outline-turn-pending`, a tap on one held until it arrives,
+unless the reader moves first), and the turn count, the tool letters and counts, the artifact
+roster and a link to a file the head offered are the whole session's
+(`app_shell_lists_the_whole_session_before_the_head_lands` reads them held, then landed, and
+compares). Search still reads the records (stage 3). Without the index (a refusal, five failed
+reads) the page reads the tail as before (`a_phone_tail_first_open_counts_the_whole_session`
+refuses it). **Records by turn** (#s277, `design/slow-links.md` §6, Hong's #s279: stage 2) is every
+reader's path: first a reader's across a network, and the desktop's too since #s769 (D3's second
+half, §6.7); `?windowed=0` gives a case stage 1, which is also every page's fallback when the index
+cannot be read. When the index lands, the card gives way to the units every earlier turn will
+make, keyed as they will be: the index reply carries each record's kind, commentary bit and id
+(`facts`), and the page's own `buildUnits` groups them (`Projection.stub`); a unit owes (`owed`)
+until its last record is here, and is a PLACEHOLDER (`placeholderUnit`, `placeholderAt`), which the
+engine draws at its height in the sums (margins included), never measures and never learns from,
+refitting the mounted ones wherever the applied estimate moves — except a group of steps that reaches
+into the tail (`live`: a tail that starts mid-turn holds no prompt), the live turn's, drawn with what
+has arrived; the landing tells the engine its new key (`renamed`), found by its first record. The store reads the head turn by turn from the index's map
+(`startReads`): a jump's turn first, then what the window shows (`wantWindow`, after every
+transaction), then the rest from the tail backwards, in pieces of `headPiece` whose records must be the
+ones the facts describe (else the session starts over), each waiting until the page takes it
+(`takeFills`). A read in that background order takes the untouched turns before its own with it, one
+range of at most `SPAN_BYTES` (256 KB; `?spanBytes=1` reads a turn at a time for a case), each ending
+where the next begins (#s785: one request per turn made a session of 10,000 small turns 4,873
+requests and over four minutes on a desktop); a turn the reader asks for is still read alone. A turn
+is read as its last record lands, before the page is told, and the head ends once every turn is read
+and every piece taken, whichever comes last (`endIfRead`, #s789: marked after the range's stream
+ended, the last piece went in with its turn unread and the head never ended, so search stayed on
+Enter). A fill is a rewrite in place of its own units (`Projection.fill`; a records change
+naming its run, `{from, to}`, redraws only that run); one that would redraw a mounted unit at or above
+the reader waits for a still view and no thumb held (D5). The pieces waiting go in in one pass, and
+what they change beyond their units (the task and agent targets, a link or held jump that can land,
+the panes, the filter and search) is worked out once for the pass (`afterFills`, #s769: a desktop
+reads the whole head, and about 260 pieces of a 147 MB session each working out the task targets
+over every record held were one 3.5 s task; `pieces_that_waited_go_in_together_and_the_targets_are_worked_out_once`
+counts them). A turn tap lands at once on its placeholder;
+a record jump (a task, an agent, an artifact, a link) reads its turn and lands when its unit is whole,
+unless the reader moves first (`jumpOrFetch`, `owedRecordFor`). While the head is out the index answers
+for the records below `upto` and the scans only for those above it (`scanFrom`). The pending card is
+an estimator kind of its own (it used to teach the process mean). A measure the observer delivers late,
+after the reader scrolled into a pad, mounts the window where they are. **A reader across a network
+keeps about 16 MB of the head** (#s285, §6.6; Hong on #s290, for a phone's memory: "Read up to about
+16 MB, then only what I visit"; a reader at the monitor's own machine reads the rest behind it, as it
+held every record before #s769, `KEEP_BYTES_HERE`): the
+background read stops before the turn that would take the head's reads past `KEEP_BYTES`
+(`?keepBytes=` for a case), every ask lapses after each transaction except what the window shows and
+the jump still waited on (`unwant`), a read starts once every ask made with it is in, and after each
+fill the read turns farthest from the reader go back to `PENDING` (`dropFar`, the store's `drop`),
+placeholders again under their keys at their measured heights: the sums do not move and nothing
+mounted is redrawn. Never a turn within twice the window's reach, the read in flight, one with a piece
+waiting to go in, or the head's last turn when the tail goes on with it. The counts, search and the
+filter answer for those records from the index and the server, so a drop changes none of them; the
+filter remembers what it opened (`filterSeen`). A task's "Go to the turn" trusts a held record only in
+the tail and otherwise asks the server's search for the latest record naming it, by its subject or
+`#<id>` (`findTaskRecord`; a TaskUpdate carries only the id). A
+head under the budget is read whole, as before. The cases are `tests/records_by_turn.rs` (ports
+2770–2779, 2782–2784, 2785–2789 and 2790, with a shim that queues the head's reads). **Search on
+the server** (#s278, `design/slow-links.md` §7, stage 3): while a records-by-turn head is out, search
+runs on Enter and the server answers for the records below `upto` (`/search?session&epoch&upto&q`,
+the page's structured query — needle, whole words, class mask, resolved tools — never the box's
+grammar, which stays the page's); the page counts the rest and sums (`remoteFound`: text and the
+filter keep an answer each, dropped with the index; "Searching…" until it lands, and after five failed
+asks, a 409 included, "earlier turns not searched"), the filter's matches include records still on
+their way, a step onto an unfetched hit reads its turn and lands on its mark (`landHeldJump`), and a
+step while the answer is out waits for that answer unless the reader moves or starts another search
+(`stepWhenFound`); any search a control starts submits the box as it stands. The server's matcher
+(`html_export/search_match.rs`) is `shared/search.js`'s matching half ported literally, and
+`parity_with_the_page` runs both (node) over the rendering audit's corpus and edge records for 4,000+
+queries; the reply quotes no text, and a client the mask policy covers (#365) is searched over masked
+records (`Request::masked`), or its counts would read a masked secret back. The rest of the slow-link
+work is `design/slow-links.md`.

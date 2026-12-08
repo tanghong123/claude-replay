@@ -1,0 +1,143 @@
+# The browser suite
+
+Running it on Linux and on a Mac, the harness every case uses, the case files and their ports, the rendering audit, the width study, scratch roots, and the hazards a case must avoid. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**The suite runs on Linux, and a Mac runs only the cases with a macOS half** (#s833, the owner,
+2026-12-04: headless Chrome on Linux, the Mac's cases once a day). `scripts/browser-suite.sh`
+runs every binary at once, each a lock of its own (`harness::serial`), so the suite takes as long
+as its longest binary; on Linux, where `target/` is too deep a path for Chrome's singleton socket
+(`TMPDIR` holds it there, 107 bytes at most), the cases' scratch goes in a folder of its own
+under `/tmp` (root's and sticky, as Codex native mode requires of a socket's every ancestor),
+removed at the end once a failed case's root is moved to `target/browser-suite/kept/`. It prints each
+binary's result and the failing cases' names, and an interrupt ends every binary's processes.
+`scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
+them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
+--all` runs, holds that list to the cases that name a `target_os`, both ways); they run once a
+day on main (the recurring task #s837), and for a change to macOS-specific code.
+`tests/harness/mod.rs` is the kit
+every case uses: `Stores` (a hermetic world of agent stores under the case's scratch root —
+nothing a case measures comes from this machine's sessions), record builders and
+`long_session`, `Monitor::spawn` (`agent-monitor` on the case's fixed port, reaped on drop; a missing binary
+PANICS naming the build — never a silent skip, which is how a blank shell once passed as
+13/16; a port another listener holds moves the monitor to one the kernel has free, with a
+stderr line naming the holder, and the spawn waits for the monitor's own "serving" line, so a
+case reads its address from the handle — `url`, `remote_url`, `port` — and never writes the
+number into one, which `no_case_writes_a_monitor_port_into_an_address` checks; scratch stays
+named for the number asked, #s495; a restart under an open page is `Monitor::respawn`, which
+brings the same monitor, its environment and arguments, back on the port the page is on, or
+fails at once naming that port's holder: a second `Monitor::spawn` on the case's number would
+move again, away from the tab), `chrome_tab()` — a browser with timer throttling off AND its first tab, the one way a
+case opens one (#343: `first_tab` launches again, up to four times with a stderr line each,
+when a fresh browser gives no tab — ~220 of ~230 failures across fifteen suite runs were that
+one error, "The event waited for never came", in runs of up to 22 cases; such a browser is
+dead, not slow, so waiting longer on it cannot help) — `track_idle` (#351, installed by every
+scenario page before its scripts: it knows every timer, interval, frame callback, fetch and body
+read the page has pending, and `window.__settle(ms)` resolves once nothing is due before the
+deadline AND two frames have passed since the last change; scenarios' `settle()` waits on it,
+capped at the old 700 ms — validated over 1,488 settles with no change after an early return; a
+tab rendering lazily, #204, gives no frames and so waits the full 700 ms as before;
+`CR_SETTLE_CHECK=<file>` re-runs that validation, `CR_PROFILE=<file>` times the settles) — `until`
+(panics with what it saw), and the
+two-surface vocabulary (`Surface::{Classic, AppShell}`, `turn_at_top`, `at_tail`, `scroll_by`,
+`jump_to_end`, `open_last_fold`, `LiveGrowth`). `tests/browser_follow.rs` holds the
+structural cases (the html server's viewport contract; `the_app_shell_*` on ports 2831–2836). `tests/files.rs` holds #272's file affordances on the app shell (2811–2814) and #374's handed
+files on a phone (2933), and
+`tests/unsigned.rs` the unstamped-path case on both pages (2815) — its own binary, because the
+signing key is read once per process and that case needs none; a case
+that clicks a reveal wraps the page's `fetch` so `/__reveal` is recorded, never sent — `open -R`
+must never run on the machine the suite runs on. `tests/scenarios.rs` holds scenarios written ONCE and run against BOTH pages —
+the classic page (the html server's `export.js`) is the reference, the app shell is held to
+the same assertions (ports 2851+). `tests/rendering_audit.rs` is the #174 rendering-control
+audit (ports 2951+), and it is a different instrument from a scenario: it serves the DERIVED
+corpus (`html_export::audit::audit_jsonl`, every `BlockKind` variant and every body part),
+snapshots EVERY longhand computed property of EVERY element under a record root, toggles one
+control, and diffs — so a control's reach is MEASURED rather than read off the stylesheet, and
+a rendering nobody remembered is inside the quantifier by construction. Its claims are written
+as predicates ("`−` changes `font-size` on every element inside a `[data-code]` container and
+on no element outside one"), never as selector lists, and each is verified by mutation in both
+directions. It also compares the two pages as a SET DIFFERENCE over cells keyed
+`<record id>|<group>` (a cell both pages draw where only one page's control reaches it is an
+equivalence gap, and the failure names the record, the role and the page that missed it), and
+asserts that a press whose effect set is EMPTY does not move the reader — at two widths and two
+themes, because cascade bugs hide at a narrow window and colour rules hide in the other theme.
+Arming PROVES the page is quiet first: a page still settling moves properties on its own, and
+the instrument cannot tell that from a control. Run it alone with `cargo test -p
+claude-replay-browser-tests --test rendering_audit -- --ignored`. A case on EITHER surface whose failure is a QUEUED bug carries
+`known_red_<task>` in its name: the gate skips it, the fix removes the marker, and the case
+is never weakened (the classic page is the reference, not an oracle — #71 is a classic-page
+bug the harness found). Scroll/viewport changes to `export.js` or `codex-ui/` extend the
+scenarios; a served module the shell imports must be registered in `ui::asset()` (an
+import-closure test walks the graph and checks every named import exists). The crate sits
+OUTSIDE `default-members` — its `headless_chrome` dep is the heaviest thing the workspace
+compiles, so the LOCAL root gates (`cargo test`, `cargo clippy --all-targets`) never resolve
+it; CI's `cargo test --all` compiles it, its clippy step lints it with `--all` (#318), and the
+`browser` job runs it (its one result, `browser (real Chrome)`, is a required check on main
+since 2026-11-30, Hong's choice on #s787 after #s770 measured it). Read Chrome's console
+before diagnosing a "timed out waiting for …" on a shell:
+`chrome --headless=new --enable-logging=stderr --v=0 <url>` prints `CONSOLE … Uncaught …`.
+**The width study (#s517)** is a study, not a gate: `cargo run -p claude-replay-browser-tests
+--example study_widths -- [--only <text>]` (after the release build above; port 3517) drives the
+app shell at a row of window sizes and the session view at a row of host-pane sizes, mouse and
+touch, the right pane shut and open, on the harness's hermetic world, and writes
+`target/study-widths/<run>/`: `report.md` (per cell the layout classes, each part's box, the
+chrome's controls a pointer cannot reach, how far what the view draws reaches past its edges, the
+text column), `contact.html` and an MP4 sweep per surface, which needs `ffmpeg` (without one the
+run says so at its start and skips only the videos). Each cell starts from a neutral page of the
+monitor's origin with storage cleared; a control in a layer parked by its own state (the shut
+pane, the shut drawer) is not checked and is listed in the cell's
+JSON. A cell the probe could not measure is flagged everywhere and the run exits 1. It is an
+example so the suite's `--ignored` runs never take it in; run it before and after a layout change
+to see what moved.
+
+**A case that reads the session TREE must say so**: the builders stamp a fixture in a fixed past
+hour, so it lands in the Idle bucket and the app shell's default filter (Active recently +
+Blocked, #202) leaves it out — `harness::show_every_session(&tab, url)` writes the shell's own
+remembered set and reloads. Fixtures that must be placed relative to now use `harness::at`,
+`rfc3339` and `rfc3339_secs_ago`; `CR_FIXTURE_DAY=YYYY-MM-DDTHH` pins the clock for a bisect.
+Waiting on the outline's drawers is `harness::until_drawers_settle` — the app's own settled
+signal (each open body painted at the height it declared), because `drawers-animating` clears
+260 ms after a toggle while the paint can land a second later, which reads exactly like a
+drawer that never opened.
+**A case that narrows the window past 1180px waits for `harness::until_preview_parked`** before
+it hit-tests anything: below that width the preview panel stops being a grid column and becomes
+a fixed overlay at z-index 50 that parks itself off-screen over a .22s transition, and a resize
+can start that transition late — measured, 600 ms after a resize to 820px the panel still sat at
+`translateX(0)` across the middle of the window, so a control under it (the transcript filter
+popover is z-index 48) failed its hit test and read as a control something had painted over
+(#211). Wait for the window to reach the new width first, or the wait answers about the old
+layout.
+**A CDP key press the page does not `preventDefault` never comes back up** (#270): with this
+headless Chrome one unhandled `x` became 2,177 trusted keydowns in 300 ms and kept repeating into
+fields typed later, whatever the keyUp carried and with no page code involved. A case asserting a
+key did NOTHING calls `harness::quiet_keys` first; a case typing INTO a field asserts `contains`.
+A killed run used to leave its browsers behind — a SIGKILL runs no `Drop` and macOS has no
+PDEATHSIG — and sixty such processes once exhausted the machine and took the session's
+background jobs with them. `chrome()` now names each profile `cr-browser-chrome-<launching
+pid>-<n>` under the workspace scratch and reaps, at launch, any marked process whose owner pid
+is gone. Both halves of the mark are required, so a suite running in parallel is never in range
+and the developer's own Chrome cannot be (#141). The profiles live under the scratch's
+`chrome.noindex/` (`harness::browser_profiles_root`, #s391), because Spotlight skips a folder
+named `.noindex` and read every write a browser case makes otherwise: over the 15 `files.rs`
+cases `mds_stores` and `mds` spent 118 s of CPU with the profiles straight under `target/`, and
+19 s under `chrome.noindex/`, about what an idle window of the same length costs.
+**A case's browser is a `harness::Chrome`** (#s614), headless_chrome's `Browser` behind a
+guard: Chrome keeps a singleton folder in the system temp folder (`getconf DARWIN_USER_TEMP_DIR`,
+whatever `TMPDIR` says) and removes it only when it exits on its own, and the crate's own drop
+SIGKILLs it, so every launch left one (75,886 on one Mac). The guard sends SIGTERM and waits for
+the process to exit before that drop (Chrome removes the folder first; on Linux it keeps it, in
+`TMPDIR`, the workspace's scratch, where `scripts/sweep-scratch.sh`'s age rule clears it), and the
+reapers SIGTERM a browser before they SIGKILL it.
+A launch through `harness::first_tab` is one whatever launched it; `CR_PROFILE` rows say how each
+end went.
+
+A full run leaves ~3.4 MB — except the browser
+harness's roots (`cr-browser-follow-<pid>-<case>`, `cr-browser-state-<pid>`,
+`chrome.noindex/cr-browser-chrome-<pid>-<n>`), one per case per run and ~0.3 GB for a walk over a long
+session. A case that PASSES removes its own as its `serial()` guard goes (#s142: a day's suites
+had left 741 of them, 13.6 GB); a failed case keeps its root for diagnosis, as `CR_KEEP_SCRATCH=1`
+keeps every root (where `scripts/browser-suite.sh` moved the scratch under `/tmp`, it moves a
+failed case's root to `target/browser-suite/kept/` before it removes that folder). The root holds each monitor's stderr (`monitor-<port>.stderr`, #s410): its
+refusal lines, and every owner wait of Codex native mode that refused or took over a second (the
+harness sets `AGENT_MONITOR_TRACE_OWNER`), which a native-mode case failing under load needs. What is left the sweep prunes by the LIVENESS of the pid in the name, not by
+age (#205: the age rule had kept 43 GB of them after one day's runs); a running suite's roots are
+never in range, so the sweep (or `scripts/sweep-scratch.sh` alone) is safe beside a live run. Everything else goes by age.

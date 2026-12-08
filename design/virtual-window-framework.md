@@ -548,7 +548,7 @@ anchor's identity is gone or names another record by index (I12); the engine's o
 recognised by the offset they wrote (`scroll:own`); the observer-driven converge (one pass per
 transaction, the seven timed passes gone); `owed`, `scheduleSettle`, `settleTimer`,
 `estimatesTimer`, `bottomTimer` and the #194 lo-hold deleted; `readerReshaped` no longer clears the
-input stamp. The trace became the transaction log (§4.6; CLAUDE.md has the vocabulary).
+input stamp. The trace became the transaction log (§4.6; `docs/notes/viewport.md` has the vocabulary).
 
 Three rules the design did not state, each found by a real-session probe on the day and each
 worth stating because the suite was green through all of them:

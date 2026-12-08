@@ -1,0 +1,200 @@
+# When the transcript format moves
+
+`--unknown` and its allow-lists, the record and usage key censuses, `--field-coverage` and its engine lines, and the sweeps over every store. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**`agent-replay --unknown` is the ten-second check** (#264). It parses transcripts and prints
+every shape the adapters did not recognise — a top-level record `type`, a `message.content[]`
+type, or a key inside `toolUseResult` — one row per shape with a count, the client version that
+wrote the first one and a session to open. Silence is the good answer.
+
+It exists because the format moved and we found out by eye, a week late: Claude Code began
+recording `toolUseResult.bashEditDiff` on 2026-09-13 (client 2.1.270) — a real unified diff for
+every file-editing Bash command — and `git log -S bashEditDiff` was empty, so 975 records across
+thirteen sessions carried a diff the page dropped in silence (#263).
+
+**The reporting rule is an ALLOW-LIST, and that is the whole design.** A census of the twelve
+largest sessions found **125 distinct top-level `toolUseResult` keys**; the Claude adapter read
+eight. "Report any key no code reads" would have fired on 117 on its first run — `isImage` 80,791
+times — and a log nobody can read is a log nobody reads. So `TOOL_RESULT_READ` and
+`TOOL_RESULT_KNOWN_IGNORED` (`agents/claude/model.rs`) are a snapshot of the vocabulary as of
+2026-09-20, and only a key outside both is reported. **Adding a key to the ignored list is a
+deliberate act** — it says "looked at it, it carries nothing we render" — and belongs in the same
+commit as the look that decided so, never in a sweep to quieten the output. That claim can be
+wrong: `answers` and `annotations` sat on the ignored list while the `AskUserQuestion` card read
+the reply out of the result's prose, which cannot carry a typed answer or a note, and the owner
+found an answer missing from the card (#280). They are read now, and so is `afkTimeoutMs` (#281:
+the card called a question the client had stopped waiting on "waiting"), so the list holds eleven.
+
+**A new top-level KEY on a record we read is a category too** (#361, `record.key`, named
+`<type>.<key>`): Claude Code's `promptId` sat on nearly every user record for weeks and no category
+could see it. The census is `RECORD_KEYS_COMMON`/`RECORD_KEYS_BY_TYPE` in the Claude adapter, scoped
+per record type (many keys are generic words), and the QoderWork family's own keys are known to its
+adapters and the Qoder store's alone (`FAMILY_RECORD_KEYS`). It walks every record's keys, so it
+runs only while the sweep asks (`unknown::watch_keys`): an ordinary parse pays nothing. (`promptId`
+itself was measured as a turn key and refused, #362: it groups the client's prompt cycles, not the
+reader's prompts.) The keys inside `message.usage` have a census of their own (#s882,
+`USAGE_KEYS_READ`/`USAGE_KEYS_KNOWN_IGNORED`, the family's in `FAMILY_USAGE_KEYS`), reported as
+`<type>.usage.<key>` beside `<type>.usage.iterations.<kind>`, so a money key a client adds is heard
+the day it arrives; three keys are known only for the values measured or priced, since another
+would be money the cost does not price: `fallback_credit` while null, `inference_geo` while
+`global`, `not_available`, `us` or null, `server_tool_use` while its counts are 0
+(`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
+
+**`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
+cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
+makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read
+(`COVERAGE_FIELDS`; Claude Code, Codex, the Antigravity CLI, Qoder and the QoderWork family), and
+the report gives each field's fill rate per client version, flagging the newest version that
+writes one clearly (`coverage::DROP`, 20 points) less often than the best version before it. Run
+over a window (`--since 14d`), a drop is the news: a client update stopped writing something the
+cost or a card reads. **A version is judged against its own ENGINE LINE alone** (#s855, Hong's
+choice on #s861): reading a version as one client's past holds while one agent means one client,
+and stops holding for a family that pools engines — Qwenwork picks an engine per chat, so a chat
+on its bundled opencode engine is mirrored under the ENGINE's version (45.4% of 4,246 answers
+carry `assistant.message.usage`, engine 1.18.18-beta-26111701) beside native chats under the
+CLIENT's (0 of 1,058, client 1.1.71), two lines of one agent that each read as the other's past.
+No choice of DENOMINATOR fixes it, which is why the fix is not a declaration: the counts never
+pooled, being keyed by version already, so the defect was in the COMPARISON. `TranscriptAdapter::
+coverage_line` answers which line a transcript belongs to (`None`, the default, is the one line
+every other agent has), `Tally::record` keeps its meaning and `record_in_line` carries a line, and
+`rows()` groups by (agent, field, line); the line rides on `Row` but is never emitted, the
+`--json` row being built key by key at its caller, so that stream keeps its keys and values, and
+with no line named the grouping is what it always was, down to the order. Where a line IS named a
+field can have a row per line, so `--json` is no longer unique per (agent, field, version) — two
+lines stating one version string give two rows — and the daily review, which keys a dropped row
+`<field>@<version>`, merges them. The family answers by PROVENANCE — a transcript under one of
+the mirrors this crate writes — never by the shape of a version string, since the projector
+writes the family's ordinary shapes precisely so every reader takes a mirror as any other
+transcript. An adapter that
+pools engines without naming them keeps the default and keeps the defect: the report cannot tell
+apart lines the adapter does not. Today the engine line sorts newest (18 beats 1 at the second
+component) so the pooled comparison ran harmlessly; it fires the moment a native line outranks the
+engine's, which a client 1.19 would, and that is the direction the cases are written in. **The
+person's table shows one row per agent, field and LINE**, the line named beside the agent
+(`qwenwork/opencode`). **Every left column is as wide as the rows actually shown**, floored at the
+width it printed before (#s865): AGENT at 18 where a line is named and 8 where none is, FIELD at 46,
+NEWEST at 12. So a box whose cells all fit prints byte-identically — which is NOT every box, and the
+exception is the point: an `antigravity` box's AGENT column goes from 8 to 11, because 8 never fitted
+that name and the old output was the misaligned one. That one needs no engine line at all, and is
+old code newly exposed rather than a defect anyone lived with: the 8-wide column dates from #363,
+but #s850 and #s851 of 2026-12-05 are what gave that agent declared fields and `qoderwork` its 9.
+Two of the three widenings are load-bearing and each is named by the case that catches it when
+mutated alone (`the_table_columns_line_up_for_a_box_with_two_engine_lines` for NEWEST's 12 against
+an engine version of 21, `…_for_a_box_whose_agents_are_named_differently` for AGENT's 8 against 11).
+FIELD's is the one no case reaches, since the longest name the adapters declare is 43 — of 36
+entries across their five `COVERAGE_FIELDS` blocks, 22 of them distinct — so its WIDENING is
+prophylactic and is not claimed as more. Its floor is held like the other three:
+`a_table_whose_cells_fit_prints_the_width_it_always_did` compares the whole header byte for byte, so
+all four fail it when removed alone, because a widening that crept in unasked would be as wrong as
+the misalignment and nothing else would catch it. Per line because the table's NEWEST column names
+a version and across lines there is no newest: the first attempt kept one row per (agent, field) and picked
+by map order, which with no drop anywhere showed the native line's 0.0% of 1,058 while the same
+field was written 45.4% of 4,246 on the mirrored one. Within a line the row shown is always the
+version JUDGED, every row ahead of it being thin, so no preference beyond thin-gives-way-to-
+well-counted is needed. The cases are
+`two_engine_lines_of_one_agent_are_never_each_others_past` (the lines apart, the same counts
+pooled, and a drop inside one line judged against that line's own past, which is set BELOW the
+other line's rate so the assertion can tell grouped from pooled),
+`two_engine_lines_of_one_family_are_not_each_others_past`,
+`a_drop_inside_one_engine_line_is_still_shown_to_a_person` and
+`two_engine_lines_with_no_drop_both_reach_a_person` (the last three end-to-end through the binary
+over a store holding both lines). **Which records a row is asked of decides what it can catch**
+(#s850): a row
+asked only of the records that already carry what it watches has nothing left to count when the
+field stops arriving, and the row VANISHES, which reads exactly like an agent nobody ran — so
+Antigravity asks every `PLANNER_RESPONSE` for `input_tokens` and `output_tokens`, whose rate then
+falls to 0, and asks only a step that reports usage which model spent it and which part was
+cached. **The rule applies to Claude's own list, and the measurement decides which way** (#s857):
+the 1-hour/5-minute cache split was asked only of the answers that WROTE to the cache, a sibling
+inside the same `usage` object, and is asked of every answer that reports usage now — because the
+split turned out not to depend on the write at all (measured over 1,312,997 answers, client
+2.1.218 to 2.1.337: present on every one, the 1,058 that a sweep minutes earlier saw reporting
+usage and writing nothing included), so widening costs no precision, where widening Antigravity's
+`model` would have read a rate below one with nothing changed in the client. The share the narrow
+population kept is the test: 0.99919 here, moving 0.01000 across the versions carrying
+`MIN_RECORDS` answers or more, against the 0.2 a drop fires on, so the rate stays a client
+property rather than becoming a workload ratio. **An agent whose records state no version gets
+fill rates and no flag**: an agy step names
+no client version, so its rows all key under `?` and the newest-against-the-best comparison has
+nothing to compare — of six conversations measured on two boxes, the five up to 2026-11-13 carry
+no `model` and the one after it does, exactly the move this report cannot flag and `--unknown`
+does report, per session, as `model.unpriced`. An adapter that declares nothing is not read at
+all: before #s850, `--field-coverage` over an agy transcript answered `read 0 transcript(s)`,
+which was the Qoder, QoderWork and Qwenwork families' state until #s851 declared theirs. Those
+three share one list per family, so what each leg rests on differs: Qoder was measured on a real
+store; Qwenwork on a native store on one box and, on the other, only on the MIRRORS this crate
+writes, which measure the projector and not the client; and QoderWork is DECLARED but unmeasured —
+neither box has such a store, so its rows are a reading of the fold, not of a client. A row there
+watches the path the COST reads, never a nearer one that would read full while the fold got
+nothing: Qoder's `assistant.requestId` sits at 0 of 28 (0 of 3,602 over both stores) because the
+client writes its id at `requestTokenAnchor.requestId` instead, and that 0% is the finding — a
+standing 0 cannot FLAG, since the comparison is against earlier versions, so it is a line to read
+and not an alarm to wait for. The declaration is held by `tests/field_coverage.rs`, whose agy case
+counts the records each row is asked of, since that is the whole claim. **The row and the fold are
+held to ONE path** (#s860, `the_qwork_usage_row_and_the_fold_read_one_path`): the family's
+`assistant.message.usage` row and the accumulator its adapter hands out both read
+`/message/usage` and nothing nearer, and they answer the same of every answer this session is
+billed for — an answer reporting tokens, one reporting none, the real anchored shape, Qoder's
+zeroed counts beside `usage.credits`, which the fold prices and a TOKENS-only reading of it called
+uncredited, and the mirror's `usage.cost_usd`, the family's other declared money row, whose
+absence had left the helper's stated-cost leg holding nothing. So a reader who teaches the cost a
+nearer path without moving the row — leaving the
+row reading full while the cost gets nothing, or the row at 0% while the cost quietly counts —
+goes red instead of drifting. **Since #s868 the path is in ONE place**: `MESSAGE_USAGE` and the
+accessor `message_usage` in the Claude `metrics.rs`, with the money leaves beside them as consts
+(`credits`, `cost_usd`, the `cache_creation` split, a compaction's `compactUsage`), and every
+usage coverage row reads through the same accessor and keys, so moving the path for the cost
+moves the rows. What a const cannot stop is the fold ADDING a second read beside it, which no
+record can show; `the_fold_names_its_money_path_in_one_place` reads the fold's own code for that,
+against the const: every `"/message/…` string literal there, in any form, must be `/message/model`,
+`/message/id` or the const's one definition, so a new path of any name fails it (the #s860 word
+list missed `/message/spend`), and so does a deeper read of the usage object written out, which
+belongs on the accessor; both reverse #s860's census on purpose, and its doc comment says why. A
+`get("message")` chain, a `pointer("/message")` then `.get(…)`, another file, non-test code below
+the test module and a path built at run time still go unseen; a cut that moved up fails it, since
+the scan must reach the fold's last reader and both non-money paths. It also ties
+the rows' `--json` names to the consts. Where they are MEANT to differ is asserted with each reason, since the row asks what the
+CLIENT WROTE and the fold what THIS SESSION owes: a copied reply (#s683) is written here and
+billed there; a `usage` object holding nothing the cost reads is present for the sweep and worth
+nothing to the bill; and `billable: false` beside credits is written and deducts nothing, by the
+published rule that a failed call costs nothing. A fourth is a clause rather than an assert, since
+no single record can carry it: within one call the client repeats a cumulative usage on each line,
+so two lines both count as written while the fold credits only the growth.
+
+The channel is `claude-replay-engine/src/unknown.rs`, re-exported through `engine/seam.rs` as
+`note_unknown`/`UnknownAt` so all three families and any third-party adapter report the same way.
+It costs nothing when nothing is new: a recognised shape never reaches it, because the adapter's
+own `match` answers first. It never holds content — a kind, a name, a count, a version and one
+locator, safe to paste into an issue.
+
+**It sweeps every store, whatever directory it runs from** (#276 — it used the viewer's cwd-scoped
+discovery and scanned nothing from `/tmp`): the newest 200 transcripts machine-wide, or with
+`--since 1d` every one modified in that window, and `--json` gives one object per row
+(`agent, count, where, name, version, example`). Sub-agent transcripts are swept beside the
+sessions (#s370; `--field-coverage` too): half the refusal notes and sandbox attachments one
+machine held were in sub-agents alone, where a 2.1.310 shape went unreported for two weeks. A
+Claude sub-agent's row names its ROOT session as the example. It also names every MODEL that produced tokens
+with no price in `claude-replay-engine/pricing.json` (`where: model.unpriced`, counted in sessions):
+that session's cost silently becomes a lower bound. A model its adapter calls deliberately unpriced
+is left out (`TranscriptAdapter::deliberately_unpriced`, #s671: Qwenwork's routing modes, `mode-` and
+32 hex digits, which its gateway resolves to a model it never names); its cost still reads unpriced.
+And every FILE a store holds that no reader can
+open (`where: store.unread`, #s385, Hong's choice on #s384): a Codex rollout with an ending nothing
+reads, named by that ending, or a `.jsonl.zst` that does not decode, counted in files, the example
+its path. Codex compressed 3,416 of one machine's sessions to `.jsonl.zst` (#s383), and discovery
+passed over every one for a month without a word. **The person's table lines up as
+`--field-coverage`'s does** (#s875): the agent, name and version columns are as wide as the rows
+shown, floored at the 10, 28 and 10 they always printed, so a box whose cells fit prints what it
+printed before; WHERE keeps its 18, a closed set whose longest word is 17. Three cells overflowed:
+`antigravity` (11), that adapter's own names (up to 46) and an opencode mirror's engine version
+(21). No program parses that text (the daily review and the canary read `--json`, which this left
+byte-identical; the byte gate renders no sweep; the two older cases that read it use `contains`), so
+the floors are kept for the reader, and they also keep each header word in its column over a column
+of `-`. Mutated one at a time, in `tests/unknown_sweep.rs`:
+`the_table_columns_line_up_for_a_box_whose_agents_are_named_differently` catches the agent and name
+widenings, `…_for_an_engine_version_longer_than_its_column` the version's, and
+`a_table_whose_cells_fit_prints_what_it_always_did` every floor.
+
+An internal daily review reads both sweeps and queues what it finds; it is part of the owner's
+process, not of this repository (its notes are imported at the end of CLAUDE.md's *Releasing*).

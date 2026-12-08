@@ -1037,7 +1037,7 @@ whether and how it placed, the range and how it was chosen) and, inside them, `r
 `estimates:pending` / `estimates:applied`, `tail:deferred` / `rest`, `reshaped`, `measured`. Every
 entry carries the same base: sequence number, `performance.now()`, following and dragging, the
 mounted range and count, scrollTop and scrollHeight, both pad heights, the ms since the reader's
-last input, the stored position and what is pending. `CLAUDE.md` keeps the current vocabulary.
+last input, the stored position and what is pending. `docs/notes/viewport.md` keeps the current vocabulary.
 
 **Where it goes.** A ring of 500 entries at `window.__viewportTrace` — `copy(window.__viewportTrace)`
 pastes it into a bug — and one `console.debug` line per entry under `[viewport]`, so a console filter
