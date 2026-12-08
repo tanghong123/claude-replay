@@ -675,7 +675,8 @@ class VirtualWindow {
     // now — before any rewrite moves them. It is the fallback if the anchor's identity is gone or
     // names another record by the time it is placed (framework I12; #165).
     const fallback = this.modelAnchor();
-    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, block: null, blockTop: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
+    // Each with its height, so a relayout can scale where the reader is inside it (`rescaled`, #s913).
+    const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
     const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
@@ -702,8 +703,33 @@ class VirtualWindow {
       if (!inner) break;
       row = inner;
     }
-    if (row) { anchor.block = row.element.dataset.blockIndex; anchor.blockTop = row.top - viewportTop; }
+    if (row) { anchor.block = row.element.dataset.blockIndex; anchor.blockTop = row.top - viewportTop; anchor.blockHeight = row.height; }
     return anchor;
+  }
+
+  /** The anchor as the page laid out anew shows it (#s913). A width change reflows the record the
+   *  reader is inside as it reflows every other, so the pixels of it above the view no longer name
+   *  the same text: where the column got wider and the record shorter than they were, the whole
+   *  record went above the view and the next one took the top (measured on CI's Linux runners: the
+   *  outline's fold widened the column from 421px to 643px under a reader 163px into a record that
+   *  became 123px). So the share of the anchored row (or item) above the view is kept, scaled from
+   *  the height it was read at to the one it has now. Only above the view: a row that begins on
+   *  screen keeps its line, as a command's landing does. A position read at the new layout, or one
+   *  that recorded no height, is returned as it is. */
+  rescaled(position) {
+    if (position.source !== "anchor") return position;
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
+    if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) return position;
+    const scale = (sat, then, now) => sat < 0 && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? sat * now / then : sat;
+    const row = position.block != null ? item.querySelector(`[data-block-index="${position.block}"]`) : null;
+    const rowNow = row ? row.getBoundingClientRect().height : 0;
+    // `offsetOf` holds the row where it resolves with a height, else the item.
+    if (rowNow > 0) {
+      const blockTop = scale(position.blockTop, position.blockHeight, rowNow);
+      return blockTop === position.blockTop ? position : { ...position, blockTop };
+    }
+    const top = scale(position.top, position.height, item.getBoundingClientRect().height);
+    return top === position.top ? position : { ...position, top };
   }
 
   /** The scroll offset `P` names (framework §1.7). The anchor IS the position (#132) — an item, a
@@ -1981,6 +2007,9 @@ class VirtualWindow {
         // when it ran on `changed` alone.
         quiet = !this.measureMounted();
       }
+      // Laid out anew since `P` was read, the reader's share of the record they are in is placed at
+      // its new height (#s913, `rescaled`), read from what is mounted now.
+      if (shown && !returning && p0 && p0.source === "anchor" && this.relaidSince(p0, options)) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);

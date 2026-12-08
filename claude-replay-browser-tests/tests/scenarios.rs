@@ -3443,12 +3443,9 @@ fn scenario_a_layout_key_after_an_unheard_move_keeps_the_readers_record(
     );
 }
 
-/// Red on GitHub's runners (#s913): there the record at the top moves one record DOWN across the
-/// key while the move is not counted as the reader's, which the gate skips until #s913 explains
-/// and fixes it. The build box's Chrome passes it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_keeps_the_readers_record_through_a_layout_key_after_an_unheard_move_known_red_s913() {
+fn app_shell_keeps_the_readers_record_through_a_layout_key_after_an_unheard_move() {
     let _serial = serial();
     let fx = fixture("scenario-layout-key-app", 60);
     let page = open(Surface::AppShell, &fx, 3236);
@@ -3456,6 +3453,150 @@ fn app_shell_keeps_the_readers_record_through_a_layout_key_after_an_unheard_move
         &page.tab,
         Surface::AppShell,
     );
+}
+
+// ── scenario: a wider column keeps a reader who sees only the end of a record ──────────────────
+
+/// #s913: a width change placed the record the reader was in at the same pixel offset above the
+/// view, so where the column got wider and that record shorter than the offset, it went wholly above
+/// the view and the next record took the top. Seen on CI's Linux runners as the #s905 layout key
+/// case failing: the outline's fold widened the column from 421px to 643px under a reader 163px
+/// into a record that shrank to 123px. No move of any kind is involved. Here the reader rests with
+/// only the last few pixels of a tall prose record in view and the column doubles; the record's
+/// share above the view now scales with it, so the reader still sees its end.
+fn scenario_a_wider_column_keeps_a_record_seen_only_at_its_end(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let column = match surface {
+        Surface::Classic => "document.querySelector('.layout')",
+        Surface::AppShell => "document.getElementById('sessionView')",
+    };
+    let remeasures =
+        "(window.__viewportHistory ? window.__viewportHistory.states.filter(function(s){ \
+                        return s.cause === 'remeasure'; }).length : -1)";
+    let set_width = |half: bool| {
+        let count = eval(tab, remeasures).as_i64().unwrap_or(-1);
+        assert!(
+            count >= 0,
+            "{surface:?}: the page keeps its viewport history"
+        );
+        let js = format!(
+            "(function(){{ var c = {column}; if (!c) return false; \
+               c.style.maxWidth = {half} ? Math.round(c.getBoundingClientRect().width / 2) + 'px' : ''; \
+               window.dispatchEvent(new Event('resize')); return true; }})()"
+        );
+        assert_eq!(
+            eval(tab, &js).as_bool(),
+            Some(true),
+            "{surface:?}: the column"
+        );
+        until(
+            tab,
+            &format!("{remeasures} > {count}"),
+            &format!("{surface:?}: a remeasure after the width change"),
+            Duration::from_secs(5),
+            &format!("String({remeasures})"),
+        );
+        settle();
+    };
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    set_width(true);
+    scroll_by(tab, surface, -1500);
+    settle();
+    // The record rows the anchor helper reads, each with its index and box, and the view's top.
+    let rows = match surface {
+        Surface::Classic => {
+            "(function(){ var out = []; for (var e of document.querySelectorAll('#stream [data-idx]')) { \
+               var r = e.getBoundingClientRect(); out.push([Number(e.dataset.idx), r.top, r.height]); } \
+               return JSON.stringify({ top: 0, rows: out }); })()"
+        }
+        Surface::AppShell => {
+            "(function(){ var top = document.querySelector('.transcript').getBoundingClientRect().top; var out = []; \
+               for (var e of document.querySelectorAll('.virtual-window [data-block-index]')) { \
+                 if (e.querySelector('[data-block-index]')) continue; var r = e.getBoundingClientRect(); \
+                 out.push([Number(e.dataset.blockIndex), r.top - top, r.height]); } \
+               return JSON.stringify({ top: 0, rows: out }); })()"
+        }
+    };
+    let read_rows = || -> Vec<(i64, f64, f64)> {
+        let v: serde_json::Value = serde_json::from_str(eval(tab, rows).as_str().unwrap_or("{}"))
+            .unwrap_or(serde_json::Value::Null);
+        v["rows"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .map(|r| {
+                        (
+                            r[0].as_i64().unwrap_or(-1),
+                            r[1].as_f64().unwrap_or(0.0),
+                            r[2].as_f64().unwrap_or(0.0),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // A tall record below the view's top: scroll so that only its last 12px stay in view.
+    let (pick, top, height) = read_rows()
+        .into_iter()
+        .find(|&(_, top, height)| top > 20.0 && height >= 120.0)
+        .expect("a record of 120px or more below the view's top at the narrow width");
+    scroll_by(tab, surface, (top + height - 12.0).round() as i64);
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    let (before, before_top) = harness::view_anchor_index(tab, surface);
+    let seen = before_top + height;
+    assert!(
+        before == pick && (2.0..=40.0).contains(&seen),
+        "{surface:?}: the reader rests with the end of record {pick} ({height:.0}px tall) in view, \
+         not record {before} at {before_top:.0}px ({seen:.0}px of it seen)"
+    );
+    set_width(false);
+    let (after, after_top) = harness::view_anchor_index(tab, surface);
+    let shrunk = read_rows()
+        .into_iter()
+        .find(|&(i, _, _)| i == pick)
+        .map(|(_, _, h)| h);
+    assert!(
+        shrunk.is_some_and(|h| h < -before_top),
+        "{surface:?}: the wider column took record {pick} below the {:.0}px the reader was into it \
+         ({height:.0}px to {shrunk:?})",
+        -before_top
+    );
+    let states = eval(
+        tab,
+        "(function(){ var h = window.__viewportHistory; if (!h) return null; \
+           return JSON.stringify(h.states.slice(-4).map(function(s){ \
+             return [s.cause, s.anchor, s.position, s.top, s.did]; })); })()",
+    );
+    assert_eq!(
+        after, before,
+        "{surface:?}: the record the reader saw the end of ({before} at {before_top:.0}px, \
+         {height:.0}px tall) is still at the top after the column widened, not {after} at \
+         {after_top:.0}px; the engine's last states: {states}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_keeps_a_record_seen_only_at_its_end_through_a_wider_column() {
+    let _serial = serial();
+    let fx = fixture("scenario-wider-classic", 60);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wider_column_keeps_a_record_seen_only_at_its_end(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_keeps_a_record_seen_only_at_its_end_through_a_wider_column() {
+    let _serial = serial();
+    let fx = fixture("scenario-wider-app", 60);
+    let page = open(Surface::AppShell, &fx, 3237);
+    scenario_a_wider_column_keeps_a_record_seen_only_at_its_end(&page.tab, Surface::AppShell);
 }
 
 // ── scenario: a server restart under a watching page — resume, position kept ────────────────
