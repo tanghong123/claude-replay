@@ -1,6 +1,6 @@
 # Which process runs which session
 
-How the index links a live process to its session and what the link allows: process records, panes and their markers, moved and parked sessions, one-shots, workers, side sessions, forks and branches, the bounded probes, and core's `session_processes`. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+How the index links a live process to its session: process records, moved and parked sessions, one-shots, workers, side sessions, forks and branches, the bounded probes, and core's `session_processes`. Which panes may then be typed into is in `sending.md`. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
 
 **Which process a session is linked to** (#269, `index.rs` `link()`) decides liveness AND whether
 the compose box appears, and Claude Code 2.1.278 changed the shape it has to read: the session's
