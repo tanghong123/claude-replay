@@ -248,8 +248,11 @@ pub fn parse(screen: &str) -> Option<Dialog> {
         }
     };
     // Leaving plan mode with no plan file (#s908) is known by its head, the client's two lines and
-    // nothing else, under a `▔` line and no rule (2.1.339) or the indented rule 2.1.337 draws
-    // under that line.
+    // nothing else, under a `▔` line from the screen's first column and no rule (2.1.339), or
+    // under the indented rule 2.1.337 draws below that line, a blank line between (measured).
+    // The column keeps out a line the agent wrote into its own question, which the client
+    // indents (#s908 review).
+    let exit_line = |i: usize| lines[i].starts_with('\u{2594}') && is_rule(lines[i], '\u{2594}');
     let exit_head = |i: usize| {
         let said: Vec<&str> = lines[i + 1..first]
             .iter()
@@ -260,7 +263,7 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     };
     let exit_top = (0..first)
         .rev()
-        .find(|&i| is_rule(lines[i], '\u{2594}'))
+        .find(|&i| exit_line(i))
         .filter(|&i| exit_head(i));
     let top = match exit_top {
         Some(i) => i,
@@ -277,7 +280,12 @@ pub fn parse(screen: &str) -> Option<Dialog> {
             })?
         }
     };
-    let bare_exit = exit_head(top);
+    let bare_exit = exit_head(top)
+        && (exit_line(top)
+            || (0..top)
+                .rev()
+                .find(|&i| !lines[i].trim().is_empty())
+                .is_some_and(exit_line));
     let head: Vec<&str> = lines[top + 1..first].to_vec();
     // 2.1.339's question (#s903), told by its head: only there do ticks close with a Submit row.
     // Its single-question head alone: a Submit row inside a question in parts was not measured
@@ -403,10 +411,20 @@ pub fn parse(screen: &str) -> Option<Dialog> {
     };
     // 2.1.339's question (#s903), told by its own head: its last choice is the written answer.
     let mut asked_339 = false;
-    // A question's own markers decide first, so one worded "Do you want …?" stays a question.
+    // Leaving plan mode with no plan file decides first: its head is the client's two lines and
+    // no other, so it cannot also be a question's. Then a question's own markers, so one worded
+    // "Do you want …?" stays a question.
     if bare_exit {
         // Its Yes is the leave itself, as a plan's is; a digit picks at once (measured: 1 left
-        // plan mode, 2 stayed in it), so it is answered as a plan with nothing to show.
+        // plan mode, 2 stayed in it), so it is answered as a plan with nothing to show. Only the
+        // two choices measured: Yes naming the mode it switches to, and No.
+        let measured = matches!(
+            &d.choices[..],
+            [yes, no] if yes.label.starts_with("Yes, and switch to ") && no.label == "No"
+        );
+        if !measured {
+            return None;
+        }
         d.kind = Kind::Plan;
         d.title = BARE_EXIT_TITLE.into();
         d.text = BARE_EXIT_TEXT.into();
@@ -1473,6 +1491,31 @@ mod tests {
             ),
         ] {
             assert_eq!(parse(&other), None);
+        }
+        // Nor the same lines where the agent could write them (#s908 review): a `▔` line not at
+        // the first column, as the client indents a question's own text, alone or under a rule;
+        // 2.1.337's indented rule with no `▔` line right above it; other choices.
+        let exit337 = fixture("plan-exit-no-file-337.txt");
+        let indented = exit.replace("\n\u{2594}", "\n  \u{2594}");
+        for other in [
+            indented.clone(),
+            format!("{rule}\n{indented}"),
+            exit337
+                .lines()
+                .map(|l| {
+                    if l.starts_with('\u{2594}') {
+                        "\u{23fa} More."
+                    } else {
+                        l
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            exit.replace("     2. No\n", "     2. Not yet\n"),
+            exit.replace("     2. No\n", "     2. No\n     3. Yes, and deploy\n"),
+            exit.replace("1. Yes, and switch to default", "1. Yes, please"),
+        ] {
+            assert_eq!(parse(&other), None, "{other}");
         }
     }
 
