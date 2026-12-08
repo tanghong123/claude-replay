@@ -162,12 +162,14 @@ arrow, Page Up or Down, Home, End, or Space anywhere but on a button, a summary,
 one that moves the view does it through a commanded move that stamps its own intent:
 `inputMovesView`) came after
 it, or is still under way (a held thumb, the intent window, the app shell's touch glide); without
-one, the browser moved the offset (a clamp as the page got shorter). Across such a relayout the
-record the reader is inside reflows too, so the pixels of it above the view name other text: `P`
-records its row's height (and its item's) when it is read, and the transaction places the share
-above the view at the height the row has now (#s913, `rescaled`; only a row that begins above the
-view). Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past
-it, and the next record took the top. One that
+one, the browser moved the offset (a clamp as the page got shorter). Across a change of the
+column's width the record the reader is inside reflows too, so the pixels of it above the view name
+other text: a `P` read from the page records its row's height (and its item's), and the transaction
+places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
+begins above the view, and never a command's landing or a model position, which record no height).
+Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
+and the next record took the top. A remeasure at the same width (wrapping, a text size) does not
+reflow a record in proportion and keeps the row's line as before. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
@@ -458,7 +460,7 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
-  if relaid since P0: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913)
+  if width changed since P0: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913)
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191

@@ -3539,19 +3539,21 @@ fn scenario_a_wider_column_keeps_a_record_seen_only_at_its_end(
             })
             .unwrap_or_default()
     };
-    // A tall record below the view's top: scroll so that only its last 12px stay in view.
+    // A tall record below the view's top: scroll so that only its last 20px stay in view. Scaled
+    // with a column about twice as wide, about half of that stays, well over the 1px the anchor
+    // helper counts as seen.
     let (pick, top, height) = read_rows()
         .into_iter()
         .find(|&(_, top, height)| top > 20.0 && height >= 120.0)
         .expect("a record of 120px or more below the view's top at the narrow width");
-    scroll_by(tab, surface, (top + height - 12.0).round() as i64);
+    scroll_by(tab, surface, (top + height - 20.0).round() as i64);
     settle();
     std::thread::sleep(Duration::from_millis(600));
     settle();
     let (before, before_top) = harness::view_anchor_index(tab, surface);
     let seen = before_top + height;
     assert!(
-        before == pick && (2.0..=40.0).contains(&seen),
+        before == pick && (8.0..=40.0).contains(&seen),
         "{surface:?}: the reader rests with the end of record {pick} ({height:.0}px tall) in view, \
          not record {before} at {before_top:.0}px ({seen:.0}px of it seen)"
     );

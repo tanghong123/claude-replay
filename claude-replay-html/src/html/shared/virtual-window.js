@@ -714,8 +714,8 @@ class VirtualWindow {
    *  outline's fold widened the column from 421px to 643px under a reader 163px into a record that
    *  became 123px). So the share of the anchored row (or item) above the view is kept, scaled from
    *  the height it was read at to the one it has now. Only above the view: a row that begins on
-   *  screen keeps its line, as a command's landing does. A position read at the new layout, or one
-   *  that recorded no height, is returned as it is. */
+   *  screen keeps its line. A position read at the new layout, or one that recorded no height (a
+   *  command's landing, a model position), is returned as it is. */
   rescaled(position) {
     if (position.source !== "anchor") return position;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
@@ -2007,9 +2007,11 @@ class VirtualWindow {
         // when it ran on `changed` alone.
         quiet = !this.measureMounted();
       }
-      // Laid out anew since `P` was read, the reader's share of the record they are in is placed at
-      // its new height (#s913, `rescaled`), read from what is mounted now.
-      if (shown && !returning && p0 && p0.source === "anchor" && this.relaidSince(p0, options)) p0 = this.rescaled(p0);
+      // In a column whose width is not the one `P` was read at, the reader's share of the record they
+      // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. Only a
+      // width change: wrapping or a text size does not reflow a record in proportion, and there the
+      // row keeps its line as before.
+      if (shown && !returning && p0 && p0.source === "anchor" && p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);
