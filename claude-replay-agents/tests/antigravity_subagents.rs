@@ -403,16 +403,59 @@ fn a_child_that_goes_idle_ends_its_round() {
         let last = dones(&blocks).pop().unwrap();
         assert_eq!((last.3, last.4), (status, result), "{text}");
     }
-    // Only a child this conversation launched, and only the measured wording.
+    // Only a child this conversation launched, and only the CLI's wording, its id unquoted.
     for text in [
         format!(
             "Subagent {STRANGER} has gone idle. This was the subagent's most recent response: x"
         ),
         format!("Subagent {RESEARCHER} has gone quiet."),
+        format!("Subagent \"{RESEARCHER}\" has gone idle."),
     ] {
         lines.truncate(7);
         lines.push(idle(&text));
         let blocks = every_resume_point(&lines);
         assert_eq!(running(&blocks, RESEARCHER), (true, true), "{text}");
     }
+    // An idle notice ends only a round still open: after the child's own report it draws no
+    // second done line, nor after another idle notice, until a send opens a round again.
+    lines.truncate(7);
+    lines.push(report(7, RESEARCHER, "Round two."));
+    lines.push(system(8, "system", "MESSAGE_PRIORITY_HIGH", &gone));
+    let blocks = every_resume_point(&lines);
+    assert_eq!(dones(&blocks).len(), 2, "{:?}", dones(&blocks));
+    assert_eq!(dones(&blocks)[1].4, Some("Round two."));
+    // Across a resume point: a turn between the report and the notice.
+    lines.truncate(8);
+    lines.push(user(8, "Anything else?"));
+    lines.push(system(9, "system", "MESSAGE_PRIORITY_HIGH", &gone));
+    assert_eq!(dones(&every_resume_point(&lines)).len(), 2);
+    lines.truncate(7);
+    lines.push(idle(&silent));
+    lines.push(system(8, "system", "MESSAGE_PRIORITY_HIGH", &gone));
+    assert_eq!(dones(&every_resume_point(&lines)).len(), 2);
+    lines.push(planner(
+        9,
+        json!([{"name": "send_message", "args": {"Recipient": RESEARCHER, "Message": "once more"}}]),
+    ));
+    lines.push(generic(10, "DONE", "Message sent."));
+    lines.push(system(11, "system", "MESSAGE_PRIORITY_HIGH", &gone));
+    let blocks = every_resume_point(&lines);
+    assert_eq!(dones(&blocks).len(), 3);
+    assert_eq!(running(&blocks, RESEARCHER), (false, false));
+    // A child that went idle without a word and reports after all: its report is drawn, and the
+    // round reads completed with that answer.
+    lines.truncate(7);
+    lines.push(idle(&silent));
+    lines.push(report(8, RESEARCHER, "Late answer."));
+    let blocks = every_resume_point(&lines);
+    let last = dones(&blocks).pop().unwrap();
+    assert_eq!(
+        (last.3, last.4),
+        (AgentStatus::Completed, Some("Late answer."))
+    );
+    assert_eq!(
+        build_sub_agents(&blocks)[RESEARCHER].status,
+        AgentStatus::Completed
+    );
+    assert_eq!(running(&blocks, RESEARCHER), (false, false));
 }

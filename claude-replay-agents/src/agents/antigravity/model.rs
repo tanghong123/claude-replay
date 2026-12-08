@@ -265,6 +265,8 @@ struct Report<'a> {
     child: &'a str,
     status: AgentStatus,
     result: Option<&'a str>,
+    /// One of the CLI's notices of a child gone idle (#s912), which ends only a round still open.
+    idle: bool,
 }
 
 /// Read a parent's `SYSTEM_MESSAGE` step for what it says about a sub-agent. Measured by the
@@ -273,8 +275,8 @@ struct Report<'a> {
 /// first line is `[Message] timestamp=<RFC3339> sender=<sender> priority=<priority> content=…`,
 /// and the text runs on to the closing tag. A child reports back once per round of work (the
 /// launch and each `send_message` to it, 38 of 38 reports naming it as the sender); an error
-/// or a cancel comes from `sender=system` in two fixed wordings that name the child by id.
-/// Everything else, the browser host facts a browser sub-agent sends (`sender=system`,
+/// or a cancel comes from `sender=system` in two fixed wordings that name the child by id in
+/// quotes. Everything else, the browser host facts a browser sub-agent sends (`sender=system`,
 /// `[BROWSER_HOST_FACTS subagent=<id>] …`) among them, says nothing about a child's state.
 ///
 /// A step holds ONE message (every one of the 38 reports measured was a step of its own), so
@@ -284,12 +286,16 @@ struct Report<'a> {
 /// header split otherwise, another wording of an error or a cancel) reads as no report, which
 /// leaves the child running rather than ending it on a guess.
 ///
-/// #s912: a child that stops without sending its caller a message is reported by the CLI in two
-/// more `sender=system` wordings, the id unquoted: `Subagent <id> has gone idle. This was the
-/// subagent's most recent response: <text>` (completed, that text its result) and `Subagent <id>
-/// went idle without reporting anything back. …` (ended, the outcome unknown). These are read
-/// from the strings of the installed CLI (agy 1.5.25), not yet from a transcript; once a send can
-/// put a child back to work, a round that ends this way would otherwise leave it running for good.
+/// #s912 adds two `sender=system` wordings that NO TRANSCRIPT HAS SHOWN: they are read from the
+/// strings of the installed CLI (agy 1.5.25), and none of the 38 reports measured was one. A child
+/// that stops without sending its caller a message is reported as `Subagent <id> has gone idle.
+/// This was the subagent's most recent response: <text>` (completed, that text its result) or
+/// `Subagent <id> went idle without reporting anything back. …` (ended, the outcome unknown), the
+/// id unquoted, so it is all that comes before the wording, and only a launched child's exact
+/// conversation id is taken (a quoted one goes to the cancel's branch, which refuses it). Once a
+/// send can put a child back to work, a round that ends this way would otherwise leave it running
+/// for good. Whether the CLI also sends one after a round the child reported is not known, so the
+/// linker lets one end only a round still open.
 fn report<'a>(content: &'a str) -> Option<Report<'a>> {
     const OPEN: &str = "<SYSTEM_MESSAGE>";
     let rest = content.match_indices(OPEN).find_map(|(at, _)| {
@@ -314,8 +320,10 @@ fn report<'a>(content: &'a str) -> Option<Report<'a>> {
             child: sender,
             status: AgentStatus::Completed,
             result: (!text.is_empty()).then_some(text),
+            idle: false,
         });
     }
+    // The cancel names the child in quotes; an idle notice, unquoted, never reaches here.
     if let Some(after) = text.strip_prefix("Subagent \"") {
         let (child, tail) = after.split_once('"')?;
         return tail
@@ -324,29 +332,31 @@ fn report<'a>(content: &'a str) -> Option<Report<'a>> {
                 child,
                 status: AgentStatus::Killed,
                 result: None,
+                idle: false,
             });
     }
+    // The id is what comes before the wording; the linker takes it only where it is exactly the
+    // conversation id of a child this conversation launched.
     if let Some(after) = text.strip_prefix("Subagent ") {
-        let id = |child: &str| {
-            !child.is_empty() && !child.contains(|c: char| c.is_whitespace() || c == '"')
-        };
         if let Some((child, tail)) = after.split_once(" has gone idle.") {
             let response = tail
                 .trim_start()
                 .strip_prefix("This was the subagent's most recent response:")
                 .map(str::trim)
                 .filter(|r| !r.is_empty());
-            return id(child).then_some(Report {
+            return Some(Report {
                 child,
                 status: AgentStatus::Completed,
                 result: response,
+                idle: true,
             });
         }
         if let Some((child, _)) = after.split_once(" went idle without reporting anything back") {
-            return id(child).then_some(Report {
+            return Some(Report {
                 child,
                 status: AgentStatus::Unknown,
                 result: None,
+                idle: true,
             });
         }
     }
@@ -357,6 +367,7 @@ fn report<'a>(content: &'a str) -> Option<Report<'a>> {
             child,
             status: AgentStatus::Failed,
             result: Some(text),
+            idle: false,
         });
     }
     None
@@ -373,11 +384,14 @@ pub(crate) struct ResultLinker {
     /// `SYSTEM_MESSAGE` is read as a report only when it names one of them, so a message from
     /// anyone else (a parent writing to the child whose transcript this is) is no child's end.
     children: Vec<(String, String)>,
+    /// The children whose round has ended (#s912): a report or a notice ended it, and no message
+    /// has reached the child since. The CLI's idle notices end only a round still open.
+    ended: Vec<String>,
 }
 
 impl LinePreprocessor for ResultLinker {
     fn state(&self) -> Value {
-        serde_json::json!({ "batch": self.batch, "children": self.children })
+        serde_json::json!({ "batch": self.batch, "children": self.children, "ended": self.ended })
     }
 
     fn restore(&mut self, state: &Value) {
@@ -387,6 +401,10 @@ impl LinePreprocessor for ResultLinker {
             .unwrap_or(None);
         self.children = state
             .get("children")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        self.ended = state
+            .get("ended")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
     }
@@ -426,7 +444,14 @@ impl LinePreprocessor for ResultLinker {
                 let reported = field(&value, "content")
                     .and_then(report)
                     .and_then(|report| {
-                        let (_, role) = self.children.iter().find(|(id, _)| id == report.child)?;
+                        let (id, role) = self.children.iter().find(|(id, _)| id == report.child)?;
+                        let ended = self.ended.contains(id);
+                        if report.idle && ended {
+                            return None;
+                        }
+                        if !ended {
+                            self.ended.push(id.clone());
+                        }
                         Some(Message::Completion {
                             tool_use_id: String::new(),
                             task_id: report.child.into(),
@@ -477,6 +502,9 @@ impl LinePreprocessor for ResultLinker {
                             }
                             _ => None,
                         };
+                        if let Some(id) = &resumed {
+                            self.ended.retain(|e| e != id);
+                        }
                         let tur = match resumed {
                             Some(id) => serde_json::json!({
                                 "status": value["status"],
@@ -1405,6 +1433,7 @@ mod report_tests {
             child: CHILD,
             status: AgentStatus::Completed,
             result,
+            idle: false,
         })
     }
 

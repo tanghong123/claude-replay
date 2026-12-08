@@ -559,9 +559,9 @@ pub const COMPACT_AFTER: usize = 256;
 /// v121: #s912 — a Claude `SendMessage` whose result names the agent it resumed
 /// (`resumedAgentId`) carries `ToolUse::resumes`, and the stream records `AgentEvent::Resumed`, so
 /// that agent reads as running again until its next report; so does an Antigravity child a
-/// `send_message` reached (the result linker's cursor state now names a send among its calls),
-/// and the CLI's two notices of a child gone idle end its round. A v120 stream or cache holds
-/// every resumed agent as ended.
+/// `send_message` reached (the result linker's cursor state now names a send among its calls,
+/// and which children's rounds have ended), and the CLI's two notices of a child gone idle end
+/// a round still open. A v120 stream or cache holds every resumed agent as ended.
 ///
 /// v122: #s918 — a Claude SUB-AGENT's pickup of its tasks' notices (a meta `user` record of
 /// origin `task-notification`, or a `queued_command` attachment of that mode, on a sidechain) makes
