@@ -386,7 +386,7 @@ fn a_child_that_goes_idle_ends_its_round() {
         "Subagent {RESEARCHER} has gone idle. This was the subagent's most recent response: Found two callers."
     );
     let silent = format!(
-        "Subagent {RESEARCHER} went idle without reporting anything back. You can send it a message at that id."
+        "Subagent {RESEARCHER} went idle without reporting anything back. Check its work, or send it a message at that id asking it to report back."
     );
     for (text, status, result) in [
         (
@@ -458,4 +458,59 @@ fn a_child_that_goes_idle_ends_its_round() {
         AgentStatus::Completed
     );
     assert_eq!(running(&blocks, RESEARCHER), (false, false));
+}
+
+/// #s912: a child that goes idle in the round its launch started, never sent more work, ends
+/// there with its last response (before, it read running for good); and a send in the same turn
+/// as the report it follows, with no prompt between, reopens the child until its next report.
+#[test]
+fn a_first_round_idle_ends_the_child_and_a_send_in_the_reporting_turn_reopens_it() {
+    let idle = format!(
+        "Subagent {RESEARCHER} has gone idle. This was the subagent's most recent response: Found two callers."
+    );
+    let lines = vec![
+        user(0, "Audit the module"),
+        planner(1, json!([spawn("Codebase Researcher")])),
+        launched(2, RESEARCHER),
+        user(3, "Wait for it"),
+        system(4, "system", "MESSAGE_PRIORITY_HIGH", &idle),
+    ];
+    // Four lines end at the turn's opener, which offers no resume point inside them.
+    assert_eq!(running(&fold(&lines[..4]), RESEARCHER), (true, true));
+    let blocks = every_resume_point(&lines);
+    assert_eq!(running(&blocks, RESEARCHER), (false, false));
+    assert_eq!(
+        dones(&blocks),
+        vec![(
+            RESEARCHER,
+            "research",
+            "Codebase Researcher",
+            AgentStatus::Completed,
+            Some("Found two callers.")
+        )]
+    );
+
+    // The report, the send and the next report in one turn; the prompt before them is the resume
+    // point.
+    let lines = [
+        user(0, "Audit the module"),
+        planner(1, json!([spawn("Codebase Researcher")])),
+        launched(2, RESEARCHER),
+        user(3, "Carry on"),
+        report(4, RESEARCHER, "Round one."),
+        planner(
+            5,
+            json!([{"name": "send_message", "args": {"Recipient": RESEARCHER, "Message": "dig further"}}]),
+        ),
+        generic(6, "DONE", "Message sent."),
+        report(7, RESEARCHER, "Round two."),
+    ];
+    for (upto, want) in [(5, false), (6, false), (7, true), (8, false)] {
+        let blocks = every_resume_point(&lines[..upto]);
+        assert_eq!(
+            running(&blocks, RESEARCHER),
+            (want, want),
+            "after {upto} lines"
+        );
+    }
 }

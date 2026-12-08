@@ -12264,8 +12264,9 @@ mod tests {
     /// origin `task-notification`, which can join several notices behind the client's preamble,
     /// or, mid-turn, a `queued_command` attachment of that mode; never by the queue's enqueue a
     /// root reads them from. On a sidechain each agent's report there is a completion, on both
-    /// parse paths, and each other notice is its line with no markup; the same records in a root
-    /// session read as they always did.
+    /// parse paths; each other notice the meta record holds is its line with no markup, and one
+    /// the attachment holds draws nothing (#s920); the same records in a root session read as
+    /// they always did.
     #[test]
     fn a_sub_agent_reads_its_childrens_reports_from_the_pickup_on_both_parse_paths() {
         use serde_json::{json, Value};
@@ -12375,7 +12376,7 @@ mod tests {
                 "Monitor event: \"watch the colony\"\nnest 4 hatched\nnest 5 empty",
                 "Background command \"tail\" is still running after 10m with no new output",
             ],
-            "each other notice is its line, the agent's report its completion alone: {sub:#?}"
+            "each other notice between turns is its line, mid-turn nothing, and an agent's report its completion alone: {sub:#?}"
         );
         let drawn = format!("{sub:?}");
         for gone in [

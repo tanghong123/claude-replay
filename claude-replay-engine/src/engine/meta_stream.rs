@@ -565,9 +565,10 @@ pub const COMPACT_AFTER: usize = 256;
 ///
 /// v122: #s918 — a Claude SUB-AGENT's pickup of its tasks' notices (a meta `user` record of
 /// origin `task-notification`, or a `queued_command` attachment of that mode, on a sidechain) makes
-/// each agent's report it holds a completion, and draws each other notice as its line, the notices
-/// a record joins apart. A v121 fold of a sub-agent holds every child it spawned as running and
-/// draws those notices as the client's whole text.
+/// each agent's report it holds a completion. The meta record, between turns, also draws each other
+/// notice as its line, the notices it joins apart; the attachment, mid-turn, draws nothing else, as
+/// before (#s920). A v121 fold of a sub-agent holds every child it spawned as running and draws the
+/// meta record's notices as the client's whole text.
 pub const FOLD_VERSION: u16 = 122;
 
 impl Versions {

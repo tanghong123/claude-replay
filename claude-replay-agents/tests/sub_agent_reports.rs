@@ -67,8 +67,9 @@ fn transcript() -> Vec<String> {
         side(
             json!({"type": "assistant", "timestamp": at(50), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/shore.txt"}}]}}),
         ),
-        // Stamped when the report was queued, before the call written ahead of it, as every one
-        // of the 5,203 on denali is.
+        // Stamped when the report was queued, before the last call or result written ahead of it,
+        // as all 5,213 on denali are. Most sit right after a tool result; this one sits after the
+        // call, the rarer place (9 of them), which holds the call's result apart from it.
         side(
             json!({"type": "attachment", "timestamp": at(49), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report(TWO, "toolu_c2")}}),
         ),
