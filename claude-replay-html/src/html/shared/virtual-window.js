@@ -2756,7 +2756,9 @@ function documentFrame() {
   };
 }
 
-/** The keys a browser scrolls a box with, natively, when no control has the focus. */
+/** The keys a browser scrolls a box with, natively. Bound here only while no control has the
+ *  focus; `inputMovesView` reads them as a move of the reader's wherever they land, but Space on a
+ *  button (#s905). */
 const NATIVE_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 function elementFrame(scroller) {

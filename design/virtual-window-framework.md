@@ -157,7 +157,7 @@ column that is no longer the width `P` was read at. There the record at the old 
 one the records above the reader grew over (on CI, five units above them, 2,000px from the tail), so
 `P` is taken as stored, and a move since it was read is added only where an input of the reader's
 that can move the view (a wheel, a finger's move, a drag, or a key the browser scrolls with: an
-arrow, Page Up or Down, Home, End, or Space off a control; never a press, a tap, or any other key,
+arrow, Page Up or Down, Home, End, or Space not on a button, as on a link; never a press, a tap, or any other key,
 #s905: a shortcut that relays the page without scrolling it, `o` folding the outline, is none, and
 one that moves the view does it through a commanded move that stamps its own intent:
 `inputMovesView`) came after
