@@ -164,7 +164,7 @@ fn count_into(rec: &mut crate::engine::meta_stream::MetaRecord, b: &Block) {
         Block::ToolUse { .. } => *rec.tools.get_or_insert(0) += 1,
         // An activity-coalesced run is ONE block carrying its nested calls.
         Block::Thinking { tools, .. } if !tools.is_empty() => {
-            *rec.tools.get_or_insert(0) += tools.len() as u32
+            *rec.tools.get_or_insert(0) += crate::model::run_calls(tools) as u32
         }
         Block::SubAgent(sa) => rec.agents.push(AgentEvent::Spawned(Spawn {
             tool_use_id: sa.tool_use_id.clone(),

@@ -31,9 +31,11 @@ pub fn turn_summary(duration_secs: Option<u64>, tools: &[Block]) -> String {
 /// coalesced-activity run (no thinking text, no duration) is just the activities; otherwise
 /// `<activities>, thought for Xs`; a bare thinking block with neither falls back to a line count.
 pub fn thinking_summary(text: &str, duration_secs: Option<u64>, tools: &[Block]) -> String {
-    if text.trim().is_empty() && duration_secs.is_none() && !tools.is_empty() {
+    // A sub-agent's task notice in the run is a row of it, never an activity (#s920).
+    let calls = tools.iter().any(|t| !matches!(t, Block::TaskNotice(_)));
+    if text.trim().is_empty() && duration_secs.is_none() && calls {
         capitalize(&activities(tools))
-    } else if duration_secs.is_some() || !tools.is_empty() {
+    } else if duration_secs.is_some() || calls {
         turn_summary(duration_secs, tools)
     } else {
         format!("Thought ({} lines)", text.lines().count())

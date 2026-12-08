@@ -629,6 +629,12 @@ impl<'a> Replayer<'a> {
                         relay: relay.clone(),
                     });
                 }
+                Message::SystemNote {
+                    text,
+                    kind: crate::engine::message::NoteKind::TaskNotice,
+                } => {
+                    self.out.push(Block::TaskNotice(text.clone()));
+                }
                 Message::SystemNote { text, .. } => {
                     self.out.push(Block::ToolResult(text.clone()));
                 }
@@ -795,7 +801,12 @@ impl<'a> Replayer<'a> {
                     let at = self
                         .out
                         .iter()
-                        .rposition(|b| !matches!(b, Block::Attachment(_) | Block::ToolResult(_)));
+                        .rposition(|b| {
+                            !matches!(
+                                b,
+                                Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
+                            )
+                        });
                     if let Some(rel) = at {
                         if let Block::Compaction {
                             cause,

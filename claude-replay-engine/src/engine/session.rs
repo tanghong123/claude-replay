@@ -493,7 +493,7 @@ impl SessionMeta {
         match b {
             b if b.opens_turn() => self.turns += 1,
             Block::ToolUse { .. } => self.tools += 1,
-            Block::Thinking { tools, .. } => self.tools += tools.len(),
+            Block::Thinking { tools, .. } => self.tools += crate::model::run_calls(tools),
             Block::SubAgent(sa) if !sa.agent_id.is_empty() => self.children.push(ChildMeta {
                 id: sa.agent_id.clone(),
                 description: sa.description.clone(),

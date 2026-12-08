@@ -639,6 +639,14 @@ pub enum Block {
     },
     /// A tool result with no matching tool_use (rare).
     ToolResult(String),
+    /// A note a sub-agent's own background task sent it (#s918, #s920): a command's end, a
+    /// Monitor event with its text, a check-in. A result line in every other respect (the same
+    /// kind, search class and `--json` line), it JOINS the run of calls it arrived in
+    /// ([`joins_span`]) and draws as a row of that run, where it came: most arrive mid-turn,
+    /// right after a call's result, and as their own line they cut a sub-agent's runs apart
+    /// (measured on one page, 66 notices cut 11 runs into 36), while held to the run's end they
+    /// moved a median of 66 s and up to hours. With no run open it is its own line.
+    TaskNotice(String),
     /// A reply the safety classifier STOPPED (#s378, Hong's choice on #s371): Claude Code keeps the
     /// stopped reply (in every case measured, its thinking alone; the withheld text never reaches
     /// the transcript), records the classifier's `stop_details.category` on it, and writes a note
@@ -1160,7 +1168,10 @@ pub fn block_kind(b: &Block) -> BlockKind {
                 Act
             }
         }
-        Block::ToolResult(_) | Block::SafetyStop { .. } | Block::Withdrawn { .. } => ToolResult,
+        Block::ToolResult(_)
+        | Block::TaskNotice(_)
+        | Block::SafetyStop { .. }
+        | Block::Withdrawn { .. } => ToolResult,
         Block::Attachment(_) => Attachment,
         Block::SubAgent(_) | Block::AgentDone { .. } => Agent,
         Block::Command { .. } => Command,
@@ -1284,6 +1295,7 @@ pub fn foldable(b: &Block) -> bool {
         b,
         Block::ToolUse { .. }
             | Block::ToolResult(_)
+            | Block::TaskNotice(_)
             | Block::SafetyStop { .. }
             | Block::Withdrawn { .. }
             | Block::Thinking { .. }
@@ -1347,15 +1359,24 @@ pub fn is_edit_tool(name: &str) -> bool {
     matches!(name, "Edit" | "MultiEdit" | "Write" | "NotebookEdit")
 }
 
+/// The calls a run holds: its rows less the task notices that joined it (#s920), which are no
+/// call. Every count of a session's or a sub-agent's tool calls reads a run through this.
+pub fn run_calls(tools: &[Block]) -> usize {
+    tools
+        .iter()
+        .filter(|t| !matches!(t, Block::TaskNotice(_)))
+        .count()
+}
+
 /// Whether [`coalesce_spans`] takes `b` into an open run, or holds it for one: thinking, an
-/// activity call or a change, and an attachment. Any other block ends the run. One definition, so
-/// a reader of shaped blocks (#s500, `block_json::write_blocks`) finds the run `coalesce_spans`
-/// made. Hidden, as the seam's other plumbing is: core's block stream reads it, and no adapter
-/// needs it.
+/// activity call or a change, an attachment, and a sub-agent's task notice (#s920). Any other
+/// block ends the run. One definition, so a reader of shaped blocks (#s500,
+/// `block_json::write_blocks`) finds the run `coalesce_spans` made. Hidden, as the seam's other
+/// plumbing is: core's block stream reads it, and no adapter needs it.
 #[doc(hidden)]
 pub fn joins_span(b: &Block) -> bool {
     match b {
-        Block::Thinking { .. } | Block::Attachment(_) => true,
+        Block::Thinking { .. } | Block::Attachment(_) | Block::TaskNotice(_) => true,
         Block::ToolUse { name, .. } => is_activity_tool(name) || is_edit_tool(name),
         _ => false,
     }
@@ -1395,11 +1416,15 @@ pub fn coalesce_spans(blocks: Vec<Block>) -> Vec<Block> {
         held: &mut Vec<Block>,
         out: &mut Vec<Block>,
     ) {
+        // A task notice among the edits (#s920) is no call: it makes the edits no process, and
+        // goes out among them in its place.
         let only_edits = texts.is_empty()
             && dur.is_none()
-            && tools
-                .iter()
-                .all(|t| matches!(t, Block::ToolUse { name, .. } if is_edit_tool(name)));
+            && tools.iter().all(|t| match t {
+                Block::ToolUse { name, .. } => is_edit_tool(name),
+                Block::TaskNotice(_) => true,
+                _ => false,
+            });
         if only_edits {
             out.append(tools);
         } else if !texts.is_empty() || !tools.is_empty() {
@@ -1441,6 +1466,10 @@ pub fn coalesce_spans(blocks: Vec<Block>) -> Vec<Block> {
             // whose result carries an edit diff (`bashEditDiff`, #263), which #s20 had lifted out.
             // The run's line names it and carries its +N −N.
             Block::ToolUse { .. } if joins_span(&b) => tools.push(b),
+            // #s920: a sub-agent's task notice is a row of the run it arrived in, in its place
+            // among the calls; it opens no run, so with none open it is its own line.
+            Block::TaskNotice(_) if !texts.is_empty() || !tools.is_empty() => tools.push(b),
+            Block::TaskNotice(_) => out.push(b),
             // #256: inside an open run it waits for the run; with no run open there is nothing
             // to wait for, and it emits exactly where it is. That second case is a pasted image
             // in a prompt, and it was always right.
@@ -1501,6 +1530,7 @@ mod tests {
                 content: AttachmentContent::None,
             })
         };
+        let notice = |t: &str| Block::TaskNotice(t.into());
         let streams = vec![
             vec![
                 Block::UserText("go".into()),
@@ -1538,6 +1568,26 @@ mod tests {
                 think("", None),
                 Block::AssistantText("end".into()),
             ],
+            // #s920: a sub-agent's task notice, with no run open, in a run, beside a held
+            // attachment, and among a run of edits alone.
+            vec![
+                notice("a"),
+                Block::UserText("go".into()),
+                notice("b"),
+                think("x", Some(1)),
+                call("Bash"),
+                notice("c"),
+                img(),
+                call("Read"),
+                notice("d"),
+                Block::AssistantText("so".into()),
+                call("Edit"),
+                notice("e"),
+                call("Write"),
+                Block::ToolResult("end".into()),
+                think("y", None),
+                notice("f"),
+            ],
         ];
         for stream in &streams {
             let whole = coalesce_spans(stream.clone());
@@ -1556,6 +1606,91 @@ mod tests {
                 "{b:?}: {alone:?} / {joined:?}"
             );
         }
+    }
+
+    /// #s920: a sub-agent's task notice is a row of the run it arrived in, in its place among the
+    /// calls, and a line of its own where no run is open; among a run of edits alone it leaves
+    /// them cards, in their order. It is no call: the run's count and line are its calls'.
+    #[test]
+    fn a_task_notice_is_a_row_of_its_run_and_a_line_outside_one() {
+        let call = |name: &str| Block::ToolUse {
+            name: name.into(),
+            target: name.to_lowercase(),
+            diffs: Vec::new(),
+            output: None,
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: None,
+        };
+        let notice = |t: &str| Block::TaskNotice(t.into());
+        let img = Block::Attachment(Attachment {
+            given: false,
+            lines: None,
+            kind: AttachmentKind::Image,
+            name: "shot.png".into(),
+            path: None,
+            content: AttachmentContent::None,
+        });
+        let out = coalesce_spans(vec![
+            notice("a"),
+            Block::UserText("go".into()),
+            notice("b"),
+            Block::Thinking {
+                text: "x".into(),
+                duration_secs: Some(1),
+                tools: Vec::new(),
+            },
+            call("Bash"),
+            notice("c"),
+            img.clone(),
+            call("Read"),
+            notice("d"),
+            Block::AssistantText("so".into()),
+            call("Edit"),
+            notice("e"),
+            call("Write"),
+            Block::AssistantText("end".into()),
+        ]);
+        let run = vec![call("Bash"), notice("c"), call("Read"), notice("d")];
+        assert_eq!(
+            out,
+            vec![
+                notice("a"),
+                Block::UserText("go".into()),
+                notice("b"),
+                Block::Thinking {
+                    text: "x".into(),
+                    duration_secs: Some(1),
+                    tools: run.clone(),
+                },
+                img,
+                Block::AssistantText("so".into()),
+                call("Edit"),
+                notice("e"),
+                call("Write"),
+                Block::AssistantText("end".into()),
+            ]
+        );
+        assert_eq!(run_calls(&run), 2);
+        assert_eq!(
+            crate::summary::thinking_summary("x", Some(1), &run),
+            crate::summary::thinking_summary("x", Some(1), &[call("Bash"), call("Read")])
+        );
+        // A thought a notice joined reads as the thought it was.
+        assert_eq!(
+            crate::summary::thinking_summary("one\ntwo", None, &[notice("c")]),
+            crate::summary::thinking_summary("one\ntwo", None, &[])
+        );
     }
 
     /// #90: an MCP call inside a thinking+activity run must JOIN the span, not

@@ -93,6 +93,31 @@ struct Line<'t> {
 
 impl Line<'_> {
     fn write<W: std::io::Write + ?Sized>(&mut self, b: &Block, out: &mut W) -> std::io::Result<()> {
+        // #s920: a sub-agent's task notice is a row of the run it arrived in on the pages. The
+        // stream states it as the result line a notice between turns is, right after its run,
+        // so a span's `tools` stays the calls it made.
+        if let Block::Thinking {
+            text,
+            duration_secs,
+            tools,
+        } = b
+        {
+            if tools.iter().any(|t| matches!(t, Block::TaskNotice(_))) {
+                let (notices, calls): (Vec<&Block>, Vec<&Block>) = tools
+                    .iter()
+                    .partition(|t| matches!(t, Block::TaskNotice(_)));
+                let run = Block::Thinking {
+                    text: text.clone(),
+                    duration_secs: *duration_secs,
+                    tools: calls.into_iter().cloned().collect(),
+                };
+                self.write(&run, out)?;
+                for n in notices {
+                    self.write(n, out)?;
+                }
+                return Ok(());
+            }
+        }
         if b.opens_turn() {
             self.turn = Some(self.turn.map_or(0, |t| t + 1));
         }
@@ -165,6 +190,8 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
         // #s500: so is the mark on a withdrawn reply; the reply it folds is stated before it
         // (`write_blocks`).
         | Block::Withdrawn { note: t, .. }
+        // #s920: a sub-agent's task notice is the result line it was before it had a block.
+        | Block::TaskNotice(t)
         | Block::ToolResult(t) => {
             o.insert("text".into(), json!(t));
         }
@@ -621,6 +648,93 @@ mod tests {
             marked.contains("Counting the nests now.")
                 && marked.contains("The count needs the file."),
             "the reply's text and thinking are both in it: {marked}"
+        );
+    }
+
+    /// #s920: a sub-agent's task notice picked up mid-turn is a row of its run on the pages; the
+    /// stream states it as the result line a notice between turns is, right after the run, whose
+    /// `tools` stay the calls it made.
+    #[test]
+    fn a_task_notice_in_a_run_is_a_result_line_after_it() {
+        let notice = |cmd: &str| {
+            format!("<task-notification>\n<task-id>b920</task-id>\n<status>completed</status>\n<summary>Background command \"{cmd}\" completed (exit code 0)</summary>\n</task-notification>")
+        };
+        let side = |mut v: Value| {
+            let o = v.as_object_mut().unwrap();
+            o.insert("isSidechain".into(), json!(true));
+            o.insert("agentId".into(), json!("a920"));
+            v.to_string() + "\n"
+        };
+        let body: String = [
+            json!({"type":"user","cwd":"/r","timestamp":"2026-12-08T10:00:00.000Z","message":{"role":"user","content":"count the nests"}}),
+            json!({"type":"assistant","timestamp":"2026-12-08T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Counting."}]}}),
+            json!({"type":"user","timestamp":"2026-12-08T10:00:02.000Z","isMeta":true,"origin":{"kind":"task-notification"},"message":{"role":"user","content":notice("first")}}),
+            json!({"type":"assistant","timestamp":"2026-12-08T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_r","name":"Bash","input":{"command":"wc -l nests.md"}}]}}),
+            json!({"type":"attachment","timestamp":"2026-12-08T10:00:03.500Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":notice("second")}}),
+            json!({"type":"user","timestamp":"2026-12-08T10:00:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"40 nests.md"}]}}),
+            json!({"type":"assistant","timestamp":"2026-12-08T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Forty nests."}]}}),
+        ]
+        .into_iter()
+        .map(side)
+        .collect();
+        let p = tmp("task-notice.jsonl");
+        std::fs::write(&p, body).unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        assert!(
+            s.blocks().iter().any(|b| matches!(b, Block::Thinking { tools, .. }
+                if matches!(tools.as_slice(), [Block::ToolUse { .. }, Block::TaskNotice(_)]))),
+            "premise: the mid-turn notice is a row of the Bash run: {:#?}",
+            s.blocks()
+        );
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let lines: Vec<Value> = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let shape: Vec<(String, String)> = lines
+            .iter()
+            .map(|v| {
+                (
+                    v["kind"].as_str().unwrap().to_string(),
+                    v["text"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        let line = |k: &str, t: &str| (k.to_string(), t.to_string());
+        assert_eq!(
+            shape,
+            [
+                line("user", "count the nests"),
+                line("assistant", "Counting."),
+                line("tool", "Background command \"first\" completed (exit code 0)"),
+                line("act", ""),
+                line("tool", "Background command \"second\" completed (exit code 0)"),
+                line("assistant", "Forty nests."),
+            ],
+            "{lines:#?}"
+        );
+        assert_eq!(
+            lines[3]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["bash"],
+            "the run's tools are its calls: {lines:#?}"
+        );
+        assert_eq!(
+            lines.iter().map(|v| v["i"].as_u64().unwrap()).collect::<Vec<_>>(),
+            (0..lines.len() as u64).collect::<Vec<_>>()
+        );
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(
+            keys(&lines[4]),
+            keys(&lines[2]),
+            "the same line a notice between turns is"
         );
     }
 

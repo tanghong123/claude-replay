@@ -20225,6 +20225,112 @@ fn scenario_a_sub_agent_report_is_drawn_without_its_frame() {
     }
 }
 
+/// #s920: a sub-agent's page (every record on the sidechain) where a Monitor event reached the agent
+/// MID-turn, between two Bash calls of one run: the client's `queued_command` pickup, stamped as
+/// every real one is, before the call it was written after.
+fn task_notice_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    t += &user_at("first prompt", &now_minus(300));
+    t += &assistant_at(&answer, &now_minus(295));
+    t += &user_at("watch the nests", &now_minus(280));
+    t += &harness::tool_open_at("b1", &now_minus(278));
+    let pickup = serde_json::json!({
+        "type": "attachment", "version": "2.1.334", "timestamp": now_minus(279),
+        "attachment": {"type": "queued_command", "commandMode": "task-notification",
+            "prompt": "<task-notification>\n<task-id>m920</task-id>\n<summary>Monitor event: \"PROBE-S920-NOTICE\"</summary>\n<event>PROBE-S920-EVENT nest 4 hatched</event>\n</task-notification>"}
+    });
+    t += &format!("{pickup}\n");
+    t += &harness::tool_result_at("b1", &now_minus(277));
+    t += &harness::tool_open_at("b2", &now_minus(276));
+    t += &harness::tool_result_at("b2", &now_minus(275));
+    t += &assistant_at(&answer, &now_minus(270));
+    let side: String = t
+        .lines()
+        .map(|l| {
+            let mut v: serde_json::Value = serde_json::from_str(l).expect("a fixture line");
+            let o = v.as_object_mut().unwrap();
+            o.insert("isSidechain".into(), serde_json::json!(true));
+            o.insert("agentId".into(), serde_json::json!("a920"));
+            v.to_string() + "\n"
+        })
+        .collect();
+    let path = stores.claude_session(SID, &side);
+    Fixture {
+        base,
+        path,
+        turns: 2,
+    }
+}
+
+/// #s920 — a task notice a sub-agent picked up mid-turn is a row of the run of calls it arrived in,
+/// between the call before it and the call after, with its Monitor event and none of the client's
+/// markup. Before, it drew nothing; drawn as a line of its own, it cut the run in two.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_mid_turn_task_notice_is_a_row_of_its_run() {
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let fx = task_notice_fixture(match surface {
+            Surface::Classic => "task-notice-classic",
+            Surface::AppShell => "task-notice-app",
+        });
+        let port = if surface == Surface::Classic { 0 } else { 3920 };
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        open_everything(&page.tab, surface);
+        settle();
+        let sel = match surface {
+            Surface::Classic => ".blk",
+            Surface::AppShell => ".renderer",
+        };
+        let seen: serde_json::Value = eval(
+            &page.tab,
+            &format!(
+                "(function(sel){{ \
+                   var tops = [...document.querySelectorAll(sel)].filter(function(e){{ return !e.parentElement.closest(sel); }}); \
+                   var has = function(e, s){{ return e.textContent.indexOf(s) >= 0; }}; \
+                   var calls = tops.filter(function(e){{ return has(e, 'echo b1') || has(e, 'echo b2'); }}); \
+                   var run = calls.length === 1 ? calls[0].textContent : ''; \
+                   var a = run.indexOf('echo b1'), n = run.indexOf('PROBE-S920-NOTICE'), b = run.indexOf('echo b2'); \
+                   return JSON.stringify({{ \
+                     runs: calls.length, \
+                     inRun: n >= 0, \
+                     between: a >= 0 && a < n && n < b, \
+                     event: run.indexOf('PROBE-S920-EVENT nest 4 hatched') >= 0, \
+                     markup: document.body.textContent.indexOf('task-notification') >= 0 }}); }})({sel:?})"
+            ),
+        )
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(serde_json::Value::Null);
+        assert_eq!(
+            seen["runs"],
+            serde_json::json!(1),
+            "{surface:?}: the two calls stay one run: {seen}"
+        );
+        assert_eq!(
+            (&seen["inRun"], &seen["between"], &seen["event"]),
+            (
+                &serde_json::json!(true),
+                &serde_json::json!(true),
+                &serde_json::json!(true)
+            ),
+            "{surface:?}: the notice is a row of the run, between its calls, with its event: {seen}"
+        );
+        assert_eq!(
+            seen["markup"],
+            serde_json::json!(false),
+            "{surface:?}: none of the client's markup: {seen}"
+        );
+    }
+}
+
 /// A session where a Bash call that built the code was followed by the compiler findings the client
 /// put into the model's context (#s16: a `diagnostics` attachment, client 2.1.288), then the reply
 /// that acts on them.

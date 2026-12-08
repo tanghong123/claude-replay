@@ -999,7 +999,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                 }
             }
         }
-        Block::ToolResult(t) => {
+        // #s920: a sub-agent's task notice is the result line it was, on its own or as a row of
+        // the run it arrived in.
+        Block::ToolResult(t) | Block::TaskNotice(t) => {
             // Expanded foldable: the whole result reads as one block on the
             // tool-output background tier (`fill_bg` extends it full width).
             let base = theme::result().bg(theme::shell_expanded_bg());
@@ -1415,7 +1417,7 @@ fn render_header(b: &Block) -> Line<'static> {
                 None,
             )
         }
-        Block::ToolResult(t) => Line::styled(
+        Block::ToolResult(t) | Block::TaskNotice(t) => Line::styled(
             format!("  ⎿ {}", t.lines().next().unwrap_or("")),
             theme::result(),
         ),
@@ -1452,6 +1454,7 @@ const UNWRAPPED: usize = 10_000;
 fn body_len(b: &Block) -> usize {
     match b {
         Block::ToolResult(t)
+        | Block::TaskNotice(t)
         | Block::UserText(t)
         | Block::UserReply { text: t, .. }
         | Block::QueueEvent { text: t } => t.lines().count().saturating_sub(1),
@@ -2242,6 +2245,57 @@ mod tests {
             .find(|s| s.content == "−1")
             .expect("a −1 span");
         assert_eq!(del.style.fg, theme::diff_del().fg);
+    }
+
+    /// #s920: a sub-agent's task notice in a run is a row of it, where it came among the calls,
+    /// drawn as the result line it was; the closed run's line is its calls' alone.
+    #[test]
+    fn a_task_notice_is_a_row_of_its_run() {
+        let bash = |cmd: &str| Block::ToolUse {
+            name: "Bash".into(),
+            target: cmd.into(),
+            diffs: Vec::new(),
+            output: Some("ok".into()),
+            patch: None,
+            read_lines: None,
+            cwd: String::new(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: None,
+        };
+        let run = |tools| Block::Thinking {
+            text: String::new(),
+            duration_secs: None,
+            tools,
+        };
+        let with = run(vec![
+            bash("echo b1"),
+            Block::TaskNotice("Monitor event: \"watch\"\nnest 4 hatched".into()),
+            bash("echo b2"),
+        ]);
+        let t = texts(&render_one(&with, 80, Hl::Styled)).join("\n");
+        let (a, n, e, b) = (
+            t.find("echo b1"),
+            t.find("⎿ Monitor event: \"watch\""),
+            t.find("nest 4 hatched"),
+            t.find("echo b2"),
+        );
+        assert!(
+            a.is_some() && a < n && n < e && e < b,
+            "the notice and its event between the calls: {t}"
+        );
+        assert_eq!(
+            texts(&render_collapsed(&with)),
+            texts(&render_collapsed(&run(vec![bash("echo b1"), bash("echo b2")]))),
+            "the closed run's line counts its calls"
+        );
     }
 
     /// #s22: an Edit that FAILED says why and draws no diff — the change never happened; one the

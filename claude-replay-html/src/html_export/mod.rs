@@ -1835,7 +1835,9 @@ impl Emitter<'_> {
                     body.push(json!({ "p": "think", "h": md_html(text) }));
                 }
             }
-            Block::ToolResult(text) => {
+            // #s920: a sub-agent's task notice draws as the result line it was, on its own or as
+            // a row of the run it arrived in.
+            Block::ToolResult(text) | Block::TaskNotice(text) => {
                 o.insert("id".into(), json!(self.block_id()));
                 head.insert("name".into(), json!("Result"));
                 head.insert("target".into(), json!(label_of(text, 70)));
@@ -2887,7 +2889,7 @@ fn count_tools(blocks: &[Block]) -> usize {
         .iter()
         .map(|b| match b {
             Block::ToolUse { .. } => 1,
-            Block::Thinking { tools, .. } => tools.len(),
+            Block::Thinking { tools, .. } => crate::model::run_calls(tools),
             _ => 0,
         })
         .sum()

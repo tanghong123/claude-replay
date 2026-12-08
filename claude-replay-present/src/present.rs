@@ -38,7 +38,7 @@ pub fn tool_count(sa: &SubAgent) -> usize {
         .iter()
         .map(|b| match b {
             Block::ToolUse { .. } | Block::SubAgent(_) => 1,
-            Block::Thinking { tools, .. } => tools.len(),
+            Block::Thinking { tools, .. } => crate::model::run_calls(tools),
             _ => 0,
         })
         .sum()

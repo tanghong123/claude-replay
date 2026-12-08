@@ -2760,7 +2760,8 @@ fn block_occurrences(b: &Block, needle: &str, whole: bool) -> usize {
         | Block::UserReply { text: t, .. }
         | Block::AssistantText(t)
         | Block::AssistantCutOff(t)
-        | Block::ToolResult(t) => count(t, needle),
+        | Block::ToolResult(t)
+        | Block::TaskNotice(t) => count(t, needle),
         // #s378: the line a reader sees, and the note folded under it.
         Block::SafetyStop { category, note } => {
             count(&crate::model::safety_stop_line(category.as_deref()), needle)

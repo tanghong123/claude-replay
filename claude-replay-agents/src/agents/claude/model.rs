@@ -6316,7 +6316,7 @@ fn decode_record(
                     } else if let Some(text) = notice_line(el) {
                         msgs.push(Message::SystemNote {
                             text,
-                            kind: NoteKind::Plain,
+                            kind: NoteKind::TaskNotice,
                         });
                     }
                 }
@@ -6590,13 +6590,19 @@ fn decode_record(
                 .and_then(|p| sidechain_notices(v, false, p))
             {
                 // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
-                // every one measured, 5,213 on denali): each agent's report a completion. Nothing
-                // else is drawn, as before and as a root's pickup draws nothing: a line here would
-                // end the run of calls it sits in (measured on one sub-agent, 66 notices cut 11
-                // runs into 36). How such a notice should show is #s920.
+                // every one measured, 5,213 on denali): each agent's report a completion, each
+                // other notice its line as between turns. #s920: that line is a task notice, which
+                // joins the run of calls it sits in (`Block::TaskNotice`), since as a plain line it
+                // ended that run (measured on one sub-agent, 66 notices cut 11 runs into 36). A
+                // root's pickup still draws nothing.
                 for el in found {
                     if is_agent_notification(el) {
                         msgs.push(completion_of(el));
+                    } else if let Some(text) = notice_line(el) {
+                        msgs.push(Message::SystemNote {
+                            text,
+                            kind: NoteKind::TaskNotice,
+                        });
                     }
                 }
             } else if let Some(note) = a.and_then(attachment_note) {
@@ -8036,7 +8042,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 }) = out
                     .iter_mut()
                     .rev()
-                    .find(|b| !matches!(b, Block::Attachment(_) | Block::ToolResult(_)))
+                    .find(|b| {
+                        !matches!(
+                            b,
+                            Block::Attachment(_) | Block::ToolResult(_) | Block::TaskNotice(_)
+                        )
+                    })
                 {
                     if cause.is_none() {
                         *cause = why;
@@ -8180,7 +8191,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         if is_agent_notification(el) {
                             out.push(agent_done_of(el));
                         } else if let Some(line) = notice_line(el) {
-                            out.push(Block::ToolResult(line));
+                            out.push(Block::TaskNotice(line));
                         }
                     }
                     continue;
@@ -8555,10 +8566,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     .and_then(Value::as_str)
                     .and_then(|p| sidechain_notices(&v, false, p))
                 {
-                    // #s918 mirror: a sub-agent's mid-turn pickup of its tasks' notices.
+                    // #s918, #s920 mirror: a sub-agent's mid-turn pickup of its tasks' notices.
                     for el in found {
                         if is_agent_notification(el) {
                             out.push(agent_done_of(el));
+                        } else if let Some(line) = notice_line(el) {
+                            out.push(Block::TaskNotice(line));
                         }
                     }
                 } else if let Some(note) = a.and_then(attachment_note) {
@@ -12264,9 +12277,9 @@ mod tests {
     /// origin `task-notification`, which can join several notices behind the client's preamble,
     /// or, mid-turn, a `queued_command` attachment of that mode; never by the queue's enqueue a
     /// root reads them from. On a sidechain each agent's report there is a completion, on both
-    /// parse paths; each other notice the meta record holds is its line with no markup, and one
-    /// the attachment holds draws nothing (#s920); the same records in a root session read as
-    /// they always did.
+    /// parse paths; each other notice is its line with no markup, a task notice (#s920): the
+    /// meta record's between turns on its own, the attachment's mid-turn a row of the run it sits
+    /// in; the same records in a root session read as they always did.
     #[test]
     fn a_sub_agent_reads_its_childrens_reports_from_the_pickup_on_both_parse_paths() {
         use serde_json::{json, Value};
@@ -12362,10 +12375,19 @@ mod tests {
             [finished("ac918one"), finished("ac918two")],
             "{sub:#?}"
         );
-        let lines: Vec<&str> = sub
+        // #s920: each other notice is a task notice, between turns its own line and mid-turn a
+        // row of the run it arrived in, after the call it came behind; none is a plain line.
+        let rows: Vec<&Block> = sub
+            .iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools.iter().collect(),
+                b => vec![b],
+            })
+            .collect();
+        let lines: Vec<&str> = rows
             .iter()
             .filter_map(|b| match b {
-                Block::ToolResult(t) => Some(t.as_str()),
+                Block::TaskNotice(t) => Some(t.as_str()),
                 _ => None,
             })
             .collect();
@@ -12374,9 +12396,32 @@ mod tests {
             [
                 "Background command \"count-nests\" completed (exit code 0)",
                 "Monitor event: \"watch the colony\"\nnest 4 hatched\nnest 5 empty",
+                "Background command \"recount\" completed (exit code 0)",
                 "Background command \"tail\" is still running after 10m with no new output",
             ],
-            "each other notice between turns is its line, mid-turn nothing, and an agent's report its completion alone: {sub:#?}"
+            "each other notice is its line, and an agent's report its completion alone: {sub:#?}"
+        );
+        assert!(
+            !rows.iter().any(|b| matches!(b, Block::ToolResult(_))),
+            "{sub:#?}"
+        );
+        let run = sub
+            .iter()
+            .find_map(|b| match b {
+                Block::Thinking { tools, .. } if !tools.is_empty() => Some(tools.as_slice()),
+                _ => None,
+            })
+            .expect("the Read is a run");
+        assert!(
+            matches!(run, [Block::ToolUse { name, .. }, Block::TaskNotice(t)] if name == "Read" && t.contains("recount")),
+            "the mid-turn notice is a row of its run, after its call: {run:#?}"
+        );
+        assert_eq!(
+            sub.iter()
+                .filter(|b| matches!(b, Block::TaskNotice(_)))
+                .count(),
+            3,
+            "the notices between turns are lines of their own: {sub:#?}"
         );
         let drawn = format!("{sub:?}");
         for gone in [

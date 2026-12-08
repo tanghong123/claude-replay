@@ -569,7 +569,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// notice as its line, the notices it joins apart; the attachment, mid-turn, draws nothing else, as
 /// before (#s920). A v121 fold of a sub-agent holds every child it spawned as running and draws the
 /// meta record's notices as the client's whole text.
-pub const FOLD_VERSION: u16 = 122;
+///
+/// v123: #s920 — each such notice that is no agent's report, between turns or mid-turn, folds to
+/// `Block::TaskNotice`, which joins the run of calls it arrived in as a row of it, in its place;
+/// with no run open it is its own line, as the v122 meta record's was. A v122 fold draws nothing
+/// of a mid-turn notice, and its blocks hold no `TaskNotice`.
+pub const FOLD_VERSION: u16 = 123;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

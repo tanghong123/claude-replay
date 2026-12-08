@@ -69,7 +69,7 @@ fn describe(b: &Block) -> (&'static str, String) {
             format!("{} tools · {}", tools.len(), clip(text)),
         ),
         Block::ToolUse { name, target, .. } => ("tool", format!("{name}({})", clip(target))),
-        Block::ToolResult(t) => ("result", clip(t)),
+        Block::ToolResult(t) | Block::TaskNotice(t) => ("result", clip(t)),
         Block::SafetyStop { category, .. } => (
             "result",
             claude_replay_core::model::safety_stop_line(category.as_deref()),

@@ -66,6 +66,13 @@ pub enum NoteKind {
     /// What qualifies today: Claude Code's placeholder, the `<synthetic>` reply "No response
     /// requested." it splices in when a resumed conversation ends on a prompt no answer followed.
     ClientReply,
+    /// A sub-agent's own background task told it something (#s918, #s920): a command's end, a
+    /// Monitor event, a check-in. It folds to [`crate::model::Block::TaskNotice`], which joins
+    /// the run of calls it arrived in rather than ending it.
+    ///
+    /// What qualifies today: each notice that is no agent's report in a Claude sub-agent's
+    /// pickup of its tasks' notices, between turns or mid-turn.
+    TaskNotice,
 }
 
 /// The session a relayed message arrived from as a session message (#s655): what a
