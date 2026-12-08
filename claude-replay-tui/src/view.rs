@@ -3160,6 +3160,43 @@ mod tests {
         assert!(pol.collapses(&blocks[0]), "agent spawn default-folds");
     }
 
+    /// #s922: the model's "No response requested." closing a turn a background notice opened,
+    /// flagged `closesQuietTurn` by Claude Code 2.1.339, draws as the client's quiet result line
+    /// under the notice, as #s499's placeholder does, never as the agent's `⏺` prose; the real
+    /// answer before it keeps its mark. Parsed through the public path-based entry.
+    #[test]
+    fn a_quiet_turn_s_closer_draws_as_a_result_line() {
+        let lines = [
+            r#"{"type":"user","version":"2.1.339","sessionId":"s-s922t","uuid":"u1","timestamp":"2026-12-08T10:00:00.000Z","promptSource":"typed","turnOrigin":"human","origin":{"kind":"human"},"message":{"role":"user","content":"count the tern nests"}}"#,
+            r#"{"type":"assistant","version":"2.1.339","sessionId":"s-s922t","uuid":"a1","madeBy":"model","timestamp":"2026-12-08T10:00:05.000Z","message":{"id":"msg_a1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Counting in the background."}]}}"#,
+            r#"{"type":"user","version":"2.1.339","sessionId":"s-s922t","uuid":"u2","timestamp":"2026-12-08T10:00:30.000Z","promptSource":"system","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b922</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}"#,
+            r#"{"type":"assistant","version":"2.1.339","sessionId":"s-s922t","uuid":"a2","madeBy":"model","closesQuietTurn":true,"timestamp":"2026-12-08T10:00:31.000Z","message":{"id":"msg_a2","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"No response requested."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s922-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::default());
+        let buf = draw(&mut v, 80, 20);
+        let rows: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        let closer: Vec<&String> = rows
+            .iter()
+            .filter(|r| r.contains("No response requested."))
+            .collect();
+        assert_eq!(closer.len(), 1, "the closer is drawn once: {rows:#?}");
+        assert!(
+            !closer[0].contains('⏺') && closer[0].contains('⎿'),
+            "a quiet result line, not the agent's prose: {rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("⏺") && r.contains("Counting in the background.")),
+            "the real answer keeps its mark: {rows:#?}"
+        );
+    }
+
     /// The transient flash (#110): `set_flash` takes over the status row on the next draw,
     /// `clear_flash` (what any keystroke calls) hands the row back. This is the surface a
     /// refused mid-session switch reports through, so it must actually reach the screen.

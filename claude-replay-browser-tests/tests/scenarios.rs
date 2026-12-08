@@ -20483,7 +20483,9 @@ fn scenario_a_run_stopped_at_its_turn_limit_says_so() {
 
 /// A session whose second prompt was answered by the CLIENT (#s499): Claude Code 2.1.325's
 /// placeholder, model `<synthetic>`, `madeBy` "other", the one text "No response requested.",
-/// then a prompt the agent really answered.
+/// then a prompt the agent really answered. Then a background command's notice opens a turn of
+/// the client's, and the MODEL closes it with the same words, flagged `closesQuietTurn` by
+/// Claude Code 2.1.339 (#s922).
 fn client_reply_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -20505,6 +20507,20 @@ fn client_reply_fixture(name: &str) -> Fixture {
     t += &format!("{placeholder}\n");
     t += &user_at("go on", &now_minus(270));
     t += &assistant_at("Twelve nests on the north shore.", &now_minus(265));
+    let notice = serde_json::json!({
+        "type": "user", "version": "2.1.339", "cwd": "/r", "timestamp": now_minus(240),
+        "promptSource": "system", "turnOrigin": "task_notification",
+        "origin": {"kind": "task-notification"},
+        "message": {"role": "user", "content": "<task-notification>\n<task-id>b922</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}
+    });
+    let quiet = serde_json::json!({
+        "type": "assistant", "version": "2.1.339", "cwd": "/r", "madeBy": "model",
+        "closesQuietTurn": true, "timestamp": now_minus(239),
+        "message": {"id": "msg_s922", "role": "assistant", "model": "claude-opus-5-5",
+            "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 5},
+            "content": [{"type": "text", "text": "No response requested."}]}
+    });
+    t += &format!("{notice}\n{quiet}\n");
     let path = stores.claude_session(SID, &t);
     Fixture {
         base,
@@ -20516,7 +20532,9 @@ fn client_reply_fixture(name: &str) -> Fixture {
 /// #s499 — a reply the client wrote in the agent's place is drawn as the client's note (a bare
 /// result, with the ⎿ gutter), never as the agent's answer, on both pages. Found by the daily
 /// unknown review (`madeBy`, Claude Code 2.1.325); the placeholder used to read as the agent saying
-/// "No response requested.". The answer after it is still the agent's.
+/// "No response requested.". The answer after it is still the agent's. #s922: so is the model's
+/// own placeholder closing a turn a background notice opened, which 2.1.339 flags
+/// `closesQuietTurn`: both occurrences are notes.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn scenario_a_reply_the_client_wrote_is_drawn_as_its_note() {
@@ -20550,9 +20568,10 @@ fn scenario_a_reply_the_client_wrote_is_drawn_as_its_note() {
         .unwrap_or(serde_json::Value::Null);
         let placeholder: Vec<String> =
             serde_json::from_value(seen["placeholder"].clone()).unwrap_or_default();
-        assert!(
-            !placeholder.is_empty(),
-            "{surface:?}: the client's words are on the page: {seen}"
+        assert_eq!(
+            placeholder.len(),
+            2,
+            "{surface:?}: the client's placeholder and the model's quiet closer are on the page: {seen}"
         );
         assert!(
             !placeholder.iter().any(|w| w == "prose"),
