@@ -38,6 +38,29 @@ an idle session an hour and five minutes old dropped out of view; the checkbox r
 last 6 hours") and overlaps Blocked by design (`sessionFilterBuckets`). It replaced the
 Needs attention and Show Hidden controls.
 
+**A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
+quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened
+by itself, mostly for a background job's notice, when the agent had nothing to say ("No response
+requested."). The decoder gives it `NoteKind::QuietReply`, and `tail_pulse` reads it as ending the
+turn and changing nothing else: the card's line and its question (`EndedQuestion`) stay those of
+the last real answer, and the failure flags go back to what they were when the quiet turn opened
+(where it opened is read from the raw lines' `turn_ended`, since the notice decodes to a plain
+note): an API error the client retried inside it, or a tool that failed there, went no further,
+while a failure that ended the person's own turn stays. Claude's `turn_ended` reads an interrupt,
+and a notice after one, as inside the turn, so the flags are also read at each of the person's
+words, an interrupt among them. A person's word after the last answer answered it or asked
+something new, so a quiet closer after it leaves the card no line, never the answered question
+(#s924 review: an interrupted turn, or one that ended in thinking alone, then a quiet turn read
+`EndedQuestion`). The person's words are what they typed, a reply, one relayed from them, a
+command and an interrupt; another session's message and an agent-accounts notice are not, so a
+quiet turn one of them opens keeps the person's question. A run of quiet turns can put the answer far back (on denali up
+to 305 KB, 67 of 191 closers more than the first 64 KB window), so a window whose turn has ended
+on a quiet closer, with no answer and no person's word before it, is widened like one with no
+opinion, up to the 4 MiB cap. A turn still in progress, whose card shows no line, is not widened
+for it.
+#s499's placeholder, the client answering a resumed conversation in the agent's place, is
+`NoteKind::ClientReply` and stays the turn's last word.
+
 **One list over several machines can be arranged machine first** (#s561, Hong on the iOS app:
 "extend the filter menu to have another check box to group agents by machine (right above include
 idle)"; "When group agents by machine is unchecked, need to show the host the agent is running on

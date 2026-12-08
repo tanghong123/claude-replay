@@ -66,6 +66,14 @@ pub enum NoteKind {
     /// What qualifies today: Claude Code's placeholder, the `<synthetic>` reply "No response
     /// requested." it splices in when a resumed conversation ends on a prompt no answer followed.
     ClientReply,
+    /// The reply that closed a turn the client opened by itself, when the agent had nothing to
+    /// say (#s922, #s924): drawn as a [`NoteKind::ClientReply`] is. To the state signals it ends
+    /// the turn and changes nothing else: the last word stays the last real answer's, so a
+    /// session card keeps that answer's line, and its question, after each background job.
+    ///
+    /// What qualifies today: a Claude reply flagged `closesQuietTurn` (client 2.1.339) whose only
+    /// text is the placeholder "No response requested.", the model's or the client's.
+    QuietReply,
     /// A sub-agent's own background task told it something (#s918, #s920): a command's end, a
     /// Monitor event, a check-in. It folds to [`crate::model::Block::TaskNotice`], which joins
     /// the run of calls it arrived in rather than ending it.

@@ -401,7 +401,10 @@ pub const PULSE_TAIL_BYTES: u64 = 64 * 1024;
 /// last answer and the end of the two measured here, so the first window read neither, and the
 /// session a turn with no word yet: `busy · thinking`, then `idle · stalled`. A window in which
 /// no line has an opinion on the turn is widened fourfold until one does, the file is read
-/// whole, or this is reached.
+/// whole, or this is reached. So is one whose last word is a quiet turn's closer with no real
+/// answer before it (#s924): background jobs can end in a run of quiet turns, and the last real
+/// answer, the card's line and its question, was measured up to 305 KB back (67 of 191 closers
+/// on denali more than this first window back, none past this cap).
 pub const PULSE_TAIL_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Decode the transcript's bounded tail through the adapter's OWN decoder and report
@@ -413,7 +416,8 @@ pub fn tail_pulse(adapter: &dyn TranscriptAdapter, path: &Path) -> TailPulse {
         let Some(read) = pulse_within(adapter, path, window) else {
             return TailPulse::default();
         };
-        if read.had_opinion || read.whole || window >= PULSE_TAIL_MAX_BYTES {
+        let settled = read.had_opinion && !read.answer_further_back;
+        if settled || read.whole || window >= PULSE_TAIL_MAX_BYTES {
             return read.pulse;
         }
         window *= 4;
@@ -425,6 +429,11 @@ struct PulseRead {
     pulse: TailPulse,
     /// Some line in the window had an opinion on the turn ([`TranscriptAdapter::turn_ended`]).
     had_opinion: bool,
+    /// A quiet turn's closer ([`NoteKind::QuietReply`]) was read and no real answer before it
+    /// (#s924): the last word is further back than this window.
+    ///
+    /// [`NoteKind::QuietReply`]: crate::engine::message::NoteKind::QuietReply
+    answer_further_back: bool,
     /// The window began at the start of the file.
     whole: bool,
 }
@@ -465,14 +474,25 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
         }
     }
 
-    // Everything else comes from the DECODED messages.
+    // Everything else comes from the DECODED messages. Where each turn opened is the raw lines'
+    // fact again (#s924): the first line inside a turn after one that ended it. A quiet turn's
+    // closer puts the failure flags back as they were there, and a notice that opens one decodes
+    // to a plain note, like many lines that open nothing.
     let mut pre = adapter.line_preprocessor();
     let mut cwd = String::new();
     let mut msgs: Vec<Message> = Vec::new();
+    let mut opens: Vec<usize> = Vec::new();
+    let mut prev_ended = true;
     for line in &lines {
         let body = line.trim_end();
         if body.is_empty() {
             continue;
+        }
+        if let Some(e) = adapter.turn_ended(body) {
+            if !e && prev_ended {
+                opens.push(msgs.len());
+            }
+            prev_ended = e;
         }
         match pre.process(body) {
             PreprocessedLine::Ignore => continue,
@@ -490,7 +510,17 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     let mut queue: Vec<(String, bool)> = Vec::new();
     let mut last_user = false;
     let mut saw_conversation = false;
-    for m in &msgs {
+    // #s924: a quiet closer read, a person's word anywhere in the window, one since the last real
+    // answer, and the failure flags as the current turn opened.
+    let mut quiet_seen = false;
+    let mut user_seen = false;
+    let mut user_since_answer = false;
+    let mut at_open = (false, false);
+    let mut opens = opens.into_iter().peekable();
+    for (at, m) in msgs.iter().enumerate() {
+        while opens.next_if(|&o| o <= at).is_some() {
+            at_open = (pulse.last_failure, pulse.last_tool_error);
+        }
         let delivered = match m {
             Message::UserText { text }
             | Message::UserReply { text, .. }
@@ -509,19 +539,31 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             }
         }
         match m {
+            // The person's own words: typed, a reply, one relayed from them (#s272), a command, an
+            // interrupt. #s924: each answers the last answer or asks something new, and the state
+            // of the turn before it is read here too: Claude's `turn_ended` reads an interrupt,
+            // and a notice after one, as inside the turn, so no turn opens there by the raw lines.
             Message::UserText { .. }
             | Message::UserReply { .. }
             | Message::UserInbox { .. }
-            // #s754: a notice asks the agent to act, so the agent answers it as a prompt.
-            | Message::AccountNotice { .. }
-            | Message::PeerText { .. }
             | Message::Command { .. } => {
+                last_user = true;
+                saw_conversation = true;
+                user_seen = true;
+                user_since_answer = true;
+                at_open = (pulse.last_failure, pulse.last_tool_error);
+            }
+            // #s754: a notice asks the agent to act, so the agent answers it as a prompt. Neither
+            // it nor another session's message is the person's word: a quiet turn one opens keeps
+            // the person's question.
+            Message::AccountNotice { .. } | Message::PeerText { .. } => {
                 last_user = true;
                 saw_conversation = true;
             }
             Message::AssistantText(t) | Message::AssistantCutOff(t) => {
                 last_user = false;
                 saw_conversation = true;
+                user_since_answer = false;
                 pulse.final_text = Some(t.clone());
                 // Prose after a failure means the turn RECOVERED — Claude Code retries an API
                 // error and carries on — so the flag tracks the last word, not "ever happened".
@@ -536,8 +578,27 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             } => {
                 last_user = false;
                 saw_conversation = true;
+                user_since_answer = false;
                 pulse.final_text = Some(text.clone());
                 pulse.last_failure = false;
+            }
+            // #s924: a quiet turn's closer ends the turn the client opened and says nothing: the
+            // last word, and so the card's line, its question and any failure, stay as they were
+            // before that turn opened. A failure inside it (an API error the client retried, a
+            // tool that failed) went no further. A person's word after the last answer answered
+            // it or asked something else, and nothing they read since says anything, so the card
+            // keeps no line rather than bring back a question already answered.
+            Message::SystemNote {
+                kind: crate::engine::message::NoteKind::QuietReply,
+                ..
+            } => {
+                last_user = false;
+                saw_conversation = true;
+                quiet_seen = true;
+                (pulse.last_failure, pulse.last_tool_error) = at_open;
+                if user_since_answer {
+                    pulse.final_text = None;
+                }
             }
             // #s470: an API error naming a stopped reply is drawn as that reply's mark, and is
             // still the failure that ended the request.
@@ -585,9 +646,16 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     } else {
         TailLast::AssistantMid
     };
+    // Further back only for an ended turn, whose line the card shows, and only when no person's
+    // word in the window stands between the quiet run and an older answer.
+    let answer_further_back = quiet_seen
+        && !user_seen
+        && pulse.final_text.is_none()
+        && pulse.last == TailLast::AssistantEnded;
     Some(PulseRead {
         pulse,
         had_opinion: ended.is_some(),
+        answer_further_back,
         whole: start == 0,
     })
 }

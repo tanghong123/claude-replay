@@ -138,7 +138,12 @@ fn cut_off_text(v: &Value, content: &[Value], phase: Option<AssistantPhase>) -> 
 /// answer, and Hong chose to draw it so (#s927, "Draw it as a quiet note"). A flagged reply with
 /// any other text stays prose, an unflagged one the model wrote stays prose as before, and a
 /// flagged one a caller handed in (`madeBy` "input", or `handedOff`) stays prose as #s499 keeps it.
-fn client_reply(v: &Value, content: &[Value]) -> Option<Vec<String>> {
+///
+/// Its note kind says which (#s924): a quiet closer is [`NoteKind::QuietReply`], which the state
+/// signals read as ending the turn and changing nothing else, so a session card keeps the last
+/// real answer; #s499's placeholder is [`NoteKind::ClientReply`], still the turn's last word. A
+/// flagged placeholder the client wrote is both, and is the quiet one, as its flag says.
+fn client_reply(v: &Value, content: &[Value]) -> Option<(Vec<String>, NoteKind)> {
     if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
         || v.get("handedOff").and_then(Value::as_bool) == Some(true)
         || v.get("madeBy").and_then(Value::as_str) == Some("input")
@@ -166,7 +171,13 @@ fn client_reply(v: &Value, content: &[Value]) -> Option<Vec<String>> {
         );
     let quiet = v.get("closesQuietTurn").and_then(Value::as_bool) == Some(true)
         && texts.iter().all(|t| t.trim() == NO_RESPONSE);
-    (placeholder || quiet).then_some(texts)
+    if quiet {
+        Some((texts, NoteKind::QuietReply))
+    } else if placeholder {
+        Some((texts, NoteKind::ClientReply))
+    } else {
+        None
+    }
 }
 
 /// The placeholder Claude Code writes for a reply with nothing in it (#s499, #s922).
@@ -5989,12 +6000,11 @@ fn decode_record(
             }
             // #s499: a reply the client wrote in the agent's place is its note, not the agent's
             // prose; still the turn's last word to the state signals (`NoteKind::ClientReply`).
-            if let Some(texts) = client_reply(v, content) {
+            // #s922, #s924: so is a quiet turn's closer, which only ends the turn for the state
+            // signals (`NoteKind::QuietReply`).
+            if let Some((texts, kind)) = client_reply(v, content) {
                 for text in texts {
-                    msgs.push(Message::SystemNote {
-                        text,
-                        kind: NoteKind::ClientReply,
-                    });
+                    msgs.push(Message::SystemNote { text, kind });
                 }
                 return;
             }
@@ -7861,7 +7871,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     continue;
                 }
                 // #s499 mirror: the client's reply in the agent's place is its note.
-                if let Some(texts) = client_reply(&v, content) {
+                if let Some((texts, _)) = client_reply(&v, content) {
                     out.extend(texts.into_iter().map(Block::ToolResult));
                     continue;
                 }
@@ -17012,10 +17022,11 @@ mod tests {
             let notes = messages
                 .iter()
                 .filter(|m| {
-                    matches!(m, Message::SystemNote { text, kind: NoteKind::ClientReply } if text == NOTE)
+                    matches!(m, Message::SystemNote { text, kind: NoteKind::QuietReply } if text == NOTE)
                 })
                 .count();
-            assert_eq!(notes, 1, "{shape}: one client note: {messages:?}");
+            // #s924: a quiet closer, which the state signals read as ending the turn alone.
+            assert_eq!(notes, 1, "{shape}: one quiet closer's note: {messages:?}");
             let blocks = parse(&jsonl);
             assert!(
                 blocks

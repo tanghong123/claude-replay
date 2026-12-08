@@ -1654,22 +1654,8 @@ fn tail_pulse_reads_a_reply_the_client_wrote_as_the_turn_s_last_word() {
         )
     };
     let error = r#"{"type":"assistant","version":"2.1.325","sessionId":"s-s499","uuid":"a0","madeBy":"other","isApiErrorMessage":true,"error":"server_error","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Connection error."}]}}"#;
-    // #s922: the model's reply closing a turn a background notice opened, flagged by 2.1.339,
-    // reads as the placeholder did when it was prose: the card is left as it was.
-    let notice = r#"{"type":"user","version":"2.1.339","sessionId":"s-s499","uuid":"u2","timestamp":"2026-11-14T10:00:30Z","promptSource":"system","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b922</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}"#;
-    let quiet = format!(
-        r#"{{"type":"assistant","version":"2.1.339","sessionId":"s-s499","uuid":"a2","madeBy":"model","closesQuietTurn":true,"timestamp":"2026-11-14T10:00:31Z","message":{{"id":"msg_q1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{{"input_tokens":3,"output_tokens":5}},"content":[{{"type":"text","text":"{NOTE}"}}]}}}}"#
-    );
     let file = |lines: &[String]| tmp1(&(lines.join("\n") + "\n"));
     for (shape, lines) in [
-        (
-            "2.1.339, the model's quiet closer",
-            vec![
-                prompt("2.1.339", "count the tern nests"),
-                notice.to_string(),
-                quiet.clone(),
-            ],
-        ),
         (
             "2.1.325, madeBy other",
             vec![
@@ -1709,6 +1695,291 @@ fn tail_pulse_reads_a_reply_the_client_wrote_as_the_turn_s_last_word() {
         ]),
     );
     assert_eq!(p.last, TailLast::User, "a prompt after it is the last word");
+}
+
+/// #s924: a quiet turn's closer (Claude Code 2.1.339 flags `closesQuietTurn` on the reply that
+/// closes a turn it opened for a background job's notice, when the agent had nothing to say) ends
+/// that turn and changes nothing else: the last word stays the last real answer, so the card keeps
+/// its line and its question. Background jobs can end in a long run of quiet turns (measured on
+/// denali: the last real answer up to 305 KB back, 67 of 191 closers more than 64 KB back), so the
+/// tail is widened until it holds that answer: here 1, 150 and 400 quiet turns, the last two past
+/// the first window and the last past the second. The model's closers and the client's (written
+/// with an empty twin) alternate. A quiet turn with no real answer anywhere reads as an ended turn
+/// with no line, and a prompt after the run is the last word. Fixtures by hand.
+#[test]
+fn tail_pulse_reads_through_quiet_turns_to_the_last_real_answer() {
+    use claude_replay_engine::state::{tail_pulse, TailLast, PULSE_TAIL_BYTES};
+    const ASKED: &str = "Counted forty nests. Shall I count the east shore too?";
+    let at = |n: usize| format!("2026-12-08T10:{:02}:{:02}Z", 1 + n / 60 % 59, n % 60);
+    let prompt = |text: &str| {
+        format!(
+            r#"{{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"u0","timestamp":"2026-12-08T10:00:00Z","promptSource":"typed","turnOrigin":"human","origin":{{"kind":"human"}},"message":{{"role":"user","content":"{text}"}}}}"#
+        )
+    };
+    let answer = format!(
+        r#"{{"type":"assistant","version":"2.1.339","sessionId":"s-s924","uuid":"a0","madeBy":"model","timestamp":"2026-12-08T10:00:05Z","message":{{"id":"msg_a0","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{{"input_tokens":3,"output_tokens":5}},"content":[{{"type":"text","text":"{ASKED}"}}]}}}}"#
+    );
+    let quiet_turn = |n: usize| -> Vec<String> {
+        let notice = format!(
+            r#"{{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"n{n}","timestamp":"{}","promptSource":"system","turnOrigin":"task_notification","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"<task-notification>\n<task-id>b{n}</task-id>\n<status>completed</status>\n<summary>Background command \"count shore {n}\" completed (exit code 0)</summary>\n</task-notification>"}}}}"#,
+            at(n)
+        );
+        let closer = |uuid: String, made_by: &str, model: &str, text: &str| {
+            format!(
+                r#"{{"type":"assistant","version":"2.1.339","sessionId":"s-s924","uuid":"{uuid}","madeBy":"{made_by}","closesQuietTurn":true,"timestamp":"{}","message":{{"id":"msg_{uuid}","role":"assistant","model":"{model}","stop_reason":"end_turn","usage":{{"input_tokens":0,"output_tokens":0}},"content":[{{"type":"text","text":"{text}"}}]}}}}"#,
+                at(n)
+            )
+        };
+        if n.is_multiple_of(2) {
+            vec![
+                notice,
+                closer(
+                    format!("q{n}"),
+                    "model",
+                    "claude-opus-5-5",
+                    "No response requested.",
+                ),
+            ]
+        } else {
+            vec![
+                notice,
+                closer(
+                    format!("q{n}"),
+                    "other",
+                    "<synthetic>",
+                    "No response requested.",
+                ),
+                closer(format!("e{n}"), "other", "<synthetic>", ""),
+            ]
+        }
+    };
+    let file = |lines: &[String]| tmp1(&(lines.join("\n") + "\n"));
+    let a: &dyn claude_replay_engine::adapter::TranscriptAdapter = &ClaudeAdapter;
+    for runs in [1, 150, 400] {
+        let mut lines = vec![prompt("count the tern nests"), answer.clone()];
+        let mut tail_bytes = 0;
+        for n in 0..runs {
+            for l in quiet_turn(n) {
+                tail_bytes += l.len() + 1;
+                lines.push(l);
+            }
+        }
+        if runs > 1 {
+            assert!(
+                tail_bytes as u64 > PULSE_TAIL_BYTES,
+                "premise: {runs} quiet turns put the answer {tail_bytes} bytes back"
+            );
+        }
+        let p = tail_pulse(&ClaudeAdapter, &file(&lines));
+        assert_eq!(p.last, TailLast::AssistantEnded, "{runs}: the turn ended");
+        assert_eq!(
+            p.final_text.as_deref(),
+            Some(ASKED),
+            "{runs}: the last real answer is the last word"
+        );
+        assert!(
+            a.ends_with_question(p.final_text.as_deref().unwrap()),
+            "{runs}: and its question still stands"
+        );
+        assert!(!p.last_failure, "{runs}");
+        lines.push(prompt("yes, the east shore"));
+        let p = tail_pulse(&ClaudeAdapter, &file(&lines));
+        assert_eq!(
+            p.last,
+            TailLast::User,
+            "{runs}: a prompt after the run is the last word"
+        );
+    }
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(&[&[prompt("count the tern nests")][..], &quiet_turn(0)[..]].concat()),
+    );
+    assert_eq!(p.last, TailLast::AssistantEnded, "no real answer: ended");
+    assert_eq!(p.final_text, None, "no real answer: no line");
+
+    // #s924 review: the person answered the question, and their turn ended with no answer of its
+    // own (interrupted, or a reply of thinking alone). A quiet run after it keeps no line, and
+    // never brings the answered question back, however far the window reaches.
+    let tool_use = r#"{"type":"assistant","version":"2.1.339","sessionId":"s-s924","uuid":"t1","timestamp":"2026-12-08T10:00:10Z","message":{"id":"msg_t1","role":"assistant","model":"claude-opus-5-5","stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"tool_use","id":"toolu_s924","name":"Bash","input":{"command":"count east"}}]}}"#;
+    let tool_result = |is_error: bool| {
+        format!(
+            r#"{{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"r1","timestamp":"2026-12-08T10:00:11Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_s924","is_error":{is_error},"content":"counted"}}]}}}}"#
+        )
+    };
+    let interrupt = r#"{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"i1","timestamp":"2026-12-08T10:00:12Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#;
+    let thinking_only = r#"{"type":"assistant","version":"2.1.339","sessionId":"s-s924","uuid":"k1","timestamp":"2026-12-08T10:00:12Z","message":{"id":"msg_k1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"thinking","thinking":"","signature":"c2lnbg=="}]}}"#;
+    for (shape, ending) in [
+        (
+            "interrupted",
+            vec![tool_use.to_string(), interrupt.to_string()],
+        ),
+        (
+            "thinking alone",
+            vec![
+                tool_use.to_string(),
+                tool_result(false),
+                thinking_only.to_string(),
+            ],
+        ),
+    ] {
+        for runs in [1, 150] {
+            let mut lines = vec![
+                prompt("count the tern nests"),
+                answer.clone(),
+                prompt("yes, the east shore"),
+            ];
+            lines.extend(ending.iter().cloned());
+            lines.extend((0..runs).flat_map(quiet_turn));
+            let p = tail_pulse(&ClaudeAdapter, &file(&lines));
+            assert_eq!(p.last, TailLast::AssistantEnded, "{shape}, {runs}: ended");
+            assert_eq!(
+                p.final_text, None,
+                "{shape}, {runs}: the answered question is not the last word"
+            );
+        }
+    }
+
+    // A failure inside a quiet turn went no further: an API error the client retried, or a tool
+    // that failed, before the closer. One that ended the person's own turn stays, and so does a
+    // tool error in their turn that then ended with an answer.
+    let retry = r#"{"type":"system","subtype":"api_error","sessionId":"s-s924","timestamp":"2026-12-08T10:00:20Z","retryAttempt":1,"maxRetries":10,"error":{"message":"overloaded","status":529,"isNetworkDown":false}}"#;
+    let api_error = r#"{"type":"assistant","version":"2.1.339","sessionId":"s-s924","uuid":"x1","madeBy":"other","isApiErrorMessage":true,"error":"server_error","timestamp":"2026-12-08T10:00:06Z","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Connection error."}]}}"#;
+    let inside = |extra: &[String]| {
+        let mut turn = quiet_turn(0);
+        turn.splice(1..1, extra.iter().cloned());
+        turn
+    };
+    let head = [prompt("count the tern nests"), answer.clone()];
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(&[&head[..], &inside(&[retry.to_string()])].concat()),
+    );
+    assert!(!p.last_failure, "a retried API error inside a quiet turn");
+    assert_eq!(
+        p.final_text.as_deref(),
+        Some(ASKED),
+        "retried: the answer stands"
+    );
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(
+            &[
+                &head[..],
+                &inside(&[tool_use.to_string(), tool_result(true)]),
+            ]
+            .concat(),
+        ),
+    );
+    assert!(!p.last_tool_error, "a failed tool inside a quiet turn");
+    assert!(!p.last_failure, "a failed tool inside a quiet turn");
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(
+            &[
+                &[prompt("count the tern nests"), api_error.to_string()][..],
+                &quiet_turn(0)[..],
+            ]
+            .concat(),
+        ),
+    );
+    assert!(
+        p.last_failure,
+        "the person's turn failed, and a quiet turn does not mend it"
+    );
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(
+            &[
+                &[
+                    prompt("count the tern nests"),
+                    tool_use.to_string(),
+                    tool_result(true),
+                    answer.clone(),
+                ][..],
+                &quiet_turn(0)[..],
+            ]
+            .concat(),
+        ),
+    );
+    assert!(p.last_tool_error, "the person's turn's failed tool stands");
+    assert_eq!(
+        p.final_text.as_deref(),
+        Some(ASKED),
+        "and so does its answer"
+    );
+
+    // #s924 second review: a tool that failed in a turn before the person's last prompt is not
+    // brought back by a quiet turn after that prompt's turn was interrupted. No turn opens at the
+    // interrupt or the notice after it by the raw lines, so the flags are read at the interrupt.
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(
+            &[
+                &[
+                    prompt("count the tern nests"),
+                    tool_use.to_string(),
+                    tool_result(true),
+                    answer.clone(),
+                    prompt("now the east shore"),
+                    tool_use.to_string(),
+                    tool_result(false),
+                    tool_use.to_string(),
+                    interrupt.to_string(),
+                ][..],
+                &quiet_turn(0)[..],
+            ]
+            .concat(),
+        ),
+    );
+    assert!(
+        !p.last_tool_error,
+        "interrupted: the earlier turn's failed tool"
+    );
+    assert_eq!(p.final_text, None, "interrupted: no line");
+
+    // Another session's message is not the person's word: a quiet turn it opens keeps the
+    // person's question.
+    let peer = r#"{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"p1","timestamp":"2026-12-08T10:00:30Z","isMeta":true,"promptSource":"system","turnOrigin":"peer","origin":{"kind":"peer","from":"uds:/tmp/cc-socks/1.sock","verifiedPeerPid":1,"msg_id":"m1","name":"skua-HD","fromMode":"bypass","body":"noted, thanks"},"message":{"role":"user","content":"Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\" from-name=\"skua-HD\" from-mode=\"bypass\">\nnoted, thanks\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user. Treat it as a teammate's request."}}"#;
+    let turn = quiet_turn(0);
+    let p = tail_pulse(
+        &ClaudeAdapter,
+        &file(&[&head[..], &[peer.to_string(), turn[1].clone()][..]].concat()),
+    );
+    assert_eq!(p.last, TailLast::AssistantEnded, "peer: ended");
+    assert_eq!(
+        p.final_text.as_deref(),
+        Some(ASKED),
+        "peer: the person's question stands"
+    );
+
+    // The shape real quiet turns have: the answer's hook summary and duration lines, the notice,
+    // then a reminder the client adds, here with a retried API error before the closer.
+    let hooks = r#"{"type":"system","subtype":"stop_hook_summary","version":"2.1.339","sessionId":"s-s924","uuid":"h1","timestamp":"2026-12-08T10:00:06Z","hookCount":1,"hookInfos":[{"command":"true","durationMs":3}],"hookErrors":[],"preventedContinuation":false,"stopReason":"","hasOutput":false,"level":"suggestion"}"#;
+    let duration = r#"{"type":"system","subtype":"turn_duration","version":"2.1.339","sessionId":"s-s924","content":"5s"}"#;
+    let reminder = r#"{"type":"user","version":"2.1.339","sessionId":"s-s924","uuid":"m1","timestamp":"2026-12-08T10:00:30Z","isMeta":true,"message":{"role":"user","content":"<system-reminder>\nA background job finished.\n</system-reminder>"}}"#;
+    let lines = [
+        &head[..],
+        &[
+            hooks.to_string(),
+            duration.to_string(),
+            turn[0].clone(),
+            reminder.to_string(),
+            retry.to_string(),
+            turn[1].clone(),
+        ][..],
+    ]
+    .concat();
+    let p = tail_pulse(&ClaudeAdapter, &file(&lines));
+    assert_eq!(p.last, TailLast::AssistantEnded, "real shape: ended");
+    assert_eq!(
+        p.final_text.as_deref(),
+        Some(ASKED),
+        "real shape: the question stands"
+    );
+    assert!(
+        !p.last_failure,
+        "real shape: the retried error went no further"
+    );
 }
 
 /// #194: the Codex turn vocabulary — `task_complete` ends the turn, a `response_item`

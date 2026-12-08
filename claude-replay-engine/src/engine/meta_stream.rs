@@ -577,8 +577,9 @@ pub const COMPACT_AFTER: usize = 256;
 /// `TaskNotice`.
 ///
 /// v124: #s922 — a Claude reply flagged `closesQuietTurn` (client 2.1.339) whose only text is the
-/// placeholder "No response requested." folds to the client's note (`NoteKind::ClientReply`, a
-/// `Block::ToolResult`), as #s499's placeholder does. A v123 fold holds the model's as prose.
+/// placeholder "No response requested." folds to the client's note (a `Block::ToolResult`), as
+/// #s499's placeholder does. A v123 fold holds the model's as prose. (#s924 gave it a note kind of
+/// its own, `NoteKind::QuietReply`, which only the state signals read: the blocks are the same.)
 pub const FOLD_VERSION: u16 = 124;
 
 impl Versions {
