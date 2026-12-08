@@ -231,6 +231,20 @@ fn result_is_error(value: &Value, text: Option<&str>, is_command: bool) -> Optio
     }
 }
 
+/// The launched child a `send_message`'s `Recipient` names (#s912): its conversation id, as the
+/// CLI's own schema has it (agy 1.5.25: "Conversation ID of the agent to message, or '@children'
+/// to broadcast to all active direct subagents"). A recipient that names no child this
+/// conversation launched (its parent, a conversation launched elsewhere) resumes nothing, and so
+/// does a broadcast: one call resumes one agent, so the children a broadcast puts back to work
+/// read ended until each reports again. No transcript on denali sends a message.
+fn child_named(children: &[(String, String)], to: &str) -> Option<String> {
+    let to = to.trim();
+    children
+        .iter()
+        .find(|(id, _)| !to.is_empty() && id == to)
+        .map(|(id, _)| id.clone())
+}
+
 /// What a planner step's call is, as far as linking its result needs to know.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Call {
@@ -239,6 +253,9 @@ enum Call {
     /// `invoke_subagent`, with the `Role` its args name: the child it launches reports back
     /// later, and its done line names it by that role.
     Spawn(String),
+    /// `send_message`, with the `Recipient` its args name (#s912): sent to a child that
+    /// reported, it starts that child's next round, which its next report ends.
+    Send(String),
     Other,
 }
 
@@ -266,6 +283,13 @@ struct Report<'a> {
 /// follows, so a preamble naming the tag does not hide it. Anything off the measured shape (a
 /// header split otherwise, another wording of an error or a cancel) reads as no report, which
 /// leaves the child running rather than ending it on a guess.
+///
+/// #s912: a child that stops without sending its caller a message is reported by the CLI in two
+/// more `sender=system` wordings, the id unquoted: `Subagent <id> has gone idle. This was the
+/// subagent's most recent response: <text>` (completed, that text its result) and `Subagent <id>
+/// went idle without reporting anything back. …` (ended, the outcome unknown). These are read
+/// from the strings of the installed CLI (agy 1.5.25), not yet from a transcript; once a send can
+/// put a child back to work, a round that ends this way would otherwise leave it running for good.
 fn report<'a>(content: &'a str) -> Option<Report<'a>> {
     const OPEN: &str = "<SYSTEM_MESSAGE>";
     let rest = content.match_indices(OPEN).find_map(|(at, _)| {
@@ -301,6 +325,30 @@ fn report<'a>(content: &'a str) -> Option<Report<'a>> {
                 status: AgentStatus::Killed,
                 result: None,
             });
+    }
+    if let Some(after) = text.strip_prefix("Subagent ") {
+        let id = |child: &str| {
+            !child.is_empty() && !child.contains(|c: char| c.is_whitespace() || c == '"')
+        };
+        if let Some((child, tail)) = after.split_once(" has gone idle.") {
+            let response = tail
+                .trim_start()
+                .strip_prefix("This was the subagent's most recent response:")
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
+            return id(child).then_some(Report {
+                child,
+                status: AgentStatus::Completed,
+                result: response,
+            });
+        }
+        if let Some((child, _)) = after.split_once(" went idle without reporting anything back") {
+            return id(child).then_some(Report {
+                child,
+                status: AgentStatus::Unknown,
+                result: None,
+            });
+        }
     }
     if text.starts_with("The subagent ") {
         let (_, after) = text.split_once(" with id \"")?;
@@ -363,6 +411,9 @@ impl LinePreprocessor for ResultLinker {
                             Some("invoke_subagent") => {
                                 Call::Spawn(field(&call["args"], "Role").unwrap_or_default().into())
                             }
+                            Some("send_message") => Call::Send(
+                                field(&call["args"], "Recipient").unwrap_or_default().into(),
+                            ),
                             _ => Call::Other,
                         };
                         (ordinal, kind)
@@ -418,12 +469,27 @@ impl LinePreprocessor for ResultLinker {
                                 }
                             }
                         }
+                        // #s912: a message that reached a child this conversation launched names
+                        // it to the result, as Claude's receipt names the agent it resumed.
+                        let resumed = match (&call, value["status"].as_str(), is_error) {
+                            (Call::Send(to), Some("DONE"), Some(false)) => {
+                                child_named(&self.children, to)
+                            }
+                            _ => None,
+                        };
+                        let tur = match resumed {
+                            Some(id) => serde_json::json!({
+                                "status": value["status"],
+                                "resumedAgentId": id,
+                            }),
+                            None => value["status"].clone(),
+                        };
                         return PreprocessedLine::Messages(vec![
                             Message::LineStart(ts),
                             Message::ToolResult {
                                 tool_use_id: tool_id(*planner_step, ordinal),
                                 text: text.unwrap_or_default().into(),
-                                tur: value["status"].clone(),
+                                tur,
                                 is_error,
                             },
                         ]);
@@ -524,7 +590,11 @@ fn build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block {
     }
 }
 
-fn join_result(block: &mut Block, text: &str, status: &Value, is_error: Option<bool>) {
+fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool>) {
+    // #s912: the linker hands a message that reached a launched child `{status,
+    // resumedAgentId}`, and every other result its step's status alone.
+    let status = tur.get("status").unwrap_or(tur);
+    let resumed = tur.get("resumedAgentId").and_then(Value::as_str);
     match block {
         Block::SubAgent(sa) => {
             if let Some(id) = parse_subagent_id(text) {
@@ -562,9 +632,11 @@ fn join_result(block: &mut Block, text: &str, status: &Value, is_error: Option<b
             name,
             output,
             execution,
+            resumes,
             ..
         } => {
             *output = (!text.is_empty()).then(|| text.into());
+            *resumes = resumed.map(String::from);
             let exit_code = (name == "Bash")
                 .then(|| parse_command_exit_code(text))
                 .flatten();

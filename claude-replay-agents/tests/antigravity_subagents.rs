@@ -295,27 +295,51 @@ fn only_a_report_on_a_launched_child_ends_it() {
 }
 
 /// A child the parent sends more work with `send_message` reports back once per round, and each
-/// report is its own done line carrying that round's answer. Between a later `send_message` and
-/// its report the child still reads ended: nothing in the engine opens an ended sub-agent again
-/// (Claude's background agents read the same after a `SendMessage`), which #s909 leaves to a task
-/// of its own. This case pins that, so the day it changes it changes here on purpose.
+/// report is its own done line carrying that round's answer. #s912: from a message that reached
+/// it until its next report the child reads running again, as a Claude agent a `SendMessage`
+/// resumed does; a send that failed, one to a recipient this conversation never launched, one by
+/// the child's role rather than its id, and a broadcast open nothing. Each state reads the same
+/// from every resume point.
 #[test]
-fn a_continued_child_reports_each_round_and_reads_ended_between_them() {
+fn a_continued_child_reports_each_round_and_reads_running_between_them() {
+    let send = |step, to: &str| {
+        planner(
+            step,
+            json!([{"name": "send_message", "args": {"Recipient": to, "Message": "dig further"}}]),
+        )
+    };
     let lines = vec![
         user(0, "Audit the module"),
         planner(1, json!([spawn("Codebase Researcher")])),
         launched(2, RESEARCHER),
         report(3, RESEARCHER, "Round one."),
         user(4, "Ask it to dig further"),
-        planner(
-            5,
-            json!([{"name": "send_message", "args": {"Recipient": RESEARCHER, "Message": "dig further"}}]),
-        ),
+        send(5, RESEARCHER),
         generic(6, "DONE", "Message sent."),
         report(7, RESEARCHER, "Round two."),
     ];
-    let between = fold(&lines[..7]);
-    assert_eq!(running(&between, RESEARCHER), (false, false));
+    // Five lines end at the turn's opener, which offers no resume point inside them.
+    assert_eq!(running(&fold(&lines[..5]), RESEARCHER), (false, false));
+    for (upto, want) in [(6, false), (7, true), (8, false)] {
+        let blocks = every_resume_point(&lines[..upto]);
+        assert_eq!(
+            running(&blocks, RESEARCHER),
+            (want, want),
+            "after {upto} lines"
+        );
+    }
+    // A send that failed, one to a conversation this one never launched, one by the role it
+    // was launched under (the CLI takes an id), and a broadcast.
+    let mut failed = lines.clone();
+    failed[6] = generic(6, "ERROR", "No such recipient.");
+    for to in [STRANGER, "Codebase Researcher", "@children"] {
+        let mut other = lines.clone();
+        other[5] = send(5, to);
+        let blocks = every_resume_point(&other[..7]);
+        assert_eq!(running(&blocks, RESEARCHER), (false, false), "{to}");
+    }
+    let blocks = every_resume_point(&failed[..7]);
+    assert_eq!(running(&blocks, RESEARCHER), (false, false));
     let blocks = every_resume_point(&lines);
     assert_eq!(
         dones(&blocks),
@@ -336,4 +360,59 @@ fn a_continued_child_reports_each_round_and_reads_ended_between_them() {
             ),
         ]
     );
+}
+
+/// #s912: a round can end with the child going idle rather than messaging its caller, which the
+/// CLI reports from `sender=system` with the id unquoted (the strings of agy 1.5.25): with its
+/// last response, a completed round carrying that text; without one, an ended round whose outcome
+/// is unknown. Either ends the round a send started, so the child does not read running for good.
+#[test]
+fn a_child_that_goes_idle_ends_its_round() {
+    let send = planner(
+        5,
+        json!([{"name": "send_message", "args": {"Recipient": RESEARCHER, "Message": "dig further"}}]),
+    );
+    let mut lines = vec![
+        user(0, "Audit the module"),
+        planner(1, json!([spawn("Codebase Researcher")])),
+        launched(2, RESEARCHER),
+        report(3, RESEARCHER, "Round one."),
+        user(4, "Ask it to dig further"),
+        send,
+        generic(6, "DONE", "Message sent."),
+    ];
+    let idle = |text: &str| system(7, "system", "MESSAGE_PRIORITY_HIGH", text);
+    let gone = format!(
+        "Subagent {RESEARCHER} has gone idle. This was the subagent's most recent response: Found two callers."
+    );
+    let silent = format!(
+        "Subagent {RESEARCHER} went idle without reporting anything back. You can send it a message at that id."
+    );
+    for (text, status, result) in [
+        (
+            gone.as_str(),
+            AgentStatus::Completed,
+            Some("Found two callers."),
+        ),
+        (silent.as_str(), AgentStatus::Unknown, None),
+    ] {
+        lines.truncate(7);
+        lines.push(idle(text));
+        let blocks = every_resume_point(&lines);
+        assert_eq!(running(&blocks, RESEARCHER), (false, false), "{text}");
+        let last = dones(&blocks).pop().unwrap();
+        assert_eq!((last.3, last.4), (status, result), "{text}");
+    }
+    // Only a child this conversation launched, and only the measured wording.
+    for text in [
+        format!(
+            "Subagent {STRANGER} has gone idle. This was the subagent's most recent response: x"
+        ),
+        format!("Subagent {RESEARCHER} has gone quiet."),
+    ] {
+        lines.truncate(7);
+        lines.push(idle(&text));
+        let blocks = every_resume_point(&lines);
+        assert_eq!(running(&blocks, RESEARCHER), (true, true), "{text}");
+    }
 }

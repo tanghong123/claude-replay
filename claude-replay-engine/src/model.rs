@@ -626,11 +626,14 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_copy: Option<String>,
         /// The sub-agent this call put back to work after it had reported (#s912): Claude Code's
-        /// `SendMessage` to a stopped agent, whose result names it (`resumedAgentId`). The agent
+        /// `SendMessage` to a stopped agent, whose result names it (`resumedAgentId`), and an
+        /// Antigravity `send_message` that reached a child the conversation launched. The agent
         /// works again until its next report, so the sub-agent index and the live header read it
         /// as running from here ([`Block::resumed_agents`]). Never drawn and not in `--json`: the
-        /// card already says the agent was resumed. `None` for every other call, and for a message
-        /// to an agent still running, which the client queues and which reopens nothing.
+        /// card already says the agent was resumed. `None` for every other call, and for Claude's
+        /// message to an agent still running, which the client queues and names nothing;
+        /// Antigravity's result does not say whether the child was running, so it names the child
+        /// either way, and one still running reads as it did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resumes: Option<String>,
     },
