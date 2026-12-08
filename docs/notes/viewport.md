@@ -2,6 +2,11 @@
 
 The viewport trace, the viewport history and the sandbox that replays it, the framework document, and what a renderer stall looks like. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
 
+**A scroll or viewport change to `export.js` or `codex-ui/` extends the scenarios**
+(`claude-replay-browser-tests/tests/scenarios.rs`): each is written once and run against both pages,
+the classic page as the reference and the app shell held to the same assertions
+(`browser-tests.md`).
+
 **The viewport trace (#192)** is how a scroll/blank-space report carries its own geometry:
 open either page with `?trace=viewport` (or set `localStorage.viewportTrace = "1"` to keep it
 across reloads) and the shared engine records every decision it makes — one entry per
