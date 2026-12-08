@@ -2180,6 +2180,21 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // measurement. On the branch measured, 5 `user` records had it: the parent's compact
             // summary and four more prompts, copied with the rest.
             "forkedFrom",
+            // #s923 (client 2.1.339): a string on the prompt that hands a sub-agent its brief,
+            // always "other". Measured 2026-12-08: 65 records in 60 sub-agent transcripts on
+            // hong-devserver, 62 in 58 on denali; none in a main session. Each is a user record
+            // whose content is a plain string, with no `origin`, `turnOrigin` or `promptSource`:
+            // on line 1, the opening prompt, and in 5 files (4 on denali) on a later prompt too,
+            // hours on, by its place the prompt that resumes the sub-agent (likely a SendMessage
+            // hand-in; not checked against the parent). The value reads as who wrote the brief,
+            // as `madeBy` does on a reply; only "other" was seen, and that reading is not
+            // measured. Unread: the Agents pane already names each sub-agent, its type and its
+            // prompt. A later `brief` marks where a resumed sub-agent gets its new prompt, the
+            // start of its next round, a structural signal #s917 may use. REVISIT: (1) a value
+            // other than "other" (a brief the model or a caller wrote, which may bear on how a
+            // sub-agent's prompt is drawn); (2) the key on a main-session record or on another
+            // record type.
+            "brief",
         ],
     ),
     (
@@ -2502,6 +2517,19 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // record type; (4) a copy whose `sessionId` is not rewritten (equal to the key), which
             // the fold would count here again.
             "requestSessionId",
+            // #s922 (client 2.1.339): `true` on the reply that closes a turn the client opened
+            // by itself, when the agent had nothing to say. Measured 2026-12-08: 95 records in 8
+            // main sessions on hong-devserver, 187 in 6 on denali; none on a sub-agent record,
+            // no other value, every one text only, `stop_reason` "end_turn". On denali 186 close
+            // a turn a background task's notice opened (`turnOrigin` "task_notification") and
+            // one a turn a peer's message opened; most follow their opener directly, some after
+            // calls. 169 are the model's (`madeBy` "model", usage spent), each exactly the
+            // placeholder "No response requested."; 18 are the client's (`<synthetic>`, `madeBy`
+            // "other", zero usage, written in pairs), 11 the placeholder and 7 empty. Unread for
+            // now. REVISIT: (1) a value other than `true`; (2) the key on a record with a call
+            // or thinking, or on a sub-agent's record; (3) a flagged reply whose text is more
+            // than the placeholder (hong-devserver's review saw replies "opening with" it).
+            "closesQuietTurn",
         ],
     ),
     (
