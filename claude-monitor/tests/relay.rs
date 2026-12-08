@@ -357,6 +357,7 @@ impl World {
             .env("CLAUDE_DESKTOP_SESSIONS_DIR", stores.join("claude-desktop"))
             .env("CODEX_HOME", stores.join("codex"))
             .env("QODER_PROJECTS_DIR", stores.join("qoder"))
+            .env("QODER_SCRATCH_ROOT", stores.join("qoder-scratch"))
             .env("QODERWORK_PROJECTS_DIR", stores.join("qoderwork"))
             .env("QWENWORK_PROJECTS_DIR", stores.join("qwenwork"))
             .env("ARIES_STATE_DIR", stores.join("aries"))

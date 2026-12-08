@@ -1267,6 +1267,8 @@ impl Stores {
             ("CLAUDE_JDI_TASKS_ROOT", self.root.join("claude-tasks")),
             // #283: Claude Code's per-user scratch (`/tmp/claude-<uid>` on a real machine).
             ("CLAUDE_SCRATCH_ROOT", self.root.join("claude-scratch")),
+            // #s928: the Qoder CLI's (`<per-user temp dir>/qoder-cli-<uid>` on a real machine).
+            ("QODER_SCRATCH_ROOT", self.root.join("qoder-scratch")),
             // #s272: where a relayed message's key is read, so no case reads this Mac's own.
             ("ARIES_STATE_DIR", self.root.join("aries")),
             // #s754: where agent-accounts' notice key is read: the case's own, the test key.

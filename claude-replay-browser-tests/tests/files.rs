@@ -1949,6 +1949,119 @@ fn a_background_commands_output_opens_from_its_note() {
     assert_eq!(classic["sig"], true, "with its stamp: {classic}");
 }
 
+/// #s928: a Bash command the Qoder CLI moved to the background (client 1.1.86-hotfix.17) names the
+/// file it keeps writing into as `outputFile`, in the CLI's temp folder for the project
+/// (`<per-user temp dir>/qoder-cli-<uid>/<project slug>/<session id>/tasks/`). Its card opens with
+/// #s808's note, the file's name the link, which opens in the preview pane on the desktop under the
+/// default policy: the session explains its project's folder in that temp folder (Hong on #s930,
+/// "Offer it from the Qoder CLI temp folder"; `QODER_SCRATCH_ROOT` is the case's). The classic page
+/// (`agent-replay --html`) draws the same note with the file as its stamped path link. Before, both
+/// drew the client's notice alone. A Qoder-store session written by hand from the result's keys.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_backgrounded_qoder_commands_output_opens_from_its_note() {
+    const SID928: &str = "5e5510a1-0000-4000-8000-000000000928";
+    const VERSION: &str = "1.1.86-hotfix.17";
+    let _serial = serial();
+    let base = base("files-qoder-background-output");
+    let stores = Stores::new(&base);
+    let tasks = stores
+        .root
+        .join("qoder-scratch")
+        .join("-r")
+        .join(SID928)
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    let output_file = tasks.join("b928.output");
+    std::fs::write(
+        &output_file,
+        "counting nests\neast ridge 14\nPROBE_S928_OUTPUT\n",
+    )
+    .unwrap();
+    let path = output_file.display().to_string();
+    let notice = "Command moved to the background at its time limit (task b928).";
+    let call = serde_json::json!({"type": "assistant", "version": VERSION, "sessionId": SID928,
+        "timestamp": at("00:03"), "message": {"role": "assistant", "content": [{"type": "tool_use",
+        "id": "b928", "name": "Bash", "input": {"command": "count-nests --all"}}]}});
+    let result = serde_json::json!({"type": "user", "version": VERSION, "sessionId": SID928,
+        "timestamp": at("00:04"), "toolUseResult": {"kind": "backgrounded",
+        "telemetryExecutionId": "00000000-0000-4000-8000-000000000928", "pid": 39280,
+        "taskId": "b928", "outputFile": path, "stdout": notice,
+        "command": "count-nests --all", "initialOutput": "", "backgroundReason": "timeout",
+        "totalLines": 0, "totalBytes": 0, "processStarted": true},
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b928",
+            "content": format!("Command moved to the background (task b928). Output: {path}")}]}});
+    let mut jsonl = user_at("count the nests", &at("00:01"));
+    jsonl += &harness::assistant_at("Counting them.", &at("00:02"));
+    jsonl += &format!("{call}\n{result}\n");
+    jsonl += &harness::assistant_at("It is still counting.", &at("00:05"));
+    let transcript = stores.qoder_session(SID928, &jsonl);
+    let note =
+        format!("document.querySelector('.renderer-note-file[data-reference-path={path:?}]')");
+    let open_runs = "(function(){ var r = document.querySelector('.renderer.closed'); if (r) r.querySelector(':scope > .renderer-head').click(); return 'ok'; })()";
+    let shown = "(function(){ var b = document.querySelector('#previewBody'); return !!b && b.innerText.indexOf('PROBE_S928_OUTPUT') >= 0; })()";
+
+    // The app shell on the desktop, under the default policy: the note leads with the file as a
+    // link, offered for reading, and opens the output in the pane.
+    let m = Monitor::spawn(Kind::V1, 3928, &base, Some(&stores), true);
+    let (_browser, tab) = chrome_tab();
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID928}"));
+    until(
+        &tab,
+        "!!document.querySelector('.renderer[data-renderer-kind=\"activity\"]')",
+        "the run holding the command",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 300) : 'no transcript'",
+    );
+    for _ in 0..3 {
+        eval(&tab, open_runs);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    until(
+        &tab,
+        &format!("!!{note}"),
+        "the output file as a link on its note",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript') ? document.querySelector('.transcript').innerText.slice(0, 600) : 'no transcript'",
+    );
+    let link = eval(&tab, &format!("(function(){{ var l = {note}; return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, fsig: !!l.dataset.referenceFsig }}); }})()"));
+    let link: serde_json::Value =
+        serde_json::from_str(link.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert_eq!(link["text"], "b928.output", "the name is the link: {link}");
+    assert_eq!(link["rest"], "b928.output — the command's output", "{link}");
+    assert_eq!(
+        link["fsig"], true,
+        "offered for reading: the Qoder CLI's temp folder for the project explains it: {link}"
+    );
+    eval(
+        &tab,
+        &format!("(function(){{ {note}.click(); return 'ok'; }})()"),
+    );
+    until(
+        &tab,
+        shown,
+        "the command's output in the preview pane",
+        Duration::from_secs(30),
+        PANE,
+    );
+
+    // The classic page: the note's name is the stamped path link.
+    let link = format!(".note .tool-path[data-path={path:?}]");
+    let found = format!("(function(){{ var l = document.querySelector({link:?}); if (l) return JSON.stringify({{ text: l.textContent, rest: l.parentElement.textContent, sig: l.hasAttribute('data-sig') }}); var b = document.getElementById('btn-exp'); if (b) b.click(); return ''; }})()");
+    let classic = classic_page_reads(&base, &stores, &transcript, &found);
+    let classic: serde_json::Value = serde_json::from_str(&classic).unwrap_or_default();
+    assert_eq!(
+        classic["text"], "b928.output",
+        "the classic page draws the name as the link: {classic}"
+    );
+    assert_eq!(
+        classic["rest"], "b928.output — the command's output",
+        "{classic}"
+    );
+    assert_eq!(classic["sig"], true, "with its stamp: {classic}");
+}
+
 /// #s814: an Artifact read of one file (Claude Code 2.1.333 records `file_read`, its `saved_to` the
 /// copy the client saved in the session's scratchpad) opens with a note offering that copy — its
 /// name the link, above the client's text naming it — which opens in the preview pane: on the

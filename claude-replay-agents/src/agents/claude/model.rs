@@ -3456,6 +3456,9 @@ const TOOL_RESULT_READ: &[&str] = &[
     // `revivedAgentId`. Read to put the report on the card in place of the frame
     // (`unframe_agent_report`).
     "inlineHandback",
+    // A sub-agent launch's output file (`SubAgent::output_file`), and since #s928 the file a Bash
+    // command moved to the background writes into, on a result of `kind` "backgrounded" only
+    // (`ToolUse::background_output`, as Claude Code's `backgroundOutputPath`).
     "outputFile",
     // #s114: moved OFF the ignored list, deliberately. A Bash output too large for the transcript:
     // `stdout` keeps its first 30,000 bytes and the client saves the whole, `persistedOutputSize`
@@ -4867,6 +4870,23 @@ fn output_before_the_move(tur: &Value) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
+/// #s928: the file a Bash command the client moved to the background keeps writing its output
+/// into, on a Qwenwork-line result of `kind` "backgrounded" (#s375): its `outputFile`. The Qoder
+/// CLI's (client 1.1.86-hotfix.17, measured 2026-12-08 on denali) was
+/// `<per-user temp dir>/qoder-cli-<uid>/<project slug>/<session id>/tasks/<task id>.output`, which
+/// the Qoder adapter's scratch explains. It is #s808's `backgroundOutputPath` by another name, so
+/// it goes where that does, read on that kind only since the key is generic (a sub-agent launch's
+/// result carries one too). Only an absolute path is kept: a page offers a path as recorded and
+/// never resolves one against a directory.
+fn backgrounded_output_file(tur: &Value) -> Option<&str> {
+    if tur.get("kind").and_then(Value::as_str) != Some("backgrounded") {
+        return None;
+    }
+    tur.get("outputFile")
+        .and_then(Value::as_str)
+        .filter(|p| !p.trim().is_empty() && p.starts_with('/'))
+}
+
 /// #s925: a backgrounded command's card is the client's notice, then, under its label, what the
 /// command printed before the move: the notice says why the output stops there. A notice or an
 /// output ending in a newline joins the same way. Without such output the card is `shown` as is.
@@ -5608,11 +5628,13 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                 // #s808: the file a command run in the background writes its output into, which
                 // a page offers as it offers the saved whole. `output` is the client's sentence
                 // naming it (a command that printed before it moved keeps what it printed).
+                // #s928: a Qwenwork-line client's moved command names it `outputFile`.
                 *background_output = tur
                     .get("backgroundOutputPath")
                     .and_then(Value::as_str)
                     .filter(|p| !p.trim().is_empty())
-                    .map(String::from);
+                    .map(String::from)
+                    .or_else(|| backgrounded_output_file(tur).map(String::from));
             }
             // #s814: the copy the client saved of the one file an Artifact read fetched, which a
             // page offers as it offers a cut output's saved whole. `output` is the client's text
@@ -18731,6 +18753,80 @@ mod tests {
         assert!(
             seen.is_empty(),
             "every key of a backgrounded Bash result is known: {seen:?}"
+        );
+    }
+
+    /// #s928: a Bash command a Qwenwork-line client moved to the background (the Qoder CLI, client
+    /// 1.1.86-hotfix.17) names the file it keeps writing into as `outputFile`, which the call
+    /// carries as #s808's `backgroundOutputPath` is carried. Only on a result of `kind`
+    /// "backgrounded", and only an absolute, non-blank path: a blank or relative one, and the key
+    /// on a result of another kind, leave the call with none. The card's text is #s925's, as
+    /// before.
+    #[test]
+    fn a_backgrounded_qoder_commands_output_file_is_its_background_output() {
+        let call = |id: &str| {
+            serde_json::json!({"type": "assistant", "version": "1.1.86-hotfix.17",
+                "sessionId": "s-s928", "message": {"content": [{"type": "tool_use", "id": id,
+                "name": "Bash", "input": {"command": "count-nests --all"}}]}})
+            .to_string()
+        };
+        let notice = "Command moved to the background at its time limit (task b928).";
+        let result = |id: &str, kind: &str, file: &str| {
+            serde_json::json!({"type": "user", "version": "1.1.86-hotfix.17",
+                "sessionId": "s-s928", "toolUseResult": {"kind": kind,
+                "telemetryExecutionId": "00000000-0000-4000-8000-000000000928", "pid": 39280,
+                "taskId": id, "outputFile": file, "stdout": notice,
+                "command": "count-nests --all", "initialOutput": "",
+                "backgroundReason": "timeout", "totalLines": 0, "totalBytes": 0,
+                "processStarted": true},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                "content": format!("Command moved to the background (task {id}). Output: {file}")}]}})
+            .to_string()
+        };
+        let file = "/var/folders/sk/ua/T/qoder-cli-501/-w/s-s928/tasks/b1.output";
+        let jsonl = [
+            call("b1"),
+            result("b1", "backgrounded", file),
+            call("b2"),
+            result("b2", "backgrounded", ""),
+            call("b3"),
+            result("b3", "backgrounded", "  "),
+            call("b4"),
+            result("b4", "backgrounded", "s-s928/tasks/b4.output"),
+            call("b5"),
+            result("b5", "completed", file),
+        ]
+        .join("\n");
+        let calls: Vec<(Option<String>, Option<String>)> = parse(&jsonl)
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::ToolUse {
+                    output,
+                    background_output,
+                    ..
+                } => vec![(output, background_output)],
+                Block::Thinking { tools, .. } => tools
+                    .into_iter()
+                    .filter_map(|t| match t {
+                        Block::ToolUse {
+                            output,
+                            background_output,
+                            ..
+                        } => Some((output, background_output)),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(
+            calls.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+            [Some(file.to_string()), None, None, None, None],
+            "only an absolute output file on a backgrounded result"
+        );
+        assert!(
+            calls.iter().all(|(o, _)| o.as_deref() == Some(notice)),
+            "the card's text is the client's notice, as before: {calls:?}"
         );
     }
 

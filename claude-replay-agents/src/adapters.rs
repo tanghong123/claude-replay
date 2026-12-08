@@ -432,6 +432,11 @@ impl TranscriptAdapter for QoderAdapter {
     fn store_contains(&self, path: &Path) -> bool {
         path.starts_with(agents::qoder::discover::projects_dir())
     }
+    /// The Qoder CLI's temp folder for the session's project, `<per-user temp dir>/qoder-cli-<uid>/
+    /// <project slug>/`, where a backgrounded command writes its output (#s928, Hong on #s930).
+    fn scratch_dirs(&self, path: &Path) -> Vec<std::path::PathBuf> {
+        agents::qoder::discover::scratch_dirs(path)
+    }
     /// Claude's enrichment over EVERY candidate `subagents/` dir: a mid-session `cwd`
     /// change files the companion dir under the new cwd's slug, away from the transcript
     /// (see `qoder::discover::subagents_dirs`). Each child, at any depth, is looked for in

@@ -26,6 +26,11 @@ url = "2"
 # also uses SQLite for its conversation catalog on all platforms.
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+# #s928: the Qoder CLI's scratch is in the per-user temp dir of the account that owns the
+# transcript, which only the effective uid (and on macOS `confstr`) can name.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 claude-replay-core = { path = "../claude-replay-core" }
 claude-replay-present = { path = "../claude-replay-present" }

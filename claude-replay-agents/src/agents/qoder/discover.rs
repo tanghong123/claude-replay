@@ -101,6 +101,100 @@ pub(crate) fn load_tasks(path: &Path) -> Option<claude_replay_engine::seam::Task
     crate::agents::claude::discover::load_tasks_in(&root, path)
 }
 
+/// The per-user root under which the Qoder CLI keeps its scratch, `qoder-cli-<uid>` in the
+/// per-user temp dir, for the account `uid` (#s928). `QODER_SCRATCH_ROOT` names that folder
+/// itself, for tests, as `CLAUDE_SCRATCH_ROOT` names Claude Code's `/tmp/claude-<uid>`; the real
+/// one is a system directory.
+///
+/// The per-user temp dir is the root because it is where the CLI's own runtime puts it: Node's
+/// `os.tmpdir()` reads `$TMPDIR`, which macOS sets for every login to the folder
+/// `confstr(_CS_DARWIN_USER_TEMP_DIR)` names (`/var/folders/<a>/<b>/T/`). Measured on denali
+/// (2026-12-08, client 1.1.86-hotfix.17): a backgrounded command's `outputFile` was
+/// `<that folder>/qoder-cli-503/<project slug>/<session id>/tasks/<task id>.output`. This process
+/// asks `confstr` itself rather than reading its own `$TMPDIR`: a LaunchAgent (the paired monitor)
+/// is not promised one, and this repository's own cargo config moves it into `target/`. Elsewhere
+/// the temp dir is `std::env::temp_dir()` (`$TMPDIR`, else `/tmp`), which is what Node reads there.
+///
+/// `confstr` and `$TMPDIR` both name THIS account's folder, so it serves only a transcript this
+/// account owns: `None` for any other `uid`, whose folder this process cannot name.
+#[cfg(unix)]
+fn scratch_root(uid: u32) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("QODER_SCRATCH_ROOT") {
+        return Some(PathBuf::from(p));
+    }
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    if uid != unsafe { libc::geteuid() } {
+        return None;
+    }
+    Some(user_temp_dir().join(format!("qoder-cli-{uid}")))
+}
+
+/// This account's per-user temp dir: on macOS what `confstr(_CS_DARWIN_USER_TEMP_DIR)` names,
+/// whatever `$TMPDIR` says, falling back to `std::env::temp_dir()` if it names nothing; elsewhere
+/// `std::env::temp_dir()`. Asked once per process: the answer is fixed for the account.
+#[cfg(unix)]
+fn user_temp_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        static DARWIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        if let Some(dir) = DARWIN.get_or_init(darwin_user_temp_dir) {
+            return dir.clone();
+        }
+    }
+    std::env::temp_dir()
+}
+
+/// `confstr(_CS_DARWIN_USER_TEMP_DIR)`, or `None` when it names nothing.
+#[cfg(target_os = "macos")]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: `buf` is writable for `buf.len()` bytes, and `confstr` writes at most that many,
+    // NUL included. It returns the length the whole value needs, NUL included, or 0 on failure.
+    let need = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    // 0 is a failure; past the buffer the value was cut, so it names no real folder.
+    if need <= 1 || need > buf.len() {
+        return None;
+    }
+    let dir = std::ffi::OsStr::from_bytes(&buf[..need - 1]);
+    Some(PathBuf::from(dir))
+}
+
+/// Where the Qoder CLI keeps scratch for the PROJECT a transcript belongs to (#s928):
+/// `<scratch root>/<project slug>/`, the slug being the transcript's own folder under the store,
+/// as Claude Code's is (#283). A backgrounded command writes its output under it, in
+/// `<session id>/tasks/<task id>.output`, and the transcript names that file; Hong's ruling on
+/// #s930 offers it "from the Qoder CLI temp folder", so the project folder is the unit, never the
+/// whole `qoder-cli-<uid>` root and never one session's folder. The uid is the transcript's
+/// OWNER's, and only this account's own folder can be named (see [`scratch_root`]). A transcript
+/// that is not there owns nothing. Off unix there is no uid to name the folder by, so nothing.
+pub(crate) fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = std::fs::metadata(transcript) else {
+            return Vec::new();
+        };
+        let Some(slug) = transcript.parent().and_then(Path::file_name) else {
+            return Vec::new();
+        };
+        scratch_root(meta.uid())
+            .map(|root| vec![root.join(slug)])
+            .unwrap_or_default()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = transcript;
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +673,63 @@ mod tests {
             grandchild.blocks
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s928: a Qoder CLI session explains its project's folder in the CLI's temp folder,
+    /// `<root>/<project slug>/`, the slug being the transcript's own folder: under
+    /// `QODER_SCRATCH_ROOT` that root is the override, and without it this account's
+    /// `<per-user temp dir>/qoder-cli-<uid>`. A transcript that is not there owns nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_qoder_session_explains_its_projects_folder_in_the_cli_temp_folder() {
+        use claude_replay_engine::seam::TranscriptAdapter;
+        use std::os::unix::fs::MetadataExt;
+        let _env = STORE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qd-scratch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let proj = root.join("store").join("-w-nests");
+        std::fs::create_dir_all(&proj).unwrap();
+        let sess = proj.join("s-s928.jsonl");
+        write_fixture(&sess);
+        let scratch = root.join("qoder-cli-scratch");
+        let adapter = &crate::adapters::QoderAdapter;
+
+        std::env::set_var("QODER_SCRATCH_ROOT", &scratch);
+        let moved = adapter.scratch_dirs(&sess);
+        let missing = adapter.scratch_dirs(&proj.join("gone.jsonl"));
+        std::env::remove_var("QODER_SCRATCH_ROOT");
+        let real = adapter.scratch_dirs(&sess);
+
+        assert_eq!(
+            moved,
+            vec![scratch.join("-w-nests")],
+            "the project's folder"
+        );
+        assert!(missing.is_empty(), "a missing transcript owns nothing");
+        let uid = std::fs::metadata(&sess).unwrap().uid();
+        assert_eq!(
+            real,
+            vec![user_temp_dir()
+                .join(format!("qoder-cli-{uid}"))
+                .join("-w-nests")],
+            "this account's per-user temp dir"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s928: on macOS the per-user temp dir is the one `confstr` names, whatever `$TMPDIR` says
+    /// (this repository's cargo config moves `$TMPDIR` into `target/`), and it is the account's
+    /// own `/var/folders/…/T` folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_per_user_temp_dir_on_macos_is_confstrs() {
+        let dir = darwin_user_temp_dir().expect("confstr names this account's temp dir");
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert!(
+            dir.components().any(|c| c.as_os_str() == "folders"),
+            "under /var/folders: {}",
+            dir.display()
+        );
+        assert_eq!(user_temp_dir(), dir);
     }
 }

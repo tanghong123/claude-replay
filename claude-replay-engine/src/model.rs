@@ -614,8 +614,9 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_output: Option<String>,
         /// The file a Bash command run in the background writes its output into (#s808: Claude
-        /// Code's `backgroundOutputPath`, 2.1.334), as recorded: absolute, inside the session's
-        /// scratch. `output` is the client's sentence naming it; this is the path a page offers
+        /// Code's `backgroundOutputPath`, 2.1.334; #s928: the `outputFile` of a Qwenwork-line result
+        /// of `kind` "backgrounded", as the Qoder CLI writes), as recorded: absolute, inside the
+        /// session's scratch. `output` is the client's sentence naming it; this is the path a page offers
         /// as a file. `None` for a command run in the foreground and for every other call.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background_output: Option<String>,

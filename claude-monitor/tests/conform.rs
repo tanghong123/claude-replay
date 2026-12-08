@@ -117,6 +117,7 @@ fn monitor(base: &Path, run: &Path, port: u16) -> Command {
         .env("CODEX_HOME", stores.join("codex"))
         .env("CODEX_SESSIONS_DIR", stores.join("codex/sessions"))
         .env("QODER_PROJECTS_DIR", stores.join("qoder"))
+        .env("QODER_SCRATCH_ROOT", stores.join("qoder-scratch"))
         .env("QODERWORK_PROJECTS_DIR", stores.join("qoderwork"))
         .env("QODERWORK_DB", stores.join("qoderwork.db"))
         .env("QWENWORK_PROJECTS_DIR", stores.join("qwenwork"))

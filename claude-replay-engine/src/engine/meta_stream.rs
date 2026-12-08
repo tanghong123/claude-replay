@@ -589,7 +589,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// work" (status `completed`) folds to an `AgentDone` of `AgentStatus::Waiting`, its chip and
 /// `--json` status `waiting`, and the agent reads waiting, no active agent, until its next report.
 /// A v125 fold holds it as `Completed`.
-pub const FOLD_VERSION: u16 = 126;
+///
+/// v127: #s928 — a backgrounded Bash result's absolute `outputFile` (v125's Qoder CLI result, the
+/// file in the CLI's temp folder for the project) is the command's `ToolUse::background_output`,
+/// as #s808's `backgroundOutputPath` is, which a page offers. A v126 fold has no path to offer.
+pub const FOLD_VERSION: u16 = 127;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
