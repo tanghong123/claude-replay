@@ -327,7 +327,7 @@ item's response text, falling back to its quote, and shortens it in Rust. Both p
 Turns lists and sticky labels consume that shared label. App-shell JavaScript
 does not derive a second label from the client envelope. This follows the
 v1.370.0 adapter precedent for `<cross-session-message>` and `<pasted_content>`
-described in [CLAUDE.md](../CLAUDE.md#when-the-transcript-format-moves): use
+described in [docs/notes/messages-from-others.md](../docs/notes/messages-from-others.md): use
 structured evidence where it exists and keep client normalization in the adapter.
 
 | Consumer or boundary | Required behavior |

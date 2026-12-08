@@ -1,0 +1,149 @@
+# Serving local files
+
+Capability stamps, which paths may render, files a transcript hands over, secret masking, and offering both the file and its place in the file manager. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+A served page's file links are **capability-stamped**: the renderer signs each offered path
+with an HMAC (key at `<state>/file-sig-key`, 0600), and `/file` and `/__reveal` act only on a
+path carrying the stamp for THAT capability. So a route acts only on what was offered, and a
+reveal link cannot be edited into a byte read. `claude-replay-html/src/html_export/sig.rs` is
+the whole story. Tests never touch the key or the policies on disk: the html crate's own get fixed
+values under `cfg(test)`, and claude-monitor's, which link it without that, get the same through
+its `hermetic-tests` feature, enabled from claude-monitor's dev-dependencies only (#s321: the
+first stamp of a run minted a real key into whichever test's state dir the process-wide variable
+named, racing that test's cleanup). No shipped build enables it; with it every stamp is forgeable.
+
+**Which paths may RENDER is a setting**, `<state>/render-policy.json`:
+`{"mode": "allowlist", "dirs": ["~/personal", "~/code"]}` — `mode` is `never`, `offered` (the
+default when the file is absent) or `allowlist`. It governs rendering bytes into the page, not
+revealing in the file manager: reveal hands over nothing and is the only thing a click can do
+on the pages that render nothing inline. The effective policy is folded into `render_flavor`,
+so changing it re-renders rather than leaving cached pages stamped under the old one.
+The policy decides which paths get a FILE stamp, and **under an allowlist the stamp is the
+authorization and the allowlist the ceiling** (#s7, the owner: "we should allow access to anything
+explicitly mentioned in a transcript (and within a ceiling)"): `/file` serves a stamped path that is
+still there and still under the allowlist — re-asked at serve time, since a stamp carries no policy —
+wherever the session ran. Containment used to be required too, and refused the owner a file a session
+in `~/code/knack` had just edited in its linked worktree `~/code/knack-work/wt-b40`. It is now the
+ceiling only under `offered` (no allowlist, the default, which therefore does not widen) and the
+relocation fallback (`remap_reveal`). Containment asks whether a hosted session
+EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
+agent's own scratch for that project, `TranscriptAdapter::scratch_dirs`: for Claude
+`/tmp/claude-<uid>/<project slug>/`, where a session's spawned agents keep theirs too; `<uid>` is
+the transcript owner's, `CLAUDE_SCRATCH_ROOT` moves it for tests). **A background session also
+explains its own job workspace** (#291): Claude Code gives every daemon-hosted session
+`<claude home>/jobs/<first 8 chars of its id>/tmp`, and an agent uses it as a scratch — one session
+had built git worktrees and logs there, named on 749 of its transcript's lines. The eight
+characters are a PREFIX, so the job's `state.json` must name that session (`sessionId` or
+`resumeSessionId`) before its tmp counts; a sub-agent gets its ROOT session's, which is where its
+parent works. The home comes from the transcript's own path — the parent of the store holding the
+project slugs — never from `$HOME`, so a relocated store is followed and a test's store stays
+hermetic. **A session explains its pasted images' originals too** (#324): Claude Code 2.1.283 saves
+each to `<claude home>/uploads/<whole session id>/` and names the paths in an `inlined_image_paths`
+record a record or two after the prompt; the fold puts each path on its image, in order and only when
+the counts agree (the inline copy is a re-encoded, downscaled JPEG — 921×2000 against a 1320×2868
+PNG, measured), so the image gets reveal and the app shell's pane opens the original, falling back
+to the embedded copy, with a note saying so, if the original is gone. A sub-agent gets its root's uploads. A refusal says
+which (`Unservable`, #s7): 410 for a file that is gone, 403 with the ceiling's words for one held
+back, 404 only for a path the page never offered; the preview pane shows them as they are. A path that is gone
+when the page is drawn is still offered under an allowlist, judged by its nearest existing ancestor
+(`sig::resolved`, #s24): it used to get no file stamp, so a phone could only copy it. A file that went
+with a Claude worktree removed after the session (`<repo>/.claude/worktrees/<name>/…`, the usual end
+of a worktree whose work merged) is answered 410 naming the worktree (`X-Gone-Worktree`), and the pane
+says so; nothing is shown in its place (the owner: "just say it's gone").
+
+**A file the transcript HANDS to the reader is served wherever it lives** (#374, the owner): what an
+agent sent with `SendUserFile` (unless the send failed or was declined) and what the user attached to
+a prompt (`TranscriptAdapter::hands_over` — Claude: an `@`-mentioned file, a pasted image's original;
+Codex: an attached image, a file declared with the prompt) carry a `Cap::Handed` stamp in
+`fsig`/`att_fsig`, minted under every render policy but `never` — an allowlist narrows what a
+transcript MENTIONS, and sending a file is not a mention. `/file` and mdrev's routes share one rule,
+`SessionService::serve_decision`: a `File` stamp under the ceiling, or a `Handed` stamp alone, which is its
+own authorization as a reveal stamp is (#79). Measured before it on the owner's machine: 35 of 88
+delivered files (a film in `~/Movies`, a demo repo the session never worked in) and 10 of 10 pasted
+originals (`uploads` was not allowlisted) could only be revealed or copied, which a phone cannot use.
+And `/file` no longer refuses a file over its 8 MB viewer cap: it STREAMS it from disk as a download
+(`HttpResponse::stream`), never shown — except that a client the mask policy covers is refused one
+that reads as text (its first 64 KB decode as UTF-8), since a stream cannot be masked.
+
+**Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
+Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file
+a prompt names after an `@` and for each file it reads back into context after a compaction,
+`/compact`'s included — and `hands_over` took every one for the person's, so a re-read was served
+past the allowlist. On two Macs, 0 of 10,975 file attachments were named with an `@`: every one was
+a re-read. So the Claude decoder ends a record THE PERSON TYPED with the names they gave
+(`Message::Mentions`, which draws nothing), and the fold marks `Attachment::given` on a `File` that
+follows that prompt's block with nothing but attachments between and that one of the names names
+(`Attachment::named_by`); `hands_over` requires `given`, which is false in a cache from before it.
+A record the person typed is a `user` record or a queued prompt's pickup that no sub-agent wrote
+(`isSidechain`), of no origin but a person's, not meta, with no `turnOrigin` but a person's and no
+`sdk` entrypoint (a one-shot's prompt is as often an agent's), and whose prompt holds no element
+another tool typed into the pane (`agent-monitor relay`'s envelope, a relayed message or a notice
+whose signature did not verify). A reply gives the person's own words alone, never the passages it
+quotes, and a prompt laid out as a reply that the reply parser did not take gives nothing, since
+its quotes cannot be told from its words. Every rule costs at most a file the person did give,
+which falls back to the allowlist. The `Cap::Handed` signing domain moved twice (`handed2`, then
+`handed3`), so every stamp minted under an older rule verifies as nothing and the route reads it as
+never offered; `FOLD_VERSION` and `RECORD_SCHEMA` moved with each, so folds and rendered records
+are made again. The cases are
+`agents::claude::model::tests::only_a_prompt_the_person_wrote_gives_a_file_on_both_parse_paths`
+(every record class, both parse paths), `tests/given_files.rs` (cold and resumed at every point, and
+a cache from before the field), the stamp and route tests refusing either older domain, and the
+phone case `a_phone_downloads_what_the_session_handed_over_wherever_it_lives`, which serves a named
+file outside the allowlist and refuses a compaction's re-read.
+
+**What leaves the machine can have its secrets masked** (#365, opt-in, `html_export/mask.rs`):
+`<state>/mask-policy.json` beside `render-policy.json` — `{"mode": "remote"}` masks every JSON and
+plain-text response to a client whose `Host` is not the loopback (the phone over the tailnet, the
+same test as gzip), `always` masks the desktop too, `off` is the default — and `--mask-secrets`
+masks a `--dump-html`/`--dump-all-html` file. Applied to what is SERVED, never to the transcript
+or the cache, so the desktop and the phone read one cache. The rules are prefix scans (provider
+keys, JWTs, bearer tokens, a private key's body, a URL's password), each at a word's start — which in
+JSON's raw bytes includes the end of an escape (`\n`, `\\n` in JSON a tool printed, `\uXXXX`), of a
+terminal code (`\u001b[32m`, a progress bar's `\r\u001b[K`, `ESC ( B`, ESC printed as `\033` or `\e`) and
+a diff's `-`, or a key alone on a line went out whole (#s288) — replacing the secret with `*` of
+the SAME length — `/records` range-reads by byte offset, and a JSON string stays one — never
+touching an escape (a backslash and the byte after it, or a whole `\uXXXX`: a colour code inside a
+private key's span once read `\u****`, which is not JSON, #s286), nor a `data:` URI or a long base64
+run (a pasted image).
+The cases are `a_phone_over_the_tailnet_sees_secrets_masked_and_the_desktop_does_not` and
+`tests/dump_html_mask.rs`; their fake keys are assembled at run time because CI runs gitleaks over
+every line.
+
+**Every file view offers BOTH halves** (#272, the owner: "offering both for now"): showing the file
+in the page — or downloading it, for bytes the page does not show (`/file`'s `Content-Disposition:
+attachment`) — AND revealing it in the file manager, wherever the server offered each stamp
+(`canReveal` in `shared/capabilities.js` is the one rule: a path and the REVEAL stamp, never the
+file stamp standing in). In the app shell the preview pane — where every "show me the file" click
+lands — carries ONE reveal control in its head for whatever it shows (image, page, Markdown, text,
+a download, an error), and a prompt card carries a reveal beside its own action, as the
+Only for a reader at THIS machine (#s29, the owner: "only offer reveal in file manager when
+accessing locally and offer download the file when accessing remotely"): `revealHere()`
+(`shared/capabilities.js`) is LOCALITY — the page loaded from a loopback host, the server's own test
+for gzip and masking — and `besideAction` puts, beside a file's own action, the file manager for a
+reader here and the file as a download for one elsewhere (a phone over the tailnet, another
+desktop), each where the server offered what it needs; a reveal-only path is COPIED elsewhere. It
+was the 760px breakpoint (#335), which missed a remote desktop and a narrow local window both; the
+width still decides what a phone's LAYOUT withholds (`onPhone()`: the pane's ↗, whose page has no
+way back) and offers (the review sheet). **A download on a touch-first device is the system share sheet** (#s36, the
+owner: Photos, Files, or an app, where Safari showed a preview box): `attachment-viewer.js` hands the
+file to `navigator.share` on `pointer: coarse` (a phone or a tablet; never a desktop, whose share sheet
+is not a download), keeps it ready for the next tap when iOS says the tap expired during the fetch,
+and streams anything over 64 MB (`?inMemoryMax=` for a case) to the browser's own download from
+`/file`; a desktop saves to Downloads as before
+(`a_phone_download_opens_the_share_sheet_and_a_desktop_saves`). Every control whose tap does that
+says so (#s730, Hong on a real iPhone: "the button shows like a down arrow which is not ideal"):
+`handOver` gives it the share glyph and the word Share where `shareHere` holds, ↓ and Download
+elsewhere and for a file it knows is too large to hold
+(`a_phone_shares_where_a_desktop_downloads`). `a_phone_is_never_offered_the_file_manager` is the audit:
+a remote phone clicks every kind of offered path in the app shell and meets no reveal and sends no
+`/__reveal`; a local narrow window keeps its reveal. A case about what a REMOTE reader is offered
+opens the monitor as one (`Monitor::spawn_remote`, `harness::remote_phone`, `open_remote`).
+Nothing reveals automatically, not even on a refusal (v2's fallback did):
+a reveal is a side effect on the reader's desktop. Reveal is interim — a web file browser will
+replace it — so no new reveal-only path is added (mdrev's `/reveal` answers 501 for this reason).
+Three rules keep the offer honest (#275). A PATH is offered as an image exactly when `/file` serves
+it as one — `RASTER_FILE` in `shared/capabilities.js` is held to `raster_type` by a test, and an
+SVG is never one from this origin (its source is shown as text; embedded SVG bytes still draw).
+A path offered with NO stamp (a server with no usable key) is COPIED on both pages, never sent to
+`/__reveal` unsigned, which is refused every time. And every file a multi-file `SendUserFile`
+delivered is offered (`ToolUse::delivered` → `head.files`), not only the first the header names.

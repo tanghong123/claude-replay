@@ -1,0 +1,79 @@
+# Debugging the virtual window
+
+The viewport trace, the viewport history and the sandbox that replays it, the framework document, and what a renderer stall looks like. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**The viewport trace (#192)** is how a scroll/blank-space report carries its own geometry:
+open either page with `?trace=viewport` (or set `localStorage.viewportTrace = "1"` to keep it
+across reloads) and the shared engine records every decision it makes — one entry per
+TRANSACTION under its cause (`update`, `records`, `converge`, `measure`, `displaced`, `grown`,
+`estimates`, `remeasure`, `render`, and the moves the reader asked for — `jump`, `move`, `reveal`,
+`hold`, each carrying whether the page stamped intent and whether it was smooth: the position it
+started from, whether and how it placed, the range it mounted and how it chose it; #196) and the
+seams inside them: each `reconciled` mount, every `place` (the source it wrote from, the offset,
+the correction, the reader's drift, and `smooth` for the browser's own animation) or
+`place:unmounted`, the scroll verdict (`scroll`, and `scroll:own` for the engine's own write coming
+back as an event — every event of a smooth write until `arrived`), estimate application (`estimates:pending` / `estimates:applied` — the sums take
+a new estimate only at rest, #194), a tail placement waiting for rest (`tail:deferred`) and the
+`rest` that runs what waited, `reshaped` and `measured`, and a `violation` for an invariant the
+check mode (framework §4.12; always on, `window.__viewportViolations`) found broken — with the
+geometry it saw: the mounted
+range and count, scrollTop and scrollHeight, both pad heights, the stored position and what is
+pending, the applied and live estimate, and the ms since the reader's last input. It lands in a 500-entry ring at `window.__viewportTrace`
+(`copy(window.__viewportTrace)` in the console pastes it into a bug) and as one `console.debug`
+line per entry under the `[viewport]` prefix (filter the console on it). Off, no entry is
+built — `trace()` returns on one boolean — though each seam still evaluates the fields it
+passes (an object literal and a few rounded reads; negligible beside the reconcile that called
+it, not zero). `scenario_the_trace_records_what_the_engine_did` holds it on both surfaces.
+**The viewport history (#197)** is what the engine keeps WITHOUT being asked: the last hour of
+three streams, always on, in `window.__viewportHistory` — `actions` (what the reader did: each
+wheel gesture with its summed deltaY, each key, a drag, every commanded move with its target,
+and what only the page knows through `noteAction` — a fold by key, a control by id), `states`
+(the engine after every transaction: the trace's summary plus the window, the count, the pads
+and sums it wrote, its estimates, its BELIEF of the offset — `P`'s own, or what it last wrote,
+or what its scroll handler last read, never a fresh layout read — and the turn under `P`) and
+`deltas` (the shape of every records change: the count before and after, the first rewritten
+index, the kinds it brought in, the last record before and after with its measured height).
+`window.__viewportHistory.export()` — the ⧗ button on the classic top bar, "Viewport history —
+Save" in the shell's Reading popover — is the bug report: the frame's parameters, the session's
+SHAPE (each engine item's kind, measured height, turn and record range, and the record-level
+kinds where a shell unit spans records), the three streams and the violations; kinds, heights,
+indices, turns and timings, never content. Bounded by time (`historyMs`, an hour; `?historyMs=<n>`
+for a case) with a count cap per stream as the backstop. `design/viewport-history.md` is the
+design; `scenario_the_history_records_what_happened` holds it on both surfaces. **The standing
+discipline** (owner, #197): a viewport bug is reproduced from the SHORTEST synthetic transcript
+that shows it before it is fixed — an export names the height profile and the sequence of
+events to rebuild it from, and the harness's builders (`long_session`, `user_at`,
+`tool_result_lines`, …) are what the repro is written in. **The sandbox** (#197 stage B,
+`claude-replay-browser-tests/tests/harness/history.rs`, cases in `tests/sandbox.rs`) is that path
+made mechanical: `Export::load` a saved history, `calibrate` the surface (prose models, folded
+heights and the pasted-image scale measured through the page's own export), `synthetic` writes a
+transcript with the same record kinds and heights (each kind maps to a builder whose tool NAME
+the engine shapes into the same kind — Bash/Read/thinking coalesce into `act`, Edit/Write/Skill
+stand alone, WebFetch is `tool`; an assistant's `commentary` phase is in its kind), `growth`
+replays the deltas, `steps` replays the actions (a wheel by the offset the states saw, not its
+`dy`) and the diff names the first step whose turn under `P` left the recording's by more than
+the tolerance. The synthetic session is surface-neutral, so an export recorded on one page replays
+on the other: `sandbox_walk_classic_export_replays_on_the_shell` is the parity instrument (after
+a commanded move both pages show the same turn; over the same wheels the shell runs ahead by a
+measured, pinned number, because its rows are shorter). To reproduce a report: save the history
+from the page, put the JSON under `tests/fixtures/history/` (kinds, heights, indices, turns and
+timings — `history_fixtures_carry_no_content` refuses a uuid, a path or prose), and write a case
+like `sandbox_walk_classic_replays` (or `sandbox_runaway_classic_live_replays` for a tail that
+grew while the reader moved: the deltas replay as timed appends; a records-by-turn open, #s277, opens
+records by turn and lets in a piece of the head per recorded fill: `sandbox_fill_walk_app_replays`).
+**The engine's design as a framework** — the model, its fourteen numbered invariants with what
+holds each today (construction, a timer, or only a case), the seams a page implements, and the
+#196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
+`design/virtual-window.md` and `design/one-engine-two-pages.md`.
+**A renderer stall is not an engine bug (#204).** On 2026-09-12, with the machine in distress
+(dozens of stranded Chromes), the walk probe saw the classic page stop delivering animation
+frames and scroll events mid-walk while `scrollTop` kept advancing and rects kept moving: the
+main thread answered layout, nothing was painted or dispatched, and the engine was never told
+about the scroll. It did not reproduce in 24 walk runs on a quiet machine (the current and the
+stage-5 engine, a second Chrome, held memory pressure to 27 % free, eight idle Chromes). What
+did show, at small scale: a fresh headless tab on a healthy static page ticks lazily — most
+300 ms samples read 1 frame and 0 scroll events even as `scrollTop` was written, one in ten
+read 24 and 21 (`harness::renderer_activity`) — so headless frame production is lazy per tab
+and the stall is that laziness at the scale of a walk. No page-side watchdog exists for it;
+`until` ends a timed-out wait with `harness::renderer_verdict`, two samples verbatim, so the
+renderer is read before the engine. The owner asked that it not be chased further.

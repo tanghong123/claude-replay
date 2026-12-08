@@ -1,0 +1,208 @@
+# On a phone or a touch screen
+
+The phone reader: the drawer and its head, the top bar, the dock and its sheets, the pane held sideways, the breakpoint, safe areas, and what a touch screen changes. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**The DRAWER's head is one row** (#s705, Hong on a phone upright: "machines and theme should go to the
+top row (alongside the Agent Monitor text). The filter glyph moves to right above the session list"):
+in the drawer (`app-drawer`, but a wide phone's column) the app wears `drawer-one-row`, the brand
+shares its row with the native app's Machines glyph (`#machinesHead`, the nav's Machines row hidden)
+and the theme, the version giving way before the name, and `placeDrawerHead` moves the list's strip of
+controls and its filter's sheet into a row of their own right above the list (`#sideListHead`), the
+sheet capped to the room between that row and the list's foot, however little (a 120px floor put its
+end past the foot of a 292pt Safari page held sideways); anywhere else they go back into the head
+(`the_native_app_s_drawer_holds_machines_and_the_theme_beside_its_brand`).
+**The nav's rows quick-return** (#s701, Hong: "too much space taken by write, search, machines, I'd
+like to implement fast return for those (also apply to portrait mode)", "Yes, quick return"): in the
+drawer and a wide phone's column (`app-drawer`) Write mode, Search and a column's Machines row fold
+away (`nav-away`) once the list has scrolled down 24px on end, where it has more to show than their
+room, and come back on 8px of scroll up, at the list's top, as the drawer opens and anywhere the list
+is no drawer. They fold rather than float, so nothing lies over a row and the list's offset is never
+written (an iOS glide would not keep it); the scroll the fold itself causes is not read as the
+reader's (`NAV_QUIET_MS`). The filter's sheet folds them too (#s705, walked on an iPhone 17 Pro in
+Safari held sideways, where the drawer's sheet ran 30pt past the page's foot): a tap of the funnel
+in the one-row drawer with under `SHEET_ROOM` (240px) between the row above the list and the list's
+foot folds them at once, with no glide, before the sheet measures its room; closing that sheet
+brings them back, as closing one opened with the list at its top does, and while a sheet is open
+the list's scroll neither folds nor returns them
+(`a_phone_list_folds_its_nav_rows_on_the_way_down_and_brings_them_back_on_the_way_up`).
+**On a phone (the view's phone reader since #s431 stage 3: a view under 490px of its own width, or a
+touch screen's view of 760px or less or 500px tall or less; #310 then #313, #s32 a phone held
+sideways) the app shell is a reader and a native-feeling app**, the owner's rules: upright the transcript keeps a 24px margin either side (#s55; the Reading menu's Wide
+transcript gives it the whole width, a 13px gutter), controls may FLOAT, and controls of
+little use on a phone are hidden. The session list is a DRAWER over part of the view (a scrim over the
+rest closes it on a tap; `mobile-detail` = shut), opened and closed by a handle fixed at the top left —
+a sibling of the drawer in `#app`, because the workspace is isolated under the scrim and anything in
+the top bar would sit under the drawer. **The top bar is ONE row and never hides** (#s37,
+`design/phone-landscape.md`, the owner): handle slot, the title with the current turn as its SUBTITLE
+(`#turnSubtitle`; the transcript's sticky strip is hidden on a phone but still updated, which
+`harness::sticky_turn` reads), Info, right pane. The title and its subtitle are ONE target — two
+stacked in a 48px row would each be half a finger — opening the session's menu; turns are chosen in
+the Turns pane. **The tools float at the foot in
+a DOCK** (#s37, the owner's idea, iOS 26's own pattern): Turns, Tasks, Agents and Aa in a glass pill
+above the home indicator, search beside it as a circle — the SAME reading and search clusters,
+moved between the top bar and the dock across the breakpoint (`placeToolbar`). The pill's glass is
+its `::before`: a backdrop-filter on the pill would make it the containing block of Aa's fixed sheet.
+While the search is open or holds a query the find pill takes the dock (CSS `:has`, no script)
+with a glass ✕ circle beside it that ENDS the search (`#phoneSearchDone`: the query and its marks
+go, the keyboard goes down, the toolbar pill returns); the field's own small ✕ only clears it to type
+again — one control, one meaning, as an iOS 26 search closes beside its field; it closes the filter
+with it. **The filter and the keyboard never share a phone's screen** (#s49, the owner's rule): the
+filter opening puts the keyboard down and keeps the box open (`setPopover`, which also reopens a box
+closed with its query held); the field taking focus closes the filter; the box closing closes it too;
+and a tap outside dismisses the TOP layer only — the filter first, the box on the next tap — so
+closing the menu never refolds the pill. The ✕ beside the find pill is the search's own, never a tap
+outside (#s651: its press closed the box, the keyboard went down with the dock, and the tap's click
+missed it, so one tap left the query;
+`a_phone_ends_the_search_on_one_tap_of_its_done_with_the_keyboard_up`). The funnel is lit (`.on`, the selected tint) only while a
+filter narrows the search, never because its menu is open (the owner). On iOS a tapped button keeps
+focus off it, so the cases click the funnel by script, which leaves focus where it was as iOS does;
+Chrome would move focus to the button and hide the bug (`a_phone_s_filter_and_keyboard_never_share_the_screen`). While the field has the keyboard the magnifier gives way and the FUNNEL NEVER DOES (#s41:
+iOS focuses the field as the search opens, so hiding the funnel while typing hid it always — the
+owner found no filter in either orientation). The dock rides the keyboard through `visualViewport`
+(`--phone-kb` = the app's height less the visible one; iOS never lifts a fixed bottom element above
+it), counted only while a field that takes a keyboard has focus (#s451: after a keyboard had been up,
+the iOS 26.4 Simulator gave a fresh tab with nothing focused a visual viewport 378px short, and the
+dock floated; `typesInto`, ridden again as focus moves; `a_phone_with_nothing_focused_takes_no_short_viewport_for_the_keyboard`), and iOS also SCROLLS THE PAGE to bring the focused field above its keyboard (322px upright on
+iOS 26), which took the top bar and a wide phone's column head off the screen (#s41): pinning the page
+back with `scrollTo` fights iOS and jitters, so the app is moved back over the scroll
+(`translateY(visualViewport.pageTop)`) and `--phone-top`/`--phone-bottom` are measured against the
+app's box — iOS reports an `innerHeight` that shrinks as it scrolls, and a `visualViewport.offsetTop`
+equal to the page offset. Held by `a_phone_find_pill_rides_the_keyboard`, which shadows
+`visualViewport.height` and `pageTop`. Held sideways in Safari with its tab bar the keyboard leaves
+about 16px of the page (#s287, measured on iOS 26.4: Safari's bars 110pt of 402, the keyboard with
+its candidate and accessory bars 276), less than the pill, which sits under Safari's bars; the Home
+Screen app keeps 126px, the pill and no line above it. Where no line of the transcript shows between
+the column's top and the pill, Return also puts the keyboard down (`noLineAboveFindPill`), so the hit,
+the count and the steps show; elsewhere the keyboard stays
+(`a_phone_held_sideways_puts_the_keyboard_down_on_return_…`). An Enter that commits an input method's
+composition does not search.
+The transcript's foot is padded by the dock's static height
+(`--phone-dock-h`, never a measured value a keyboard would move under a glide), and the search's
+landing treats the dock as an obstacle.
+
+**Held sideways the right pane is a second COLUMN** (#s49, the owner): with a wide phone's list shown
+it covers the session's area beside the list (the session keeps its width beneath, so nothing
+remeasures; the dock goes under it; the handle by the title stays above it, the pane's head making
+room), with the list hidden or on a narrower phone the session and the pane sit side by side (the
+session at half the width, remeasured once through `paneLayoutChanged`; the dock, its sheets, Info
+and the reply box keep to that half), and ⤢ (`.preview-expand`, sideways only)
+takes the whole screen and back without disturbing the session beneath
+(`a_phone_held_sideways_opens_the_pane_as_a_second_column`). Upright the pane is the whole screen.
+**On a phone the pane's head is ‹, the tab strip, ›, More and close** (#s663, Hong's choice on #s670,
+held sideways; #s735, upright too, Hong's choice on #s736: "Fold them into More upright too, as
+sideways"): the file's actions (reveal or download, print, Review) and, held sideways, ⤢ fold into one
+More menu (`.preview-more-wrap`, `Preview.setMore`: its rows are the head's own controls offered as it
+opens, each pressing its control; upright the pane is the whole screen, so no ⤢), so the strip keeps
+their room and the current tab may take all of it but the 8px either side `fitTabs` scrolls it in by;
+each of six open files' names is whole on an iPhone 17 Pro held sideways
+(`a_phone_held_sideways_keeps_each_open_file_s_name_whole_in_its_pane_head`), and of three upright at
+390, where Review with others, the file's control and close had left the strip 125px
+(`a_phone_upright_keeps_each_markdown_title_whole_in_its_pane_head`). A case on a phone reaches those
+controls through More, never by waiting for them in the head. They fold exactly where the view is the
+phone reader (`pl-phone`); any view it does not take (a mouse's view of 490px or more, a touch screen's
+over 760px wide and over 500px tall: an iPad, a desktop window, a host's pane) keeps them in the head.
+An open More closes as the phone turns, since its rows are the hold's. Held sideways the head draws no
+close where the pane sits beside the session, whose top bar holds the pane's toggle (#s891, Hong on
+#A1955: "Drop the × on iPhone sideways too?", "yes"), as #s888 has it on a desktop; it keeps the close
+over the session beside a wide phone's list and at the whole screen, where the toggle is under the
+pane (`a_phone_held_sideways_opens_the_pane_as_a_second_column`).
+**The shell's phone rules for its own top bar are scoped to `.workspace>.topbar`** (#s49): mdrev's
+toolbar in the pane is a `header.topbar` too, and `#app .topbar` outranked mdrev's own rules there
+(no wrap, the row spread, the shell's padding) — the owner saw the toolbar wrap beside a cut title,
+fixed by a later re-measure, upright and sideways (`a_phone_pane_leaves_mdrevs_toolbar_its_own_layout`).
+A rule for the shell's chrome that names a generic class (`.topbar`, `.iconbtn`) inside `#app` must
+not reach into the guest. **The breakpoint is ONE query**
+(#s32, `PHONE_QUERY` in `shared/capabilities.js`: `(max-width:760px), (pointer:coarse) and
+(max-height:500px)`, mdrev's own phone test), written in the demo's and production's CSS and read by every
+JS check, so a landscape phone is a phone. Its complement is just as strict (#s33): every `min-width` rule means "not a phone", so each of
+its queries also carries `(min-height:501px)` or `(pointer:fine)` — a bare `min-width:761px` put a
+932–956px landscape phone's drawer back into the flow and pushed the session view off the screen
+(`every_media_query_agrees_on_what_a_phone_is` in `ui.rs` reads both stylesheets) — unless it is a
+rule FOR a phone held sideways, which is then `WIDE_PHONE_QUERY` exactly (#s37); and the desktop's
+collapsed rail (`sidebar-off`) never goes on a phone (`applySidebar`), where its rules emptied the
+drawer. **The phone redesign of `design/phone-landscape.md`** (#s37, the owner approved it with
+mockups in `design/phone-landscape-mockups.html`) lands in stages. So far: every control and line
+keeps inside `env(safe-area-inset-*)` (the island and the rounded corners sideways, the status bar
+over the drawer's head upright; `harness::safe_area` emulates them through Chrome's
+`setSafeAreaInsetsOverride`, `a_phone_keeps_its_controls_and_lines_inside_the_safe_area`); held
+sideways the transcript is a centred reading column (500px, about 75 characters of prose); and a
+WIDE phone held sideways (`WIDE_PHONE_QUERY`, ≥900px: the Plus and Max iPhones) shows the session
+list as a 280px COLUMN beside the session, its head ONE row of glyphs and no brand (the owner), never
+shrunk by a long pane under it (`flex:none`; #s41, it was cut to 11px): the sidebar's own glyphs,
+the theme, Collapse all, Expand all and the session filter, each a finger's 44 points. **The column
+holds the sessions alone; Turns, Tasks and Agents are in the dock's pill at the bottom right with
+Aa, as upright** (#s703, Hong: "I feel it is a mistake to put the glyphs for the outline panes to the
+left. Instead, I'd put them to the right bottom, similar to the portrait mode"), each opening its
+sheet there as a popover, whether the column is shown or hidden; the column's switcher and the
+filter sheet's fold rows (#s664, which made room for its eight glyphs) are gone with them
+(`a_wide_phone_held_sideways_opens_its_panes_from_the_dock_at_the_bottom_right`). While the right
+pane covers the session beside the column, the dock goes under it with the session, the panes
+included. The handle sits at the session's top left, by
+the title (as iPad apps keep their sidebar button, and wearing its sidebar glyph there; ☰ is the
+drawer's), and hides and shows the column under its own key
+(`am-phone-column`; never the rail's, never `mobile-detail`); hidden, the session stays at its
+reading width, and the Reading menu's Wide transcript (offered upright too since #s55) widens it. Where the pane cannot be a column beside the session at `M` each (`pl-pane-over`, #s431 stage 3) an
+open preview covers the whole session area beside the sidebar (it was a 72vw overlay over a sliver
+nobody could read); `a_phone_held_sideways_gets_the_phone_layout_in_one_row`
+and `a_narrow_window_s_preview_covers_the_session_rather_than_leaving_a_sliver` hold both. The dock
+never wraps (#352, `a_phone_dock_keeps_one_row_with_a_query_and_a_chip`): the CLOSED box with a query
+is its count, steps and ✕ — its chips (a scope chip is its letters alone, a tool chip wears a wrench;
+the word visually hidden, #353) wait in the open box. There the chips and the field are ONE strip
+(`.search-field`, wrapped at load) that scrolls as a whole, the field as wide as its text, so the end
+being typed stays in view (an EMPTY field fills the strip from its start and shows the whole hint, or
+the first of "Search this session" and "Search" that fits, refitted by the strip's resize observer as
+the magnifier gives way while the field holds the focus, #s516: the hint cut its first letters on a 17 Pro
+upright); the count hangs as a tag ABOVE the find pill at its left; and the step
+arrows are SVG, centred. A tool chip is its wrench and the tools' own single-character
+selectors (`o(B)` reads "B", #355), and beside chips the field shows no placeholder.
+
+The outline column does not
+exist there: each pane opens from its icon as a SHEET rising from the pill that holds the outline's OWN
+live list (moved in while open, back after), so one renderer and one click handler (`navigatorClick`)
+serve both; while one is open the session DIMS behind it (#s55, `.pane-scrim` under the dock, so the
+dock's icons still switch panes; a tap on the dim closes the sheet and is swallowed, never reaching a
+link beneath — the dim keeps catching until that tap's click, counted from the LIFT, since on Linux the
+harness supplies the click half a second late and a slow phone may too). A pane's glyph tapped again
+closes its sheet and another's swaps it, and so does Aa's for its menu; a press on the pill itself,
+beside a glyph, leaves that to its click, since WebKit moves such a tap's click onto the nearest glyph, and closing at the press made
+that click open the sheet again (#s750, `a_phone_closes_its_pane_sheet_on_a_second_tap_beside_its_glyph`).
+Info hangs at `--phone-top` (the bar's measured bottom) and ends above the dock; the
+dock's sheets (panes, Aa, the filter, the suggestions) rise from `--phone-bottom` (the dock's measured
+top) and stop 72px short of the bar upright, the band `phone_tap_outside` taps to dismiss them. Held
+sideways each is a POPOVER at its control's side (#s41), never a band across the screen — a band ran
+under a wide phone's column and hid every label ("Aa menu in landscape shows a black page"): the
+toolbar pill's (Aa, the panes) at the pill's end (left on a narrow phone, right on a wide one), the
+find pill's at its right by the funnel, Info under Info; there the height is what is short (330px in
+Safari with its tab bar), so they may rise over the top bar
+(`a_wide_phone_held_sideways_keeps_its_sheets_beside_the_column_and_its_head_whole`). The jump to the
+latest sits between the dock's pill and its search circle (#s751, Hong: "somewhere between the
+outline glyphs pill and the search pill"; #332 had it at the session's centre, which upright is under
+the pill): centred in the room between them, ON the dock's row where that room holds it with 6px
+either side (12 from the last glyph, with the pill's padding), and just above the dock on the same
+line where it does not (write mode's ✎ narrows it on a smaller phone, and the "N new messages"
+pill is wider), as `placeDockJump` measures it in every hold, beside a pane too; a wide
+phone's search keeps it 52px of room beside the pill (`a_phone_jumps_to_the_latest_from_between_the_pill_and_the_search`).
+It is gone while the find pill holds the dock (#s41), and Codex native mode keeps its own place. Whether it shows is asked again on every scroll and
+after a fold (#s700: painted only when the follow pin flipped or records came, a fold opened at the
+end drew it hidden with nothing below yet, and no scroll up brought it back). Inputs are 16px (iOS zooms into anything
+smaller), targets 44px — a reading row's whole width flips its switch, a facet suggestion is a 44px
+row, a delivered file a 36px chip (at 14px WebKit's tap adjustment gave its tap to the row's head,
+which folded the row), and the jump is offered only where something is below. **On a touch screen hover reveals nothing** (#s41): WebKit spends a tap on a hover that SHOWS
+content — a session row's action fading in from nothing — and sends no click, so choosing a session
+from an iPhone's drawer took two taps (the first tap's `touchend` came and its click never did); the
+action stays hidden there (`@media(hover:none)`) and takes no tap (#s644: at opacity 0 it still caught a
+finger at the row's end and hid the session; a hidden row's restore action stays drawn and tappable), and since iOS leaves `:hover` on whatever was tapped
+last, a glyph button takes its tint from `aria-expanded` rather than hover, and every control a phone
+keeps on screen after a tap whose resting background is clear (the search box's steps, clear and chip
+✕, the funnel, fold heads and toggles, Aa's steps, the preview's tabs, outline and sidebar rows, the
+session title) has its hover tint cleared on a touch screen (the owner saw ↓ keep a grey shade); a
+record's # (a turn's and a call's, drawn at rest on an iPad) keeps its resting look under that hover,
+the copied mark and a keyboard's focus ring keeping theirs (#s791,
+`a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look`). Chrome's touch emulation
+models neither, so these are walked on the iOS Simulator. Choosing a session shuts the drawer at once and a veil (`sessionLoading`, every
+width) dims the session area with how much of the records has arrived. The rules are `production.css`
+under `#313`; the cases are `a_phone*` in `browser_follow.rs` and the preview pinch in `files.rs`,
+driven by `harness::phone` (emulated BEFORE the first load, since the page stores its outline
+default), `harness::pinch` and `harness::chrome_with`. `harness::finger_tap` delivers what a phone
+does for a tap — touch, then the compatibility mouse events and a click — on Linux too, where
+Chrome's synthesized tap stops at `touchend` (#366: two cases were red on every CI run for it).

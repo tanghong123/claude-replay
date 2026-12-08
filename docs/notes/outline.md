@@ -1,0 +1,61 @@
+# The outline panes
+
+The outline's drawers and the gesture that works them, and each pane's filter. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**The outline drawers' gesture** (#157, amended by #206): a run of wheel events with no pause is
+ONE gesture and it owns WHERE IT BEGAN — inside a pane's body it scrolls that pane's list and is
+spent at its end (no handover to the drawers), anywhere else it works the chain and keeps it even
+if the pointer lands in a pane; stopping ends it. A closing push never collapses a run of cards
+at the bottom that is already wholly visible, because nothing under them is asking for room. The
+REMAINDER answers the same question (#214): it moves the column only while there is still card
+below the fold — never into the 90px of breathing room the column ends with, which is padding and
+reveals nothing — and whatever closing a drawer makes empty is given straight back, since that
+padding holds the browser's own clamp too high. An offset the drawers did not pay for is what
+breaks the gap: the cards are sticky at their slots with a z-index rising downward, so one that
+has caught its slot holds still while the next keeps coming, and the owner photographed a pane
+resting 37px inside the body of the pane above it. The gaps are rigid at every openness AND at
+every offset, which makes a slot's step the card's SHUT height rather than its head's.
+**The column holds only the offset the CHAIN sold it** (#260). A push is not a scroll: it is a
+budget spent closing drawers from the top, and `nav.scrollTop` moves only with what is left once
+they are shut — so the owner's one requirement ("the column needs to fit all the header portion of
+the panes + some gap space between them") is the model's own invariant: if the heads fit, the column
+never rests scrolled, and a column that never rests scrolled cannot slide a sticky head over the body
+above it. `scrollTop` has writers the chain never sees, though — `scrollIntoView`, a focus ring, a
+scrollbar drag — and that is where #260 came from: the demo tape framed each pane with
+`scrollIntoView` and the column took an offset no drawer had paid for (measured: `scrollTop 66`, a
+−58px gap, Tasks inside the Turns body). So `chainOffsetLimit` is the overflow of the SHUT column
+(invariant under openness) and `holdColumnToTheChain` gives back anything above it on EVERY scroll,
+the column is `overflow-y:hidden` so no reader can write the offset directly, and `.heads-tight`
+drops the 90px of breathing room at a window too short for the shut chain — a corner case that stays
+one (owner). What does NOT work: making the open panes share the column so it can never overflow —
+if the bodies always fit, the chain has nothing to close, a push does nothing and toggling one drawer
+resizes the others (#159). Six drawer cases catch that in one run.
+`design/outline-drawers.md` has the model.
+**Each pane's filter is a row in the outline's drop-down** (#186, moved there by #215): the panes
+menu under the word "Outline" carries the choices indented beneath the pane they belong to, on by
+default, remembered, and saying how much they hold back. Tasks has one row per STATE — Running,
+Pending, Completed, keyed by the pane's own group keys so the menu and the grouping cannot drift
+(#218) — running and pending checked, and unchecking the last one puts every state back the way
+the session filter does; a state the vocabulary does not cover (`other`) is always shown, since no
+box would ever bring it back. Agents keeps a single "Active only" box, because a sub-agent is
+running or it is finished. **A pane its filter emptied offers to undo it from where the reader is
+looking** (#s356, Hong: "is there way to show those agents?"): the empty line carries Show them,
+which clears the same remembered filter the menu's row does, and on a desktop a hint names that
+row. A phone has no such menu, so its Agents list carries a control for whichever end applies, Hide
+finished agents or Show N finished agents (#s358, Hong's choice on #s357; `phoneAgentsFilter`), and
+its Tasks list one for Top-level only, Hide follow-ups or Show N follow-ups (#s606;
+`phoneTasksFilter`); with an agent running the list is not empty, so the empty line alone would
+strand the reader. The control is in the sheet's HEAD beside its title (#s616, `renderFilter`,
+copied from a row at the top of the list, which the sheet does not draw; a wide phone's column drew
+the row until #s703 took the panes out of it), because held sideways the sheet's list is about 97px and the Tasks
+sheet's opening scroll to what is still moving took a row at the top out of reach, while a row
+pinned there left no task readable. A phone's Tasks pane shows every state (#319), so it needs no
+state filter. **A task the session recorded no title for is not listed** in that pane
+at all (#217, the owner: "it is pointless to show those tasks"); the pane says how many it is
+holding, and the classic page's task PANEL still lists it and still opens the card that explains
+the absence (#187/#188), because a board that dropped a task would be lying about what the session
+holds. It
+used to be a dot on the card's head, where it was both unfindable and unclickable — a head action
+is absolutely positioned over a head that outranked it, so it reported a perfect 24×24 rectangle
+and answered no click at all; `.outline-card-action` is `z-index:3` now, which is what makes the
+Tasks centring control work as well. `harness::show_every_pane_row` drives the menu.
