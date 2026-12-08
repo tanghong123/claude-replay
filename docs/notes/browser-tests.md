@@ -76,7 +76,7 @@ since 2026-11-30, Hong's choice on #s787 after #s770 measured it). Read Chrome's
 before diagnosing a "timed out waiting for …" on a shell:
 `chrome --headless=new --enable-logging=stderr --v=0 <url>` prints `CONSOLE … Uncaught …`.
 **The width study (#s517)** is a study, not a gate: `cargo run -p claude-replay-browser-tests
---example study_widths -- [--only <text>]` (after the release build above; port 3517) drives the
+--example study_widths -- [--only <text>]` (after the release build CLAUDE.md's browser bullet names; port 3517) drives the
 app shell at a row of window sizes and the session view at a row of host-pane sizes, mouse and
 touch, the right pane shut and open, on the harness's hermetic world, and writes
 `target/study-widths/<run>/`: `report.md` (per cell the layout classes, each part's box, the

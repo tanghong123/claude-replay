@@ -18,7 +18,7 @@ description = "The real-Chrome harness for the HTML frontend and the monitor she
 # The cost of the gate: the root's `cargo clippy --all-targets` no longer compile-checks this
 # harness, so a change to `export.js`'s scroll contract must build it explicitly —
 # `cargo test -p claude-replay-browser-tests -- --ignored --skip known_red`, which needs a
-# local Chrome and the two monitor binaries built in release. See README.md and CLAUDE.md:
+# local Chrome and the two monitor binaries built in release. See README.md and docs/notes/browser-tests.md:
 # `tests/harness/` is the kit, `tests/browser_follow.rs` the structural cases,
 # `tests/scenarios.rs` the scenarios run against both pages.
 [lib]

@@ -1,8 +1,53 @@
 # Typing into a pane
 
-The tmux and herdr sends, what each reads before typing and before Enter, images through herdr, and answering a dialog from the compose box. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+Which panes may be typed into and when (another session beside it, an agent below another, the terminal's foreground, a dialog open), the tmux and herdr sends and what each reads before typing and before Enter, images through herdr, and answering a dialog from the compose box. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
 
-**And the tmux send reads the pane before it types and before its Enter** (#s338),
+A
+send into a pane beside another live session in the project is allowed only for a HERDR pane whose
+process's record names the session (the owner's decision s271: herdr checks the pane's session
+again before typing; a `claude` started through a pty wrapper in tmux inherits its starter's
+`TMUX_PANE`); a tmux pane and background resume keep the one-live-session rule. That check holds
+only while one agent reads the pane: a `claude` an agent starts from its Bash through a pty wrapper
+inherits the herdr pane as well, and herdr's record of the pane then names the child's session. So
+a herdr pane whose process runs below another agent process, or that holds another agent process
+that is a `claude` or runs below no other agent (a `codex` the pane's shell runs while its `claude`
+is suspended; herdr's record still names the suspended session), is sent to for neither session, in
+any directory (`pane_shared`). A `codex exec` or MCP Codex the agent itself starts does not
+count: only a `claude` rewrites herdr's record of the pane. Nor does a one-shot an agent starts (a
+`claude -p` worker reads no pane, #s332); but one the pane's own shell runs does (a `codex exec`
+or a `claude -p`, #s333 review), since what is typed waits in the terminal for that shell to run as
+a command, and so does an agent the pane's shell runs in the background, for as long as it runs.
+In a tmux pane too, a process that runs below another agent process is never sent to (#s318): a
+`claude` or `codex` an agent's Bash starts through a pty wrapper inherits `TMUX_PANE`, and in
+another directory, the lone agent there, it was linked to its session and offered the send, which
+typed into its starter's input, with no check before typing to stop it. So
+`apply_nesting_ttys` reads the parent chain whenever an agent carries a pane marker of either
+kind; the starter keeps its send. And a tmux pane that
+holds another agent process running below no other agent is sent to for neither session, as a
+herdr pane is (#s333): a `claude` suspended with Ctrl-Z while the pane's shell runs `codex` in its
+directory, or `claude` in another, would type into the foreground agent, which the
+one-live-session rule (same agent, same directory) does not see. Unlike herdr, a `claude` below
+another agent is no tmux sibling: the pane's input goes to its starter. **A tmux pane is sent to
+only while its agent holds the pane's foreground** (#s335): an agent suspended with Ctrl-Z, or put
+in the background, leaves the pane to its shell, which would run the prompt as a command. The scan
+reads each agent's `ps -o stat=` (`+` the terminal's
+foreground group, `T` stopped; measured in a tmux pane with Claude Code 2.1.314: `S+` at its prompt
+and while a Bash call runs, `T` suspended, the shell then `Ss+`; codex-cli 0.166.0 the same), and a
+row that has left the foreground is not offered the send (`PaneNotForeground`). Right before typing,
+`control::tmux_before_typing` reads the pid's tty and state again and the pane's `#{pane_tty}`: it
+types nothing unless the process holds the pane's own terminal in the foreground, and nothing when
+either reading fails (a `claude` a pty wrapper started holds a terminal of its own, as does one in
+an editor's terminal inside the pane). The scan reads the same mismatch, so such a row is not
+offered the send either (#s337, `PaneOtherTerminal`): its parent table carries each process's tty,
+and the agent's is compared with the pane shell's, the tmux server's direct child on its chain
+(measured: `script -q /dev/null claude` in a pane on ttys022 runs on ttys024).
+**Nor is a Claude session in a tmux pane sent to while the
+client waits on a dialog** (#s336): a dialog takes the Enter that submits as its first choice.
+Measured on Claude Code 2.1.314, the send's own paste and
+Enter into an open permission prompt picked "Yes" and ran the command, the text gone (a question
+opens with its first option selected). So it holds while the client's own record names a wait
+(`client_wait`: `waiting` for input or a permission prompt, a plan's approval included, #s76), with
+herdr's words. **And the tmux send reads the pane before it types and before its Enter** (#s338),
 as herdr's does: `tmux capture-pane -p -e` shows Claude's input box exactly as herdr's `pane read
 --ansi` does (measured, Claude Code 2.1.314: idle and cleared read empty, a draft a draft, a question
 and a permission prompt no box), so `herdr_input_line` reads it; Codex's composer is the last line

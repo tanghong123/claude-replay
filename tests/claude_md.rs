@@ -46,9 +46,19 @@ fn claude_md_stays_under_its_cap() {
     );
 }
 
+/// The map: CLAUDE.md's `## Map` section, up to the next heading.
+fn map_section(text: &str) -> &str {
+    let start = text
+        .find("\n## Map")
+        .expect("CLAUDE.md has a `## Map` section listing the notes");
+    let body = &text[start + 1..];
+    let end = body[1..].find("\n## ").map_or(body.len(), |at| at + 1);
+    &body[..end]
+}
+
 #[test]
 fn the_map_names_every_note_and_no_note_that_is_missing() {
-    let named = notes_named(&read("CLAUDE.md"));
+    let named = notes_named(map_section(&read("CLAUDE.md")));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/notes");
     let present: BTreeSet<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
@@ -65,8 +75,8 @@ fn the_map_names_every_note_and_no_note_that_is_missing() {
     let missing: Vec<_> = named.difference(&present).collect();
     assert!(
         unmapped.is_empty() && missing.is_empty(),
-        "notes CLAUDE.md does not name: {unmapped:?}; notes it names that do not exist: {missing:?}. \
-         Each note gets one line in CLAUDE.md's map."
+        "notes CLAUDE.md's map does not name: {unmapped:?}; notes it names that do not exist: \
+         {missing:?}. Each note gets one line in the map (its `## Map` section)."
     );
 }
 
@@ -81,6 +91,15 @@ fn no_note_is_imported_into_every_session() {
             "CLAUDE.md imports a note with `{import}`: name it as a plain path. {WHERE_DETAIL_GOES}"
         );
     }
+}
+
+#[test]
+fn the_map_ends_at_the_next_heading() {
+    let text = "# T\n\n## Map\n- a: `docs/notes/a.md`\n\n## Rules\n- see `docs/notes/b.md`\n";
+    assert_eq!(
+        notes_named(map_section(text)),
+        BTreeSet::from(["a.md".to_string()])
+    );
 }
 
 #[test]

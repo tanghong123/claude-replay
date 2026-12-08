@@ -50,10 +50,12 @@ import of a note, which would load it into every session again.
   `docs/notes/viewport.md`
 - How a session's records reach the page (the stream, the tail-first open, records by turn, the turn
   index, search on the server): `docs/notes/loading-records.md`
-- The session list: its states, its filter, several machines: `docs/notes/session-list.md`
+- The session list: how a session's state is decided (the client's own waits, herdr's status), the
+  filter, several machines: `docs/notes/session-list.md`
 - Which process runs which session (`index.rs` `link()`, process records, panes, one-shots, workers,
   side sessions, forks and branches, `session_processes`): `docs/notes/sessions-and-processes.md`
-- Typing into a tmux or herdr pane, images, answering a dialog: `docs/notes/sending.md`
+- Which panes may be typed into and when, the tmux and herdr sends, images, answering a dialog:
+  `docs/notes/sending.md`
 - `agent-monitor relay`: `docs/notes/relay.md`
 - The gate, pairing, tailnet names and relays, gzip, the Home Screen icon:
   `docs/notes/pairing-and-access.md`
@@ -70,17 +72,18 @@ import of a note, which would load it into every session again.
 - Where a module lives in the engine and the adapter families: `docs/notes/code-map.md`
 
 ## Rules that hold everywhere
-Each one was learned from damage done here. The note named has the detail.
+Each is the owner's ruling or was learned from damage done here. The note named has the detail.
 
 **Anything under `design/` is PUBLIC.** `.gitignore` keeps real session content out via `*.jsonl`
 and it cannot enforce that on an `.html` — a demo page carrying a real prompt timeline reached
 review this way. Design fixtures are written by hand.
 
-- **Generated files are never hand-edited.** `scripts/extract-agent-monitor-demo.mjs` writes
-  `src/codex-ui/{reference.css,reference-shell.html,icons.js}` from
-  `design/agent-monitor-codex-demo.html` and derives `app-shell.css`, `session-list.css`,
-  `session-view.css` and `app-shell-markup.js`; tests hold each byte for byte. Change the demo,
-  `production.css` or `app-shell.html`, then run the script (`app-shell.md`).
+- **Generated files are never hand-edited.** `scripts/extract-agent-monitor-demo.mjs` reads two
+  sources, `design/agent-monitor-codex-demo.html` and `production.css`, and writes the rest in
+  `claude-monitor/src/codex-ui/`: `reference.css`, `reference-shell.html`, `icons.js`,
+  `app-shell.html`, the three `*-markup.js` and the three stylesheets it derives (`app-shell.css`,
+  `session-list.css`, `session-view.css`). Tests hold each byte for byte. Change a source, then run
+  the script (`app-shell.md`).
 - **`vendor/mdrev` is one public mdrev release, unmodified.** The pin moves only by
   `scripts/vendor-mdrev.sh <version>`. mdrev's source repository is private: only its public
   release may enter this one (`preview-pane.md`).
@@ -89,27 +92,35 @@ review this way. Design fixtures are written by hand.
   one row in `SHARED` (`app-shell.md`).
 - **The session view reaches the page only through `viewRoot`, and the app's chrome through `page`**,
   never `document`, and it draws no class the collaboration app styles (`app-shell.md`).
-- **A phone is one media query, `PHONE_QUERY`.** Every `min-width` rule also carries
+- **A phone is one media query, `PHONE_QUERY`** (`shared/capabilities.js`), written in both
+  stylesheets and read by every JS check. Every `min-width` rule also carries
   `(min-height:501px)` or `(pointer:fine)`, unless it is `WIDE_PHONE_QUERY` exactly (`phone.md`).
 - **On a touch screen hover reveals nothing, and a write that changes nothing writes nothing:**
   compare before writing (`phone.md`, `page-performance.md`).
-- **Record ids are positional, and a queued prompt's pickup rewrites records from `changed_from`.**
-  An anchor, a height cache or an index must survive it (`loading-records.md`).
-- **A change to what the fold produces moves `FOLD_VERSION`**, and one to the rendered records
-  `RECORD_SCHEMA`: nothing cached is made again otherwise (`format-watch.md`, `cost.md`).
+- **Record ids are positional, and the records change in two ways besides growing.** A queued
+  prompt's pickup rewrites records from `changed_from`, and the tail-first open's head landing is a
+  prepend (`{from, shift}`). An anchor, a height cache or an index must survive both
+  (`loading-records.md`).
+- **A change to what the fold produces moves `FOLD_VERSION`** (`engine/meta_stream.rs`), and one to
+  the rendered records `RECORD_SCHEMA` (`html_export/serve.rs`): nothing cached is made again
+  otherwise (`format-watch.md`, `cost.md`).
 - **A key goes on an `--unknown` ignored list only deliberately**, in the commit with the look that
   decided it carries nothing we render, never to quieten the output (`format-watch.md`).
 - **Nothing a test runs reaches this machine's desktop.** A case that clicks a reveal records
   `/__reveal` and never sends it, so `open -R` never runs, and no case raises a real pairing dialog
   (`browser-tests.md`, `pairing-and-access.md`).
-- **Tests are hermetic.** A case's sessions come from the harness's `Stores`, its stores and keys
-  from the `*_PROJECTS_DIR`, `QWENWORK_*` and `ARIES_STATE_DIR` overrides, never this machine's. The
-  `hermetic-tests` feature is enabled from dev-dependencies only: with it every stamp is forgeable
-  (`local-files.md`, `qoderwork.md`, `messages-from-others.md`).
-- **A `known_red_<task>` case is skipped by the gate until its fix removes the marker**, and it is
-  never weakened (`browser-tests.md`).
+- **Tests are hermetic.** A case's sessions come from the harness's `Stores`, and every store, key
+  and state folder a test reads is moved into its scratch by its override (`*_PROJECTS_DIR`,
+  `QWENWORK_*`, `ARIES_STATE_DIR`, `AGENT_ACCOUNTS_STATE` and the like), never this machine's. A test
+  that drives tmux or herdr runs a private server or a stand-in, never this machine's. Tests never
+  touch the signing key or the policies on disk: they get fixed values, under `cfg(test)` or, for
+  claude-monitor's, its `hermetic-tests` feature, which only dev-dependencies enable since with it
+  every stamp is forgeable (`local-files.md`, `qoderwork.md`, `messages-from-others.md`, `relay.md`).
+- **A case whose failure is a queued bug carries `known_red_<task>`**, which the gate skips until the
+  fix removes the marker. The case is never weakened (`browser-tests.md`).
 - **A viewport bug is reproduced from the shortest synthetic transcript that shows it** before it
-  is fixed, and real session content never goes into a fixture (`viewport.md`).
+  is fixed. A saved history fixture carries kinds, heights, indices, turns and timings, never
+  content (`viewport.md`).
 
 ## The monitor's page
 `agent-monitor` serves one frontend, the app shell (`claude-monitor/src/ui.rs` and
