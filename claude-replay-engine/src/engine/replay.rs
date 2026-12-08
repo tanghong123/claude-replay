@@ -187,8 +187,8 @@ pub struct Replayer<'a> {
     /// line is folded again, its names with it.
     named: Option<(BlockIndex, Vec<String>)>,
     /// When each sub-agent last reported in the current turn, by agent id (#s912): a call that
-    /// resumed it ([`Block::ToolUse`]'s `resumes`) and whose receipt is stamped no later than
-    /// that report belongs to the round the report ended, though the client wrote the report
+    /// resumed it ([`Block::ToolUse`]'s `resumes`) and whose receipt is stamped before that
+    /// report belongs to the round the report ended, though the client wrote the report
     /// first (measured: 6 of 645 receipts on denali came after their round's report in the file,
     /// stamped 1.7 to 27.8 s before it; the rule takes back those 6 and no other). Cleared at
     /// every block that opens a turn, so it never
@@ -198,7 +198,8 @@ pub struct Replayer<'a> {
 }
 
 /// #s912: take back the resume a call's receipt read onto it when the agent has already reported
-/// at or after the receipt's time, so that report is the end of the round the call began. `now` is
+/// after the receipt's time, so that report is the end of the round the call began (a report
+/// stamped at the receipt's very time is the round before it: no round ends in 0 ms). `now` is
 /// the receipt's line; with no time on either side nothing is taken back. `block` is the call the
 /// result just joined (a result joins its own `ToolUse`, never a run that holds it).
 fn drop_ended_resumes(
@@ -211,7 +212,7 @@ fn drop_ended_resumes(
             .as_deref()
             .and_then(|id| reported.get(id))
             .zip(now)
-            .is_some_and(|(&said, now)| said >= now);
+            .is_some_and(|(&said, now)| said > now);
         if ended {
             *resumes = None;
         }

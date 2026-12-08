@@ -230,10 +230,10 @@ fn only_a_receipt_naming_the_resumed_agent_reopens_it() {
     }
 }
 
-/// A receipt stamped no later than a report of the same agent in its turn began the round that
-/// report ended, wherever the client wrote the two; a report stamped before the receipt is the
-/// round before it. And a receipt naming the agent only as `revivedAgentId`, the twin key, reopens
-/// it as `resumedAgentId` does.
+/// A receipt stamped before a report of the same agent in its turn began the round that report
+/// ended, wherever the client wrote the two; a report stamped before the receipt, or at its very
+/// time (no round ends in 0 ms), is the round before it. And a receipt naming the agent only as
+/// `revivedAgentId`, the twin key, reopens it as `resumedAgentId` does.
 #[test]
 fn a_receipt_is_weighed_against_the_agents_reports_by_time() {
     let late = fold(&receipt_after_its_report());
@@ -246,6 +246,16 @@ fn a_receipt_is_weighed_against_the_agents_reports_by_time() {
     let blocks = usual.fold().0;
     assert_eq!(resumes(&blocks), [Some(AGENT.to_string())], "{blocks:#?}");
     assert!(usual.session_meta().children[0].running);
+
+    let mut lines = first_round();
+    lines.truncate(lines.len() - 3); // the report and the prompt after it
+    lines.extend([prompt("ask it for one more pass", 5)]);
+    lines.extend(report(7));
+    lines.extend(send("toolu_send", resumed_receipt(), 7));
+    lines.push(reply(8));
+    let tie = fold(&lines);
+    assert_eq!(resumes(&tie.fold().0), [Some(AGENT.to_string())], "a tie");
+    assert!(tie.session_meta().children[0].running, "a tie");
 
     let mut lines = until_resumed();
     let at = lines
@@ -280,6 +290,7 @@ fn a_resumed_agent_reads_the_same_from_every_resume_point() {
         let expected = cold.fold().0;
         let expected_meta = cold.session_meta();
         let mut between = false;
+        let mut points = std::collections::BTreeSet::new();
         for split in 1..=lines.len() {
             let mut acc = SessionAccumulator::new(adapter);
             let mut records = Vec::new();
@@ -300,6 +311,7 @@ fn a_resumed_agent_reads_the_same_from_every_resume_point() {
             let Some(aligned) = align(&records, committed.len()).unwrap() else {
                 continue;
             };
+            points.insert(aligned.committed);
             let held = &loaded[..aligned.committed];
             if resumes(held).iter().any(Option::is_some)
                 && !held
@@ -338,6 +350,12 @@ fn a_resumed_agent_reads_the_same_from_every_resume_point() {
                 "header resumed at line {split}"
             );
         }
+        // Every set is compared from inside it, not only from its start: each later prompt is a
+        // resume point, the late receipt's turn included.
+        assert!(
+            points.iter().filter(|&&at| at > 0).count() >= 2,
+            "resume points compared: {points:?}"
+        );
         assert_eq!(
             between, reopens,
             "a set that reopens the agent must resume with the resuming call committed and its \
