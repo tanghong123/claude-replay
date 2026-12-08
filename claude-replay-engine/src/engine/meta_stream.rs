@@ -580,7 +580,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// placeholder "No response requested." folds to the client's note (a `Block::ToolResult`), as
 /// #s499's placeholder does. A v123 fold holds the model's as prose. (#s924 gave it a note kind of
 /// its own, `NoteKind::QuietReply`, which only the state signals read: the blocks are the same.)
-pub const FOLD_VERSION: u16 = 124;
+///
+/// v125: #s925 — a Bash result of `kind` "backgrounded" whose `initialOutput` is not blank (the
+/// Qoder CLI, client 1.1.86-hotfix.17) carries that output in its card's text, after the client's
+/// notice and under its label. A v124 fold's card holds the notice alone.
+pub const FOLD_VERSION: u16 = 125;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

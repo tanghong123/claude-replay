@@ -4177,7 +4177,11 @@ const QWENWORK_BASH_SHAPE: &[&str] = &[
 /// transcripts of one session): `{kind: "backgrounded", backgroundReason, command, initialOutput,
 /// outputFile, pid, stdout, taskId, telemetryExecutionId}`. Its `stdout` is the client's notice,
 /// which the card shows: in all 4 it says the command went to the background at its time limit and
-/// names the task id, and the tool_result text says the same and names the output file.
+/// names the task id, and the tool_result text says the same and names the output file. The Qoder
+/// CLI on the same engine line (#s925, client 1.1.86-hotfix.17, measured 2026-12-08 on denali: 1
+/// result, in a main transcript) adds the stream's `totalLines`, `totalBytes` and `processStarted`,
+/// as its completed results do (#s113, #s468): 12 lines and 1,077 bytes, matching its
+/// `initialOutput`, and `processStarted` true.
 const QWENWORK_BASH_BACKGROUNDED_SHAPE: &[&str] = &[
     "backgroundReason",
     "command",
@@ -4185,9 +4189,12 @@ const QWENWORK_BASH_BACKGROUNDED_SHAPE: &[&str] = &[
     "kind",
     "outputFile",
     "pid",
+    "processStarted",
     "stdout",
     "taskId",
     "telemetryExecutionId",
+    "totalBytes",
+    "totalLines",
 ];
 
 /// Every key a Qwenwork tool's refusal was met with (#s375, client 1.1.71, measured 2026-11-06 on
@@ -4498,14 +4505,23 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // ("backgrounded" in all 4) is the result's type tag. `backgroundReason` was "timeout" in all
     // 4, which the notice the card shows states, and the client's source also names "model". `pid`
     // is the process's, which nothing on the page can use. `initialOutput` is what the command
-    // printed before the move, empty in all 4. Each is generic, so known in this shape only.
-    // REVISIT: a non-empty `initialOutput` (output the card, which shows `stdout`'s notice, would
-    // leave out), a reason other than timeout or model, or a `stdout` that no longer says the
-    // command was moved.
+    // printed before the move, empty in all 4; READ on Bash since #s925, which met it non-empty
+    // (`output_before_the_move`: the card draws it after the client's notice, under its label).
+    // Each is generic, so known in this shape only. REVISIT: a reason other than timeout or model,
+    // or a `stdout` that no longer says the command was moved (the label would then follow a
+    // notice that does not say why the output stops).
     ("backgroundReason", QWENWORK_BASH_BACKGROUNDED_SHAPE),
     ("initialOutput", QWENWORK_BASH_BACKGROUNDED_SHAPE),
     ("kind", QWENWORK_BASH_BACKGROUNDED_SHAPE),
     ("pid", QWENWORK_BASH_BACKGROUNDED_SHAPE),
+    // #s925 (the Qoder CLI, client 1.1.86-hotfix.17, 1 result measured 2026-12-08 on denali): the
+    // stream's counters on a backgrounded result, as on a completed one (#s113, #s468), beside the
+    // flat-known `totalLines`. `totalBytes` (1,077) and `totalLines` (12) matched its
+    // `initialOutput`, which the card draws; `processStarted` was true, and the notice already says
+    // the command ran. Generic, so known in this shape only. REVISIT: a `totalBytes` clearly past
+    // the `initialOutput` with no word of a cut, or a `processStarted` false.
+    ("processStarted", QWENWORK_BASH_BACKGROUNDED_SHAPE),
+    ("totalBytes", QWENWORK_BASH_BACKGROUNDED_SHAPE),
     // #s375 (Qwenwork 1.1.71): a refused tool's class of failure, beside the flat-known
     // `isHardFailure`, on a tool_result marked `is_error`, which the card draws failed with its
     // text. Both met were Read's "file_not_found", whose text says the file was not found; the
@@ -4831,6 +4847,37 @@ fn persisted_cut(tur: &Value) -> Option<(&str, u64, u64)> {
     (size > shown).then_some((path, size, shown))
 }
 
+/// #s925: the label over what a command printed before the client moved it to the background.
+const OUTPUT_BEFORE_THE_MOVE: &str = "[Output before the command moved to the background:]";
+
+/// #s925: what a Bash command printed before the client moved it to the background at its time
+/// limit, when it printed anything: a Qwenwork-line result of `kind` "backgrounded" (#s375) keeps
+/// it in `initialOutput`. Its `stdout` is only the client's notice of the move, and the tool_result
+/// text the model saw names the task and the output file, so no other record holds this output.
+/// The Qoder CLI's one result (client 1.1.86-hotfix.17, measured 2026-12-08 on denali) held 12
+/// lines (`totalBytes` 1,077), and the session's next call stopped the task; the four Qwenwork 1.1.59
+/// results #s375 measured held none. Read on that kind only, since the word is generic.
+fn output_before_the_move(tur: &Value) -> Option<&str> {
+    if tur.get("kind").and_then(Value::as_str) != Some("backgrounded") {
+        return None;
+    }
+    tur.get("initialOutput")
+        .and_then(Value::as_str)
+        .map(str::trim_end)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// #s925: a backgrounded command's card is the client's notice, then, under its label, what the
+/// command printed before the move: the notice says why the output stops there. A notice or an
+/// output ending in a newline joins the same way. Without such output the card is `shown` as is.
+fn after_the_move(shown: String, so_far: Option<&str>) -> String {
+    match so_far {
+        None => shown,
+        Some(so_far) if shown.trim().is_empty() => format!("{OUTPUT_BEFORE_THE_MOVE}\n{so_far}"),
+        Some(so_far) => format!("{}\n\n{OUTPUT_BEFORE_THE_MOVE}\n{so_far}", shown.trim_end()),
+    }
+}
+
 /// The output text to show under a tool call. Edit/Write show their diff/code,
 /// not the boilerplate result, so they get `None`. Bash uses stdout/stderr; Read
 /// uses the file content; other tools use the raw result (unless boilerplate).
@@ -4847,6 +4894,7 @@ fn tool_output(name: &str, tur: Option<&Value>, res_txt: &str) -> Option<String>
                     (true, false) => err.to_string(),
                     (false, false) => format!("{out}\n{err}"),
                 };
+                let so_far = output_before_the_move(tur);
                 if !combined.trim().is_empty() {
                     // The notices lead, as the client's own notice leads its preview: why a
                     // non-zero exit is not a failure (#s126), then how much of a cut output is
@@ -4856,11 +4904,15 @@ fn tool_output(name: &str, tur: Option<&Value>, res_txt: &str) -> Option<String>
                         .into_iter()
                         .chain(persisted_notice(tur))
                         .collect();
-                    return Some(if notices.is_empty() {
+                    let shown = if notices.is_empty() {
                         combined
                     } else {
                         format!("{}\n\n{combined}", notices.join("\n"))
-                    });
+                    };
+                    return Some(after_the_move(shown, so_far));
+                }
+                if so_far.is_some() {
+                    return Some(after_the_move(res_txt.to_string(), so_far));
                 }
             }
             (!res_txt.trim().is_empty()).then(|| res_txt.to_string())
@@ -16501,6 +16553,127 @@ mod tests {
             )),
             none,
             "for the family, its own"
+        );
+    }
+
+    /// #s925: the Qoder CLI's Bash result for a command it moved to the background (client
+    /// 1.1.86-hotfix.17, one result measured 2026-12-08 on denali) carries #s375's nine keys and
+    /// the stream's `totalLines`, `totalBytes` and `processStarted`. It is known in its shape, and
+    /// beside a key outside the shape its generic keys are reported again: the six rows the daily
+    /// review first saw, and the new key. Removing any one entry turns this red.
+    #[test]
+    fn a_qoder_cli_backgrounded_command_with_its_stream_counters_is_known_in_its_shape() {
+        let sorted = |mut v: Vec<&str>| {
+            v.sort_unstable();
+            v.into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        let backgrounded = serde_json::json!({
+            "kind": "backgrounded", "telemetryExecutionId": "00000000-0000-4000-8000-000000000925",
+            "pid": 39250, "taskId": "b925", "outputFile": "/tmp/skua/b925.output",
+            "stdout": "Command moved to the background at its time limit (task b925).",
+            "command": "count-nests --all", "initialOutput": "east ridge: 14\nwest ridge: 9\n",
+            "backgroundReason": "timeout", "totalLines": 2, "totalBytes": 29, "processStarted": true
+        });
+        assert_eq!(
+            sorted(unknown_tool_result_keys(&backgrounded)),
+            Vec::<String>::new(),
+            "a backgrounded command with the stream's counters"
+        );
+        let mut beside = backgrounded.clone();
+        beside["a_key_from_the_future"] = serde_json::json!(1);
+        assert_eq!(
+            sorted(unknown_tool_result_keys(&beside)),
+            sorted(vec![
+                "a_key_from_the_future",
+                "backgroundReason",
+                "initialOutput",
+                "kind",
+                "pid",
+                "processStarted",
+                "totalBytes"
+            ]),
+            "beside a key outside the shape, its generic keys are reported again"
+        );
+    }
+
+    /// #s925: what a command printed before the client moved it to the background
+    /// (`initialOutput`) is drawn after the client's notice, under a label of its own, since no
+    /// other record holds it: the tool_result text the model saw names only the task and the output
+    /// file. An empty or blank one leaves the card as it was, and so does the word on a result of
+    /// another kind. A notice or an output ending in a newline joins the same way. With no notice in
+    /// `stdout` (not met) the card falls back to the tool_result text, as before, and the output
+    /// follows it there too.
+    #[test]
+    fn a_backgrounded_commands_output_before_the_move_follows_the_notice() {
+        let notice = "Command moved to the background at its time limit (task b925).";
+        let text = "Command moved to the background (task b925). Output: /tmp/skua/b925.output";
+        let label = "[Output before the command moved to the background:]";
+        let call = |id: &str| {
+            serde_json::json!({"type": "assistant", "version": "1.1.86-hotfix.17",
+                "sessionId": "s-s925", "message": {"content": [{"type": "tool_use", "id": id,
+                "name": "Bash", "input": {"command": "count-nests --all"}}]}})
+            .to_string()
+        };
+        let result = |id: &str, kind: &str, stdout: &str, initial: &str| {
+            serde_json::json!({"type": "user", "version": "1.1.86-hotfix.17",
+                "sessionId": "s-s925", "toolUseResult": {"kind": kind,
+                "telemetryExecutionId": "00000000-0000-4000-8000-000000000925", "pid": 39250,
+                "taskId": "b925", "outputFile": "/tmp/skua/b925.output", "stdout": stdout,
+                "command": "count-nests --all", "initialOutput": initial,
+                "backgroundReason": "timeout", "totalLines": 2, "totalBytes": 29,
+                "processStarted": true},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                "content": text}]}})
+            .to_string()
+        };
+        let printed = "east ridge: 14\nwest ridge: 9\n";
+        let jsonl = [
+            call("c1"),
+            result("c1", "backgrounded", notice, printed),
+            call("c2"),
+            result("c2", "backgrounded", notice, ""),
+            call("c3"),
+            result("c3", "backgrounded", notice, " \n\t\n"),
+            call("c4"),
+            result(
+                "c4",
+                "backgrounded",
+                &format!("{notice}\n"),
+                "east ridge: 14",
+            ),
+            call("c5"),
+            result("c5", "backgrounded", "", printed),
+            call("c6"),
+            result("c6", "completed", notice, printed),
+        ]
+        .join("\n");
+        let outputs: Vec<Option<String>> = parse(&jsonl)
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::ToolUse { output, .. } => vec![output],
+                Block::Thinking { tools, .. } => tools
+                    .into_iter()
+                    .filter_map(|t| match t {
+                        Block::ToolUse { output, .. } => Some(output),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(
+            outputs,
+            vec![
+                Some(format!(
+                    "{notice}\n\n{label}\neast ridge: 14\nwest ridge: 9"
+                )),
+                Some(notice.to_string()),
+                Some(notice.to_string()),
+                Some(format!("{notice}\n\n{label}\neast ridge: 14")),
+                Some(format!("{text}\n\n{label}\neast ridge: 14\nwest ridge: 9")),
+                Some(notice.to_string()),
+            ],
+            "the output so far after the notice, and the card as before without one"
         );
     }
 
