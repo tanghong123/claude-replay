@@ -156,8 +156,11 @@ reader's own), unless the page has been laid out anew since `P` was read (#s886)
 column that is no longer the width `P` was read at. There the record at the old offset is whichever
 one the records above the reader grew over (on CI, five units above them, 2,000px from the tail), so
 `P` is taken as stored, and a move since it was read is added only where an input of the reader's
-that can move the view (a wheel, a key, a finger's move, a drag; never a press, a tap, or Enter,
-Tab, Escape or Space on a button: `inputMovesView`) came after
+that can move the view (a wheel, a finger's move, a drag, or a key the browser scrolls with: an
+arrow, Page Up or Down, Home, End, or Space anywhere but on a button, a summary, a select or a `role=button`, so on a link too; never a press, a tap, or any other key,
+#s905: a shortcut that relays the page without scrolling it, `o` folding the outline, is none, and
+one that moves the view does it through a commanded move that stamps its own intent:
+`inputMovesView`) came after
 it, or is still under way (a held thumb, the intent window, the app shell's touch glide); without
 one, the browser moved the offset (a clamp as the page got shorter). One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
@@ -653,7 +656,7 @@ its own pane — and the contract says so):
 | classic `toggleFold` nudge (`r.top<96 && r.bottom>96 → scrollBy(r.top−104)`) | bring a head clicked on its sliver under the bars into view | instant, no intent (the audit reaches it by synthetic click) | `reveal(head, {top: 104})`, the page keeps the condition |
 | classic `goTo(target, instant)` | land a turn / a stepped target at `GOTO_Y` | smooth unless `instant` | `reveal(target, {top: GOTO_Y, smooth: !instant})` |
 | classic `goToId` unmounted fallback + 3× re-land loop + `holdLanding` (2s timer loop) | a jump to a record by id | instant, gesture | `jumpTo({index: ti, top: GOTO_Y}, {dirtyFrom: ti, intent: true})`, then `reveal(el, {top: GOTO_Y})` for a nested id; both loops and `holdLanding` go |
-| classic `stepHead` | keyboard over fold heads | smooth, no stamp today | `reveal(head, {top: 160, smooth: true})`, the page keeps its on-screen test |
+| classic `stepHead` | keyboard over fold heads | smooth, no stamp today | `reveal(head, {top: 160, smooth: true})`, the page keeps its on-screen test; stamped (`intent: true`) since #s905, when its key stopped counting as a move of the view |
 | classic `setFollowing(true); toBottom(true)` ×3 | the pill, End, a session opening at its tail | commanded converge | `follow()` |
 | shell `jumpToRecord` landing loop (`scrollTop += top − landing; updateWindow(index)` ×3) | every jump: hash, turn, search, filter, outline | instant, stamped today (`lastUserInput =`) | `jumpTo({index, block: recordIndex, top: this.landing}, {dirtyFrom: index, intent: true})`; the loop goes |
 | shell memory restore (`this.place({source:"anchor", key, top})`) | a session reopening where it was | instant, no stamp | `jumpTo({key, top})` |
@@ -674,7 +677,8 @@ one, because two of them are reached by the rendering audit's synthetic clicks (
 the sliver nudge), and v1.254.0 is the record of what an invented stamp on that path does (six
 audit cases red on CI); the page passes it exactly where the old code stamped (`lastUserInput =` in
 `stepHead` / `pageTranscript`, `markIntent()` in the drag tick, `goToId`, `landOn`) and nowhere
-else; drops the pin first (`positionFor` returns the tail while following, and a jump is the reader
+else, save the classic page's `stepHead`, stamped since #s905, once its key stopped counting as a
+move of the view by itself; drops the pin first (`positionFor` returns the tail while following, and a jump is the reader
 choosing a place — I1); sets `P` to the destination, in the anchor form with the model form as
 `fallback` (`{source:"model", index, offset: −top}`, which is what `streamTop()+P()[ti]−top`
 computed); mounts around it (`rangeFor(P)`, with the caller's `dirtyFrom`); places through the one

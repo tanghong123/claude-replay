@@ -111,6 +111,11 @@ Hong approved its recommendations, and added one rule:
 - **`upstream` is the default store only on `origin`'s own server** (E1).
   Since #s24 there is no default store, and this rule applies to the store
   `mdrev --review-pointer` suggests.
+- **A fork follows its shared repository to another server** (#s4270,
+  #s4285): "keep reading upstream after a move its server named". An
+  `upstream` the switch was read through, pointed where the store's own server
+  said the shared repository moved, stays the store's remote on any server
+  (see "A fork's shared repository that moves to another server").
 - **Nothing is lost unseen after an uncertain push** (D3), and **a change to
   the store outside mdrev is said** (F1).
 - **An agent takes back only what it wrote** (B3), and **the post-mortem
@@ -356,7 +361,14 @@ Section G says how mdrev enforces each of these.
   changes: they change a thread's state and say nothing a reader reads as
   words (Hong, 2026-10-10: "the messages to be pushed included many
   'resolved' comments, hide them"). Only what was listed goes: a record
-  written while the list was open waits for the next push. At a terminal the person is always asked.
+  written while the list was open waits for the next push. A reply's
+  **Reply and push** lists only its own thread's unpushed records, all of
+  them — the reply, and whatever else of that thread waits: its note if it
+  has not gone (a reply cannot land without its thread), an earlier reply,
+  a resolve, reopen or hide — with the store and as whom, and
+  sends only those; the rest wait for the Push, which lists every one
+  (Hong, 2026-12-03, #s4291: "only this thread's records, in a short
+  list"). At a terminal the person is always asked.
   Subscriptions and read marks are not listed (H7); the push takes those
   waiting along, and after it lands it tells the people it concerns (H2).
 - **D3. Nothing is lost offline, and a refusal is not "offline".** A push
@@ -441,7 +453,9 @@ Section G says how mdrev enforces each of these.
   push it refuses says so. In a fork whose only remote is `origin`, the
   suggestion is the fork itself, so a fork names the shared repository with
   `--store`. An `upstream` on another server — an outside project this one
-  was forked from — is passed over, and the suggestion says so. A `--mirror` copy carries the ref. The machine's copy
+  was forked from — is passed over, and the suggestion says so, unless it
+  names where the store's own server said the shared repository moved
+  (#s4285). A `--mirror` copy carries the ref. The machine's copy
   pushes to the remote's fetch URL alone, not to any extra push URLs the
   checkout's remote has.
 - **E2. Only mdrev writes the store.** People and agents reach it only
@@ -626,7 +640,8 @@ one write to the store's ref (#s1560; Hong's #s1553, design accepted on
 
 **Where it is looked for.** A `.mdrev.json` that names a store comes first
 and wins outright. Otherwise the switch, in the project's own repository —
-`upstream` when it is on `origin`'s server, else `origin`, as
+`upstream` when it is on `origin`'s server, or where the store's own server
+said the shared repository moved (#s4285), else `origin`, as
 `--review-pointer` chooses — the notes ref before the stand-in branch, both
 asked in one `ls-remote`. When both hold a switch, the notes ref's is used and
 the status names both. A `.mdrev.json` with only `notify` names no store: the
@@ -643,7 +658,9 @@ it.
 **What a checkout remembers** is `~/.mdrev/switch.json` (under
 `MDREV_STATE_DIR`), beside `notify.json` and outside `review/`, keyed by the
 checkout's root: the repository asked, the ref, the answer (`on`, `off`,
-`none` or `unknown`), the switch's text and when it was asked. A viewer's
+`none` or `unknown`), the switch's text, when it was asked, the remote it was
+asked through, and, where `upstream` followed a move to another server, the
+store's address before it (#s4285). A viewer's
 quick status reads it as a plain file and runs no git. When an answer is
 missing or due (`none` after an hour, a day after three in a row; `unknown`
 after five minutes; `on` and `off` after an hour, which a paired machine's
@@ -699,6 +716,15 @@ naming that same repository):
   no answer (offline, a remote that cannot be reached), nothing is said, so
   the page never calls it off where it only could not ask. *Not now* keeps it away for that
   repository in that browser. Turning on shares no note (A1).
+- A team's default, on the team service (#s3485; the same choice C): a
+  team's leader ticks *Turn on shared review in repositories the team adds*
+  in Settings → Team, and each repository the team adds after that is turned
+  on once, as the leader, with the switch alone — never a branch, a merge
+  request or anyone's own code token. What the team listed when it was
+  ticked, a switch someone set off, and a store already named are left as
+  they are; a repository that would need more (a `.mdrev.json` naming no
+  store, a public one) is listed for the leader to turn on by hand
+  ([personal-service.md](personal-service.md)).
 
 **Turning it off, and changing channels.** Anyone who can push to the
 store's ref can, as anyone who can turn it on (#s1553's accepted cost).
@@ -709,14 +735,18 @@ switch's `notify`. The status says what turned review on — "shared review on,
 by the switch in <repo>'s refs/notes/mdrev-review, written by NAME on DATE" —
 and its JSON carries it as `switch` ([On the command line](#on-the-command-line)).
 
-**A change of channels or link is shown, asked and kept** (#s1566, guard 1).
-Anyone who can push notes could redirect where notifications go, so a change
-stays a person's, at their own terminal: `--notify` and `--link` show the
-channels and the link as they are and as they would be, one line each for
-what changes ("channels: email → chat", "link: … → …"), and ask
-`Write this? [y/N]`, on stderr, so the command's output stays its answer.
-Anything but yes writes nothing ("nothing written" on stderr, exit 1). The
-same holds for the file route, before `.mdrev.json` is touched. The commit
+**A change of channels or link is shown, asked and kept** (#s1566, guard 1;
+#s3040). Anyone who can push notes could redirect where notifications go, so a
+change stays a person's, at their own terminal: `--notify` and `--link` show the
+channels and the link as they are and as they would be, one line each — what
+changes ("channels: email → chat", "link: … → …") and what stays as it is
+("link: … (unchanged)") — and ask `Write this? [y/N]`, on stderr, so the
+command's output stays its answer. Anything but yes writes nothing ("nothing
+written" on stderr, exit 1). The same holds for the file route, before
+`.mdrev.json` is touched. The switch's question is asked against the ref's tip:
+a teammate's push between the question and the write, or the retry after a lost
+race, holds a switch the person never saw, so it is asked again against the tip
+as it stands now, and a no there writes nothing too. The commit
 says what it replaced in a `Changed:` line (`Changed: channels email →
 chat`): the switch's commit in the store, where `Machine:` and `Pushed-as:`
 follow it, and the file's in the code's own history. So who (the commit's
@@ -730,11 +760,18 @@ the switch's channels or link — every commit that wrote `.mdrev.json`, so a
 raw-git one counts as mdrev's does; a switch dropped and put back unchanged
 (R4) is no change, nor is a change of state alone — and `--review-status`
 says it however long ago: "notifications last changed: channels email → chat,
-by NAME on DATE (commit)", in its JSON `switch.notifyChanged`. Each switch is
-compared with the one at its commit's parent, so across a merge the other
-side's switch is never taken for the one before. It reads the last 5,000
-commits that wrote the switch, with one git each for the list and for what
-they wrote; where they hold no change and the history goes on past them, it
+by NAME on DATE (commit)", in its JSON `switch.notifyChanged`. The change is
+credited to the commit that made it, read by parents, so a merge that took
+one side's switch credits that side (#s3064); what it changed from is read
+along the ref's own first-parent line (#s3267), so a merge that kept a side's
+switch byte for byte still tells the people of the channel the ref's own line
+left; where that side's switch equals what the ref's own line itself said
+before, the merge turned the line back and is credited itself, not the ancestor
+that never moved, while a side an earlier merge took keeping the ref's own
+switch — whose bytes never reached that line — stays credited (#s3267). It reads
+the last 5,000 commits of the switch's history — every merge counts toward the
+window, whether or not it changed what the switch says — with one git each for
+the list and for what they wrote; where they hold no change and the history goes on past them, it
 names none rather than guess. Where there are
 5,000, the oldest of them is read only as what the next one changed from: a
 change it made, even a first naming of channels, can't be told from what came
@@ -812,11 +849,12 @@ two fetches is said in `--review-status` for a week, with who changed it and
 the commit (F1): said as a move of the channels is, a refused name, link or
 author in words, in the text and in its JSON `switch.changed` alike. Who
 changed it is the commit that last changed what the switch says (its state,
-channels or link), read from the last 5,000 that wrote it, where what it says
-changed: a commit that only rewrote it saying the same is not named for that
-change, and where those 5,000 hold no change, nobody is. Nor is anyone where the
-change was made by the oldest of the 5,000, which can't be told from what came
-before it: what changed is still said (#s3113).
+channels or link), read from the last 5,000 of its history, every merge taking
+a slot, where what it says changed: a commit that only rewrote it saying the
+same is not named for that change, and where those 5,000 hold no change,
+nobody is. Nor is anyone where the change was made by the oldest of the 5,000,
+which can't be told from what came before it: what changed is still said
+(#s3113).
 
 **Older versions** see no store without a `.mdrev.json`: they carry the switch
 forward, but show no threads. One that offers `--review-pointer` there commits
@@ -1060,13 +1098,45 @@ moved" over SSH. A store's fetch keeps what git says (it runs without
 - the switch in the project's own repository, which names no repository: "the
   server says this repository moved to NEW: git remote set-url REMOTE NEW
   follows it, and the switch, which names no repository, moves with it",
-  REMOTE being the checkout's remote that names the store (`upstream` in a
-  fork whose shared repository is upstream). Where no remote of the checkout
-  names the store, no command: the warning says to point the remote for it
-  at the new address.
+  REMOTE being the remote the switch is read through — `upstream` where the
+  checkout has one on origin's server, as in a fork whose shared repository
+  is upstream, else `origin` — when it fetches from the store. Once that
+  remote has followed, the command names the next remote that still fetches
+  from the store's old address, so running the commands as they come ends
+  the warning. Where no remote does, and the switch's remote has no push
+  address of its own left at the old store, no command: the warning says to
+  point the remote the switch is read through at the new address. A remote with two fetch addresses gets the form git takes for one
+  of several, `git remote set-url REMOTE NEW '^OLD$'`, the old address
+  escaped, since git reads it as a pattern; plain `set-url` is refused there.
+  A push address the switch's remote has of its own, still at the old store,
+  keeps the warning, as a fetch address does, and gets
+  `git remote set-url --push REMOTE NEW`, so the code's pushes go to the new
+  home too; a remote named for its fetch address takes its push address
+  along. Another remote whose push address alone is at the old store keeps
+  no warning and is never named (#s4194).
 
 Once the store is named at the new address, the command having been run,
-the warning goes at once, before any fetch.
+the warning goes at once, before any fetch. For the switch, that is when no
+remote fetches from the store at its old address, one fetches from it at the
+new, and the switch's remote has no push address of its own left at the old.
+
+**A fork's shared repository that moves to another server** (#s4285; Hong,
+#s4270: "keep reading upstream after a move its server named"). In a fork
+the switch is read through `upstream`, on `origin`'s server, so the command
+is `git remote set-url upstream NEW`. Once it is run, `upstream` is on
+another server than `origin`, which #33 alone takes for an outside project.
+So `upstream` stays the store's remote, on any server, when the switch was
+read through it and it names the repository the store's server said the
+store moved to, compared as every store address is (scheme, user and port
+aside). The checkout remembers which remote it read the switch through, and
+the move it followed, so this holds while `upstream` names that repository,
+and through a further move its server names. A switch read through `origin`,
+or remembered by an older mdrev that did not say through which remote, is not
+followed. A first ask there that fails, before this machine can read the new
+server, or that finds no switch, keeps what was known, as at the old address:
+a switch not found is said as gone, never taken for off. Notes written before
+the move go to the new home with the next push. Any other `upstream` on
+another server is still passed over.
 
 A fetch the old address refuses, with the same words, says it in its failure
 in a word, and the status says the new address and its command as for a fetch
@@ -1079,7 +1149,8 @@ helper such as `ext::` or `fd::`, a scheme git hands to a program, a leading
 dash, a host or user that starts with one), is never offered as a command.
 mdrev changes nothing itself: the file is reviewed with the code, and the
 person runs the command. A server can name another host: read the address
-before running it, as you would any you are given.
+before running it, as you would any you are given. Where the new address is
+on another server than the old, the warning says so.
 
 Where the password comes from a credential helper, git says an HTTP
 redirect only when the server sends it before asking for credentials; with
@@ -1091,10 +1162,15 @@ first request to the new address but sends the next one to the old address
 again, which answers it with a redirect too, and git stops with "RPC failed;
 HTTP 301", naming no address (git 2.54). Under git's protocol v2, the default,
 there is always a second request. Under the older protocol v0, a fetch with
-nothing new to bring sends none, and succeeds without a word. The status then
-shows the failure, or nothing; either way nothing of where the store went. The
-server's SSH notices, and a refused fetch that names the new address, are
-still said.
+nothing new to bring sends none, and succeeds without a word. A fetch refused
+with an HTTP 301 or 308 is read as a move the server did not name (#s3049):
+the failure says the server says the store moved without saying where, and
+to ask whoever looks after it for the new address, or open the old one in a
+browser, which follows the move. There is no address, so no command and no
+`storeMoved`. The server's SSH notices, and a refused fetch that names the
+new address, are said as above. Whether a fetch is refused is read from
+git's own words, never from the addresses it quotes: a store whose name
+holds "permission" or "403" is no refusal.
 
 ### The machine's copy
 
@@ -1237,7 +1313,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.95",
+  "mdrev": "1.1.96",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
@@ -1312,6 +1388,15 @@ your pushed records, click-to-copy on every note's and comment's id, and a
 describes — each record opening to its whole text, under the pairing it goes
 as — before it sends anything. A thread holding a record of yours not pushed
 yet says so on its card, with a Push beside it that opens the same list; a
+shared thread's reply box has **Reply and push** beside Reply (⇧⌘Enter),
+which saves the reply as Reply does and then opens a list of that thread's
+records alone (D2), sending nothing on that click (#s4069), and offering
+the code (D4) only when that thread's note is among them; the list takes
+Enter to push what it shows and Esc to close; a clean push's result — sent,
+its telling come back, nothing failed, warned or waiting — closes itself
+five seconds after it says whom it told, leaving "pushed N, told M" on the
+bar until the list opens again (H2), and any other result stays until it is
+closed; a
 shared note's card opens when it is saved, so the first thing seen after
 Share is that nothing has gone; and the Push button's bar washes in the shared
 colour each time its count rises (#s85: a reviewer shared notes, took them
@@ -1407,9 +1492,33 @@ Hong's rulings, 2026-10-08:
     minutes; the code is never logged.
   - MUST NOT: subscribe someone else.
 - **H2. A push tells the people it concerns:** the project's subscribers, the
-  subscribers of each document it carries notes or replies on, and everyone
-  mentioned in a note or reply it carries — less the person pushing. A push
-  of resolves or hides alone tells no one.
+  subscribers of each document it carries notes or replies on, everyone
+  mentioned in a note or reply it carries, and, for each reply it carries,
+  everyone already in that reply's thread — the note's author and everyone
+  who replied in it — less the person pushing. A push of resolves or hides
+  alone tells no one; a new note tells no other thread. (Hong's decision,
+  #s4093, 2026-12-02: "A reply tells everyone already in its thread"; #s4078.
+  A colleague's notes named nobody, the replies to them named nobody, and the
+  push told a subscriber but not the colleague.)
+  - MUST: "already in the thread" is everyone whose note or reply in it the
+    store holds when the push tells people, by the email it was written
+    under: a record hidden or resolved since still counts, and so does one an
+    agent wrote, which is its person's. Telling that runs later than the push
+    — `review notify`, the next push finding a timed-out one's records, the
+    service's queue — counts the thread as it stands then, so someone who
+    replied after the pushed reply is told of it too: no writer's clock is
+    compared with another's (#s4136).
+  - MUST: one message per person, for one reason: a mention if they are
+    mentioned, else the thread's if they are in one, else their
+    subscription's. Someone who asked the host for no messages (`quiet`,
+    below; personal-service.md, H3) is told of none. A person is known by the
+    address a message goes to: someone in a thread, or mentioned, under one
+    email and subscribed under another of their own (H1) gets one at each, as
+    two of their subscriptions under two addresses already do. Each address
+    is one they gave for that news (#s4136).
+  - Hong chose the reply preview on 2026-12-03 (#s4206): a pushed reply tells
+    its discussion with the reply's first line on a laptop, in the public
+    release and on the service alike.
   - MUST: it tells them once its records are in the store — including records
     a push that timed out had already delivered, found there by the next push
     — once each, from the pusher's machine, as the pusher.
@@ -1422,9 +1531,12 @@ Hong's rulings, 2026-10-08:
 - **H3. A mention is an email:** `@dana@example.com` in a note or a reply,
   handed to the channel as written. The composer suggests subscribers by
   name and inserts their email, then the people a host names beside them —
-  on the team service, the writer's teammates on the teams that hold the
-  repository (#s636; contract.md, `review/people`); any other email can be
-  typed. Only a strict
+  on the team service, the members of every team that holds the repository,
+  whether or not the writer is on it (#s636; #s3904; contract.md,
+  `review/people`). A host names them only once what is typed after the @
+  matches at most 20 of them; until then the composer says to keep typing a
+  name, so a repository the team of everyone holds offers nobody on a bare
+  @ (#s3837). Any other email can be typed. Only a strict
   email counts, outside code and quotes, compared without case. The push list
   draws each record's mentions as people, so what a person pushes shows whom
   it will reach — the mentions an agent wrote included.
@@ -1442,7 +1554,19 @@ Hong's rulings, 2026-10-08:
   <path>` in a checkout, and a link when the project gives a link pattern. A
   subscriber's notification carries no note text; a record an agent wrote
   says "agent-assisted"; someone both subscribed and mentioned gets the
-  mention.
+  mention. To the people of a discussion a reply was pushed in: "*pusher*
+  replied in a discussion you took part in on *document*", its first line the
+  reply's first line, with the link to that thread where the project gives a
+  link pattern (#s4078). Each person gets one message, for the first of: a
+  mention, a discussion they took part in, a subscription (#s4086).
+  A subscriber told as a discussion participant still sees every document
+  their subscription covers in that one message (#s4078).
+  - MUST: every message ends with why its reader got it — the whole project
+    or the document they subscribe to, a mention, or a discussion they took
+    part in — and, where a host names one, the page where that stops (the
+    team service's Settings, Notifications). A reader the host knows reads
+    Simplified Chinese gets the message in Chinese; anyone else in English
+    (notify-words.ts).
 - **H5. Channels belong to the organisation.** The project's `.mdrev.json`
   names the channels its team uses, and where it names none, each machine
   may name its own once, for every project there (`mdrev --channels`,
@@ -1529,12 +1653,15 @@ At the end of a push, with the lock released, from the records that push
 put in the store (and those it found already there):
 
 1. The recipients: the project's subscribers, each pushed document's
-   subscribers, and every email mentioned in a pushed note or reply, less
-   the pusher and every subscription email of theirs.
+   subscribers, every email mentioned in a pushed note or reply, and, for
+   each pushed reply, the author of every note and reply the store holds in
+   its thread (#s4078), less the pusher and every subscription email of
+   theirs, and anyone the host's `quiet` names.
 2. Each channel's tool vouches for them (`lookup`, below); one it cannot
    vouch for is not sent, and is said.
-3. One message per person: a mention if they are mentioned, else a
-   subscriber's, listing every document of the push.
+3. One message per person: a mention if they are mentioned, else the
+   thread's if they are in a thread a pushed reply answers, linking to that
+   thread, else a subscriber's, listing every document of the push.
 4. Every channel the project names gets its messages; the tools run side by
    side, within thirty seconds in all — after a move, the old channels the
    new copies name send first, within half of the time left (#s3261).
@@ -1607,7 +1734,7 @@ for; and
 }
 ```
 
-where `why` is `subscribed`, `mentioned` or `confirm` (a code: the only
+where `why` is `subscribed`, `mentioned`, `replied` or `confirm` (a code: the only
 message sent to an email the tool did not vouch for, since the code is the
 proof). `path`, `commit` and `link` may be left out: a code has none, nor has
 the one message the old channels get when a project's switch turns to telling
@@ -1619,6 +1746,9 @@ as a bot, and mdrev hands it no credentials. mdrev asks `lookup` when a
 subscription is made, when a mention is typed (once the typing stops), and
 before every send.
 
+Older cores used `thread` for the discussion reason (#s4078); current reply
+notifications use `replied` and the first-line preview (#s4206).
+
 **On a team's mdrev service** ([personal-service.md](personal-service.md),
 "Notifications"; #s129) the same tools tell people, as the person who pushed,
 through a sign-in of that person's own the service keeps for them; for a
@@ -1626,17 +1756,24 @@ pusher with none, or one that lapsed, by chat from the service's own
 account, each message saying who pushed (#s734). The
 service answers Push once the records are in the store; then it renews that
 sign-in and runs `mdrev-cli review notify`, which decides whom and what as a
-push on a machine does, with `MDREV_NOTIFY_FILE` naming five things only the
-service knows: the tools' whole environment (that person's sign-in, never
-mdrev-cli's own), a link to the service's page at the thread on its branch in
-place of the project's `link`, the people who turned the service's
-messages off (still told of what a colleague's machine tells with its own
-channels), and the channels it tells people through, whatever the project's
-`.mdrev.json` names — chat and email, the organisation's, so notifications are
-simply on there (#s186, #s187) — and the pusher's own name, from single sign-on,
-which every message says it is from ("Hong Tang", not the pairing's
-"Hong-on-service", #s223). A tool's protocol does not change; the page shows "telling…", then
-whom it told.
+push on a machine does. `MDREV_NOTIFY_FILE` carries that host's notification context:
+- `env`: the tools' whole environment (that person's sign-in, never mdrev-cli's own).
+- `link`: the service's page at the thread on its branch, in place of the project's pattern.
+- `quiet`: people with both service notification kinds off, retained for older clients;
+  `quietMentions`: people who turned mentions and discussion replies off;
+  `quietSubscriptions`: people who turned subscription messages off. These settings govern the
+  service's messages; a colleague's unjoined machine uses its own channels.
+- `channels`: the host's channels, whatever the project's `.mdrev.json` names —
+  chat and email, the organisation's channels on the team service (#s186, #s187).
+- `from`: the pusher's own name from single sign-on ("Hong Tang", not "Hong-on-service", #s223).
+- `project`: the repository name the host gives the reason line (`group/name` on the service).
+  Without it, a machine uses the name derived from its repository's origin, as its follow panel does.
+- `settings`: the person's Notifications page, linked from the reason to turn that kind off.
+- `languages`: reader emails mapped to `zh-Hans`; a reader not known there, or another language,
+  receives English.
+
+The channel tools receive the lookup and send envelopes above; discussion messages use the added
+`replied` reason. The page shows "telling…", then whom it told.
 
 **A machine joined to such a service** ([personal-service.md](personal-service.md),
 "A joined laptop's pushes are told by the service"; s243) hands it the ids a
@@ -1769,15 +1906,24 @@ knows only the protocol above.
 - **The review bar** shows on every paired project, not only when something
   waits: what is new in this document, and the menu.
 - **Subscribing:** "Subscribe to this document" and "Subscribe to the
-  project" in that menu, each showing the email it will use and the code
+  whole repository" in that menu, each showing the email it will use and the code
   step when one is needed, and "Unsubscribe" when on; beside them, who is
-  subscribed.
+  subscribed. The project's row names it as the repository the documents
+  are in, "the whole knackforge-agentdev repository" (#s4086): the store is
+  the project's own (E1), so that is what a subscription without a document
+  covers. The status gives the name (`repository`): the host's name for the
+  repository, else the last part of origin's address, else the folder's. On
+  a phone the files rail is a drawer over the page; its bell closes the
+  drawer before the menu opens, so the drawer does not cover it.
 - **Mentions:** `@` in the composer suggests subscribers by the name the
   store knows (the display name they subscribed under) — asking a channel's
   tool for every subscriber as the reader types would be a directory round
   trip each — and after them the people a host names in `review/people`
-  (#s636: on the team service, the writer's teammates on the teams that hold
-  the repository; other hosts name nobody); a drawn mention shows that name
+  (#s636: on the team service, the members of every team that holds the
+  repository, #s3904; other hosts name nobody), asked again as the typing
+  after the @ changes and named only once it matches at most 20 of them —
+  until then, with no subscriber matching, one line says to keep typing a
+  name (#s3837); a drawn mention shows that name
   too (a subscriber's, a teammate's or a thread writer's), else the email,
   which a click shows.
 - **New:** a thread's chip carries a dot and its count of new entries; each
@@ -1815,7 +1961,8 @@ the same routes, and both clients have them.
 
 - Two machines and a fake channel (a command that keeps its stdin): the
   recipients of a push exactly — project and document subscribers, a
-  mention, the pusher left out, one message per person; a mention in a code
+  mention, the people already in a thread a pushed reply answers (#s4078),
+  the pusher left out, one message per person; a mention in a code
   span, ignored; a subscriber's message with no note text; a failing tool,
   a missing one and an unknown email, said, with the push landed and held
   up by no more than thirty seconds; a push that timed out after landing,
@@ -1907,7 +2054,8 @@ command line and both viewers' routes it checks, among others:
   foreign record, unreadable; a damaged copy, fetched afresh;
 - a branch tracking another name, never pushed onto it; a person at a
   terminal (a real pty) asked even with `--ids`;
-- `upstream` on another server, passed over; a store changed under a paired
+- `upstream` on another server, passed over, unless a move its store's server
+  named put it there, which keeps shared review on (#s4285); a store changed under a paired
   machine, said;
 - no store without `.mdrev.json`, and half a pointer an error (#s24);
 - a store that moved, followed: by its root commit, with an unpushed record
@@ -1983,6 +2131,7 @@ the first five drafts, and on 2026-10-03 on the first build.
 | A resolved thread takes no replies until it is reopened, by an **unresolve** button (C3; 2026-10-10, #s55) | "Once a thread is resolved, no additional follow up comments allowed, unless one clicks "unresolve" (to be added), similar to local notes" |
 | A resolve or reopen is no line of the thread; the card's head says the state (C3; 2026-10-10, #s56) | "looks like "resolution" is rendered as part of the thread, I think we don't need to render that in the thread" |
 | State changes fold in the push list; a resolve undone before a push is taken back (D2, C5; 2026-10-10, #s57) | "the messages to be pushed included many "resolved" comments, hide them" |
+| A reply's Reply and push lists and sends only its own thread's records (D2; 2026-12-03, #s4291) | "only this thread's records, in a short list" |
 
 ## Appendix B. Alternatives set aside
 

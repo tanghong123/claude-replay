@@ -3805,7 +3805,9 @@
     h.focus({ preventScroll: true });
     var r = h.getBoundingClientRect();
     if (r.top < 100 || r.bottom > window.innerHeight - 60) {
-      vw.reveal(h, { top: 160, smooth: true });
+      // Stamped (#s905): `j` and `k` are no keys the browser scrolls with, so the keydown alone is
+      // no move of the reader's (`inputMovesView`); the step that moves the view says it is one.
+      vw.reveal(h, { top: 160, smooth: true, intent: true });
     }
   }
   // A turn step counts from the turn the turn bar names, as the app shell's does (#s487, the

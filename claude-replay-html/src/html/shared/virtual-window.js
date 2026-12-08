@@ -201,16 +201,19 @@ function traceWanted(search, stored) {
 }
 
 /** Can this input move the view (#s886, the engine's `lastMoveInput`)? A wheel, a finger's move and
- *  a key can. A press, a pointer's drag over the text and a tap cannot (a finger moves the view from
- *  its first `touchmove`, #s25), nor can a key that activates or leaves a control: Enter, Tab,
- *  Escape, or Space on a button. Space on a link scrolls the page, as on the text (a link takes
- *  Enter alone). A Tab that brings a control below the fold into view moves it by a scroll the
- *  engine hears and reads `P` at before any relayout. Pure, so the contract can ask it without a
- *  browser. */
+ *  a key the browser scrolls with (`NATIVE_SCROLL_KEYS`) can. A press, a pointer's drag over the
+ *  text and a tap cannot (a finger moves the view from its first `touchmove`, #s25), nor can any
+ *  other key (#s905): Enter, Tab and Escape activate or leave a control, Space on a button, a
+ *  summary, a select or a `role=button` (the classic page's fold heads) presses it, and a page's shortcut either relays the page without scrolling it (`o` folding the outline,
+ *  `\` the list, the wrap and text-size keys) or moves the view through a commanded move that
+ *  stamps its own intent (`pageBy`, `reveal`, `jumpTo` with `intent: true`). Space on a link
+ *  scrolls the page, as on the text (a link takes Enter alone). A Tab that brings a control below
+ *  the fold into view moves it by a scroll the engine hears and reads `P` at before any relayout.
+ *  Pure, so the contract can ask it without a browser. */
 function inputMovesView(event) {
   if (/^pointer/.test(event.type) || event.type === "touchstart") return false;
   if (event.type !== "keydown") return true;
-  if (/^(Enter|Tab|Escape)$/.test(event.key)) return false;
+  if (!NATIVE_SCROLL_KEYS.has(event.key)) return false;
   const target = event.target;
   return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
@@ -2753,7 +2756,9 @@ function documentFrame() {
   };
 }
 
-/** The keys a browser scrolls a box with, natively, when no control has the focus. */
+/** The keys a browser scrolls a box with, natively. Bound here only while no control has the
+ *  focus; `inputMovesView` reads them as a move of the reader's wherever they land, but Space on a
+ *  button, a summary, a select or a `role=button` (#s905). */
 const NATIVE_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 function elementFrame(scroller) {

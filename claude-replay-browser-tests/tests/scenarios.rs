@@ -3335,6 +3335,126 @@ fn app_shell_keeps_the_readers_record_through_a_width_change_after_an_unheard_mo
     );
 }
 
+// ── scenario: a shortcut key that relays the column is no move of the reader's ──────────────────
+
+/// #s905: since #s886 a move of the offset across a relayout is added to the reader's position only
+/// when an input of theirs that can move the view came after it was read, and every key but Enter,
+/// Tab, Escape and Space on a button counted as one. So a shortcut that relays the page without
+/// scrolling it (`o` folding the outline, with the focus inside the transcript) let the browser's
+/// clamp across the relayout it caused into the reader's position, and the record at the top
+/// changed. Only the keys a browser scrolls with count now. Here the browser's move is written in
+/// the key's own task, ahead of the page's handlers, so the engine cannot hear it before the
+/// relayout; the page's glides are switched off so the outline's change of width is laid out and
+/// remeasured in that same task, where a glide would remeasure a quarter of a second later, after
+/// the move's scroll event. The move is sized to cross the record at the top, so a move counted as
+/// the reader's shows as another record there. The classic page has no such key: its keymap's
+/// layout keys (`w`, `-`, `+`) change heights in place, never the column's width, and no page key
+/// remeasures it.
+fn scenario_a_layout_key_after_an_unheard_move_keeps_the_readers_record(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    // A window where the outline open leaves the column under its measure (820px), so folding the
+    // outline widens it.
+    harness::resize(tab, 1100.0, 900.0);
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    scroll_by(tab, surface, -1500);
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    let (before, before_top) = harness::view_anchor_index(tab, surface);
+    assert!(
+        before >= 0 && !at_tail(tab, surface),
+        "{surface:?}: the reader rests in the middle of the session (record {before})"
+    );
+    let remeasures =
+        "(window.__viewportHistory ? window.__viewportHistory.states.filter(function(s){ \
+                        return s.cause === 'remeasure'; }).length : -1)";
+    let before_count = eval(tab, remeasures).as_i64().unwrap_or(-1);
+    assert!(
+        before_count >= 0,
+        "{surface:?}: the page keeps its viewport history"
+    );
+    // One task: the glides off, the focus on a control inside the transcript (a record's head, as
+    // `j` leaves it), a move of the offset past the top record's head as the key arrives, and the
+    // key itself, which the engine hears on its way to the page's keymap.
+    let press = format!(
+        "(function(){{ var s = {scroller}; var col = document.querySelector('#sessionView .transcript-inner'); \
+           if (!s || !col) return JSON.stringify({{ err: 'no transcript' }}); \
+           var style = document.createElement('style'); \
+           style.textContent = '*,*::before,*::after{{transition:none!important}}'; \
+           document.head.appendChild(style); \
+           var view = s.getBoundingClientRect(); var head = null; \
+           for (var b of s.querySelectorAll('button')) {{ var r = b.getBoundingClientRect(); \
+             if (r.height > 0 && r.top >= view.top && r.bottom <= view.bottom) {{ head = b; break; }} }} \
+           if (!head) return JSON.stringify({{ err: 'no control in view' }}); \
+           head.focus({{ preventScroll: true }}); \
+           var row = null; \
+           for (var e of s.querySelectorAll('.virtual-window > [data-unit-from]')) {{ var re = e.getBoundingClientRect(); \
+             if (re.bottom > view.top + 1) {{ row = re; break; }} }} \
+           var dy = -(Math.max(0, view.top - (row ? row.top : view.top)) + 400); \
+           var w = col.getBoundingClientRect().width, top = s.scrollTop, moved = null; \
+           addEventListener('keydown', function () {{ s.scrollTop = top + dy; moved = s.scrollTop - top; }}, {{ capture: true, once: true }}); \
+           head.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'o', code: 'KeyO', bubbles: true, cancelable: true }})); \
+           return JSON.stringify({{ w: w, after: col.getBoundingClientRect().width, moved: moved, \
+             focused: document.activeElement === head }}); }})()",
+        scroller = surface.scroller()
+    );
+    let did = eval(tab, &press);
+    let did: serde_json::Value =
+        serde_json::from_str(did.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null);
+    assert!(
+        did["focused"].as_bool() == Some(true)
+            && did["moved"].as_f64().is_some_and(|m| m <= -400.0),
+        "{surface:?}: the key came from a control in the transcript, after a move of the offset: {did}"
+    );
+    let (w0, w1) = (
+        did["w"].as_f64().unwrap_or(0.0),
+        did["after"].as_f64().unwrap_or(0.0),
+    );
+    assert!(
+        (w1 - w0).abs() >= 40.0,
+        "{surface:?}: the key changed the column's width: {did}"
+    );
+    until(
+        tab,
+        &format!("{remeasures} > {before_count}"),
+        &format!("{surface:?}: a remeasure after the key"),
+        Duration::from_secs(5),
+        &format!("String({remeasures})"),
+    );
+    settle();
+    let (after, after_top) = harness::view_anchor_index(tab, surface);
+    let states = eval(
+        tab,
+        "(function(){ var h = window.__viewportHistory; if (!h) return null; \
+           return JSON.stringify(h.states.slice(-6).map(function(s){ \
+             return [s.cause, s.anchor, s.position, s.top, s.did, s.moved, s.byReader]; })); })()",
+    );
+    eprintln!("{surface:?}: a layout key's last states: {states}");
+    assert_eq!(
+        after, before,
+        "{surface:?}: the record at the top before the key ({before} at {before_top:.0}px) is still \
+         there after it, not {after} at {after_top:.0}px; {did}; the engine's last states: {states}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_keeps_the_readers_record_through_a_layout_key_after_an_unheard_move() {
+    let _serial = serial();
+    let fx = fixture("scenario-layout-key-app", 60);
+    let page = open(Surface::AppShell, &fx, 3236);
+    scenario_a_layout_key_after_an_unheard_move_keeps_the_readers_record(
+        &page.tab,
+        Surface::AppShell,
+    );
+}
+
 // ── scenario: a server restart under a watching page — resume, position kept ────────────────
 
 /// The server dies and comes back on the same port. A page pinned at the tail is at the tail
