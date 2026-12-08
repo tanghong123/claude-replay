@@ -1907,8 +1907,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // ONE entry and every `own` is true. The notice is drawn from its text, which these
             // lists only index. #s918 (denali, clients 2.1.331 to 2.1.339): lists of up to 7 now,
             // so each `<task-notification>` element of the text is read apart
-            // (`sidechain_notices`), which needs no list. REVISIT: an `own` false (another agent's
-            // task reaching this one), or the keys in a main session.
+            // (`sidechain_notices`), which needs no list. An `own` false is seen too (21 records,
+            // 2.1.332 on): a check-in on a background command still running with no new output,
+            // with no `<status>` and no producer, drawn as its summary like any notice that is no
+            // agent's report. REVISIT: an agent's report under `own` false (another agent's task
+            // reaching this one, which would end an agent this page never spawned), or the keys in
+            // a main session.
             "joinedNoticeLengths",
             "joinedNoticeOwn",
             "joinedNoticeRunIds",
@@ -9643,16 +9647,20 @@ fn is_agent_notification(s: &str) -> bool {
             .unwrap_or(false)
 }
 
-/// The whole `<task-notification>` elements a text holds, in order. A notice the client hands a
-/// sub-agent can join several in one record (#s374's `joinedNoticeLengths`: up to 7 on denali).
+/// The whole native `<task-notification>` elements a text holds, in order, outside pasted
+/// payloads as `tag_inner` reads tags. A notice the client hands a sub-agent can join several in
+/// one record (#s374's `joinedNoticeLengths`: up to 7 on denali). An element left open ends the
+/// scan: what follows it is not read as notices.
 fn notification_elements(s: &str) -> Vec<&str> {
     const OPEN: &str = "<task-notification>";
     const CLOSE: &str = "</task-notification>";
     let mut out = Vec::new();
     let mut rest = s;
-    while let Some(at) = rest.find(OPEN) {
+    while let Some(at) = native_tag_at(rest, OPEN) {
         let from = &rest[at..];
-        let Some(end) = from.find(CLOSE) else { break };
+        let Some(end) = native_tag_at(from, CLOSE) else {
+            break;
+        };
         out.push(&from[..end + CLOSE.len()]);
         rest = &from[end + CLOSE.len()..];
     }
@@ -9683,13 +9691,23 @@ fn sidechain_notices<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<
     (pickup && !found.is_empty()).then_some(found)
 }
 
-/// A notice's one line: its summary, else its status (what a root draws for a task's notice).
+/// What a sub-agent's page draws for a notice other than an agent's report: its summary, else its
+/// status, and under it a Monitor's `<event>` (what woke the agent: 3,954 on denali, 65 characters
+/// at the median, 3,021 and 49 lines at most), with no markup and none of the client's words to
+/// the model. A root draws none of these: its pickup is the queued text itself, which the queue's
+/// own pop hides. Before #s918 a sub-agent page drew the client's whole text.
 fn notice_line(el: &str) -> Option<String> {
-    tag_inner(el, "summary")
+    let head = tag_inner(el, "summary")
         .or_else(|| tag_inner(el, "status"))
         .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
+        .filter(|l| !l.is_empty())?;
+    match tag_inner(el, "event")
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        Some(event) => Some(format!("{head}\n{event}")),
+        None => Some(head.to_string()),
+    }
 }
 
 /// An agent's report as the fold's completion: its id (`task-id`, else the spawn's
@@ -12259,11 +12277,16 @@ mod tests {
         let report = |agent: &str, call: &str| {
             format!("<task-notification>\n<task-id>{agent}</task-id>\n<tool-use-id>{call}</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>")
         };
-        let bash = "<task-notification>\n<task-id>b918</task-id>\n<tool-use-id>toolu_b918</tool-use-id>\n<status>completed</status>\n<summary>Background command \"count-nests\" completed (exit code 0)</summary>\n</task-notification>";
+        let bash = "<task-notification>\n<task-id>b918</task-id>\n<tool-use-id>toolu_b918</tool-use-id>\n<output-file>/tmp/skua/b918.output</output-file>\n<status>completed</status>\n<summary>Background command \"count-nests\" completed (exit code 0)</summary>\n</task-notification>";
+        let monitor = "<task-notification>\n<task-id>m918</task-id>\n<summary>Monitor event: \"watch the colony\"</summary>\n<event>nest 4 hatched\nnest 5 empty</event>\n</task-notification>";
+        let preamble = "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n";
+        // An element left open after the whole ones: not read as a notice, nor drawn.
         let joined = format!(
-            "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n{bash}\n{}",
+            "{preamble}{bash}\n{monitor}\n{}\n<task-notification>\n<task-id>ac918lost</task-id>\n<status>completed</status>",
             report("ac918one", "toolu_c1")
         );
+        // A check-in: no producer, no `<status>`, `own` false (2.1.332 on).
+        let checkin = format!("{preamble}<task-notification>\n<task-id>b919</task-id>\n<summary>Background command \"tail\" is still running after 10m with no new output</summary>\n</task-notification>\nThis is a check-in, not a completion.");
         let mut records = vec![
             json!({"type": "user", "timestamp": at(0, 0), "message": {"role": "user", "content": "survey the nests"}}),
         ];
@@ -12271,11 +12294,14 @@ mod tests {
         records.extend(spawn("toolu_c2", "ac918two", 2));
         records.extend([
             json!({"type": "assistant", "timestamp": at(3, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both are running."}]}}),
-            json!({"type": "user", "timestamp": at(60, 0), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "joinedNoticeLengths": [190, 210], "joinedNoticeOwn": [true, true], "joinedNoticeRunIds": [null, null], "message": {"role": "user", "content": joined}}),
+            json!({"type": "user", "timestamp": at(60, 0), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "joinedNoticeLengths": [190, 120, 210], "joinedNoticeOwn": [true, true, true], "joinedNoticeRunIds": [null, null, null], "message": {"role": "user", "content": joined}}),
             json!({"type": "assistant", "timestamp": at(61, 0), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/nests.txt"}}]}}),
-            json!({"type": "attachment", "timestamp": at(62, 0), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report("ac918two", "toolu_c2")}}),
+            // Mid-turn: the attachment ends the agent and draws nothing, its Bash notice included.
+            json!({"type": "attachment", "timestamp": at(62, 0), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": format!("{bash}\n{}", report("ac918two", "toolu_c2"))}}),
             json!({"type": "user", "timestamp": at(62, 100), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "3 nests"}]}}),
             json!({"type": "assistant", "timestamp": at(63, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both reported."}]}}),
+            json!({"type": "user", "timestamp": at(600, 0), "isMeta": true, "origin": {"kind": "task-notification"}, "joinedNoticeLengths": [150], "joinedNoticeOwn": [false], "joinedNoticeRunIds": [null], "message": {"role": "user", "content": checkin}}),
+            json!({"type": "assistant", "timestamp": at(601, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Still waiting on the tail."}]}}),
         ]);
         let jsonl = |side: bool| {
             records
@@ -12341,20 +12367,75 @@ mod tests {
             .collect();
         assert_eq!(
             lines,
-            ["Background command \"count-nests\" completed (exit code 0)"],
-            "the other notice is its line, the agent's report its completion alone: {sub:#?}"
+            [
+                "Background command \"count-nests\" completed (exit code 0)",
+                "Monitor event: \"watch the colony\"\nnest 4 hatched\nnest 5 empty",
+                "Background command \"tail\" is still running after 10m with no new output",
+            ],
+            "each other notice is its line, the agent's report its completion alone: {sub:#?}"
         );
         let drawn = format!("{sub:?}");
-        assert!(
-            !drawn.contains("task-notification") && !drawn.contains("SYSTEM NOTIFICATION"),
-            "no markup and no preamble drawn: {drawn}"
-        );
+        for gone in [
+            "task-notification",
+            "SYSTEM NOTIFICATION",
+            "ac918lost",
+            "check-in, not",
+            "b918.output",
+        ] {
+            assert!(!drawn.contains(gone), "{gone:?} is not drawn: {drawn}");
+        }
 
+        // The same records in a root: no completion from a pickup, and each meta record drawn
+        // whole as it always was (a real root's pickup is the queued text, which the queue hides).
         let root = both_paths(&jsonl(false));
         assert!(
             done(&root).is_empty(),
             "a root reads its reports from the queue's enqueue, never from a pickup: {root:#?}"
         );
+        let root_lines: Vec<&str> = root
+            .iter()
+            .filter_map(|b| match b {
+                Block::ToolResult(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(root_lines, [joined.trim(), checkin.trim()], "{root:#?}");
+    }
+
+    /// #s918: a sidechain record that holds an agent's report but is no pickup of the client's (a
+    /// meta record of another origin, an attachment of another mode) is read as it always was,
+    /// on a sub-agent's page as in a root.
+    #[test]
+    fn a_sidechain_record_that_is_no_pickup_reads_as_before() {
+        use serde_json::{json, Value};
+        let report = "<task-notification>\n<task-id>ac918stray</task-id>\n<tool-use-id>toolu_cx</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>";
+        let records = [
+            json!({"type": "user", "timestamp": "2026-12-08T10:00:00.000Z", "message": {"role": "user", "content": "survey the nests"}}),
+            json!({"type": "assistant", "timestamp": "2026-12-08T10:00:01.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}),
+            json!({"type": "user", "timestamp": "2026-12-08T10:00:02.000Z", "isMeta": true, "message": {"role": "user", "content": report}}),
+            json!({"type": "attachment", "timestamp": "2026-12-08T10:00:03.000Z", "attachment": {"type": "queued_command", "commandMode": "bash", "prompt": report}}),
+            json!({"type": "assistant", "timestamp": "2026-12-08T10:00:04.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}]}}),
+        ];
+        let jsonl = |side: bool| {
+            records
+                .iter()
+                .map(|r| {
+                    let mut r = r.clone();
+                    if side {
+                        let o = r.as_object_mut().unwrap();
+                        o.insert("isSidechain".into(), Value::from(true));
+                        o.insert("agentId".into(), "a918".into());
+                    }
+                    r.to_string() + "\n"
+                })
+                .collect::<String>()
+        };
+        let sub = both_paths(&jsonl(true));
+        assert!(
+            !sub.iter().any(|b| matches!(b, Block::AgentDone { .. })),
+            "{sub:#?}"
+        );
+        assert_eq!(sub, both_paths(&jsonl(false)));
     }
 
     /// #s691 (Hong's choice on #s689): Claude Code's notice to the model about a message this

@@ -1,7 +1,7 @@
 //! #s918: a sub-agent is told of its own children's reports only by the pickup (a meta `user`
-//! record of origin `task-notification`, or a `queued_command` attachment of that mode), never by
-//! the queue's enqueue a root reads. On a sub-agent's own page each child then ends at its report,
-//! and a fold restored from a cache at any resume point reads it as a cold fold does.
+//! record of origin `task-notification`, or mid-turn a `queued_command` attachment of that mode),
+//! never by the queue's enqueue a root reads. On a sub-agent's own page each child then ends at its
+//! report, and a fold restored from a cache at any resume point reads it as a cold fold does.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::{
     adapter::TranscriptAdapter,
@@ -11,7 +11,10 @@ use claude_replay_engine::{
 };
 use serde_json::{json, Value};
 
-const CHILD: &str = "ac918one";
+/// Told by the meta record, between turns.
+const ONE: &str = "ac918one";
+/// Told by the attachment, mid-turn.
+const TWO: &str = "ac918two";
 
 fn at(s: u32) -> String {
     format!("2026-12-08T10:{:02}:{:02}.000Z", s / 60, s % 60)
@@ -37,26 +40,46 @@ fn reply(s: u32) -> String {
     )
 }
 
+fn spawn(call: &str, agent: &str, s: u32) -> [String; 2] {
+    [
+        side(
+            json!({"type": "assistant", "timestamp": at(s), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": call, "name": "Agent", "input": {"subagent_type": "general-purpose", "description": "survey", "prompt": "go", "run_in_background": true}}]}}),
+        ),
+        side(
+            json!({"type": "user", "timestamp": at(s + 1), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "Async agent launched successfully."}]}, "toolUseResult": {"agentId": agent, "status": "async_launched"}}),
+        ),
+    ]
+}
+
+fn report(agent: &str, call: &str) -> String {
+    format!(
+        "<task-notification>\n<task-id>{agent}</task-id>\n<tool-use-id>{call}</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>"
+    )
+}
+
 fn transcript() -> Vec<String> {
-    let report = format!(
-        "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.\n\n<task-notification>\n<task-id>{CHILD}</task-id>\n<tool-use-id>toolu_c1</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>"
-    );
-    vec![
-        prompt("survey the nests", 0),
-        side(
-            json!({"type": "assistant", "timestamp": at(1), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_c1", "name": "Agent", "input": {"subagent_type": "general-purpose", "description": "survey", "prompt": "go", "run_in_background": true}}]}}),
-        ),
-        side(
-            json!({"type": "user", "timestamp": at(2), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_c1", "content": "Async agent launched successfully."}]}, "toolUseResult": {"agentId": CHILD, "status": "async_launched"}}),
-        ),
-        reply(3),
-        prompt("and the far shore too", 4),
+    let mut lines = vec![prompt("survey the nests", 0)];
+    lines.extend(spawn("toolu_c1", ONE, 1));
+    lines.extend(spawn("toolu_c2", TWO, 3));
+    lines.extend([
         reply(5),
+        prompt("and the far shore too", 6),
         side(
-            json!({"type": "user", "timestamp": at(60), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "message": {"role": "user", "content": report}}),
+            json!({"type": "assistant", "timestamp": at(50), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/shore.txt"}}]}}),
+        ),
+        side(
+            json!({"type": "attachment", "timestamp": at(51), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report(TWO, "toolu_c2")}}),
+        ),
+        side(
+            json!({"type": "user", "timestamp": at(52), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "2 nests"}]}}),
+        ),
+        reply(53),
+        side(
+            json!({"type": "user", "timestamp": at(60), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "message": {"role": "user", "content": format!("[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.\n\n{}", report(ONE, "toolu_c1"))}}),
         ),
         reply(61),
-    ]
+    ]);
+    lines
 }
 
 fn fold(lines: &[String]) -> SessionAccumulator {
@@ -70,33 +93,48 @@ fn fold(lines: &[String]) -> SessionAccumulator {
     acc
 }
 
+fn running(acc: &SessionAccumulator, id: &str) -> bool {
+    let meta = acc.session_meta();
+    let child = meta.children.iter().find(|c| c.id == id);
+    child.unwrap_or_else(|| panic!("{id} spawned")).running
+}
+
 #[test]
-fn a_sub_agents_child_ends_at_its_report() {
+fn a_sub_agents_children_end_at_their_reports() {
     let lines = transcript();
-    let before = fold(&lines[..lines.len() - 2]);
-    assert!(before.session_meta().children[0].running);
+    let n = lines.len();
+    let spawned = fold(&lines[..7]);
+    assert!(running(&spawned, ONE) && running(&spawned, TWO));
+
+    // The attachment's report, picked up mid-turn, ends its agent before the turn's tool result.
+    let mid = fold(&lines[..10]);
+    assert!(running(&mid, ONE));
+    assert!(!running(&mid, TWO));
+    assert!(running(&fold(&lines[..n - 2]), ONE));
 
     let after = fold(&lines);
     let blocks = after.fold().0;
     let index = build_sub_agents(&blocks);
-    assert!(index[CHILD].status.is_terminal(), "{blocks:#?}");
-    assert!(!after.session_meta().children[0].running);
-    assert!(blocks.iter().any(|b| matches!(
-        b,
-        Block::AgentDone { agent_id, agent_type, .. } if agent_id == CHILD && agent_type == "general-purpose"
-    )));
+    for id in [ONE, TWO] {
+        assert!(index[id].status.is_terminal(), "{id}: {blocks:#?}");
+        assert!(!running(&after, id), "{id}");
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            Block::AgentDone { agent_id, agent_type, .. } if agent_id == id && agent_type == "general-purpose"
+        )));
+    }
 }
 
-/// A point after the spawn committed and before the report is where the restored fold must take
-/// the child's id and type from the meta stream's spawn map.
+/// Points after a spawn committed and before its report are where the restored fold must take the
+/// child's id and type from the meta stream's spawn map.
 #[test]
-fn a_sub_agents_child_reads_the_same_from_every_resume_point() {
+fn a_sub_agents_children_read_the_same_from_every_resume_point() {
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
     let lines = transcript();
     let cold = fold(&lines);
     let expected = cold.fold().0;
     let expected_meta = cold.session_meta();
-    let mut between = false;
+    let mut between = 0;
     for split in 1..=lines.len() {
         let mut acc = SessionAccumulator::new(adapter);
         let mut records = Vec::new();
@@ -117,10 +155,16 @@ fn a_sub_agents_child_reads_the_same_from_every_resume_point() {
             continue;
         };
         let held = &loaded[..aligned.committed];
-        if held.iter().any(|b| matches!(b, Block::SubAgent(_)))
-            && !held.iter().any(|b| matches!(b, Block::AgentDone { .. }))
-        {
-            between = true;
+        let spawns = held
+            .iter()
+            .filter(|b| matches!(b, Block::SubAgent(_)))
+            .count();
+        let dones = held
+            .iter()
+            .filter(|b| matches!(b, Block::AgentDone { .. }))
+            .count();
+        if spawns == 2 && dones < 2 {
+            between += 1;
         }
         let mut run = SessionAccumulator::restore(
             adapter,
@@ -144,7 +188,7 @@ fn a_sub_agents_child_reads_the_same_from_every_resume_point() {
         );
     }
     assert!(
-        between,
-        "the test must resume with the spawn committed and its report not"
+        between >= 2,
+        "the test must resume with both spawns committed and a report not, at more than one point ({between})"
     );
 }
