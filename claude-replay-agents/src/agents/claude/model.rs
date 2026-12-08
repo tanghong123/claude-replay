@@ -1905,9 +1905,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // hong-devserver: 304 of the 3,381 such records in sub-agents, in 116 sub-agent
             // transcripts of 9 sessions, and none of the 11,001 in main sessions; every list holds
             // ONE entry and every `own` is true. The notice is drawn from its text, which these
-            // lists only index. REVISIT: a list longer than one (several notices joined into one
-            // record, which the card should then show apart), an `own` false (another agent's task
-            // reaching this one), or the keys in a main session.
+            // lists only index. #s918 (denali, clients 2.1.331 to 2.1.339): lists of up to 7 now,
+            // so each `<task-notification>` element of the text is read apart
+            // (`sidechain_notices`), which needs no list. REVISIT: an `own` false (another agent's
+            // task reaching this one), or the keys in a main session.
             "joinedNoticeLengths",
             "joinedNoticeOwn",
             "joinedNoticeRunIds",
@@ -6301,6 +6302,22 @@ fn decode_record(
                 msgs.push(m);
                 return;
             }
+            // #s918: a sub-agent told of its tasks: each agent's report a completion, each other
+            // notice its line (its whole text drew the client's preamble and the markup), the
+            // notices a record joins apart.
+            if let Some(found) = content.as_str().and_then(|s| sidechain_notices(v, true, s)) {
+                for el in found {
+                    if is_agent_notification(el) {
+                        msgs.push(completion_of(el));
+                    } else if let Some(text) = notice_line(el) {
+                        msgs.push(Message::SystemNote {
+                            text,
+                            kind: NoteKind::Plain,
+                        });
+                    }
+                }
+                return;
+            }
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
@@ -6442,20 +6459,7 @@ fn decode_record(
                 if op == QueueOpKind::Enqueue {
                     if let Some(c) = &content {
                         if is_agent_notification(c) {
-                            msgs.push(Message::Completion {
-                                tool_use_id: tag_inner(c, "tool-use-id")
-                                    .unwrap_or_default()
-                                    .to_string(),
-                                task_id: tag_inner(c, "task-id").unwrap_or_default().to_string(),
-                                status: tag_inner(c, "status").and_then(status_from_str),
-                                description: tag_inner(c, "summary")
-                                    .map(summary_description)
-                                    .unwrap_or_default(),
-                                result: tag_inner(c, "result")
-                                    .map(str::trim)
-                                    .filter(|r| !r.is_empty())
-                                    .map(str::to_string),
-                            });
+                            msgs.push(completion_of(c));
                         }
                     }
                 }
@@ -6575,6 +6579,19 @@ fn decode_record(
                     .collect();
                 if !paths.is_empty() {
                     msgs.push(Message::ImagePaths { paths });
+                }
+            } else if let Some(found) = a
+                .and_then(|a| a.get("prompt"))
+                .and_then(Value::as_str)
+                .and_then(|p| sidechain_notices(v, false, p))
+            {
+                // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
+                // all 5,202 measured): each agent's report a completion. Nothing else is drawn, as
+                // a root's pickup draws nothing.
+                for el in found {
+                    if is_agent_notification(el) {
+                        msgs.push(completion_of(el));
+                    }
                 }
             } else if let Some(note) = a.and_then(attachment_note) {
                 // A hook that FAILED or TIMED OUT (#236). Both arrive as attachments, but neither
@@ -8148,6 +8165,20 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     }
                     continue;
                 }
+                // #s918 mirror: a sub-agent told of its tasks.
+                if let Some(found) = content
+                    .as_str()
+                    .and_then(|s| sidechain_notices(&v, true, s))
+                {
+                    for el in found {
+                        if is_agent_notification(el) {
+                            out.push(agent_done_of(el));
+                        } else if let Some(line) = notice_line(el) {
+                            out.push(Block::ToolResult(line));
+                        }
+                    }
+                    continue;
+                }
                 note_reply_drift(&v);
                 if let Some(s) = content.as_str() {
                     if injection == Injected::CompactSummary {
@@ -8353,32 +8384,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             if is_agent_notification(c) {
                                 // Render the completion as its OWN event at this
                                 // position (the spawn stays "launched" up where it was
-                                // created). Type is copied from the matching spawn in a
-                                // post-enrich pass (`stamp_agent_done_types`).
-                                // #26 class: an unrecognized `<status>` word reads as the honest
-                                // terminal `Unknown`, never a false `Completed` (mirrors the
-                                // production fold in `replay.rs`).
-                                let status = tag_inner(c, "status")
-                                    .and_then(status_from_str)
-                                    .unwrap_or(AgentStatus::Unknown);
-                                let description = tag_inner(c, "summary")
-                                    .map(summary_description)
-                                    .unwrap_or_default();
-                                let result = tag_inner(c, "result")
-                                    .map(str::trim)
-                                    .filter(|r| !r.is_empty())
-                                    .map(str::to_string);
-                                let agent_id = tag_inner(c, "task-id")
-                                    .or_else(|| tag_inner(c, "tool-use-id"))
-                                    .unwrap_or_default()
-                                    .to_string();
-                                out.push(Block::AgentDone {
-                                    agent_id,
-                                    agent_type: String::new(),
-                                    description,
-                                    status,
-                                    result,
-                                });
+                                // created).
+                                out.push(agent_done_of(c));
                             }
                             let is_prose = is_queue_prose(c);
                             let marker_idx = if is_prose {
@@ -8535,6 +8542,17 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     out.push(Block::Attachment(att));
                                 }
                             }
+                        }
+                    }
+                } else if let Some(found) = a
+                    .and_then(|a| a.get("prompt"))
+                    .and_then(Value::as_str)
+                    .and_then(|p| sidechain_notices(&v, false, p))
+                {
+                    // #s918 mirror: a sub-agent's mid-turn pickup of its tasks' notices.
+                    for el in found {
+                        if is_agent_notification(el) {
+                            out.push(agent_done_of(el));
                         }
                     }
                 } else if let Some(note) = a.and_then(attachment_note) {
@@ -9623,6 +9641,97 @@ fn is_agent_notification(s: &str) -> bool {
         && tag_inner(s, "summary")
             .map(|sm| sm.trim_start().starts_with("Agent \""))
             .unwrap_or(false)
+}
+
+/// The whole `<task-notification>` elements a text holds, in order. A notice the client hands a
+/// sub-agent can join several in one record (#s374's `joinedNoticeLengths`: up to 7 on denali).
+fn notification_elements(s: &str) -> Vec<&str> {
+    const OPEN: &str = "<task-notification>";
+    const CLOSE: &str = "</task-notification>";
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(at) = rest.find(OPEN) {
+        let from = &rest[at..];
+        let Some(end) = from.find(CLOSE) else { break };
+        out.push(&from[..end + CLOSE.len()]);
+        rest = &from[end + CLOSE.len()..];
+    }
+    out
+}
+
+/// #s918: the notices a SUB-AGENT is handed of its own tasks, read where the client writes them.
+/// A root session is told of a background agent's end by the queue's `enqueue`, which the fold
+/// makes the completion; a sub-agent's transcript has no queue record at all, and is told only by
+/// the pickup: a meta `user` record of origin `task-notification` (`user_record`) or a
+/// `queued_command` attachment of `commandMode` `task-notification`. Measured on denali (clients
+/// 2.1.331 to 2.1.339): no queue-operation record in 1,471 sub-agent transcripts, every one of the
+/// 11 child reports there a sidechain pickup and none twice; every root report an enqueue beside
+/// its pickup, and no root record carrying one a sidechain record. So a SIDECHAIN pickup, and only
+/// one, is read here: `None` elsewhere, or where its text holds no whole element.
+fn sidechain_notices<'a>(v: &Value, user_record: bool, text: &'a str) -> Option<Vec<&'a str>> {
+    if v.get("isSidechain").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let pickup = if user_record {
+        v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
+    } else {
+        v.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
+            && v.pointer("/attachment/commandMode").and_then(Value::as_str)
+                == Some("task-notification")
+    };
+    let found = notification_elements(text);
+    (pickup && !found.is_empty()).then_some(found)
+}
+
+/// A notice's one line: its summary, else its status (what a root draws for a task's notice).
+fn notice_line(el: &str) -> Option<String> {
+    tag_inner(el, "summary")
+        .or_else(|| tag_inner(el, "status"))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
+/// An agent's report as the fold's completion: its id (`task-id`, else the spawn's
+/// `tool-use-id`), status, the summary's description and the result.
+fn completion_of(c: &str) -> Message {
+    Message::Completion {
+        tool_use_id: tag_inner(c, "tool-use-id").unwrap_or_default().to_string(),
+        task_id: tag_inner(c, "task-id").unwrap_or_default().to_string(),
+        status: tag_inner(c, "status").and_then(status_from_str),
+        description: tag_inner(c, "summary")
+            .map(summary_description)
+            .unwrap_or_default(),
+        result: tag_inner(c, "result")
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string),
+    }
+}
+
+/// The parse oracle's twin of [`completion_of`]: the `AgentDone` block itself. #26 class: an
+/// unrecognized `<status>` word reads as the honest terminal `Unknown`, never a false `Completed`
+/// (mirrors the production fold in `replay.rs`). Its type is copied from the matching spawn in a
+/// post-enrich pass (`stamp_agent_done_types`).
+#[cfg(test)]
+fn agent_done_of(c: &str) -> Block {
+    Block::AgentDone {
+        agent_id: tag_inner(c, "task-id")
+            .or_else(|| tag_inner(c, "tool-use-id"))
+            .unwrap_or_default()
+            .to_string(),
+        agent_type: String::new(),
+        description: tag_inner(c, "summary")
+            .map(summary_description)
+            .unwrap_or_default(),
+        status: tag_inner(c, "status")
+            .and_then(status_from_str)
+            .unwrap_or(AgentStatus::Unknown),
+        result: tag_inner(c, "result")
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string),
+    }
 }
 
 /// A queued message worth showing as a pending human turn — genuine prose, not a
@@ -12129,6 +12238,123 @@ mod tests {
             })
             .filter(|t| t.contains("Cross-session"))
             .collect()
+    }
+
+    /// #s918: a sub-agent is told of its own tasks only by the pickup: a meta `user` record of
+    /// origin `task-notification`, which can join several notices behind the client's preamble,
+    /// or, mid-turn, a `queued_command` attachment of that mode; never by the queue's enqueue a
+    /// root reads them from. On a sidechain each agent's report there is a completion, on both
+    /// parse paths, and each other notice is its line with no markup; the same records in a root
+    /// session read as they always did.
+    #[test]
+    fn a_sub_agent_reads_its_childrens_reports_from_the_pickup_on_both_parse_paths() {
+        use serde_json::{json, Value};
+        let at = |s: u32, ms: u32| format!("2026-12-08T10:{:02}:{:02}.{ms:03}Z", s / 60, s % 60);
+        let spawn = |call: &str, agent: &str, s: u32| {
+            [
+                json!({"type": "assistant", "timestamp": at(s, 0), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": call, "name": "Agent", "input": {"subagent_type": "general-purpose", "description": "survey", "prompt": "go", "run_in_background": true}}]}}),
+                json!({"type": "user", "timestamp": at(s, 500), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "Async agent launched successfully."}]}, "toolUseResult": {"agentId": agent, "status": "async_launched"}}),
+            ]
+        };
+        let report = |agent: &str, call: &str| {
+            format!("<task-notification>\n<task-id>{agent}</task-id>\n<tool-use-id>{call}</tool-use-id>\n<status>completed</status>\n<summary>Agent \"survey\" finished</summary>\n<result>all done</result>\n</task-notification>")
+        };
+        let bash = "<task-notification>\n<task-id>b918</task-id>\n<tool-use-id>toolu_b918</tool-use-id>\n<status>completed</status>\n<summary>Background command \"count-nests\" completed (exit code 0)</summary>\n</task-notification>";
+        let joined = format!(
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n{bash}\n{}",
+            report("ac918one", "toolu_c1")
+        );
+        let mut records = vec![
+            json!({"type": "user", "timestamp": at(0, 0), "message": {"role": "user", "content": "survey the nests"}}),
+        ];
+        records.extend(spawn("toolu_c1", "ac918one", 1));
+        records.extend(spawn("toolu_c2", "ac918two", 2));
+        records.extend([
+            json!({"type": "assistant", "timestamp": at(3, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both are running."}]}}),
+            json!({"type": "user", "timestamp": at(60, 0), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "joinedNoticeLengths": [190, 210], "joinedNoticeOwn": [true, true], "joinedNoticeRunIds": [null, null], "message": {"role": "user", "content": joined}}),
+            json!({"type": "assistant", "timestamp": at(61, 0), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/nests.txt"}}]}}),
+            json!({"type": "attachment", "timestamp": at(62, 0), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report("ac918two", "toolu_c2")}}),
+            json!({"type": "user", "timestamp": at(62, 100), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "3 nests"}]}}),
+            json!({"type": "assistant", "timestamp": at(63, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both reported."}]}}),
+        ]);
+        let jsonl = |side: bool| {
+            records
+                .iter()
+                .map(|r| {
+                    let mut r = r.clone();
+                    if side {
+                        let o = r.as_object_mut().unwrap();
+                        for (k, v) in [
+                            ("isSidechain", Value::from(true)),
+                            ("agentId", "a918".into()),
+                            ("sessionId", "s-s918".into()),
+                            ("version", "2.1.334".into()),
+                        ] {
+                            o.insert(k.into(), v);
+                        }
+                    }
+                    r.to_string() + "\n"
+                })
+                .collect::<String>()
+        };
+        let done = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::AgentDone {
+                        agent_id,
+                        agent_type,
+                        status,
+                        result,
+                        ..
+                    } => Some((
+                        agent_id.clone(),
+                        agent_type.clone(),
+                        *status,
+                        result.clone(),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let sub = both_paths(&jsonl(true));
+        let finished = |id: &str| {
+            (
+                id.to_string(),
+                "general-purpose".to_string(),
+                AgentStatus::Completed,
+                Some("all done".to_string()),
+            )
+        };
+        assert_eq!(
+            done(&sub),
+            [finished("ac918one"), finished("ac918two")],
+            "{sub:#?}"
+        );
+        let lines: Vec<&str> = sub
+            .iter()
+            .filter_map(|b| match b {
+                Block::ToolResult(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            ["Background command \"count-nests\" completed (exit code 0)"],
+            "the other notice is its line, the agent's report its completion alone: {sub:#?}"
+        );
+        let drawn = format!("{sub:?}");
+        assert!(
+            !drawn.contains("task-notification") && !drawn.contains("SYSTEM NOTIFICATION"),
+            "no markup and no preamble drawn: {drawn}"
+        );
+
+        let root = both_paths(&jsonl(false));
+        assert!(
+            done(&root).is_empty(),
+            "a root reads its reports from the queue's enqueue, never from a pickup: {root:#?}"
+        );
     }
 
     /// #s691 (Hong's choice on #s689): Claude Code's notice to the model about a message this
