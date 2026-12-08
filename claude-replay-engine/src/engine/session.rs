@@ -354,8 +354,9 @@ impl Session<Block> {
 /// `populate_sub_agent_transcripts`). An unmatched `AgentDone` (no spawn) is ignored, mirroring
 /// the retired `SessionIndex.agents`.
 /// Build the per-session sub-agent index from a block list: one entry per spawn, keyed by
-/// agent id, with status derived from the two durable events (spawn → running/async; a later
-/// `AgentDone` → terminal). The authoritative status source for renderers (they compute this
+/// agent id, with status derived from the durable events (spawn → running/async; a later
+/// `AgentDone` → terminal; a call that put a finished agent back to work → async again until its
+/// next `AgentDone`, #s912). The authoritative status source for renderers (they compute this
 /// from their own blocks) — the step off reading a mutated spawn block.
 pub fn build_sub_agents<B: std::borrow::Borrow<Block>>(
     blocks: &[B],
@@ -370,7 +371,9 @@ pub fn build_sub_agents<B: std::borrow::Borrow<Block>>(
 /// Fold ONE block (at its flat [`BlockIndex`] `at`) into a sub-agent map — the incremental unit
 /// [`build_sub_agents`] loops over. A spawn `SubAgent` (non-empty id) inserts an entry; a later
 /// `AgentDone` back-fills `done_at` and supersedes the status with the terminal one (two durable
-/// events). Lets the emit-and-drop / tier-b accumulator maintain the map as durable blocks emit,
+/// events); a call that resumed a finished agent ([`Block::resumed_agents`], #s912) makes it
+/// `AsyncLaunched` with no `done_at` until the next. Lets the emit-and-drop / tier-b accumulator
+/// maintain the map as durable blocks emit,
 /// so the full `Vec<Block>` need never be resident. Proven equal to `build_sub_agents`.
 pub(crate) fn push_sub_agent(map: &mut BTreeMap<AgentId, SubAgentMeta>, at: BlockIndex, b: &Block) {
     match b {
@@ -419,7 +422,7 @@ pub(crate) fn push_sub_agent(map: &mut BTreeMap<AgentId, SubAgentMeta>, at: Bloc
 /// [`SessionIndex`] / [`build_sub_agents`] — a cheap, always-current header a live consumer
 /// reads without rescanning the session. Counts match `count_turns` / `count_tools` over the
 /// display stream; `children` matches a block walk (order + duplicates), with `running` derived
-/// from the same two lifecycle events the sub-agent map uses.
+/// from the same lifecycle events the sub-agent map uses (spawn, report, and a resume, #s912).
 #[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionMeta {
     /// User turns — `#(UserText | Command)`.
@@ -473,7 +476,8 @@ pub struct ChildMeta {
     /// for every ordinary spawn, which is almost all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
-    /// `!spawn_status.is_terminal()`, cleared when a matching [`Block::AgentDone`] folds.
+    /// `!spawn_status.is_terminal()`, cleared when a matching [`Block::AgentDone`] folds and set
+    /// again by a call that resumed it ([`Block::resumed_agents`], #s912).
     pub running: bool,
 }
 

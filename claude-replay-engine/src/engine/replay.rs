@@ -186,6 +186,36 @@ pub struct Replayer<'a> {
     /// through the meta stream: a resume begins at a line that opens a turn, so the prompt's own
     /// line is folded again, its names with it.
     named: Option<(BlockIndex, Vec<String>)>,
+    /// When each sub-agent last reported in the current turn, by agent id (#s912): a call that
+    /// resumed it ([`Block::ToolUse`]'s `resumes`) and whose receipt is stamped no later than
+    /// that report belongs to the round the report ended, though the client wrote the report
+    /// first (measured: 6 of 645 receipts on denali came after their round's report in the file,
+    /// stamped 1.7 to 27.8 s before it; the rule takes back those 6 and no other). Cleared at
+    /// every block that opens a turn, so it never
+    /// reaches across a resume point and a resumed fold reads as a cold one; never carried
+    /// through the meta stream.
+    reported: HashMap<String, EpochSeconds>,
+}
+
+/// #s912: take back the resume a call's receipt read onto it when the agent has already reported
+/// at or after the receipt's time, so that report is the end of the round the call began. `now` is
+/// the receipt's line; with no time on either side nothing is taken back. `block` is the call the
+/// result just joined (a result joins its own `ToolUse`, never a run that holds it).
+fn drop_ended_resumes(
+    block: &mut Block,
+    reported: &HashMap<String, EpochSeconds>,
+    now: Option<EpochSeconds>,
+) {
+    if let Block::ToolUse { resumes, .. } = block {
+        let ended = resumes
+            .as_deref()
+            .and_then(|id| reported.get(id))
+            .zip(now)
+            .is_some_and(|(&said, now)| said >= now);
+        if ended {
+            *resumes = None;
+        }
+    }
 }
 
 /// #s355: a sub-agent a message went to, as the reader should read it: `sub-agent a29193b9`, with
@@ -342,6 +372,7 @@ impl<'a> Replayer<'a> {
             replies: Vec::new(),
             sandbox_on: false,
             named: None,
+            reported: HashMap::new(),
         }
     }
 
@@ -359,6 +390,7 @@ impl<'a> Replayer<'a> {
         let emitted_frontier = self.base + self.out.len();
         let mut patch_floor: Option<usize> = None;
         for m in messages {
+            let before = self.out.len();
             match m {
                 Message::LineStart(ts) => {
                     // Stamp over the resident window; `stamped` is logical, so translate by `base`.
@@ -449,6 +481,7 @@ impl<'a> Replayer<'a> {
                     let text = &crate::engine::ansi::strip_ansi(text).into_owned();
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
                         join_result(&mut self.out[rel], text, tur, *is_error);
+                        drop_ended_resumes(&mut self.out[rel], &self.reported, self.pending_ts);
                         note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         // The result may have filled the spawn's `agent_id`; refresh the map so a
                         // later `AgentDone` resolves the real id (not just the `tool_use_id`).
@@ -905,6 +938,9 @@ impl<'a> Replayer<'a> {
                         Some((real_id, ty)) => (real_id.clone(), ty.clone()),
                         None => (key, String::new()),
                     };
+                    if let Some(at) = self.pending_ts {
+                        self.reported.insert(agent_id.clone(), at);
+                    }
                     self.out.push(Block::AgentDone {
                         agent_id,
                         agent_type,
@@ -1029,6 +1065,14 @@ impl<'a> Replayer<'a> {
                         }
                     }
                 },
+            }
+            // #s912: the reports a receipt is weighed against are the current turn's.
+            if self
+                .out
+                .get(before..)
+                .is_some_and(|new| new.iter().any(Block::opens_turn))
+            {
+                self.reported.clear();
             }
         }
         self.finalize_completed();

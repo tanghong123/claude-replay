@@ -3032,10 +3032,10 @@ pub(super) struct ChildRef {
     pub(super) description: String,
     pub(super) agent_type: String,
     pub(super) source: Option<std::path::PathBuf>,
-    /// The spawn's own terminal status — set for a **synchronous** `Agent` spawn, whose
-    /// result (and `status: "completed"`) lands inline on its `tool_use` rather than as a
-    /// later `<task-notification>`. Async `Task` completion instead shows up as a separate
-    /// `AgentDone` block (see `done` in `agent_stream`); the running flag ORs both signals.
+    /// Whether the sub-agent index holds this agent finished: a **synchronous** `Agent` spawn's
+    /// result (and `status: "completed"`) lands inline on its `tool_use`, an async `Task`'s
+    /// completion is a later `AgentDone` block, and a call that put it back to work since opens
+    /// it again (#s912). The children's `running` flag is its negation.
     pub(super) terminal: bool,
 }
 

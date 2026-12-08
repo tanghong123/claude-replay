@@ -102,6 +102,51 @@ fn until_reported_again() -> Vec<String> {
     lines
 }
 
+/// The first round, up to the prompt that asks for another.
+fn first_round() -> Vec<String> {
+    let mut lines = until_resumed();
+    lines.truncate(lines.iter().position(|l| l.contains("toolu_send")).unwrap());
+    lines
+}
+
+/// As the client sometimes writes it: the resumed round's report is in the file before the call
+/// that began the round and its receipt, though stamped after them (measured on denali: 6 of 645
+/// receipts, stamped 1.7 to 27.8 s before the report written ahead of them).
+fn receipt_after_its_report() -> Vec<String> {
+    let mut lines = first_round();
+    lines.extend(report(9));
+    lines.extend(send("toolu_send", resumed_receipt(), 7));
+    lines.extend([reply(10), prompt("thanks", 11), reply(12)]);
+    lines
+}
+
+/// The usual order inside one turn: the first round's report arrives mid-turn, before the call.
+fn report_then_resume_in_one_turn() -> Vec<String> {
+    let mut lines = first_round();
+    lines.pop(); // the prompt
+    lines.pop(); // the report's dequeue
+    lines.pop(); // the report's enqueue
+    lines.extend([prompt("ask it for one more pass", 5)]);
+    lines.extend(report(6));
+    lines.extend(send("toolu_send", resumed_receipt(), 7));
+    lines.extend([reply(8), prompt("how is it going?", 9), reply(10)]);
+    lines
+}
+
+/// A report in an earlier turn is never weighed against a receipt, however the two are stamped,
+/// so a fold restored at the turn between them reads as a cold one does.
+fn report_a_turn_before_the_receipt() -> Vec<String> {
+    let mut lines = first_round();
+    lines.pop(); // the prompt
+    lines.pop(); // the report's dequeue
+    lines.pop(); // the report's enqueue
+    lines.extend(report(9));
+    lines.extend([prompt("ask it for one more pass", 10)]);
+    lines.extend(send("toolu_send", resumed_receipt(), 8));
+    lines.extend([reply(11), prompt("how is it going?", 12), reply(13)]);
+    lines
+}
+
 fn fold(lines: &[String]) -> SessionAccumulator {
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
     let mut acc = SessionAccumulator::new(adapter);
@@ -185,6 +230,38 @@ fn only_a_receipt_naming_the_resumed_agent_reopens_it() {
     }
 }
 
+/// A receipt stamped no later than a report of the same agent in its turn began the round that
+/// report ended, wherever the client wrote the two; a report stamped before the receipt is the
+/// round before it. And a receipt naming the agent only as `revivedAgentId`, the twin key, reopens
+/// it as `resumedAgentId` does.
+#[test]
+fn a_receipt_is_weighed_against_the_agents_reports_by_time() {
+    let late = fold(&receipt_after_its_report());
+    let blocks = late.fold().0;
+    assert_eq!(resumes(&blocks), [None], "{blocks:#?}");
+    assert!(build_sub_agents(&blocks)[AGENT].status.is_terminal());
+    assert!(!late.session_meta().children[0].running);
+
+    let usual = fold(&report_then_resume_in_one_turn());
+    let blocks = usual.fold().0;
+    assert_eq!(resumes(&blocks), [Some(AGENT.to_string())], "{blocks:#?}");
+    assert!(usual.session_meta().children[0].running);
+
+    let mut lines = until_resumed();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("\"toolu_send\"") && l.contains("toolUseResult"))
+        .unwrap();
+    lines[at] = result(
+        "toolu_send",
+        json!({"success": true, "message": "Resuming agent a5e1f0c", "revivedAgentId": AGENT}),
+        7,
+    );
+    let twin = fold(&lines);
+    assert_eq!(resumes(&twin.fold().0), [Some(AGENT.to_string())]);
+    assert!(twin.session_meta().children[0].running);
+}
+
 /// A fold restored from a cache at any resume point reads the agent as a cold fold does: running
 /// between the resume and the next report, ended after it. A point after the resuming turn
 /// committed and before the second report is the one only `AgentEvent::Resumed` gets right.
@@ -192,7 +269,13 @@ fn only_a_receipt_naming_the_resumed_agent_reopens_it() {
 fn a_resumed_agent_reads_the_same_from_every_resume_point() {
     use claude_replay_engine::engine::{meta_stream::align, session::InMemoryStore};
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
-    for lines in [until_resumed(), until_reported_again()] {
+    for (lines, reopens) in [
+        (until_resumed(), true),
+        (until_reported_again(), true),
+        (report_then_resume_in_one_turn(), true),
+        (report_a_turn_before_the_receipt(), true),
+        (receipt_after_its_report(), false),
+    ] {
         let cold = fold(&lines);
         let expected = cold.fold().0;
         let expected_meta = cold.session_meta();
@@ -255,9 +338,10 @@ fn a_resumed_agent_reads_the_same_from_every_resume_point() {
                 "header resumed at line {split}"
             );
         }
-        assert!(
-            between,
-            "the test must resume with the resuming call committed and its report not"
+        assert_eq!(
+            between, reopens,
+            "a set that reopens the agent must resume with the resuming call committed and its \
+             report not; one that does not must never read a call that resumes"
         );
     }
 }

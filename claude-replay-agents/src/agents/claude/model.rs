@@ -3394,14 +3394,20 @@ const TOOL_RESULT_READ: &[&str] = &[
     "persistedOutputPath",
     "persistedOutputSize",
     // #s912: moved OFF the ignored list, deliberately. A SendMessage that put a stopped sub-agent
-    // back to work names it here (#s181: `revivedAgentId` beside it, equal, still ignored); read
-    // onto the call (`ToolUse::resumes`), so the agent reads as running until its next report.
+    // back to work names it here, read onto the call (`ToolUse::resumes`), so the agent reads as
+    // running until its next report. #s181 (client 2.1.303): the receipt is `{success, message,
+    // resumedAgentId, revivedAgentId, pin}`, the two ids equal (8 of 8 then; 0 of 647 differ or
+    // stand alone on denali, 2026-12-08); `revivedAgentId` is read where `resumedAgentId` is
+    // missing, in case one replaces the other. #s456 (client 2.1.322): a SendMessage that waited
+    // for the resumed agent's report carries neither (`inlineHandback` instead).
     "resumedAgentId",
     // #s126: moved OFF the ignored list, deliberately. Beside a non-zero `exitCode` (Qwenwork
     // 1.1.59) it is the client saying the exit was not a failure ("No matches found" for a grep's
     // exit 1): the call is Completed and its card opens with the phrase (`interpreted_exit`).
     // Claude Code writes it with no `exitCode`, and those cards are unchanged.
     "returnCodeInterpretation",
+    // #s912: `resumedAgentId`'s twin, read where it is missing (see there).
+    "revivedAgentId",
     "state",
     "stderr",
     "stdout",
@@ -3669,14 +3675,6 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "result",
     "results",
     "retrieval_status",
-    // #s181 (client 2.1.303, 8 SendMessage results in one session, measured 2026-10-19): the result
-    // is now `{success, message, resumedAgentId, revivedAgentId, pin}`, and `revivedAgentId` equals
-    // `resumedAgentId` in all 8. The receipt the card draws (the tool_result text) already says
-    // "Resuming agent" with the short id. REVISIT: the two differ, or `resumedAgentId` stops
-    // arriving (a rename completing). #s456 (client 2.1.322): a SendMessage that waited for the
-    // resumed agent's report carries neither (`inlineHandback` instead), while the plain resume
-    // receipt in the same client still carries both, equal; so no rename yet.
-    "revivedAgentId",
     "runId",
     // #s801 (client 2.1.333; 3 Agent results on hong-devserver over 2026-12-01 and -02, each a
     // `web-fetch` sub-agent's, completed, `harnessNoteCount` 0 and `harnessTailCount` 1): the note
@@ -5577,10 +5575,17 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             // carry `resumedAgentId`, and a later report of that agent follows in all but one (its
             // session still running); a message to a busy agent is queued for it and carries
             // none, and one that waited for the report (`inlineHandback`, #s456) carries none.
+            // `revivedAgentId` beside it has always been equal (0 of 647 differ or stand alone);
+            // it is read where `resumedAgentId` is missing, so a rename to it keeps working. The
+            // fold takes the resume back where the agent's report is stamped after the receipt.
+            let named = |key| {
+                tur.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.trim().is_empty())
+            };
             *resumes = (name == "SendMessage" && !send_failed(txt, tur))
-                .then(|| tur.get("resumedAgentId").and_then(Value::as_str))
+                .then(|| named("resumedAgentId").or_else(|| named("revivedAgentId")))
                 .flatten()
-                .filter(|id| !id.trim().is_empty())
                 .map(String::from);
             // #s17 (Qwenwork 1.1.32): its Bash result records the command's exit code, so the head
             // shows it as a Codex head does — `exit N`, a failure when non-zero — and a Qwenwork
