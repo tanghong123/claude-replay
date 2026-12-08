@@ -80,16 +80,74 @@ fn the_map_names_every_note_and_no_note_that_is_missing() {
     );
 }
 
+/// Every path a text names after an `@` that would load one of this repository's docs: a
+/// relative path into `docs/`, or a path of any form (absolute, `~`, relative) naming
+/// `docs/notes/`. It reads every `@`, inside code spans too, which only errs toward refusing.
+fn doc_imports(text: &str) -> Vec<String> {
+    const ENDS_PATH: &[char] = &['`', '"', '\'', '(', ')', '<', '>', '[', ']'];
+    text.match_indices('@')
+        .filter_map(|(at, _)| {
+            let rest = &text[at + 1..];
+            let end = rest
+                .find(|c: char| c.is_whitespace() || ENDS_PATH.contains(&c))
+                .unwrap_or(rest.len());
+            let path = rest[..end].trim_end_matches(['.', ',', ';', ':']);
+            let relative = path.trim_start_matches("./");
+            (relative.starts_with("docs/") || path.contains("docs/notes/"))
+                .then(|| path.to_string())
+        })
+        .collect()
+}
+
 #[test]
 fn no_note_is_imported_into_every_session() {
     // Claude Code inlines a file named after an `@` when it loads CLAUDE.md, which would put
     // the note back into every session. Name a note as a plain path instead.
-    let text = read("CLAUDE.md");
-    for import in ["@docs/", "@./docs/"] {
-        assert!(
-            !text.contains(import),
-            "CLAUDE.md imports a note with `{import}`: name it as a plain path. {WHERE_DETAIL_GOES}"
-        );
+    let imports = doc_imports(&read("CLAUDE.md"));
+    assert!(
+        imports.is_empty(),
+        "CLAUDE.md imports {imports:?} with an `@`: name a note as a plain path. \
+         {WHERE_DETAIL_GOES}"
+    );
+}
+
+#[test]
+fn an_import_of_a_note_is_refused_in_any_form() {
+    for (text, path) in [
+        ("@docs/notes/phone.md", "docs/notes/phone.md"),
+        ("see @./docs/notes/phone.md.", "./docs/notes/phone.md"),
+        (
+            "@../claude-replay/docs/notes/phone.md",
+            "../claude-replay/docs/notes/phone.md",
+        ),
+        (
+            "(@~/code/claude-replay/docs/notes/phone.md)",
+            "~/code/claude-replay/docs/notes/phone.md",
+        ),
+        (
+            "@/Users/x/code/claude-replay/docs/notes/phone.md",
+            "/Users/x/code/claude-replay/docs/notes/phone.md",
+        ),
+        ("`@docs/notes/phone.md`", "docs/notes/phone.md"),
+        (
+            "@docs/adapter-rendering-validation.md",
+            "docs/adapter-rendering-validation.md",
+        ),
+    ] {
+        assert_eq!(doc_imports(text), [path], "{text}");
+    }
+}
+
+#[test]
+fn an_import_of_anything_else_and_a_plain_path_pass() {
+    for text in [
+        "@~/.claude/claude-replay/internal.md",
+        "read `docs/notes/phone.md` first",
+        "refuses an `@` import of a note",
+        "@anthropic-ai/sdk and @name",
+        "@~/code/other/docs/guide.md",
+    ] {
+        assert!(doc_imports(text).is_empty(), "{text}");
     }
 }
 

@@ -2,9 +2,8 @@
 
 Which panes may be typed into and when (another session beside it, an agent below another, the terminal's foreground, a dialog open), the tmux and herdr sends and what each reads before typing and before Enter, images through herdr, and answering a dialog from the compose box. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
 
-A
-send into a pane beside another live session in the project is allowed only for a HERDR pane whose
-process's record names the session (the owner's decision s271: herdr checks the pane's session
+A send into a pane beside another live session in the project is allowed only for a HERDR pane
+whose process's record names the session (the owner's decision s271: herdr checks the pane's session
 again before typing; a `claude` started through a pty wrapper in tmux inherits its starter's
 `TMUX_PANE`); a tmux pane and background resume keep the one-live-session rule. That check holds
 only while one agent reads the pane: a `claude` an agent starts from its Bash through a pty wrapper

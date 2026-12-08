@@ -52,8 +52,9 @@ import of a note, which would load it into every session again.
   index, search on the server): `docs/notes/loading-records.md`
 - The session list: how a session's state is decided (the client's own waits, herdr's status), the
   filter, several machines: `docs/notes/session-list.md`
-- Which process runs which session (`index.rs` `link()`, process records, panes, one-shots, workers,
-  side sessions, forks and branches, `session_processes`): `docs/notes/sessions-and-processes.md`
+- Which process runs which session (`index.rs` `link()`, process records, moved and parked sessions,
+  one-shots, workers, side sessions, forks and branches, the bounded probes, `session_processes`):
+  `docs/notes/sessions-and-processes.md`
 - Which panes may be typed into and when, the tmux and herdr sends, images, answering a dialog:
   `docs/notes/sending.md`
 - `agent-monitor relay`: `docs/notes/relay.md`
@@ -92,6 +93,9 @@ review this way. Design fixtures are written by hand.
   one row in `SHARED` (`app-shell.md`).
 - **The session view reaches the page only through `viewRoot`, and the app's chrome through `page`**,
   never `document`, and it draws no class the collaboration app styles (`app-shell.md`).
+- **The shell's styles never reach into a guest.** A rule for the shell's chrome that names a
+  generic class (`.topbar`, `.iconbtn`) is scoped to the shell's own element: mdrev's toolbar in the
+  pane is a `header.topbar` too, and `#app .topbar` outranked mdrev's own rules (`phone.md`).
 - **A phone is one media query, `PHONE_QUERY`** (`shared/capabilities.js`), written in both
   stylesheets and read by every JS check. Every `min-width` rule also carries
   `(min-height:501px)` or `(pointer:fine)`, unless it is `WIDE_PHONE_QUERY` exactly (`phone.md`).
@@ -116,11 +120,14 @@ review this way. Design fixtures are written by hand.
   touch the signing key or the policies on disk: they get fixed values, under `cfg(test)` or, for
   claude-monitor's, its `hermetic-tests` feature, which only dev-dependencies enable since with it
   every stamp is forgeable (`local-files.md`, `qoderwork.md`, `messages-from-others.md`, `relay.md`).
+- **A test's fake secret is assembled at run time**, never written whole: CI's `secrets` check runs
+  gitleaks over every commit, so a key-shaped literal fails it even in a fixture (`local-files.md`).
 - **A case whose failure is a queued bug carries `known_red_<task>`**, which the gate skips until the
   fix removes the marker. The case is never weakened (`browser-tests.md`).
 - **A viewport bug is reproduced from the shortest synthetic transcript that shows it** before it
   is fixed. A saved history fixture carries kinds, heights, indices, turns and timings, never
-  content (`viewport.md`).
+  content. A scroll or viewport change to `export.js` or `codex-ui/` extends the scenarios
+  (`viewport.md`).
 
 ## The monitor's page
 `agent-monitor` serves one frontend, the app shell (`claude-monitor/src/ui.rs` and
