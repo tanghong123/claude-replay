@@ -6590,8 +6590,10 @@ fn decode_record(
                 .and_then(|p| sidechain_notices(v, false, p))
             {
                 // #s918: a sub-agent's mid-turn pickup of its tasks' notices (a string prompt in
-                // all 5,202 measured): each agent's report a completion. Nothing else is drawn, as
-                // a root's pickup draws nothing.
+                // all 5,202 measured): each agent's report a completion. Nothing else is drawn,
+                // as before and as a root's pickup draws nothing: a line here would end the run of
+                // calls it sits in (measured on one sub-agent, 66 notices cut 11 runs into 36).
+                // How such a notice should show is a task of its own.
                 for el in found {
                     if is_agent_notification(el) {
                         msgs.push(completion_of(el));
@@ -12296,8 +12298,9 @@ mod tests {
             json!({"type": "assistant", "timestamp": at(3, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both are running."}]}}),
             json!({"type": "user", "timestamp": at(60, 0), "isMeta": true, "origin": {"kind": "task-notification", "producer": "session-task"}, "joinedNoticeLengths": [190, 120, 210], "joinedNoticeOwn": [true, true, true], "joinedNoticeRunIds": [null, null, null], "message": {"role": "user", "content": joined}}),
             json!({"type": "assistant", "timestamp": at(61, 0), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/nests.txt"}}]}}),
-            // Mid-turn: the attachment ends the agent and draws nothing, its Bash notice included.
-            json!({"type": "attachment", "timestamp": at(62, 0), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": format!("{bash}\n{}", report("ac918two", "toolu_c2"))}}),
+            // Mid-turn, the attachment's agent's report ends the agent and its Bash notice draws
+            // nothing. Stamped, as every real one is, before the record written ahead of it.
+            json!({"type": "attachment", "timestamp": at(60, 500), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": format!("{}\n{}", bash.replace("count-nests", "recount"), report("ac918two", "toolu_c2"))}}),
             json!({"type": "user", "timestamp": at(62, 100), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "3 nests"}]}}),
             json!({"type": "assistant", "timestamp": at(63, 0), "message": {"role": "assistant", "content": [{"type": "text", "text": "Both reported."}]}}),
             json!({"type": "user", "timestamp": at(600, 0), "isMeta": true, "origin": {"kind": "task-notification"}, "joinedNoticeLengths": [150], "joinedNoticeOwn": [false], "joinedNoticeRunIds": [null], "message": {"role": "user", "content": checkin}}),

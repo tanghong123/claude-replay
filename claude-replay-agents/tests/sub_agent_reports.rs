@@ -67,8 +67,10 @@ fn transcript() -> Vec<String> {
         side(
             json!({"type": "assistant", "timestamp": at(50), "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": "Read", "input": {"file_path": "/tmp/skua/shore.txt"}}]}}),
         ),
+        // Stamped when the report was queued, before the call written ahead of it, as every one
+        // of the 5,203 on denali is.
         side(
-            json!({"type": "attachment", "timestamp": at(51), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report(TWO, "toolu_c2")}}),
+            json!({"type": "attachment", "timestamp": at(49), "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": report(TWO, "toolu_c2")}}),
         ),
         side(
             json!({"type": "user", "timestamp": at(52), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r1", "content": "2 nests"}]}}),
