@@ -575,7 +575,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// with no run open it is its own line. The meta record's, between turns, stay the plain lines
 /// they were in v122. A v122 fold draws nothing of a mid-turn notice, and its blocks hold no
 /// `TaskNotice`.
-pub const FOLD_VERSION: u16 = 123;
+///
+/// v124: #s922 — a Claude reply flagged `closesQuietTurn` (client 2.1.339) whose only text is the
+/// placeholder "No response requested." folds to the client's note (`NoteKind::ClientReply`, a
+/// `Block::ToolResult`), as #s499's placeholder does. A v123 fold holds the model's as prose.
+pub const FOLD_VERSION: u16 = 124;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

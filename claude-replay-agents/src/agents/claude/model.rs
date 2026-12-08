@@ -129,14 +129,19 @@ fn cut_off_text(v: &Value, content: &[Value], phase: Option<AssistantPhase>) -> 
 /// does not qualify: an imported conversation carries it on replies the model really wrote.
 /// `handedOff` is read here as the client reads it, though not yet met, and is left out of the
 /// record-key census on purpose, so its first appearance is still reported (the census's REVISIT).
+///
+/// #s922 (client 2.1.339): a reply flagged `closesQuietTurn`, whose only text is that same
+/// placeholder, is one too, whoever wrote it. The client flags the reply that closes a turn it
+/// opened by itself (a background task's notice, a peer's message) when the agent had nothing to
+/// say; the model writes most of them (169 of 187 on denali), and as prose they were the agent's
+/// words between the notices. The flag is the client now counting the model's placeholder as no
+/// answer, and Hong chose to draw it so (#s927, "Draw it as a quiet note"). A flagged reply with
+/// any other text stays prose, an unflagged one the model wrote stays prose as before, and a
+/// flagged one a caller handed in (`madeBy` "input", or `handedOff`) stays prose as #s499 keeps it.
 fn client_reply(v: &Value, content: &[Value]) -> Option<Vec<String>> {
-    if v.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>")
-        || v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
+    if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
         || v.get("handedOff").and_then(Value::as_bool) == Some(true)
-        || !matches!(
-            v.get("madeBy").and_then(Value::as_str),
-            None | Some("other")
-        )
+        || v.get("madeBy").and_then(Value::as_str) == Some("input")
     {
         return None;
     }
@@ -151,8 +156,21 @@ fn client_reply(v: &Value, content: &[Value]) -> Option<Vec<String>> {
             }
         }
     }
-    (!texts.is_empty()).then_some(texts)
+    if texts.is_empty() {
+        return None;
+    }
+    let placeholder = v.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>")
+        && matches!(
+            v.get("madeBy").and_then(Value::as_str),
+            None | Some("other")
+        );
+    let quiet = v.get("closesQuietTurn").and_then(Value::as_bool) == Some(true)
+        && texts.iter().all(|t| t.trim() == NO_RESPONSE);
+    (placeholder || quiet).then_some(texts)
 }
+
+/// The placeholder Claude Code writes for a reply with nothing in it (#s499, #s922).
+const NO_RESPONSE: &str = "No response requested.";
 
 /// A reply the safety classifier STOPPED (#s378), if this assistant record is one: `stop_reason`
 /// `refusal` on a record that is not the client's own error message (#286's synthetic one says so
@@ -2525,13 +2543,17 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // one a turn a peer's message opened; most follow their opener directly, some after
             // calls. 169 are the model's (`madeBy` "model", usage spent), each exactly the
             // placeholder "No response requested."; 18 are the client's (`<synthetic>`, `madeBy`
-            // "other", zero usage, written in pairs), 11 the placeholder and 7 empty. Unread: the
-            // client's placeholder is its note by #s499's rule, and the model's stays its prose;
-            // whether a flagged reply of the model's draws as a quiet note instead changes the
-            // public `--json` stream and is Hong's (#s927). REVISIT: (1) a value other than
-            // `true`; (2) the key on a record with a call
-            // or thinking, or on a sub-agent's record; (3) a flagged reply whose text is more
-            // than the placeholder (hong-devserver's review saw replies "opening with" it).
+            // "other", zero usage, written in pairs), 11 the placeholder and 7 empty. READ by
+            // `client_reply`, as Hong chose on #s927 ("Draw it as a quiet note"): a flagged reply
+            // whose only text is the placeholder is the client's note, whoever wrote it, as #s499
+            // draws the placeholder the client writes (a quiet result line, `--json` kind "tool"),
+            // still the turn's last word to the state signals (#s924 takes up the card). Any other
+            // flagged text stays prose, and so does a flagged placeholder a caller handed in
+            // (`madeBy` "input", or `handedOff`), as #s499 keeps one. Its usage is priced as
+            // before: the metrics fold reads the raw record. REVISIT: (1) a value other than
+            // `true`; (2) the key on a record with a call or thinking, or on a sub-agent's record;
+            // (3) a flagged reply whose text is more than the placeholder (hong-devserver's review
+            // saw replies "opening with" it), drawn as prose; (4) one handed in, drawn as prose.
             "closesQuietTurn",
         ],
     ),
@@ -16917,6 +16939,156 @@ mod tests {
             "{blocks:#?}"
         );
         assert_eq!(blocks, parse_main(jsonl.lines(), &mut Vec::new()));
+    }
+
+    /// #s922: Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened
+    /// by itself, here for a background command's notice, when the agent had nothing to say. A
+    /// flagged reply whose only text is the placeholder is the client's note, as #s499 draws the
+    /// one the client writes, on both parse paths, whoever wrote it: the model (a real model, usage
+    /// spent) or the client (`<synthetic>`, written with an empty twin). Around it nothing moves:
+    /// a flagged reply with more than the placeholder or with other words is prose, the model's
+    /// unflagged placeholder is prose (#s499), and the real answer before it is prose. Neither key
+    /// of 2.1.339 is reported. Fixtures by hand.
+    #[test]
+    fn a_reply_closing_a_quiet_turn_is_the_clients_note() {
+        const NOTE: &str = "No response requested.";
+        let at = |s: u32| format!("2026-12-08T10:00:{s:02}.000Z");
+        let prompt = |sid: &str| {
+            format!(
+                r#"{{"type":"user","version":"2.1.339","sessionId":"{sid}","uuid":"u1","timestamp":"{}","promptSource":"typed","turnOrigin":"human","origin":{{"kind":"human"}},"message":{{"role":"user","content":"count the tern nests"}}}}"#,
+                at(0)
+            )
+        };
+        let reply = |sid: &str, uuid: &str, s: u32, extra: &str, model: &str, text: &str| {
+            format!(
+                r#"{{"type":"assistant","version":"2.1.339","sessionId":"{sid}","uuid":"{uuid}",{extra}"timestamp":"{}","message":{{"id":"msg_{uuid}","role":"assistant","model":"{model}","stop_reason":"end_turn","usage":{{"input_tokens":3,"output_tokens":5}},"content":[{{"type":"text","text":"{text}"}}]}}}}"#,
+                at(s)
+            )
+        };
+        let notice = |sid: &str| {
+            format!(
+                r#"{{"type":"user","version":"2.1.339","sessionId":"{sid}","uuid":"u2","timestamp":"{}","promptSource":"system","turnOrigin":"task_notification","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"<task-notification>\n<task-id>b922</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}}}"#,
+                at(30)
+            )
+        };
+        const MODEL: &str = r#""madeBy":"model","closesQuietTurn":true,"#;
+        const CLIENT: &str = r#""madeBy":"other","closesQuietTurn":true,"#;
+        let prose = |blocks: &[Block], want: &str| {
+            blocks.iter().any(|b| {
+                matches!(b, Block::AssistantText(t) | Block::AssistantMessage { text: t, .. } if t == want)
+            })
+        };
+        unknown_watch_keys(true);
+        for (shape, sid, closers) in [
+            (
+                "the model's closer",
+                "s-s922a",
+                vec![reply("s-s922a", "a2", 31, MODEL, "claude-opus-5-5", NOTE)],
+            ),
+            (
+                "the client's closer and its empty twin",
+                "s-s922b",
+                vec![
+                    reply("s-s922b", "a2", 31, CLIENT, "<synthetic>", NOTE),
+                    reply("s-s922b", "a3", 31, CLIENT, "<synthetic>", ""),
+                ],
+            ),
+        ] {
+            let mut lines = vec![
+                prompt(sid),
+                reply(
+                    sid,
+                    "a1",
+                    5,
+                    r#""madeBy":"model","#,
+                    "claude-opus-5-5",
+                    "Counting.",
+                ),
+                notice(sid),
+            ];
+            lines.extend(closers);
+            let jsonl = lines.join("\n");
+            let messages = tokenize(jsonl.lines());
+            let notes = messages
+                .iter()
+                .filter(|m| {
+                    matches!(m, Message::SystemNote { text, kind: NoteKind::ClientReply } if text == NOTE)
+                })
+                .count();
+            assert_eq!(notes, 1, "{shape}: one client note: {messages:?}");
+            let blocks = parse(&jsonl);
+            assert!(
+                blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::ToolResult(t) if t == NOTE)),
+                "{shape}: drawn as a note: {blocks:#?}"
+            );
+            assert!(
+                !prose(&blocks, NOTE),
+                "{shape}: never the agent's prose: {blocks:#?}"
+            );
+            assert!(
+                prose(&blocks, "Counting."),
+                "{shape}: the real answer is prose: {blocks:#?}"
+            );
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "{shape}: both parse paths agree"
+            );
+            let seen: Vec<_> = unknown_shapes()
+                .into_iter()
+                .filter(|s| s.example.as_deref() == Some(sid))
+                .collect();
+            assert!(seen.is_empty(), "{shape}: nothing reported: {seen:?}");
+        }
+
+        // What the client does not count as a quiet closer stays the agent's prose, and so does
+        // a flagged placeholder a caller handed in, as #s499 keeps one.
+        let more = format!("{NOTE} The count is forty.");
+        for (shape, extra, text) in [
+            (
+                "a flagged reply with more than the placeholder",
+                MODEL,
+                more.as_str(),
+            ),
+            ("a flagged reply with other words", MODEL, "Forty nests."),
+            (
+                "the model's unflagged placeholder",
+                r#""madeBy":"model","#,
+                NOTE,
+            ),
+            (
+                "a flagged placeholder a caller handed in",
+                r#""madeBy":"input","closesQuietTurn":true,"#,
+                NOTE,
+            ),
+            (
+                "a flagged placeholder marked handed off",
+                r#""madeBy":"model","handedOff":true,"closesQuietTurn":true,"#,
+                NOTE,
+            ),
+        ] {
+            let jsonl = [
+                prompt("s-s922c"),
+                notice("s-s922c"),
+                reply("s-s922c", "a2", 31, extra, "claude-opus-5-5", text),
+            ]
+            .join("\n");
+            let blocks = parse(&jsonl);
+            assert!(prose(&blocks, text), "{shape}: prose: {blocks:#?}");
+            assert!(
+                !blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::ToolResult(t) if t == text)),
+                "{shape}: not a note: {blocks:#?}"
+            );
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "{shape}: both parse paths agree"
+            );
+        }
     }
 
     /// #s328: 2.1.314's typed kind on an API error record is known, not reported while the sweep

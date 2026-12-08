@@ -1654,8 +1654,22 @@ fn tail_pulse_reads_a_reply_the_client_wrote_as_the_turn_s_last_word() {
         )
     };
     let error = r#"{"type":"assistant","version":"2.1.325","sessionId":"s-s499","uuid":"a0","madeBy":"other","isApiErrorMessage":true,"error":"server_error","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Connection error."}]}}"#;
+    // #s922: the model's reply closing a turn a background notice opened, flagged by 2.1.339,
+    // reads as the placeholder did when it was prose: the card is left as it was.
+    let notice = r#"{"type":"user","version":"2.1.339","sessionId":"s-s499","uuid":"u2","timestamp":"2026-11-14T10:00:30Z","promptSource":"system","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b922</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}"#;
+    let quiet = format!(
+        r#"{{"type":"assistant","version":"2.1.339","sessionId":"s-s499","uuid":"a2","madeBy":"model","closesQuietTurn":true,"timestamp":"2026-11-14T10:00:31Z","message":{{"id":"msg_q1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{{"input_tokens":3,"output_tokens":5}},"content":[{{"type":"text","text":"{NOTE}"}}]}}}}"#
+    );
     let file = |lines: &[String]| tmp1(&(lines.join("\n") + "\n"));
     for (shape, lines) in [
+        (
+            "2.1.339, the model's quiet closer",
+            vec![
+                prompt("2.1.339", "count the tern nests"),
+                notice.to_string(),
+                quiet.clone(),
+            ],
+        ),
         (
             "2.1.325, madeBy other",
             vec![
