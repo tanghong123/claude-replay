@@ -4963,7 +4963,9 @@ function stepHead(delta) {
   // this shell used to scroll the head in by its nearest edge, instantly.
   const r = heads[next].getBoundingClientRect(), v = viewport.scroller.getBoundingClientRect();
   if (r.top < v.top + 100 || r.bottom > v.bottom - 60) viewport.reveal(heads[next], { top: 160, smooth: true, intent: true });
-  else viewport.markIntent();
+  // A head already in view moves nothing, so it is no move of the reader's (#s905), as on the
+  // classic page, which stamps nothing there.
+  else viewport.markIntent(undefined, false);
 }
 function pageTranscript(direction) {
   viewport.pageBy(direction, { intent: true });
