@@ -2398,4 +2398,4 @@
 :where(#sessionView) .agent-state.waiting{background:transparent;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--primary) 72%,var(--sub))}
 :where(#sessionView) .outline-stat-item.waiting{color:color-mix(in srgb,var(--primary) 68%,var(--sub))}
 :where(#sessionView) .outline-stat-item.waiting .outline-stat-dot{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 72%,var(--sub))}
-:where(#sessionView) .renderer[data-state="waiting"] .renderer-state{color:color-mix(in srgb,var(--primary) 70%,var(--sub))}
+:where(#sessionView) .renderer[data-state="waiting"] .renderer-state{width:auto;height:20px;color:color-mix(in srgb,var(--primary) 70%,var(--sub));font:10px/20px var(--mono);letter-spacing:0}

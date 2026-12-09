@@ -2543,8 +2543,8 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    choice on #s919). Its row's dot is a still ring in the running colour: not the running fill (it
    is idle), not the done grey (it will report again); its line says "waiting" too, since a touch
    screen shows no hover. The Agents head counts it as its own item, and its report's pill wears
-   the same ring's colour, apart from a finished report's faint text. */
+   the same ring's colour, apart from a finished report's faint text, at a finished pill's size. */
 .agent-state.waiting{background:transparent;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--primary) 72%,var(--sub))}
 .outline-stat-item.waiting{color:color-mix(in srgb,var(--primary) 68%,var(--sub))}
 .outline-stat-item.waiting .outline-stat-dot{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 72%,var(--sub))}
-.renderer[data-state="waiting"] .renderer-state{color:color-mix(in srgb,var(--primary) 70%,var(--sub))}
+.renderer[data-state="waiting"] .renderer-state{width:auto;height:20px;color:color-mix(in srgb,var(--primary) 70%,var(--sub));font:10px/20px var(--mono);letter-spacing:0}

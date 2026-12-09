@@ -4175,7 +4175,8 @@ function drawOutline(arrangement) {
 const LIVE_ONLY_PANES = { agents: "running and waiting sub-agents" };
 /** The Tasks pane's sub-rows: one per state a reader distinguishes (#218). The keys are the pane's
  *  own group keys, so the menu and the grouping cannot drift apart. Agents keeps a single box,
- *  because a sub-agent is running or it is finished and one box already says which. */
+ *  because a sub-agent is finished or not (running, or waiting until its next report, #s929),
+ *  and one box already says which. */
 const TASK_GROUP_ROWS = [
   { key: "in_progress", label: "Running" },
   { key: "pending", label: "Pending" },

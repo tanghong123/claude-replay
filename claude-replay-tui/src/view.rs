@@ -503,7 +503,8 @@ impl View {
         self.descended = d;
     }
     /// Direct sub-agents of THIS node that are still running (spawned, no terminal
-    /// status) — gates the `a active N` footer label and the `a` popup, node-scoped.
+    /// status), node-scoped. A waiting one is not counted; `popup_agent_rows` lists both and
+    /// gates the footer label and the `a` popup (#s929).
     pub fn active_children(&self) -> usize {
         self.active_agent_indices().len()
     }
@@ -2103,7 +2104,7 @@ fn render_agents_popup(f: &mut Frame, area: Rect, rows: &[(String, bool)], sel: 
     let running = rows.len() - waiting;
     lines.push(Line::from(Span::styled(
         pad(if waiting > 0 {
-            format!(" active sub-agents of this session — {running} running · {waiting} waiting")
+            format!(" sub-agents of this session — {running} running · {waiting} waiting")
         } else {
             format!(" active sub-agents of this session — {running} running")
         }),
