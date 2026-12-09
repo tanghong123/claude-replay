@@ -66,6 +66,17 @@ timings — `history_fixtures_carry_no_content` refuses a uuid, a path or prose)
 like `sandbox_walk_classic_replays` (or `sandbox_runaway_classic_live_replays` for a tail that
 grew while the reader moved: the deltas replay as timed appends; a records-by-turn open, #s277, opens
 records by turn and lets in a piece of the head per recorded fill: `sandbox_fill_walk_app_replays`).
+**A touch glide absorbs the engine's corrections into the top pad from the finger's first move**
+(#372, #s943), settled with one write once the view is still: under a moving finger iOS's pan sets
+the offset from where the drag began at its next move, so a write there is lost just as one into
+the momentum is. `harness::touch_drag` runs a pan that way, and
+`a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone` holds it. Reproducing a
+measure that misses its estimate takes two things a headless Chrome does not give by itself: its
+fonts make a run of ordinary prose measure exactly what the per-kind means learned, so the case
+alternates answers of narrow and of wide letters; and the open's first window is sized by the seed
+estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
+so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
+renderer's own, and the follow mode pins the tail again).
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
