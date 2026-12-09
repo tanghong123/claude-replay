@@ -24,7 +24,11 @@ the bound engine session (`engineSessionBindingV1`), or the generation a turn ru
 app binds it (`engineSessionCandidateV1.binding`, the same keys) when nothing is bound or it is a
 later generation. Measured on denali, a new chat whose first turn never ended had a candidate
 alone and no mirror, and a chat's newest and largest generation sat in a candidate beside its
-binding. The family's listing brings the mirrors up to date (at most every 2 s)
+binding. While the candidate is pending, the session its binding names is still the chat's own
+(`Chat::bound`, #s945): counted as a known generation, never a neighbour's spare. That chat's folder
+held its generations 2 and 3 and not 1, so with no joins (a fresh mirror cache) 1.634.0 mirrored the
+candidate alone and the bound generation was counted nowhere (agent-metrics #s1830).
+The family's listing brings the mirrors up to date (at most every 2 s)
 and lists them beside the store; the projection only grows as the log does, and a removal builds
 it again under a new first line. A chat's engine sessions are joined only where the folder or
 the app's binding says whose they are. With `QWENWORK_PROJECTS_DIR` moved (every test), the

@@ -118,6 +118,11 @@ pub(crate) struct Chat {
     /// The current binding is a candidate the app has not bound (#s942): its session is mirrored as
     /// the chat's, but not kept in the joins until it is bound, since the app may drop it.
     pub(crate) pending: bool,
+    /// While the current binding is a pending candidate, the session the chat's binding still names
+    /// (#s945): an earlier generation that is the chat's by the app's own word, not one the folder
+    /// has to account for. Without it a chat whose folder lacks one of its generations fell to the
+    /// candidate alone, and the bound generation was counted nowhere.
+    pub(crate) bound: Option<String>,
 }
 
 /// The binding a chat runs on now (#s942), from its `sub_chats.ext`.
@@ -322,7 +327,9 @@ pub(crate) type Joins = BTreeMap<String, Vec<String>>;
 ///
 /// What was found before (`joins`, read through [`known`]) stands while, with the current
 /// session, it adds up, and a session another chat's entry names is not this chat's to take
-/// (#s662). Without it a neighbour gaining a generation made two chats miss one at once, and the
+/// (#s662). The session a chat's binding still names behind a pending candidate is known the same
+/// way, from the app's word rather than the folder (#s945): it is the chat's even where the folder
+/// cannot account for every generation, and never a neighbour's spare. Without it a neighbour gaining a generation made two chats miss one at once, and the
 /// chat that had its history lost it; since a chat's every current session is kept, one that
 /// gains a generation itself, at the same time or not, still adds up. A chat missing generations
 /// no refresh saw is filled from the folder's spare sessions on top of what it is known to hold,
@@ -367,7 +374,7 @@ pub(crate) fn generations<'a>(
         let own: HashSet<&str> = mine.iter().map(|s| s.id.as_str()).collect();
         let spare: Vec<&Session> = in_dir
             .filter(|s| {
-                !chats.iter().any(|c| c.native == s.id)
+                !named(chats, &s.id, None)
                     && !theirs.contains(s.id.as_str())
                     && !own.contains(s.id.as_str())
             })
@@ -395,8 +402,9 @@ pub(crate) fn generations<'a>(
     }
 }
 
-/// The earlier sessions `chat`'s entry in `joins` names that can still be its own: each one in
-/// the chat's folder, begun before its current one, named as no chat's current one and in no
+/// The earlier sessions known to be `chat`'s: each one its entry in `joins` names in the chat's
+/// folder, and the session its binding still names behind a pending candidate (`Chat::bound`,
+/// #s945), each begun before its current one, named as no chat's current or bound one and in no
 /// other chat's entry.
 fn known<'a>(
     chat: &Chat,
@@ -404,24 +412,30 @@ fn known<'a>(
     sessions: &'a [Session],
     joins: &Joins,
 ) -> Vec<&'a Session> {
-    let (Some(ids), Some(native)) = (
-        joins.get(&chat.id),
-        sessions.iter().find(|s| s.id == chat.native),
-    ) else {
+    let Some(native) = sessions.iter().find(|s| s.id == chat.native) else {
         return Vec::new();
     };
+    let ids = joins.get(&chat.id);
     let theirs = claimed(chat, joins);
     sessions
         .iter()
         .filter(|s| {
+            let joined = ids.is_some_and(|ids| ids.contains(&s.id)) && s.directory == chat.dir;
             s.id != native.id
-                && ids.contains(&s.id)
-                && s.directory == chat.dir
+                && (joined || chat.bound.as_deref() == Some(s.id.as_str()))
                 && s.created_ms <= native.created_ms
-                && !chats.iter().any(|c| c.native == s.id)
+                && !named(chats, &s.id, Some(chat))
                 && !theirs.contains(s.id.as_str())
         })
         .collect()
+}
+
+/// Is `id` a chat's current session, or the session a chat's binding names behind a pending
+/// candidate (#s945), for any chat but `except`'s bound one? Either is that chat's, never spare.
+fn named(chats: &[Chat], id: &str, except: Option<&Chat>) -> bool {
+    chats.iter().any(|c| {
+        c.native == id || (c.bound.as_deref() == Some(id) && except.is_none_or(|e| e.id != c.id))
+    })
 }
 
 /// How many generations `chat` has that its entry does not account for: none for a chat whose
@@ -477,7 +491,9 @@ pub(crate) fn joins_after(
         }
         entry.retain(|id| {
             sessions.iter().any(|s| &s.id == id)
-                && !chats.iter().any(|c| c.id != chat.id && &c.native == id)
+                && !chats
+                    .iter()
+                    .any(|c| c.id != chat.id && (&c.native == id || c.bound.as_ref() == Some(id)))
         });
         entry.sort();
     }
@@ -1715,12 +1731,20 @@ mod db {
             ) else {
                 continue;
             };
+            // The bound session behind a pending candidate (#s945): still the chat's own.
+            let bound = ext
+                .get("engineSessionBindingV1")
+                .and_then(|b| b.get("nativeSessionId"))
+                .and_then(Value::as_str)
+                .filter(|s| pending && *s != native)
+                .map(str::to_string);
             out.push(Chat {
                 id: row.0,
                 dir: dir.to_string(),
                 native: native.to_string(),
                 generation: b.get("generation").and_then(Value::as_u64),
                 pending,
+                bound,
             });
         }
         Ok(out)
@@ -2160,6 +2184,7 @@ mod tests {
             native: "ses_b".into(),
             generation: Some(2),
             pending: false,
+            bound: None,
         }
     }
 
@@ -2764,6 +2789,103 @@ mod tests {
         let (gens, joins) = step(&promoted, &four, &joins);
         assert_eq!(gens, ["ses_1", "ses_2", "ses_4"]);
         assert_eq!(entry(&joins), ["ses_1", "ses_2", "ses_4"]);
+    }
+
+    /// #s945, the shape measured on denali (2026-12-09; ids, generations and counts only): a chat
+    /// bound at generation 2 with a candidate at 3, in a folder that holds those two sessions and
+    /// not generation 1's. With no joins (a fresh mirror cache) 1.634.0 mirrored the candidate alone,
+    /// since the folder cannot account for three generations, and the bound session was counted
+    /// nowhere (agent-metrics #s1830: 85,469 input and 2,099,712 cache-read tokens). The session the
+    /// binding still names is the chat's by the app's word: counted once while the candidate is
+    /// pending, once it is bound, once after a drop and a new candidate, and never a neighbour's spare.
+    #[test]
+    fn a_bound_generation_counts_while_a_later_one_is_pending() {
+        let at = |id: &str, created: i64| session(id, created, vec![]);
+        let ids = |v: Vec<&Session>| v.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let entry = |j: &Joins| j.get("chat-1").cloned().unwrap_or_default();
+        let step = |chat: &Chat, sessions: &[Session], joins: &Joins| {
+            let chats = std::slice::from_ref(chat);
+            let gens = generations(chat, chats, sessions, joins);
+            let found = ids(gens.clone());
+            (found, joins_after(chats, sessions, joins, &[gens]))
+        };
+        let two = [at("ses_2", 2), at("ses_3", 3)];
+        let pending = Chat {
+            native: "ses_3".into(),
+            generation: Some(3),
+            pending: true,
+            bound: Some("ses_2".into()),
+            ..chat()
+        };
+        let (gens, joins) = step(&pending, &two, &Joins::new());
+        assert_eq!(gens, ["ses_2", "ses_3"], "from no joins: the bound one too");
+        assert_eq!(
+            entry(&joins),
+            ["ses_2"],
+            "the bound one kept, the candidate not"
+        );
+        // Bound at last, read with what the pending refresh kept.
+        let promoted = Chat {
+            pending: false,
+            bound: None,
+            ..pending.clone()
+        };
+        assert_eq!(step(&promoted, &two, &joins).0, ["ses_2", "ses_3"]);
+        // Dropped instead, from no joins: the binding again, then generation 3 in another session.
+        // The dropped session stays in the log and in the folder, the chat's alone, as it was
+        // before #s942.
+        let bound = Chat {
+            native: "ses_2".into(),
+            generation: Some(2),
+            ..chat()
+        };
+        let (gens, joins) = step(&bound, &two, &Joins::new());
+        assert_eq!(gens, ["ses_2", "ses_3"]);
+        let three = [at("ses_2", 2), at("ses_3", 3), at("ses_4", 4)];
+        let again = Chat {
+            native: "ses_4".into(),
+            ..pending.clone()
+        };
+        assert_eq!(step(&again, &three, &joins).0, ["ses_2", "ses_3", "ses_4"]);
+        assert_eq!(
+            step(&again, &three, &Joins::new()).0,
+            ["ses_2", "ses_3", "ses_4"],
+            "and from no joins"
+        );
+        // A shared folder: chat A pending at 2 over its binding at 1, chat B bound at 2 and missing
+        // one. B is the one chat there missing any, so the spare session is its own; A's bound one
+        // is not spare, and each chat counts its own once.
+        let a = Chat {
+            id: "chat-a".into(),
+            native: "ses_a2".into(),
+            generation: Some(2),
+            pending: true,
+            bound: Some("ses_a1".into()),
+            ..chat()
+        };
+        let b = Chat {
+            id: "chat-b".into(),
+            native: "ses_b2".into(),
+            generation: Some(2),
+            ..chat()
+        };
+        let shared = [
+            at("ses_a1", 1),
+            at("ses_b1", 2),
+            at("ses_b2", 4),
+            at("ses_a2", 5),
+        ];
+        let chats = [a.clone(), b.clone()];
+        let none = Joins::new();
+        assert_eq!(
+            ids(generations(&a, &chats, &shared, &none)),
+            ["ses_a1", "ses_a2"]
+        );
+        assert_eq!(
+            ids(generations(&b, &chats, &shared, &none)),
+            ["ses_b1", "ses_b2"],
+            "A's bound session is not B's to take"
+        );
     }
 
     /// #s662: in a folder two chats share, a join found once stands when the neighbour gains a
