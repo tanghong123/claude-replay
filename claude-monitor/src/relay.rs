@@ -719,13 +719,20 @@ pub fn run(args: &[String], stdin: impl Read, world: &World) -> Outcome {
             Err(why) => return Outcome::Failed(why),
         }
     }
-    // A second scanner beside the monitor: Claude only, and nothing written under its root.
+    // A second scanner beside the monitor: Claude only, and nothing written under its root. Its
+    // first scan says nothing on stderr (#s939): a relay's stderr is its reason when it fails, and
+    // a caller shows only the head of it.
     let idx = index::Index::new(
         world.cache_root.clone(),
         world.state.clone(),
         vec![claude_replay_core::Agent::CLAUDE],
     )
-    .without_writes();
+    .without_writes()
+    .with_scan_heartbeat(
+        index::SCAN_HEARTBEAT_AFTER,
+        index::SCAN_HEARTBEAT_EVERY,
+        |_| {},
+    );
     let started = Instant::now();
     let budget = Duration::from_secs(a.wait);
     loop {

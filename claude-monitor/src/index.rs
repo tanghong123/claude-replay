@@ -551,10 +551,13 @@ impl ScanCount {
         } else {
             self.took_ms.load(SeqCst)
         };
+        // The total first, and the count held under it: a scan that starts between the two reads
+        // resets both, and an old count over a new total of 0 would read as more done than listed.
+        let total = self.total.load(SeqCst);
         ScanProgress {
             scanning,
-            done: self.done.load(SeqCst),
-            total: self.total.load(SeqCst),
+            done: self.done.load(SeqCst).min(total),
+            total,
             seconds: ms / 1000,
         }
     }
