@@ -5203,6 +5203,108 @@ pub fn touch_glide(tab: &headless_chrome::Tab, distance: i64) -> (Vec<i64>, i64)
     (turns, writes)
 }
 
+/// #s943: a slow finger drag on the app shell's transcript, as iOS runs one. One finger lands, moves
+/// `finger` pixels down the screen (positive scrolls up) in `steps` moves 16ms apart, and lifts with
+/// no fling. Like iOS's pan, every move sets the offset from where the DRAG started, less the
+/// finger's travel so far, so a write of the engine's between two moves holds only until the next
+/// one (on the #s911 walk, a compensation written under the finger was gone at its next move and
+/// one written after its last move kept). Before each move it reads the screen top of the unit that
+/// sat mid-screen at the touch, against where the finger alone would have it; then it waits for the
+/// lift to be still and the rest to run. Returns `{ key, drifts, settled, writes, t0, t1, changes,
+/// los, late }`: `drifts` every sample's distance from the finger's place (the last one after the
+/// rest), `settled` that final distance, `writes` the engine's writes while the finger was down, and
+/// from the engine's own history each transaction that changed the sums while the finger was down
+/// (`changes`, `[label, change]`, the label its cause, `+mount` for a fresh mount, and the change),
+/// the window's first unit at each (`los`), and the labels of those after the lift (`late`).
+pub fn touch_drag(tab: &headless_chrome::Tab, finger: i64, steps: u32) -> serde_json::Value {
+    let started = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var s = document.querySelector('.transcript');
+        if (!s) return 'no transcript';
+        if (!s.__fingerHooked) {{
+            var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+            s.__own = false;
+            Object.defineProperty(s, 'scrollTop', {{ configurable: true,
+                get: function () {{ return desc.get.call(this); }},
+                set: function (v) {{ if (window.__fingerOn && !s.__own) window.__fingerWrites++; desc.set.call(this, v); }} }});
+            var scrollTo = s.scrollTo;
+            s.scrollTo = function () {{ if (window.__fingerOn) window.__fingerWrites++; return scrollTo.apply(this, arguments); }};
+            s.__fingerHooked = true;
+        }}
+        // The mounted unit that spans the transcript's middle line (a point there may fall in a gap
+        // between units, or on a control drawn over them), else the one nearest to it.
+        var r = s.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        var unit = null, best = Infinity;
+        s.querySelectorAll('.virtual-window > [data-unit-key]').forEach(function (e) {{
+            var b = e.getBoundingClientRect(), off = b.top <= y && y < b.bottom ? 0 : Math.min(Math.abs(b.top - y), Math.abs(b.bottom - y));
+            if (off < best) {{ best = off; unit = e; }}
+        }});
+        if (!unit) return 'no unit mounted';
+        var key = unit.dataset.unitKey;
+        var topOf = function () {{ var e = s.querySelector('[data-unit-key="' + CSS.escape(key) + '"]'); return e ? e.getBoundingClientRect().top : null; }};
+        var top0 = topOf(), start = s.scrollTop, finger = {finger}, steps = {steps}, k = 0;
+        var drifts = [];
+        window.__fingerWrites = 0; window.__dragDone = false;
+        window.__drag = {{ key: key, top0: top0, finger: finger, drifts: drifts, topOf: topOf }};
+        var touch = function (cy) {{ return new Touch({{ identifier: 1, target: s, clientX: x, clientY: cy }}); }};
+        var t0 = touch(y - finger / 2);
+        s.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
+        window.__fingerOn = true; window.__drag.t0 = performance.now();
+        function move() {{
+            var traveled = finger * k / steps, now = topOf();
+            drifts.push(now == null ? null : now - (top0 + traveled));
+            if (k === steps) {{
+                var up = touch(y - finger / 2 + traveled);
+                s.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [up], bubbles: true }}));
+                window.__fingerOn = false; window.__drag.t1 = performance.now(); window.__dragDone = true;
+                return;
+            }}
+            k++;
+            var at = finger * k / steps, t = touch(y - finger / 2 + at);
+            s.dispatchEvent(new TouchEvent('touchmove', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }}));
+            s.__own = true; s.scrollTop = start - at; s.__own = false; s.dispatchEvent(new Event('scroll'));
+            setTimeout(move, 16);
+        }}
+        setTimeout(move, 16);
+        return 'ok';
+    }})()"#
+        ),
+    );
+    assert_eq!(started.as_str(), Some("ok"), "the drag could not start");
+    until(
+        tab,
+        "window.__dragDone === true",
+        "a finger drag to lift",
+        Duration::from_secs(30),
+        "window.__drag && window.__drag.drifts.length",
+    );
+    // Still, then the rest the page runs once the view is still (the settle and the estimates come
+    // about 0.4 s after the lift on the walk; `STILL_MS` and `userIntentMs` here).
+    std::thread::sleep(Duration::from_millis(1200));
+    let out = eval(
+        tab,
+        r#"(function(){
+        var d = window.__drag, now = d.topOf(), settled = now == null ? null : now - (d.top0 + d.finger);
+        d.drifts.push(settled);
+        // Each transaction while the finger was down, against the one before it (the last before the
+        // touch for the first).
+        var all = window.__viewportHistory.states || [], changes = [], los = [], late = [];
+        for (var i = 0; i < all.length; i++) {
+            if (all[i].t < d.t0) continue;
+            var change = i ? all[i].sums - all[i - 1].sums : 0;
+            var what = all[i].cause + (all[i].fresh ? '+mount' : '') + ':' + Math.round(change);
+            if (all[i].t > d.t1) { if (change) late.push(what); continue; }
+            los.push(all[i].lo);
+            if (change) changes.push([what, change]);
+        }
+        return JSON.stringify({ key: d.key, drifts: d.drifts, settled: settled, writes: window.__fingerWrites, t0: d.t0, t1: d.t1, changes: changes, los: los, late: late });
+    })()"#,
+    );
+    serde_json::from_str(out.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null)
+}
+
 /// A request the browser answers from the case itself ([`answer_in_browser`]): a URL `pattern` in
 /// CDP's wildcards (`*` any run, `?` one character), and the `path` the request must name exactly,
 /// its query dropped, for this body to answer it.

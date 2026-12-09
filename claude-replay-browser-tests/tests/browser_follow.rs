@@ -24807,6 +24807,154 @@ fn a_phone_fling_over_under_estimated_answers_does_not_jitter() {
     );
 }
 
+/// #s943, found by hd-replay's #s911 iOS Simulator walk: on its world (`long_session_with_peers(60)`),
+/// opened at its end on an iPhone 17 Pro, 21 of 60 slow 100pt upward drags moved the page off the finger, by -91 to
+/// +113, and the window's first unit flipped back and forth under it. On every one of them the hop
+/// was the difference a unit mounted above the window made to the sums as its measure replaced its
+/// estimate while the finger was down. The engine wrote the compensation to the offset, and iOS's pan
+/// sets the offset from where the drag started at its next move, so the write was gone: the reader's
+/// content moved by exactly the difference, and the engine took the new offset as the reader's. #372
+/// absorbs a correction into the top pad during a glide, settled once still, but only once the
+/// finger has lifted. `harness::touch_drag` runs the pan as iOS does; the claim is the task's: every
+/// slow drag moves the unit mid-screen by the finger alone, within 2px, at every move and after the
+/// rest that follows, and the window's first unit never comes back down during an upward drag. Both
+/// directions of a measure are met (units mounted taller and shorter than estimated), or the case
+/// says it walked past none. The app shell only: the classic page absorbs nothing (#372).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
+    let _serial = serial();
+    const SID: &str = "39430000-0000-4000-8000-000000000943";
+    let base = harness::base("slow-drag-estimates");
+    let stores = harness::Stores::new(&base);
+    // The walk's world repeats one answer's prose turn after turn, so in a headless Chrome the
+    // estimate the open learns from the characters is exact for every unit above, and a measure
+    // moves nothing (one change in 60 drags, measured): the device's fonts made them tens of pixels
+    // off, both ways. Here the answers above the open alternate between words of narrow letters,
+    // which wrap later than the estimate expects (shorter), and of wide ones (taller), whatever the
+    // fonts. The ordinary tail is short, so the drags leave what the open measured (the screen and
+    // `OVERSCAN` above it) within their first few.
+    let prose = |word: &str, n: usize| {
+        (0..n)
+            .map(|_| vec![word; 40].join(" "))
+            .collect::<Vec<_>>()
+            .join("\\n\\n")
+    };
+    let mut t = String::new();
+    for turn in 0..120u32 {
+        let ago = u64::from(130 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        let n = 1 + turn as usize % 3;
+        let answer = match turn {
+            112.. => prose("answer", n),
+            k if k % 2 == 0 => prose("illil", n),
+            _ => prose("MWMWM", n),
+        };
+        t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
+    }
+    stores.claude_session(SID, &t);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 3943, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 402, 874);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    harness::until(
+        &tab,
+        "!!window.__viewportHistory && document.querySelectorAll('.virtual-window > [data-unit-key]').length > 0 && document.querySelector('.transcript').scrollTop > 6000",
+        "the session open at its end",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') && document.querySelector('.transcript').scrollTop",
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // The open's first window is sized by the seed estimates (`ESTIMATES`, 40-odd pixels a unit, as
+    // nothing has been measured yet), so it mounts and measures some fifty units above the end, more
+    // than 60 slow drags pass (measured: no change to the sums in any of them). Landed halfway up,
+    // the window is sized by the learned means, and the drags meet units never measured within
+    // their first twenty.
+    let end = harness::eval(&tab, "document.querySelector('.transcript').scrollTop")
+        .as_f64()
+        .unwrap_or(0.0);
+    harness::wheel_scroll(
+        &tab,
+        harness::APP_SCROLLER,
+        &format!("s.scrollTop = {}", (end / 2.0).round()),
+    );
+    std::thread::sleep(Duration::from_millis(2000));
+    let landed = harness::eval(&tab, "document.querySelector('.transcript').scrollTop")
+        .as_f64()
+        .unwrap_or(0.0);
+    assert!(
+        landed < end * 0.75,
+        "the reader landed halfway up before the drags ({landed} of {end})"
+    );
+    let (mut hops, mut flips, mut walk) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut taller, mut shorter, mut writes) = (0, 0, 0);
+    for drag in 0..60 {
+        let d = harness::touch_drag(&tab, 100, 18);
+        assert!(!d.is_null(), "drag {drag} recorded nothing");
+        // A sample with no unit to read is the worst drift there is.
+        let drifts: Vec<f64> = d["drifts"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::MAX)).collect())
+            .unwrap_or_default();
+        let worst = drifts.iter().fold(0f64, |w, v| w.max(v.abs()));
+        if worst > 2.0 {
+            hops.push(format!(
+                "drag {drag}: worst {worst:.1}, settled {}, drifts {:?}, under the finger {}",
+                d["settled"],
+                drifts.iter().map(|v| v.round() as i64).collect::<Vec<_>>(),
+                d["changes"]
+            ));
+        }
+        let los: Vec<i64> = d["los"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_i64()).collect())
+            .unwrap_or_default();
+        if los.windows(2).any(|w| w[1] > w[0]) {
+            flips.push(format!("drag {drag}: {los:?}"));
+        }
+        for change in d["changes"].as_array().into_iter().flatten() {
+            match change[1].as_f64().unwrap_or(0.0) {
+                s if s > 0.0 => taller += 1,
+                s if s < 0.0 => shorter += 1,
+                _ => {}
+            }
+        }
+        writes += d["writes"].as_i64().unwrap_or(0);
+        walk.push(format!(
+            "{drag}: lo {:?}..{:?} under the finger {} after the lift {} worst {worst:.0}",
+            los.first(),
+            los.last(),
+            d["changes"],
+            d["late"]
+        ));
+    }
+    let walk = walk.join("\n");
+    assert!(
+        taller > 0 && shorter > 0,
+        "the drags met measures that made the content above both taller and shorter than its \
+         estimate while the finger was down (taller {taller}, shorter {shorter}), or this case \
+         tests nothing:\n{walk}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken over the drags"
+    );
+    assert!(
+        hops.is_empty(),
+        "every slow drag moves the page by the finger alone, within 2px, at each move and after the \
+         rest ({} of 60 hopped; the engine wrote {writes} times under the finger):\n{}",
+        hops.len(),
+        hops.join("\n")
+    );
+    assert!(
+        flips.is_empty(),
+        "the window's first unit never comes back down during an upward drag:\n{}",
+        flips.join("\n")
+    );
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
