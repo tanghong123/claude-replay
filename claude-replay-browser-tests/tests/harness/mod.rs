@@ -5320,6 +5320,112 @@ pub fn touch_drag(tab: &headless_chrome::Tab, finger: i64, steps: u32) -> serde_
     serde_json::from_str(out.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null)
 }
 
+/// #s946: [`touch_drag`] on either page. On the app shell the same drag as `touch_drag`. On the
+/// classic page the document scrolls: the screen is the window's box, the units are `#stream`'s,
+/// the touch lands on the element under the finger and bubbles to `window`, where the engine hears
+/// it and its `scroll` (`documentFrame`), and the engine's writes are to the scrolling element or
+/// `window.scrollTo`. Returns what `touch_drag` returns.
+pub fn touch_drag_on(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    finger: i64,
+    steps: u32,
+) -> serde_json::Value {
+    let classic = matches!(surface, Surface::Classic);
+    let (scroller, units) = match surface {
+        Surface::Classic => ("document.scrollingElement", "#stream [data-unit-key]"),
+        Surface::AppShell => (APP_SCROLLER, ".virtual-window > [data-unit-key]"),
+    };
+    let started = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var s = {scroller}, classic = {classic};
+        if (!s) return 'no scroller';
+        if (!s.__fingerHooked) {{
+            var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+            s.__own = false;
+            Object.defineProperty(s, 'scrollTop', {{ configurable: true,
+                get: function () {{ return desc.get.call(this); }},
+                set: function (v) {{ if (window.__fingerOn && !s.__own) window.__fingerWrites++; desc.set.call(this, v); }} }});
+            var host = classic ? window : s, scrollTo = host.scrollTo;
+            host.scrollTo = function () {{ if (window.__fingerOn) window.__fingerWrites++; return scrollTo.apply(this, arguments); }};
+            s.__fingerHooked = true;
+        }}
+        // The screen: the transcript's box, or on the classic page the window's.
+        var r = classic ? {{ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }} : s.getBoundingClientRect();
+        var x = r.left + r.width / 2, y = r.top + r.height / 2;
+        var unit = null, best = Infinity;
+        document.querySelectorAll('{units}').forEach(function (e) {{
+            var b = e.getBoundingClientRect(), off = b.top <= y && y < b.bottom ? 0 : Math.min(Math.abs(b.top - y), Math.abs(b.bottom - y));
+            if (off < best) {{ best = off; unit = e; }}
+        }});
+        if (!unit) return 'no unit mounted';
+        var key = unit.dataset.unitKey;
+        var topOf = function () {{ var e = document.querySelector('[data-unit-key="' + CSS.escape(key) + '"]'); return e ? e.getBoundingClientRect().top : null; }};
+        var top0 = topOf(), start = s.scrollTop, finger = {finger}, steps = {steps}, k = 0;
+        var drifts = [];
+        window.__fingerWrites = 0; window.__dragDone = false;
+        window.__drag = {{ key: key, top0: top0, finger: finger, drifts: drifts, topOf: topOf }};
+        var target = classic ? (document.elementFromPoint(x, y) || document.body) : s;
+        var touch = function (cy) {{ return new Touch({{ identifier: 1, target: target, clientX: x, clientY: cy }}); }};
+        var t0 = touch(y - finger / 2);
+        target.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
+        window.__fingerOn = true; window.__drag.t0 = performance.now();
+        function move() {{
+            var traveled = finger * k / steps, now = topOf();
+            drifts.push(now == null ? null : now - (top0 + traveled));
+            if (k === steps) {{
+                var up = touch(y - finger / 2 + traveled);
+                target.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [up], bubbles: true }}));
+                window.__fingerOn = false; window.__drag.t1 = performance.now(); window.__dragDone = true;
+                return;
+            }}
+            k++;
+            var at = finger * k / steps, t = touch(y - finger / 2 + at);
+            target.dispatchEvent(new TouchEvent('touchmove', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }}));
+            s.__own = true; s.scrollTop = start - at; s.__own = false;
+            (classic ? window : s).dispatchEvent(new Event('scroll'));
+            setTimeout(move, 16);
+        }}
+        setTimeout(move, 16);
+        return 'ok';
+    }})()"#
+        ),
+    );
+    assert_eq!(
+        started.as_str(),
+        Some("ok"),
+        "the drag could not start on {surface:?}"
+    );
+    until(
+        tab,
+        "window.__dragDone === true",
+        "a finger drag to lift",
+        Duration::from_secs(30),
+        "window.__drag && window.__drag.drifts.length",
+    );
+    std::thread::sleep(Duration::from_millis(1200));
+    let out = eval(
+        tab,
+        r#"(function(){
+        var d = window.__drag, now = d.topOf(), settled = now == null ? null : now - (d.top0 + d.finger);
+        d.drifts.push(settled);
+        var all = (window.__viewportHistory && window.__viewportHistory.states) || [], changes = [], los = [], late = [];
+        for (var i = 0; i < all.length; i++) {
+            if (all[i].t < d.t0) continue;
+            var change = i ? all[i].sums - all[i - 1].sums : 0;
+            var what = all[i].cause + (all[i].fresh ? '+mount' : '') + ':' + Math.round(change);
+            if (all[i].t > d.t1) { if (change) late.push(what); continue; }
+            los.push(all[i].lo);
+            if (change) changes.push([what, change]);
+        }
+        return JSON.stringify({ key: d.key, drifts: d.drifts, settled: settled, writes: window.__fingerWrites, t0: d.t0, t1: d.t1, changes: changes, los: los, late: late });
+    })()"#,
+    );
+    serde_json::from_str(out.as_str().unwrap_or("null")).unwrap_or(serde_json::Value::Null)
+}
+
 /// A request the browser answers from the case itself ([`answer_in_browser`]): a URL `pattern` in
 /// CDP's wildcards (`*` any run, `?` one character), and the `path` the request must name exactly,
 /// its query dropped, for this body to answer it.
