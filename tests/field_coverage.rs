@@ -619,11 +619,11 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
         n(3, 1),
         "all three boundaries asked, one of them kept its credits"
     );
-    // #s950: the context row's one fact, asked as every part of `usage` is, of the two answers
-    // that report usage; the one carrying it is counted, and the answer with no usage is not asked.
+    // #s950: the context row's one fact, asked of every answer as the credits are, the one
+    // reporting no usage included; the one carrying it is counted.
     assert_eq!(
         counts("assistant.message.usage.context_usage_ratio"),
-        n(2, 1)
+        n(3, 1)
     );
     assert_eq!(counts("assistant.message.model"), n(3, 3));
     assert_eq!(counts("assistant.message.id"), n(3, 3));

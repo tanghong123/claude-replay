@@ -3144,12 +3144,13 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
         applies: is_compact_boundary,
         present: has_compact_credits,
     },
-    // #s950: the context row's one fact for this client (1.1.102 on), asked as every part of
-    // `usage` is, of the answers that report usage: a client that stops writing it reads as a
-    // drop here rather than as a context row gone back to "unknown" with nobody told.
+    // #s950: the context row's one fact for this client (1.1.102 on), asked of every answer as
+    // `usage.credits` is, for the reason given above: a client that stops writing usage at all
+    // still moves this row's rate instead of emptying it. One that stops writing the key reads
+    // as a drop here rather than as a context row gone back to "unknown" with nobody told.
     CoverageField {
         name: "assistant.message.usage.context_usage_ratio",
-        applies: answer_reports_usage,
+        applies: is_answer,
         present: has_usage_context_ratio,
     },
     CoverageField {
