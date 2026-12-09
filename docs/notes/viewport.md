@@ -69,7 +69,7 @@ records by turn and lets in a piece of the head per recorded fill: `sandbox_fill
 **A touch glide absorbs the engine's corrections into the top pad from the finger's first move**
 (#372, #s943), settled with one write once the view is still: under a moving finger iOS's pan sets
 the offset from where the drag began at its next move, so a write there is lost just as one into
-the momentum is. `harness::touch_drag` runs a pan that way, and
+the momentum is. `harness::touch_drag_on` runs a pan that way on either page, and
 `a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone` holds it. Reproducing a
 measure that misses its estimate takes two things a headless Chrome does not give by itself: its
 fonts make a run of ordinary prose measure exactly what the per-kind means learned, so the case
