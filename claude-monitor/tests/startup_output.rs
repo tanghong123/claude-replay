@@ -131,6 +131,56 @@ fn a_paired_monitor_writes_no_token_to_a_log() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #s938: a second start asked for another port opens the monitor already serving the root, and
+/// says so: the running monitor's address, its cache root, that the port asked for was not used
+/// (nothing serves it afterwards), and the command for a separate monitor under a root of its own.
+#[test]
+fn a_second_start_on_another_port_says_which_monitor_it_opened() {
+    let base = scratch("handoff-port");
+    let (port, asked) = (free_port(), free_port());
+    assert_ne!(port, asked);
+    let log = base.join("agent-monitor.log");
+    let serving = Reap(monitor(&base, &log, port, true).spawn().unwrap());
+    wait_for(&log, "agent-monitor serving");
+
+    let handoff_log = base.join("handoff.log");
+    let status = monitor(&base, &handoff_log, asked, true).status().unwrap();
+    let handoff = std::fs::read_to_string(&handoff_log).unwrap();
+    // Nothing took the port asked for: the hand-off served nothing.
+    let free = std::net::TcpListener::bind(("127.0.0.1", asked)).is_ok();
+    drop(serving);
+    eprintln!("{handoff}");
+    assert!(
+        status.success(),
+        "the hand-off exited with {status}: {handoff}"
+    );
+    let root = base.join("cache");
+    for said in [
+        format!("agent-monitor is already running — opening http://127.0.0.1:{port}/"),
+        format!("It serves the cache root {}:", root.display()),
+        format!("--port {asked} was not used"),
+        format!(
+            "AGENT_MONITOR_CACHE='{}-2' agent-monitor --port {asked}",
+            root.display()
+        ),
+    ] {
+        assert!(
+            handoff.contains(&said),
+            "the hand-off did not say {said:?}: {handoff}"
+        );
+    }
+    assert!(
+        free,
+        "something serves the port the hand-off was asked for, {asked}"
+    );
+    let token = std::fs::read_to_string(base.join("state/auth-token")).unwrap();
+    assert!(
+        !handoff.contains(token.trim()),
+        "the hand-off wrote the token to its log"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// One request to the monitor at `port`, its whole reply as text.
 fn http(port: u16, head: &str, body: &str) -> String {
     use std::io::{Read, Write};
