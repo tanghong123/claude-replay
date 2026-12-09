@@ -49,21 +49,22 @@ fi
 # `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket`, which must fit in 107 bytes, and
 # .cargo/config.toml points TMPDIR at the workspace's target/ (as cargo resolves it: symlinks
 # followed): in a deep checkout (a build box's mirror of one) every Chrome aborts with "Socket path
-# too long" before it says anything. There the cases' scratch goes in a folder of the script's own
-# under /tmp instead, removed at the end once a failed case's scratch is moved to kept/. Under /tmp,
-# not the folder a run was given (the build box's is under /apsara/rr): Codex native mode refuses a
-# socket below a folder another user could replace, and /apsara belongs to another account; /tmp
-# is root's and sticky, which it accepts.
-bytes() { printf %s "$1" | LC_ALL=C wc -c | tr -d ' '; }
+# too long" before it says anything. And Codex native mode refuses a socket below a folder another
+# user could replace: the build box's checkouts are under /apsara/rr, which belongs to another
+# account. So on Linux the cases' scratch always goes in a folder of the script's own under /tmp,
+# which is root's and sticky and which native mode accepts, removed at the end once a failed case's
+# scratch is moved to kept/. It used to move only for a target/ path over 61 bytes, the Chrome
+# reason alone: a checkout named `wt` stayed under /apsara and three native_mode cases read the
+# server as stopped (#s948).
 scratch=()
 run_tmp=""
 target="$(pwd -P)/target"
-if [ "$(uname -s)" = Linux ] && [ "$(bytes "$target")" -gt 61 ]; then
+if [ "$(uname -s)" = Linux ]; then
   if ! run_tmp=$(mktemp -d /tmp/crbs-XXXXXX); then
-    echo "browser-suite: $target is too long a path for Chrome's socket, and no folder could be made under /tmp" >&2
+    echo "browser-suite: no folder could be made under /tmp for the cases' scratch ($target is too deep for Chrome's socket, and native mode refuses a socket below a folder another user owns)" >&2
     exit 2
   fi
-  echo "browser-suite: the cases' scratch goes in $run_tmp ($target is too long a path for Chrome's socket)"
+  echo "browser-suite: the cases' scratch goes in $run_tmp, not $target (Chrome's socket length, native mode's folder owners)"
   trap 'rm -rf "${run_tmp:?}"' EXIT
   # One key per --config: cargo refuses an inline table there.
   scratch=(--config "env.TMPDIR.value=\"$run_tmp\"" --config env.TMPDIR.force=true

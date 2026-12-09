@@ -5,10 +5,15 @@ Running it on Linux and on a Mac, the harness every case uses, the case files an
 **The suite runs on Linux, and a Mac runs only the cases with a macOS half** (#s833, the owner,
 2026-12-04: headless Chrome on Linux, the Mac's cases once a day). `scripts/browser-suite.sh`
 runs every binary at once, each a lock of its own (`harness::serial`), so the suite takes as long
-as its longest binary; on Linux, where `target/` is too deep a path for Chrome's singleton socket
-(`TMPDIR` holds it there, 107 bytes at most), the cases' scratch goes in a folder of its own
-under `/tmp` (root's and sticky, as Codex native mode requires of a socket's every ancestor),
-removed at the end once a failed case's root is moved to `target/browser-suite/kept/`. It prints each
+as its longest binary; on Linux the cases' scratch always goes in a folder of its own under `/tmp`,
+removed at the end once a failed case's root is moved to `target/browser-suite/kept/`: `target/`
+may be too deep a path for Chrome's singleton socket (`TMPDIR` holds it there, 107 bytes at most),
+and Codex native mode refuses a socket below a folder another user could replace, which `/tmp`
+(root's and sticky) is not and the build box's `/apsara` (another account's) is. That `/tmp` must
+allow running files (the harness runs a herdr stand-in from a case's root), so a box whose `/tmp`
+is `noexec` cannot run the suite. It moved only for a deep `target/` before #s948, so
+a checkout with a short path (a worktree named `wt`) failed three native_mode cases, the server read
+as stopped. It prints each
 binary's result and the failing cases' names, and an interrupt ends every binary's processes.
 `scripts/browser-mac-only.sh` runs the cases whose macOS half no Linux run checks (`--list` names
 them, and `every_case_with_a_macos_half_is_listed_for_the_mac`, a plain test CI's `cargo test
