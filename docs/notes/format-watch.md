@@ -37,8 +37,10 @@ reader's prompts.) The keys inside `message.usage` have a census of their own (#
 `<type>.usage.<key>` beside `<type>.usage.iterations.<kind>`, so a money key a client adds is heard
 the day it arrives; three keys are known only for the values measured or priced, since another
 would be money the cost does not price: `fallback_credit` while null, `inference_geo` while
-`global`, `not_available`, `us` or null, `server_tool_use` while its counts are 0
-(`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
+`global`, `not_available`, `us` or null, `server_tool_use` while its counts are 0. The Qoder family
+also knows `inference_geo`'s empty word, which its CLI writes, by listing the key in its own list for
+that word alone (`family_usage_value_known`, #s951), so an empty word on a Claude Code record still
+reports (`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
 `a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`). A record key whose words decide
 how a card reads is known the same way, only for the words measured (`record_value_known`):
 `toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, since the sweep reports

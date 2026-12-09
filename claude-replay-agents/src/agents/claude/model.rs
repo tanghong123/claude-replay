@@ -2869,13 +2869,26 @@ fn unknown_usage_keys<'a>(v: &'a Value, also_known: &[&str]) -> Vec<&'a str> {
         .iter()
         .filter(|(k, x)| {
             let k = k.as_str();
-            !usage_value_known(k, x)
-                || !(USAGE_KEYS_READ.contains(&k)
-                    || USAGE_KEYS_KNOWN_IGNORED.contains(&k)
-                    || also_known.contains(&k))
+            let own = also_known.contains(&k);
+            let value_known = usage_value_known(k, x) || (own && family_usage_value_known(k, x));
+            !value_known
+                || !(USAGE_KEYS_READ.contains(&k) || USAGE_KEYS_KNOWN_IGNORED.contains(&k) || own)
         })
         .map(|(k, _)| k.as_str())
         .collect()
+}
+
+/// #s951: the words an adapter's own usage list (`also_known`, the Qoder family's
+/// `FAMILY_USAGE_KEYS`) knows for one of Claude Code's judged usage keys, beyond the words
+/// `usage_value_known` knows everywhere. The family lists such a key for these words alone, so the
+/// same word on a Claude Code record still reports. `inference_geo` the empty string: the Qoder CLI
+/// (1.1.102-hotfix.6) writes it on every usage object, and it names no region (the cost reads US
+/// only from exactly `us`, `us_inference`).
+fn family_usage_value_known(k: &str, x: &Value) -> bool {
+    match k {
+        USAGE_INFERENCE_GEO => x.as_str() == Some(""),
+        _ => false,
+    }
 }
 
 /// Report each top-level key outside the census (#361), as `<type>.<key>`, while the sweep asks.
@@ -18114,12 +18127,50 @@ mod tests {
             row.count, 2,
             "once per record, through either decoder: {row:?}"
         );
-        // The lists hold each key once, and the family's are none of Claude Code's.
+        // The lists hold each key once, and the family's are none of Claude Code's but a judged
+        // key it lists for words of its own (#s951, `family_usage_value_known`).
         let claude_lists = [USAGE_KEYS_READ, USAGE_KEYS_KNOWN_IGNORED].concat();
         assert!(!USAGE_KEYS_READ
             .iter()
             .any(|k| USAGE_KEYS_KNOWN_IGNORED.contains(k)));
-        assert!(!FAMILY_USAGE_KEYS.iter().any(|k| claude_lists.contains(k)));
+        let shared: Vec<&str> = FAMILY_USAGE_KEYS
+            .iter()
+            .copied()
+            .filter(|k| claude_lists.contains(k))
+            .collect();
+        assert_eq!(shared, [USAGE_INFERENCE_GEO]);
+    }
+
+    /// #s951: the Qoder CLI (1.1.102-hotfix.6) writes `inference_geo` as the empty string on every
+    /// usage object. Known through the family's lists, where it names no region; still news on a
+    /// Claude Code record, where an empty word would be a client change worth a look. Any other
+    /// word stays news through the family's lists too.
+    #[test]
+    fn an_empty_inference_geo_is_known_for_the_qoder_family_alone() {
+        use crate::agents::qoderwork::discover::FAMILY_USAGE_KEYS;
+        let usage = |geo: &str| {
+            serde_json::json!({"type": "assistant", "message": {"usage": {"input_tokens": 0,
+                "output_tokens": 0, "credits": 1.5, "inference_geo": geo}}})
+        };
+        assert!(
+            unknown_usage_keys(&usage(""), FAMILY_USAGE_KEYS).is_empty(),
+            "known through the family's lists"
+        );
+        assert!(
+            unknown_usage_keys(&usage(""), &[]).contains(&USAGE_INFERENCE_GEO),
+            "news through Claude Code's own"
+        );
+        for word in ["global", "us"] {
+            assert!(
+                unknown_usage_keys(&usage(word), FAMILY_USAGE_KEYS).is_empty(),
+                "{word}: a word known everywhere stays known"
+            );
+        }
+        assert_eq!(
+            unknown_usage_keys(&usage("eu"), FAMILY_USAGE_KEYS),
+            [USAGE_INFERENCE_GEO],
+            "another region is news through the family's lists too"
+        );
     }
 
     /// #s305: a reply the person cut off with Esc (2.1.311's `isAbortedMidStream`) is the
