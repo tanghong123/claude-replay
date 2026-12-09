@@ -3625,3 +3625,273 @@ fn the_web_app_over_two_machines_copies_each_machines_own_link() {
         "machine a gave no address: the page's own address with the record's hash, nothing of b's"
     );
 }
+
+/// The session of [`the_list_counts_the_first_scan_until_its_rows_arrive`].
+const SID_SCAN: &str = "cccccccc-0000-4000-8000-000000000939";
+
+/// A host whose list reads a server the page answers itself (#s939): `/api/sessions` waits until the
+/// case releases it, `/api/scan` answers whatever count the case sets (or 404 with `?scan=404`), and
+/// anything else is 404. It counts every request the list makes and every change to the list's
+/// element, so the case sees what the placeholder wrote.
+const HOST_SCAN: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A kit host whose first list is slow</title>
+<meta name="mermaid-runtime" content="{{MERMAID}}">
+<link rel="stylesheet" href="/kit/bundle/session-list.css">
+<style>
+.host-sessions { position: fixed; top: 0; left: 0; bottom: 0; width: 320px; display: flex; }
+.host-sessions > #sessionList { flex: 1 1 auto; }
+</style>
+</head>
+<body>
+<div class="host-sessions"><div id="sessionList"></div></div>
+<script type="module">
+const host = window.__host = { mounted: false, error: null, errors: [], loops: [], asked: [], writes: 0, scan: { scanning: true, done: 0, total: 0, seconds: 0 }, scanStatus: new URLSearchParams(location.search).get("scan") === "404" ? 404 : 200 };
+addEventListener("error", event => !event.error && /^ResizeObserver loop/.test(String(event.message)) ? host.loops.push({ step: window.__step || null, t: Math.round(performance.now()) }) : host.errors.push(String(event.message)));
+addEventListener("unhandledrejection", event => host.errors.push(String(event.reason && event.reason.message || event.reason)));
+const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const listed = new Promise(resolve => { host.release = resolve; });
+const server = {
+  fetch: async (path, init = {}) => {
+    const route = String(path).split("?")[0];
+    host.asked.push(route);
+    if (route === "/api/scan") return host.scanStatus === 200 ? answer(host.scan) : answer({ error: "not served" }, host.scanStatus);
+    if (route === "/api/sessions") return listed.then(body => answer(body));
+    return answer({ error: "not here" }, 404);
+  },
+};
+try {
+  const { mountSessionList } = await import("/kit/bundle/index.js");
+  const element = document.getElementById("sessionList");
+  const list = window.__list = mountSessionList(element, { backend: server });
+  new MutationObserver(records => { host.writes += records.length; }).observe(element, { subtree: true, childList: true, characterData: true });
+  window.__placeholder = () => { const tree = element.querySelector("#tree"); const holder = tree && tree.querySelector(".no-results"); return holder ? holder.textContent : null; };
+  window.__scans = () => host.asked.filter(route => route === "/api/scan").length;
+  list.start();
+  host.mounted = true;
+} catch (error) {
+  host.error = String(error && error.stack || error);
+}
+</script>
+</body>
+</html>
+"##;
+
+/// The rows the case releases: one project of one session.
+fn scan_case_rows() -> String {
+    serde_json::json!({
+        "groups": [{
+            "kind": "project", "label": "terns", "secondary": "~/terns", "metaLine": "1",
+            "hasTerm": false, "growing": 0, "idle": 0, "total": 1,
+            "ignoreKey": "p:/tmp/terns", "hidden": false,
+            "rows": [{
+                "id": SID_SCAN, "name": "count the terns", "agent": "claude",
+                "state": "finished", "agentState": "idle", "stateReason": "done",
+                "stateDetail": "", "stateConfidence": "observed", "stateSince": null,
+                "activityTs": 0, "activity": "1m", "ignoreKey": format!("s:{SID_SCAN}"),
+                "hidden": false, "family": SID_SCAN,
+            }],
+        }],
+        "ignoredCount": 0,
+    })
+    .to_string()
+}
+
+/// #s939: while a list's first `/api/sessions` waits on the server's scan, its placeholder says how
+/// far the scan has got, from `/api/scan` about once a second, written only when the count changes;
+/// once the rows arrive it asks no more. A server that answers the route 404 keeps the plain words
+/// and is asked once; and an unmounted list asks no more.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_list_counts_the_first_scan_until_its_rows_arrive() {
+    let _serial = serial();
+    let base = base("kit-scan");
+    let stores = Stores::new(&base);
+    let monitor = Monitor::spawn(Kind::V1, 3931, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let mut answers: Vec<Answer> = kit_answers("")
+        .into_iter()
+        .filter(|answer| answer.path != "/kit-host")
+        .collect();
+    answers.push(Answer {
+        pattern: "*/kit-scan*".into(),
+        path: "/kit-scan".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: HOST_SCAN.replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path()),
+    });
+    harness::answer_in_browser(&tab, answers);
+    let diag = "JSON.stringify({ host: window.__host, placeholder: window.__placeholder && window.__placeholder() })";
+    let open = |query: &str| {
+        tab.navigate_to(&monitor.url(&format!("kit-scan{query}")))
+            .unwrap();
+        tab.wait_until_navigated().unwrap();
+        until(
+            &tab,
+            "!!(window.__host && (window.__host.mounted || window.__host.error))",
+            "the host to mount the list",
+            Duration::from_secs(20),
+            diag,
+        );
+        assert_eq!(
+            harness::probe(&tab, "window.__host.error"),
+            serde_json::Value::Null
+        );
+    };
+    // Waits until the list has asked `/api/scan` `n` times in all: about a second apart.
+    let asked = |n: u64, what: &str| {
+        until(
+            &tab,
+            &format!("window.__scans() >= {n}"),
+            what,
+            Duration::from_secs(15),
+            diag,
+        )
+    };
+
+    // A first list still out: the count follows the scan.
+    open("");
+    asked(1, "the first ask of the scan's count");
+    assert_eq!(
+        eval(&tab, "window.__placeholder()"),
+        "Scanning sessions…",
+        "still listing the stores: no count"
+    );
+    eval(
+        &tab,
+        "window.__host.scan = { scanning: true, done: 120, total: 468, seconds: 3 }; 'ok'",
+    );
+    until(
+        &tab,
+        "window.__placeholder() === 'Scanning sessions… 120 of 468'",
+        "the count in the placeholder",
+        Duration::from_secs(10),
+        diag,
+    );
+    // The same count asked twice more writes nothing.
+    let writes = eval(&tab, "window.__host.writes");
+    let so_far = eval(&tab, "window.__scans()").as_u64().unwrap();
+    asked(so_far + 2, "two more asks of an unchanged count");
+    assert_eq!(
+        eval(&tab, "window.__host.writes"),
+        writes,
+        "an unchanged count writes nothing"
+    );
+    eval(
+        &tab,
+        "window.__host.scan = { scanning: true, done: 300, total: 468, seconds: 6 }; 'ok'",
+    );
+    until(
+        &tab,
+        "window.__placeholder() === 'Scanning sessions… 300 of 468'",
+        "the count moving on",
+        Duration::from_secs(10),
+        diag,
+    );
+    // The rows arrive: drawn, and the count is asked no more.
+    eval(
+        &tab,
+        &format!(
+            "window.__host.release(JSON.parse({:?})); 'ok'",
+            scan_case_rows()
+        ),
+    );
+    until(
+        &tab,
+        &format!("window.__list.rows().some(function (row) {{ return row.id === {SID_SCAN:?}; }}) && document.getElementById('sessionList').innerText.indexOf('Scanning sessions') < 0"),
+        "the rows drawn in place of the placeholder",
+        Duration::from_secs(10),
+        diag,
+    );
+    let after_rows = eval(&tab, "window.__scans()").as_u64().unwrap();
+    let sessions_asked =
+        "window.__host.asked.filter(function (r) { return r === '/api/sessions'; }).length";
+    let asks_before = eval(&tab, sessions_asked).as_u64().unwrap();
+    // The list reads its sessions again in 5 s: by then, a poll still running would have asked
+    // the count about five more times.
+    until(
+        &tab,
+        &format!("{sessions_asked} > {asks_before}"),
+        "the list's next read of its sessions",
+        Duration::from_secs(15),
+        diag,
+    );
+    let settled = harness::probe(
+        &tab,
+        "({ scans: window.__scans(), text: document.getElementById('sessionList').innerText.indexOf('Scanning sessions') >= 0, errors: window.__host.errors })",
+    );
+    assert_eq!(
+        settled,
+        serde_json::json!({ "scans": after_rows, "text": false, "errors": [] }),
+        "no ask of the count once the rows arrived"
+    );
+
+    // A server that answers the route 404: the plain words, asked once.
+    open("?scan=404");
+    asked(1, "the one ask of a route the server does not serve");
+    let sessions_once =
+        "window.__host.asked.filter(function (r) { return r === '/api/sessions'; }).length >= 1";
+    until(
+        &tab,
+        sessions_once,
+        "the list's first read",
+        Duration::from_secs(10),
+        diag,
+    );
+    // Two seconds on, a poll that went on would have asked twice more.
+    eval(&tab, "window.__t = performance.now(); 'ok'");
+    until(
+        &tab,
+        "performance.now() - window.__t > 2500",
+        "two and a half seconds",
+        Duration::from_secs(10),
+        diag,
+    );
+    let plain = harness::probe(
+        &tab,
+        "({ scans: window.__scans(), text: window.__placeholder(), errors: window.__host.errors })",
+    );
+    assert_eq!(
+        plain,
+        serde_json::json!({ "scans": 1, "text": "Scanning sessions…", "errors": [] }),
+        "a 404 keeps the plain words and stops the asking"
+    );
+
+    // An unmounted list asks no more.
+    open("");
+    eval(
+        &tab,
+        "window.__host.scan = { scanning: true, done: 2, total: 9, seconds: 1 }; 'ok'",
+    );
+    until(
+        &tab,
+        "window.__placeholder() === 'Scanning sessions… 2 of 9'",
+        "the count before the unmount",
+        Duration::from_secs(10),
+        diag,
+    );
+    eval(
+        &tab,
+        "window.__list.unmount(); window.__gone = window.__scans(); window.__t = performance.now(); 'ok'",
+    );
+    until(
+        &tab,
+        "performance.now() - window.__t > 2500",
+        "two and a half seconds",
+        Duration::from_secs(10),
+        diag,
+    );
+    let gone = harness::probe(
+        &tab,
+        "({ more: window.__scans() - window.__gone, errors: window.__host.errors })",
+    );
+    drop(monitor);
+    assert_eq!(
+        gone,
+        serde_json::json!({ "more": 0, "errors": [] }),
+        "no ask after the unmount"
+    );
+}

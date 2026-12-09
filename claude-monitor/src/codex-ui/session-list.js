@@ -322,6 +322,47 @@ export function familyHolds(fam, id) {
   return fam.members.some(row => row.id === id) || (fam.sides || []).some(side => familyHolds(side, id));
 }
 
+/** What the list says before its first rows (#s939: the count follows it while a scan runs). */
+export const SCANNING_TEXT = "Scanning sessions…";
+
+/** The placeholder's words for a reply of `api/scan` (#s939): the count while a scan runs and has
+ *  listed its stores, the plain words otherwise. */
+export function scanCountText(reply) {
+  const done = Number(reply?.done), total = Number(reply?.total);
+  if (reply?.scanning !== true || !Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return SCANNING_TEXT;
+  return `${SCANNING_TEXT} ${Math.max(0, Math.min(done, total))} of ${total}`;
+}
+
+/**
+ * Ask how far the scan behind the first session list has got, about once a `every` ms, until
+ * stopped (#s939). `ask` makes the request (the list's handle, `api/scan`) and `show` is handed the
+ * placeholder's words, only when they change. A reply other than 200, or a request that fails, stops
+ * it for good, and puts the plain words back if it had shown a count: a host that does not serve the
+ * route shows the placeholder as it always was. `wait` and `cancel` are the timer (the list's own, so
+ * its unmount clears it). Returns `{ stop }`, after which nothing more is shown.
+ */
+export function watchScan({ ask, show, every = 1000, wait = setTimeout, cancel = clearTimeout }) {
+  let stopped = false, timer = 0, shown = SCANNING_TEXT;
+  const say = text => { if (stopped || text === shown) return; shown = text; show(text); };
+  const end = () => { say(SCANNING_TEXT); stopped = true; cancel(timer); };
+  const poll = async () => {
+    timer = 0;
+    if (stopped) return;
+    let reply;
+    try {
+      const response = await ask();
+      if (stopped) return;
+      if (!response || !response.ok) { end(); return; }
+      reply = await response.json();
+    } catch (_) { if (!stopped) end(); return; }
+    if (stopped) return;
+    say(scanCountText(reply));
+    timer = wait(poll, every);
+  };
+  poll();
+  return { stop: () => { stopped = true; cancel(timer); } };
+}
+
 /** The apps whose session list the list can follow (#s387), as `api/layout` names them. */
 export const ARRANGE_SOURCES = ["claude-app", "codex-app", "herdr"];
 

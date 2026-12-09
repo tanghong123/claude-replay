@@ -30,7 +30,7 @@ import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projectio
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, scanCountText, watchScan, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -1484,6 +1484,73 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
 // the app shows — every entry, a hidden or filtered row included, an id the monitor has no row for
 // kept with the app's title — each once (the first entry wins and a repeat goes with its children),
 // in the app's order, with empty sections and groups dropped.
+// #s939: while the first session list waits on the server's scan, the placeholder says how far the
+// scan has got, asked of `api/scan` on the list's own clock; it writes only when its words change,
+// stops for good when the rows arrive (`stop`), and on a 404 or a failed request shows the plain
+// words, as a host that does not serve the route always did. The view's half (the first rows stop
+// it, the unmount stops it, only the placeholder's text is written) is in session-list-view.js.
+{
+  assert.equal(SCANNING_TEXT, "Scanning sessions…");
+  assert.equal(scanCountText({ scanning: true, done: 120, total: 468, seconds: 12 }), "Scanning sessions… 120 of 468");
+  assert.equal(scanCountText({ scanning: true, done: 0, total: 0, seconds: 1 }), SCANNING_TEXT, "still listing the stores: no count, never 0 of 0");
+  assert.equal(scanCountText({ scanning: false, done: 468, total: 468, seconds: 31 }), SCANNING_TEXT, "a scan that has ended says nothing of itself");
+  assert.equal(scanCountText({ scanning: true, done: 500, total: 468 }), "Scanning sessions… 468 of 468");
+  for (const odd of [null, undefined, {}, { scanning: "yes", done: 1, total: 2 }, { scanning: true, done: "x", total: 2 }]) assert.equal(scanCountText(odd), SCANNING_TEXT, JSON.stringify(odd));
+  const settle = () => new Promise(done => setImmediate(done));
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  const rig = answer => {
+    const r = { timers: [], cancelled: [], asked: 0, shown: [], made: 0 };
+    r.watch = watchScan({
+      ask: () => { r.asked++; return answer(r.asked); },
+      show: text => r.shown.push(text),
+      every: 1000,
+      wait: (run, ms) => { r.timers.push({ run, ms }); return ++r.made; },
+      cancel: id => r.cancelled.push(id),
+    });
+    r.tick = async () => { const next = r.timers.shift(); assert.ok(next, "a next ask is queued"); next.run(); await settle(); };
+    return r;
+  };
+  // A first list still out: the count follows the scan, once a second, each change written once.
+  const counts = [{ scanning: true, done: 0, total: 0 }, { scanning: true, done: 120, total: 468 }, { scanning: true, done: 120, total: 468 }, { scanning: true, done: 300, total: 468 }];
+  const pending = rig(n => Promise.resolve(ok(counts[n - 1])));
+  await settle();
+  assert.equal(pending.asked, 1, "asked at once");
+  assert.deepEqual(pending.shown, [], "nothing listed yet: the plain words stay, unwritten");
+  assert.deepEqual(pending.timers.map(t => t.ms), [1000], "and again in a second");
+  await pending.tick();
+  assert.deepEqual(pending.shown, ["Scanning sessions… 120 of 468"]);
+  await pending.tick();
+  assert.deepEqual(pending.shown, ["Scanning sessions… 120 of 468"], "an unchanged count writes nothing");
+  await pending.tick();
+  assert.deepEqual(pending.shown, ["Scanning sessions… 120 of 468", "Scanning sessions… 300 of 468"]);
+  // The rows arrive: it stops for good, its queued ask cancelled, and a late tick asks nothing.
+  pending.watch.stop();
+  assert.deepEqual(pending.cancelled, [4]);
+  await pending.tick();
+  assert.equal(pending.asked, 4, "no ask after the rows arrived");
+  assert.deepEqual(pending.timers, []);
+  // A reply still out when the rows arrive shows nothing when it comes back.
+  let release;
+  const late = rig(() => new Promise(resolve => { release = resolve; }));
+  late.watch.stop();
+  release(ok({ scanning: true, done: 5, total: 9 }));
+  await settle();
+  assert.deepEqual([late.shown, late.timers], [[], []], "a late reply writes nothing");
+  // A host that does not serve the route (404), or a failed request: the plain words, unwritten, and
+  // no further ask.
+  for (const answer of [() => Promise.resolve({ ok: false, status: 404, json: async () => ({}) }), () => Promise.reject(new Error("offline")), () => Promise.resolve(ok("not json at all")).then(r => ({ ...r, json: async () => { throw new SyntaxError("bad"); } }))]) {
+    const plain = rig(answer);
+    await settle();
+    assert.deepEqual([plain.asked, plain.shown, plain.timers], [1, [], []], "stays plain and asks no more");
+  }
+  // A route that stops answering after a count was shown puts the plain words back.
+  const gone = rig(n => Promise.resolve(n === 1 ? ok({ scanning: true, done: 2, total: 9 }) : { ok: false, status: 404 }));
+  await settle();
+  await gone.tick();
+  assert.deepEqual(gone.shown, ["Scanning sessions… 2 of 9", SCANNING_TEXT]);
+  assert.deepEqual(gone.timers, []);
+  console.log("#s939 scan count cases passed");
+}
 {
   const rows = new Map([["a", { id: "a", name: "A", hidden: true }], ["b", { id: "b", name: "B" }], ["c", { id: "c", name: "C" }], ["d", { id: "d", name: "D" }]]);
   const layout = { source: "claude-app", sections: [

@@ -452,7 +452,166 @@ pub struct Index {
     /// `agent-monitor relay` scans beside a live monitor that owns that root, so its index
     /// writes none of them ([`Index::without_writes`]).
     writes: bool,
+    /// How far the scan running now, or the last one, has got (#s939): read by `/api/scan` and the
+    /// first scan's heartbeat while the scan holds `state`, so it is kept outside that lock.
+    progress: ScanCount,
+    /// Where and when the first scan says how far it has got ([`Index::with_scan_heartbeat`]).
+    heartbeat: Heartbeat,
     state: std::sync::Mutex<State>,
+}
+
+/// When the first scan's heartbeat starts writing (#s939): a scan quicker than this says nothing.
+pub const SCAN_HEARTBEAT_AFTER: Duration = Duration::from_secs(2);
+/// How often the heartbeat writes a line once it has started.
+pub const SCAN_HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
+
+/// Where the heartbeat's lines go: one line at a time, without its newline.
+pub type ScanSink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
+struct Heartbeat {
+    after: Duration,
+    every: Duration,
+    sink: ScanSink,
+}
+
+impl Default for Heartbeat {
+    fn default() -> Self {
+        Self {
+            after: SCAN_HEARTBEAT_AFTER,
+            every: SCAN_HEARTBEAT_EVERY,
+            // writeln, not eprintln: a closed stderr must not panic a scan that holds the state lock.
+            sink: std::sync::Arc::new(|line: &str| {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr(), "{line}");
+            }),
+        }
+    }
+}
+
+/// The scan's count (#s939): the transcripts listed for this scan, how many it has gone through,
+/// and its clock, each an atomic so a reader never waits on the scan.
+struct ScanCount {
+    origin: Instant,
+    scanning: std::sync::atomic::AtomicBool,
+    done: std::sync::atomic::AtomicUsize,
+    total: std::sync::atomic::AtomicUsize,
+    /// When the scan started, in milliseconds after `origin`.
+    started_ms: std::sync::atomic::AtomicU64,
+    /// How long the last finished scan took, in milliseconds.
+    took_ms: std::sync::atomic::AtomicU64,
+}
+
+/// How far a scan has got (#s939), as `/api/scan` answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// A scan is running now.
+    pub scanning: bool,
+    /// The transcripts it has gone through, and how many it listed. Both are 0 until it has listed
+    /// the stores; after it, the last scan's.
+    pub done: usize,
+    pub total: usize,
+    /// Whole seconds since it started; after it, how long the last one took.
+    pub seconds: u64,
+}
+
+impl ScanProgress {
+    /// `/api/scan`'s reply.
+    pub fn to_json(&self) -> String {
+        json!({
+            "scanning": self.scanning,
+            "done": self.done,
+            "total": self.total,
+            "seconds": self.seconds,
+        })
+        .to_string()
+    }
+}
+
+impl ScanCount {
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            scanning: Default::default(),
+            done: Default::default(),
+            total: Default::default(),
+            started_ms: Default::default(),
+            took_ms: Default::default(),
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.origin.elapsed().as_millis() as u64
+    }
+
+    fn read(&self) -> ScanProgress {
+        use std::sync::atomic::Ordering::SeqCst;
+        let scanning = self.scanning.load(SeqCst);
+        let ms = if scanning {
+            self.now_ms().saturating_sub(self.started_ms.load(SeqCst))
+        } else {
+            self.took_ms.load(SeqCst)
+        };
+        ScanProgress {
+            scanning,
+            done: self.done.load(SeqCst),
+            total: self.total.load(SeqCst),
+            seconds: ms / 1000,
+        }
+    }
+
+    /// A scan starts: nothing listed yet. The guard ends it, on unwind too.
+    fn begin(&self) -> ScanRun<'_> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.done.store(0, SeqCst);
+        self.total.store(0, SeqCst);
+        self.started_ms.store(self.now_ms(), SeqCst);
+        self.scanning.store(true, SeqCst);
+        ScanRun(self)
+    }
+}
+
+/// A scan running: dropped, it records how long the scan took and that none is running.
+struct ScanRun<'a>(&'a ScanCount);
+
+impl Drop for ScanRun<'_> {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let took = self
+            .0
+            .now_ms()
+            .saturating_sub(self.0.started_ms.load(SeqCst));
+        self.0.took_ms.store(took, SeqCst);
+        self.0.scanning.store(false, SeqCst);
+    }
+}
+
+/// The first scan's heartbeat (#s939): once the scan has run `after`, a line every `every` saying
+/// how far it has got, so a slow session still shows life; when the scan ends, if it said anything,
+/// one closing line. It ends when `ended` disconnects, which the scan does as it finishes.
+fn heartbeat(count: &ScanCount, beat: &Heartbeat, ended: std::sync::mpsc::Receiver<()>) {
+    use std::sync::mpsc::RecvTimeoutError::Timeout;
+    if !matches!(ended.recv_timeout(beat.after), Err(Timeout)) {
+        return;
+    }
+    loop {
+        let now = count.read();
+        (beat.sink)(&if now.total == 0 {
+            format!("agent-monitor: indexing sessions ({} s)", now.seconds)
+        } else {
+            format!(
+                "agent-monitor: indexing sessions: {} of {} ({} s)",
+                now.done, now.total, now.seconds
+            )
+        });
+        if !matches!(ended.recv_timeout(beat.every), Err(Timeout)) {
+            break;
+        }
+    }
+    let end = count.read();
+    (beat.sink)(&format!(
+        "agent-monitor: indexed {} sessions in {} s",
+        end.total, end.seconds
+    ));
 }
 
 /// A live session found by the name the person gave it, resolved for a pane send (#s819).
@@ -1260,6 +1419,8 @@ impl Index {
             stores: None,
             probes: true,
             writes: true,
+            progress: ScanCount::new(),
+            heartbeat: Heartbeat::default(),
             state: std::sync::Mutex::new(State {
                 ignored,
                 started_by_edges,
@@ -1291,6 +1452,28 @@ impl Index {
     pub fn without_writes(mut self) -> Self {
         self.writes = false;
         self
+    }
+
+    /// Where and when the first scan says how far it has got (#s939): once it has run `after`, a
+    /// line every `every`, and a closing line if it said anything. By default stderr, after
+    /// [`SCAN_HEARTBEAT_AFTER`], every [`SCAN_HEARTBEAT_EVERY`].
+    pub fn with_scan_heartbeat(
+        mut self,
+        after: Duration,
+        every: Duration,
+        sink: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        self.heartbeat = Heartbeat {
+            after,
+            every,
+            sink: std::sync::Arc::new(sink),
+        };
+        self
+    }
+
+    /// How far the scan running now, or the last one, has got (#s939). Never waits on a scan.
+    pub fn scan_progress(&self) -> ScanProgress {
+        self.progress.read()
     }
 
     /// Whether this index reads this machine's processes, the Claude desktop app's records and
@@ -1493,9 +1676,34 @@ impl Index {
         st.snapshot.clone()
     }
 
-    /// One scan cycle: incremental by mtime and length (§8) — a session whose tree did not
-    /// move costs three `stat`s and nothing else.
+    /// One scan cycle, counted (#s939): [`Index::scan_progress`] reads how far it has got, and the
+    /// first scan (no snapshot yet) runs the heartbeat beside it, which ends with it.
     fn scan(&self, st: &mut State, register: &dyn Fn(&Path)) {
+        let first = st.snapshot.is_empty();
+        let _run = self.progress.begin();
+        if !first {
+            self.scan_counted(st, register);
+            return;
+        }
+        std::thread::scope(|scope| {
+            let (ended, beating) = std::sync::mpsc::channel::<()>();
+            let (count, beat) = (&self.progress, &self.heartbeat);
+            // Builder, not `scope.spawn`: at the thread ceiling it returns Err rather than panicking
+            // under the state lock, and the scan goes on without its heartbeat.
+            let _ = std::thread::Builder::new()
+                .name("scan-heartbeat".into())
+                .spawn_scoped(scope, move || heartbeat(count, beat, beating));
+            // Dropped as the scan ends, on unwind too: the heartbeat stops, and the scope joins it
+            // before the scan returns.
+            let _ended = ended;
+            self.scan_counted(st, register);
+        });
+    }
+
+    /// The scan itself: incremental by mtime and length (§8) — a session whose tree did not
+    /// move costs three `stat`s and nothing else.
+    fn scan_counted(&self, st: &mut State, register: &dyn Fn(&Path)) {
+        use std::sync::atomic::Ordering::SeqCst;
         // Liveness refresh on its own slower clock (§5.1).
         if self.probes && st.procs_at.is_none_or(|t| t.elapsed() > PROC_REFRESH) {
             st.procs = scan_procs();
@@ -1506,8 +1714,9 @@ impl Index {
                 .links(crate::desktop_sessions::store_root().as_deref());
         }
 
-        // Discovery: every agent's machine-wide store (R1).
-        let mut seen: Vec<String> = Vec::new();
+        // Discovery: every agent's machine-wide store (R1). Every store is listed first, so the
+        // scan knows how many transcripts it has to go through (#s939); the order is the same.
+        let mut listed = Vec::new();
         for a in adapters() {
             if !self.only.is_empty()
                 && !self.only.contains(&a.agent())
@@ -1515,7 +1724,14 @@ impl Index {
             {
                 continue;
             }
-            for path in self.transcripts_of(*a) {
+            listed.push((*a, self.transcripts_of(*a)));
+        }
+        self.progress
+            .total
+            .store(listed.iter().map(|(_, paths)| paths.len()).sum(), SeqCst);
+        let mut seen: Vec<String> = Vec::new();
+        for (a, paths) in listed {
+            for path in paths {
                 let sid = stem_of(&path);
                 seen.push(sid.clone());
                 register(&path);
@@ -1681,6 +1897,7 @@ impl Index {
                         }
                     }
                 }
+                self.progress.done.fetch_add(1, SeqCst);
             }
         }
         // Presence comes from the scan (§13): a deleted transcript's row vanishes.
@@ -5711,6 +5928,160 @@ mod tests {
         assert!(
             idx.state.lock().unwrap().procs_at.is_none(),
             "no process was read"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A scratch Claude store of `n` sessions, for #s939's counts.
+    fn counted_store(base: &Path, n: usize) -> PathBuf {
+        let store = base.join("projects");
+        let proj = store.join("-tmp-counted-repo");
+        std::fs::create_dir_all(&proj).unwrap();
+        let ts = iso_utc(SystemTime::now() - Duration::from_secs(600));
+        for i in 0..n {
+            std::fs::write(
+                proj.join(format!("dddddddd-0000-4000-8000-{i:012}.jsonl")),
+                format!(
+                    "{{\"sessionId\":\"x\",\"type\":\"user\",\"cwd\":\"/tmp/counted-repo\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        store
+    }
+
+    fn listed_ids(json: &str) -> Vec<String> {
+        let v: Value = serde_json::from_str(json).unwrap();
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["rows"].as_array().unwrap().clone())
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// #s939: the scan's count is read while the scan holds the state lock — `register` runs once
+    /// per transcript inside the scan, so what it reads is the count mid-scan — and after the scan
+    /// none is running and every transcript listed was gone through.
+    #[test]
+    fn the_scan_count_is_read_mid_scan_without_the_state_lock() {
+        let base = std::env::temp_dir().join(format!("cm-index-count-{}", std::process::id()));
+        let _env = StateEnv::set(base.join("state"));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = counted_store(&base, 3);
+        let idx = Index::new(base.join("cache"), base.join("state"), vec![Agent::CLAUDE])
+            .with_stores(vec![(Agent::CLAUDE, store)])
+            .without_process_probes()
+            .with_scan_heartbeat(Duration::ZERO, Duration::from_millis(10), |_| {});
+        assert_eq!(
+            idx.scan_progress(),
+            ScanProgress {
+                scanning: false,
+                done: 0,
+                total: 0,
+                seconds: 0
+            },
+            "before any scan"
+        );
+        let seen = std::sync::Mutex::new(Vec::new());
+        let json = idx.sessions_json(|_| {
+            let now = idx.scan_progress();
+            assert!(
+                idx.state.try_lock().is_err(),
+                "read while the scan holds the lock"
+            );
+            seen.lock()
+                .unwrap()
+                .push((now.scanning, now.done, now.total));
+        });
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(true, 0, 3), (true, 1, 3), (true, 2, 3)]
+        );
+        let after = idx.scan_progress();
+        assert_eq!((after.scanning, after.done, after.total), (false, 3, 3));
+        assert_eq!(listed_ids(&json).len(), 3, "{json}");
+        let reply: Value = serde_json::from_str(&after.to_json()).unwrap();
+        assert_eq!(
+            reply,
+            json!({ "scanning": false, "done": 3, "total": 3, "seconds": after.seconds })
+        );
+        // A later scan counts afresh, and the rows are the same rows in the same order.
+        idx.native_sessions_changed();
+        let again = idx.sessions_json(|_| {});
+        assert_eq!(listed_ids(&again), listed_ids(&json));
+        let after = idx.scan_progress();
+        assert_eq!((after.scanning, after.done, after.total), (false, 3, 3));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s939: the first scan's heartbeat. Past its threshold (0 here) it writes the count, and a
+    /// closing line when the scan ends; a quick first scan under the default threshold writes
+    /// nothing; and a scan after the first writes nothing, even past the threshold. `register` holds
+    /// the scan (bounded) until the sink has a count line, so the case does not race the scan.
+    #[test]
+    fn the_first_scan_says_how_far_it_has_got_and_no_later_one_does() {
+        let base = std::env::temp_dir().join(format!("cm-index-beat-{}", std::process::id()));
+        let _env = StateEnv::set(base.join("state"));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = counted_store(&base, 2);
+        type Lines = std::sync::Arc<(std::sync::Mutex<Vec<String>>, std::sync::Condvar)>;
+        let sink = |lines: &Lines| {
+            let lines = lines.clone();
+            move |line: &str| {
+                lines.0.lock().unwrap().push(line.to_string());
+                lines.1.notify_all();
+            }
+        };
+        let lines: Lines = Default::default();
+        let idx = Index::new(base.join("cache"), base.join("state"), vec![Agent::CLAUDE])
+            .with_stores(vec![(Agent::CLAUDE, store.clone())])
+            .without_process_probes()
+            .with_scan_heartbeat(Duration::ZERO, Duration::from_millis(10), sink(&lines));
+        let counted = |l: &String| {
+            l.starts_with("agent-monitor: indexing sessions: ") && l.contains(" of 2 (")
+        };
+        idx.sessions_json(|_| {
+            let held = lines.0.lock().unwrap();
+            let (held, _) = lines
+                .1
+                .wait_timeout_while(held, Duration::from_secs(10), |l| !l.iter().any(counted))
+                .unwrap();
+            assert!(held.iter().any(counted), "a count line mid-scan: {held:?}");
+        });
+        let first = lines.0.lock().unwrap().clone();
+        assert!(first.iter().any(counted), "{first:?}");
+        let last = first.last().unwrap();
+        assert!(
+            last.starts_with("agent-monitor: indexed 2 sessions in ") && last.ends_with(" s"),
+            "the closing line ends it: {first:?}"
+        );
+        assert_eq!(
+            first.iter().filter(|l| l.contains("indexed")).count(),
+            1,
+            "{first:?}"
+        );
+        // A later scan, past the same threshold, says nothing.
+        idx.native_sessions_changed();
+        idx.sessions_json(|_| {});
+        assert_eq!(
+            *lines.0.lock().unwrap(),
+            first,
+            "a later scan writes nothing"
+        );
+
+        // A quick first scan under the default threshold writes nothing.
+        let quiet: Lines = Default::default();
+        let idx = Index::new(base.join("cache2"), base.join("state"), vec![Agent::CLAUDE])
+            .with_stores(vec![(Agent::CLAUDE, store)])
+            .without_process_probes()
+            .with_scan_heartbeat(SCAN_HEARTBEAT_AFTER, SCAN_HEARTBEAT_EVERY, sink(&quiet));
+        idx.sessions_json(|_| {});
+        assert!(
+            quiet.0.lock().unwrap().is_empty(),
+            "{:?}",
+            quiet.0.lock().unwrap()
         );
         let _ = std::fs::remove_dir_all(&base);
     }
