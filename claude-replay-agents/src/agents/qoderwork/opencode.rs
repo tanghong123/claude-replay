@@ -27,10 +27,10 @@
 //! the history replayed. A generation a turn is still running in is named first as a candidate
 //! (`engineSessionCandidateV1.binding`, the same keys), which [`current_binding`] takes as the
 //! chat's current one (#s942): otherwise a new chat had no mirror until its first turn ended, and
-//! none at all when it never did. Where the chat's folder is its own, every top-level engine session in it
-//! is one of the chat's generations, joined in the order they began. Where several chats share a
-//! folder (a project folder), only the bound session is mirrored: which earlier session belongs to
-//! which chat is not recorded.
+//! none at all when it never did. Where the chat's folder is its own, every top-level engine
+//! session in it is one of the chat's generations, joined in the order they began. Where several
+//! chats share a folder (a project folder), only the current session is mirrored: which earlier
+//! session belongs to which chat is not recorded.
 //!
 //! A task call runs as a CHILD session (`parent_id` the caller's; the call's
 //! `state.metadata.sessionId` names it from its first running update, measured), whose events are
@@ -110,10 +110,14 @@ pub(crate) struct Chat {
     pub(crate) id: String,
     /// The folder the chat works in (its [`current_binding`]'s `workingDirectory`).
     pub(crate) dir: String,
-    /// The engine session the binding names now.
+    /// The engine session the current binding names.
     pub(crate) native: String,
-    /// How many engine sessions the binding says the chat has been (`generation`), when it says.
+    /// How many engine sessions the current binding says the chat has been (`generation`), when it
+    /// says.
     pub(crate) generation: Option<u64>,
+    /// The current binding is a candidate the app has not bound (#s942): its session is mirrored as
+    /// the chat's, but not kept in the joins until it is bound, since the app may drop it.
+    pub(crate) pending: bool,
 }
 
 /// The binding a chat runs on now (#s942), from its `sub_chats.ext`.
@@ -127,8 +131,10 @@ pub(crate) struct Chat {
 /// out. So the candidate is the chat's current binding when it is opencode's and names a folder and a
 /// session, and nothing is bound or it is a later generation than the bound one. A chat bound to
 /// another engine is not this mirror's whatever its candidate says: that engine writes its history as
-/// the family's JSONL under the same name. Otherwise the binding is the chat's, as before.
-pub(crate) fn current_binding(ext: &Value) -> Option<&Value> {
+/// the family's JSONL under the same name. Otherwise the binding is the chat's, as before. The second
+/// value says whether the binding returned is the candidate (`Chat::pending`). A candidate whose
+/// session the log does not hold yet leaves the chat's mirror as it was until it does.
+pub(crate) fn current_binding(ext: &Value) -> Option<(&Value, bool)> {
     let opencode = |b: &&Value| b.get("engineId").and_then(Value::as_str) == Some("opencode");
     let usable = |b: &&Value| {
         b.get("workingDirectory").and_then(Value::as_str).is_some()
@@ -142,12 +148,12 @@ pub(crate) fn current_binding(ext: &Value) -> Option<&Value> {
         .filter(opencode)
         .filter(usable);
     match (bound, candidate) {
-        (None, candidate) => candidate,
+        (None, candidate) => candidate.map(|c| (c, true)),
         (Some(b), _) if !opencode(&b) => None,
         (Some(b), Some(c)) if generation(c).zip(generation(b)).is_some_and(|(c, b)| c > b) => {
-            Some(c)
+            Some((c, true))
         }
-        (Some(b), _) => Some(b),
+        (Some(b), _) => Some((b, false)),
     }
 }
 
@@ -306,8 +312,8 @@ pub(crate) type Joins = BTreeMap<String, Vec<String>>;
 
 /// The engine sessions a chat is made of, in the order they began.
 ///
-/// The engine does not record which chat a session is; only the chat's binding names its current
-/// session, and how many it has had. So in a folder that is the chat's alone, every top-level
+/// The engine does not record which chat a session is; only the chat's current binding
+/// ([`current_binding`]) names its current session, and how many it has had. So in a folder that is the chat's alone, every top-level
 /// session there is one of its generations. In a folder several chats share, the sessions no chat
 /// names now are earlier generations of one of them, which says whose only when one chat there is
 /// missing any, and they are exactly as many as it misses and began before its current one. Every
@@ -442,7 +448,10 @@ fn claimed<'a>(chat: &Chat, joins: &'a Joins) -> HashSet<&'a str> {
 /// for more generations than the binding counts is wrong, and starts over from what this refresh
 /// found. A chat whose current
 /// session the log does not have yet keeps its entry as it was, and one the app no longer lists
-/// keeps it until prune's whole read says the chat is gone.
+/// keeps it until prune's whole read says the chat is gone. A PENDING chat's current session (a
+/// candidate the app has not bound, #s942) is not kept: the app may drop it and start that
+/// generation again in another session, and an entry still naming the dropped one would count a
+/// generation too many and lose the chat's earlier history for good.
 pub(crate) fn joins_after(
     chats: &[Chat],
     sessions: &[Session],
@@ -462,7 +471,7 @@ pub(crate) fn joins_after(
             entry.clear();
         }
         for s in gens {
-            if !entry.contains(&s.id) {
+            if !entry.contains(&s.id) && !(chat.pending && s.id == chat.native) {
                 entry.push(s.id.clone());
             }
         }
@@ -1697,7 +1706,7 @@ mod db {
             let Ok(ext) = serde_json::from_str::<Value>(&row.1) else {
                 continue;
             };
-            let Some(b) = super::current_binding(&ext) else {
+            let Some((b, pending)) = super::current_binding(&ext) else {
                 continue;
             };
             let (Some(dir), Some(native)) = (
@@ -1711,6 +1720,7 @@ mod db {
                 dir: dir.to_string(),
                 native: native.to_string(),
                 generation: b.get("generation").and_then(Value::as_u64),
+                pending,
             });
         }
         Ok(out)
@@ -2149,6 +2159,7 @@ mod tests {
             dir: "/w/2026-01-02/abc".into(),
             native: "ses_b".into(),
             generation: Some(2),
+            pending: false,
         }
     }
 
@@ -2612,30 +2623,34 @@ mod tests {
         let candidate = |b: Value| json!({ "apiProtocol": "p", "modelId": "m", "binding": b });
         let native = |ext: &Value| {
             current_binding(ext)
-                .and_then(|b| b.get("nativeSessionId"))
+                .and_then(|(b, _)| b.get("nativeSessionId"))
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
-        // A new chat whose first turn never ended: the candidate alone names it.
+        let pending = |ext: &Value| current_binding(ext).map(|(_, pending)| pending);
+        // A new chat whose first turn never ended: the candidate alone names it, pending.
         let alone = json!({
             "engineSessionCandidateV1": candidate(binding("opencode", "ses_new", 1, "pending")),
         });
         assert_eq!(native(&alone).as_deref(), Some("ses_new"));
+        assert_eq!(pending(&alone), Some(true));
         // A binding at 2 and a candidate at 3: the candidate is the chat's newest generation.
         let later = json!({
             "engineSessionBindingV1": binding("opencode", "ses_two", 2, "invalidated"),
             "engineSessionCandidateV1": candidate(binding("opencode", "ses_three", 3, "pending")),
         });
         assert_eq!(native(&later).as_deref(), Some("ses_three"));
+        assert_eq!(pending(&later), Some(true));
         assert_eq!(
-            current_binding(&later).and_then(|b| b.get("generation")),
+            current_binding(&later).and_then(|(b, _)| b.get("generation")),
             Some(&json!(3))
         );
-        // A binding alone, as before.
+        // A binding alone, as before, and bound.
         let bound = json!({
             "engineSessionBindingV1": binding("opencode", "ses_two", 2, "ready"),
         });
         assert_eq!(native(&bound).as_deref(), Some("ses_two"));
+        assert_eq!(pending(&bound), Some(false));
         // A candidate no later than the binding, or with no count on either side: the binding.
         for (cand, bound_gen) in [(2, 2), (1, 2)] {
             let ext = json!({
@@ -2683,6 +2698,72 @@ mod tests {
             native(&json!({ "modelExecutionRouteV2": { "harness": "opencode" } })),
             None
         );
+    }
+
+    /// #s942 review: a pending generation's session is mirrored but not kept in the joins, so a
+    /// candidate the app drops, and whose generation it starts again in another session, costs the
+    /// chat none of its history. Kept, the dropped session counted a generation too many once the
+    /// next candidate came, and the chat fell to its current session alone, for good.
+    #[test]
+    fn a_dropped_candidate_costs_a_chat_none_of_its_history() {
+        let at = |id: &str, created: i64| session(id, created, vec![]);
+        let ids = |v: Vec<&Session>| v.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let entry = |j: &Joins| j.get("chat-1").cloned().unwrap_or_default();
+        let step = |chat: &Chat, sessions: &[Session], joins: &Joins| {
+            let chats = std::slice::from_ref(chat);
+            let gens = generations(chat, chats, sessions, joins);
+            let found = ids(gens.clone());
+            (found, joins_after(chats, sessions, joins, &[gens]))
+        };
+        let bound = Chat {
+            native: "ses_2".into(),
+            generation: Some(2),
+            ..chat()
+        };
+        // Bound at 2, in the chat's own folder: both its sessions.
+        let two = [at("ses_1", 1), at("ses_2", 2)];
+        let (gens, joins) = step(&bound, &two, &Joins::new());
+        assert_eq!(gens, ["ses_1", "ses_2"]);
+        assert_eq!(entry(&joins), ["ses_1", "ses_2"]);
+        // A candidate at 3: mirrored after them, and not kept.
+        let three = [at("ses_1", 1), at("ses_2", 2), at("ses_3", 3)];
+        let candidate = Chat {
+            native: "ses_3".into(),
+            generation: Some(3),
+            pending: true,
+            ..chat()
+        };
+        let (gens, joins) = step(&candidate, &three, &joins);
+        assert_eq!(gens, ["ses_1", "ses_2", "ses_3"]);
+        assert_eq!(
+            entry(&joins),
+            ["ses_1", "ses_2"],
+            "the candidate is not kept"
+        );
+        // The app drops it: the binding again.
+        let (gens, joins) = step(&bound, &three, &joins);
+        assert_eq!(gens, ["ses_1", "ses_2"]);
+        // Generation 3 again, in another session: the chat's history with it, not it alone.
+        let four = [
+            at("ses_1", 1),
+            at("ses_2", 2),
+            at("ses_3", 3),
+            at("ses_4", 4),
+        ];
+        let again = Chat {
+            native: "ses_4".into(),
+            ..candidate.clone()
+        };
+        let (gens, joins) = step(&again, &four, &joins);
+        assert_eq!(gens, ["ses_1", "ses_2", "ses_4"]);
+        // Bound at last: kept like any current session.
+        let promoted = Chat {
+            pending: false,
+            ..again
+        };
+        let (gens, joins) = step(&promoted, &four, &joins);
+        assert_eq!(gens, ["ses_1", "ses_2", "ses_4"]);
+        assert_eq!(entry(&joins), ["ses_1", "ses_2", "ses_4"]);
     }
 
     /// #s662: in a folder two chats share, a join found once stands when the neighbour gains a
