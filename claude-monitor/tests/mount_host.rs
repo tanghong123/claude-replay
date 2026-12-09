@@ -574,6 +574,7 @@ fn a_host_mounts_the_table_under_its_own_path_with_its_own_sessions_and_sign_in(
             "mdrev.resolve",
             "mermaid.runtime",
             "ignore.add-remove",
+            "scan.shape",
             "request.cross-site",
             "request.body-limit",
             "tabs.static",

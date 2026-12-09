@@ -46,6 +46,7 @@ The tiers say what a host must serve:
 | Method | Path | Tier | Probe | What for |
 |---|---|---|---|---|
 | GET | `/api/sessions` | core | `/api/sessions` | the session list |
+| GET | `/api/scan` | optional | `/api/scan` | how far the scan behind the first session list has got |
 | GET | `/api/ignore` | optional | `/api/ignore` | hide and restore a session, project or agent |
 | GET | `/api/layout` | optional | `/api/layout` | another app's arrangement of the list |
 | GET | `/pull` | core | `/pull` | one session's feed: what changed since the reader's cursor |
@@ -180,6 +181,25 @@ Also sent, for the attention report rather than the parts: `conf`, `visited`,
 `ambig`, `pidSource`, `sock`, `turns`, `tools`, `subs`, `child`,
 `costSubsPartial` and `stateSource`. They are part of the contract all the same: removing one
 moves the version.
+
+### `GET /api/scan`
+
+How far the server's scan of its stores has got (#s939). No parameters. The first `/api/sessions` of
+a server just started waits on a scan of every session, which can take tens of seconds; while it
+waits, the list asks this route about once a second and shows the count in its placeholder
+("Scanning sessions… 120 of 468"). It stops once the first list has arrived.
+
+Reply: `{scanning: bool, done: number, total: number, seconds: number}`.
+
+- While a scan runs: `scanning` is true, `total` the transcripts it listed (0 while it is still
+  listing the stores), `done` how many of them it has gone through, and `seconds` whole seconds
+  since it started.
+- Otherwise: `scanning` is false, and the rest are the last scan's (`done` equal to `total`,
+  `seconds` how long it took), or all 0 before any scan.
+
+It is answered while a scan runs, never behind it. **Without it:** the placeholder says "Scanning
+sessions…" with no count, as it did before; a reply other than 200 stops the asking. The kit's
+merged source (`mergedBackend`) answers it 404, so a list over several machines shows no count.
 
 ### `GET /api/ignore?add=<key>` or `?remove=<key>`
 

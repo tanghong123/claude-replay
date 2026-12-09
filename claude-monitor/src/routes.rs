@@ -299,6 +299,10 @@ pub fn dispatch(backend: &Backend, front: &Frontend, req: &Request) -> HttpRespo
                 service.register_root(path);
             }))
         }
+        // #s939: how far the scan running now has got, for the list's placeholder while the first
+        // `/api/sessions` waits on it. Read from the index's counters, never its state lock, so it
+        // answers while that scan holds it.
+        "api/scan" => HttpResponse::json(backend.idx.scan_progress().to_json()),
         // #113: toggle a hide key (`s:<sid>` / `p:<cwd>` / `a:<label>`). A GET with a query
         // param, because the loopback listener only parses the request line — no method, no
         // body (serve.rs). Persisting a local hide preference at the monitor's own root is UI
@@ -584,6 +588,26 @@ mod tests {
         }
         // The API arms.
         assert!(body(&dispatch(&backend, &front, &get("api/sessions", ""))).contains("\"groups\""));
+        // #s939: the scan's count, after the scan above: none running, and all it listed gone
+        // through. Exactly these four fields.
+        let scan = dispatch(&backend, &front, &get("api/scan", ""));
+        assert_eq!(scan.code, "200 OK");
+        assert!(scan.content_type.starts_with("application/json"));
+        let count: serde_json::Value = serde_json::from_str(&body(&scan)).unwrap();
+        let mut fields: Vec<&str> = count
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        fields.sort();
+        assert_eq!(fields, ["done", "scanning", "seconds", "total"], "{count}");
+        assert_eq!(count["scanning"], false, "{count}");
+        assert!(count["seconds"].is_u64(), "{count}");
+        assert!(
+            count["done"].is_u64() && count["done"] == count["total"],
+            "{count}"
+        );
         // #s387: the Arrange choice's sources, each unreadable in a test (no app is read), one
         // source's layout, and a name it does not know.
         assert!(body(&dispatch(&backend, &front, &get("api/layout", ""))).contains("\"sources\""));

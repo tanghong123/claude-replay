@@ -46,6 +46,7 @@ const S = {
   index: "The route index",
   request: "How a request is made",
   sessions: "The session list › GET /api/sessions",
+  scan: "The session list › GET /api/scan",
   ignore: "The session list › GET /api/ignore",
   layout: "The session list › GET /api/layout",
   records: "One session's records",
@@ -71,6 +72,7 @@ const S = {
 // or null (not told apart from outside).
 const ROUTES = [
   ["GET", "/api/sessions", "core"],
+  ["GET", "/api/scan", "optional"],
   ["GET", "/api/ignore", "optional"],
   ["GET", "/api/layout", "optional"],
   ["GET", "/pull", "core"],
@@ -1745,6 +1747,25 @@ async function main() {
     if (reply.status !== 200 || !reply.bytes.length) fail(`${reply.what} answered ${reply.status}`);
     served("/mermaid/", true);
     return `${reply.what}: ${reply.bytes.length} bytes`;
+  });
+
+  // ------------------------------------------------------------------- the scan's count
+  await rule("scan.shape", S.scan, "the reply is {scanning, done, total, seconds}, done at most total", async () => {
+    const reply = await ask("GET", "api/scan");
+    if (reply.status === 404) {
+      served("/api/scan", false);
+      return skip("404: not served (the list's placeholder shows no count)");
+    }
+    if (reply.status !== 200) fail(`${reply.what} answered ${reply.status}`);
+    const body = reply.json();
+    const problems = [];
+    if (fields(body, { scanning: "boolean", done: "number", total: "number", seconds: "number" }, "the reply", problems)) {
+      if (body.done < 0 || body.total < 0 || body.seconds < 0) problems.push(`a count below 0: ${brief(reply.text())}`);
+      if (body.done > body.total) problems.push(`done ${body.done} is more than total ${body.total}`);
+    }
+    verdict(problems);
+    served("/api/scan", true);
+    return `${body.scanning ? "scanning" : "not scanning"}: ${body.done} of ${body.total}`;
   });
 
   // ------------------------------------------------------------------- hide and arrange

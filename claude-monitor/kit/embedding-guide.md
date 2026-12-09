@@ -197,7 +197,9 @@ const list = mountSessionList(document.getElementById("sessionList"), {
 list.start();
 ```
 
-The list reads `GET /api/sessions` every 5 seconds between `start()` and `stop()`. It reads
+The list reads `GET /api/sessions` every 5 seconds between `start()` and `stop()`. Until the
+first reply, it also asks `GET /api/scan` about once a second and shows how far the server's scan
+has got in its placeholder; a server that answers it 404 keeps the plain "Scanning sessions…". It reads
 through its own `backend` when you pass one; otherwise through the backend the view was given, or
 the one `useBackend(handle)` names (call it before you mount the list on its own). A list given its
 own keeps to it, so it can list one server's sessions beside a view you point at another. Its

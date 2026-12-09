@@ -11,7 +11,7 @@ import { SessionIndexStore } from "./session-index-store.js";
 import { SESSION_LIST_MARKUP } from "./session-list-markup.js";
 import { indexState, selectedRow } from "./state.js";
 import { families, hideAction, ignoreQuery, visibleTree } from "./shared/session-visibility.js";
-import { ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
+import { SCANNING_TEXT, watchScan, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
 import { displayState, denoteState, sessionBucket, sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS, BLOCKED_SUMMARY } from "./shared/state-labels.js";
 import { agentName, escapeText } from "./view-model.js";
 import { page } from "./view-root.js";
@@ -259,6 +259,8 @@ const sessionIndex = new SessionIndexStore({
     // and the second; none of it reads the drawn tree (a first session chosen there is drawn by its
     // `select`, and again here). A host that throws still gets its list drawn.
     try { options.onIndex?.(); } finally {
+      // The first rows are here: the scan's count has said its piece (#s939).
+      endScanWatch();
       renderTree();
       // #s387: an app's list is followed at the index's own pace.
       refreshLayout();
@@ -272,7 +274,34 @@ const sessionIndex = new SessionIndexStore({
 // adds the one input that is this viewer's: the read mark.
 function stateDenote(row) { return denoteState(row, Number(indexState.read[row.id] || 0)); }
 
-function loadSessions() { return sessionIndex.refresh(); }
+function loadSessions() { watchFirstScan(); return sessionIndex.refresh(); }
+
+// #s939: the first `/api/sessions` waits on a scan of every session, tens of seconds for a few
+// hundred, so while the list has had no reply its placeholder says how far that scan has got, asked
+// of `/api/scan` about once a second. It starts with the first read, and stops for good when the
+// first rows are drawn, when the route answers anything but 200 or fails (a host that does not serve
+// it keeps the plain words), and when the list is unmounted. A native source's rows are not the
+// monitor's scan, so it shows nothing then. Only the placeholder's own text is written, and only
+// when it changes.
+let scanWatch = null, scanWatched = false;
+const scanPlaceholder = () => {
+  const holder = tree.firstElementChild;
+  return holder && holder === tree.lastElementChild && holder.classList.contains("no-results") && holder.textContent.startsWith(SCANNING_TEXT) ? holder : null;
+};
+function watchFirstScan() {
+  if (scanWatched || unmounted) return;
+  scanWatched = true;
+  scanWatch = watchScan({
+    ask: () => listBackend().fetch("/api/scan", { cache: "no-store", signal }),
+    show: text => {
+      const holder = scanPlaceholder();
+      if (!unmounted && !sessionIndex.load && holder && holder.textContent !== text) holder.textContent = text;
+    },
+    wait: setTimeout,
+    cancel: clearTimeout,
+  });
+}
+function endScanWatch() { scanWatched = true; scanWatch?.stop(); scanWatch = null; }
 
 function groupedSessions() {
   return sessionIndex.grouped().map(agent => ({
@@ -1368,7 +1397,7 @@ if (keyboardMode === "engaged") {
 function listEscape(event) { return event.key === "Escape" && (engaged || inList(event.target)); }
 function hovered(...nodes) { return nodes.some(node => !!node && node.matches(":hover")); }
 
-tree.innerHTML = '<div class="no-results">Scanning sessions…</div>'; treeWritten = null;
+tree.innerHTML = `<div class="no-results">${SCANNING_TEXT}</div>`; treeWritten = null;
 railMarks.innerHTML = ""; railWritten = null;
 
 /** The list's half of choosing a session: it is the selection, read, remembered and drawn. */
@@ -1404,7 +1433,7 @@ return fenced({
   /** Read the index now. */
   refresh: () => loadSessions(),
   /** Read the index, and again every 5 s; `stop` pauses it. */
-  start: () => sessionIndex.start(),
+  start: () => { watchFirstScan(); return sessionIndex.start(); },
   stop: () => sessionIndex.stop(),
   /** The index grouped by agent and project, less the headless workers. */
   grouped: () => groupedSessions(),
@@ -1440,6 +1469,7 @@ return fenced({
   unmount() {
     if (unmounted) return;
     unmounted = true;
+    endScanWatch();
     sessionIndex.stop();
     life.abort();
     widthWatch.disconnect();

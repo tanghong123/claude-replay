@@ -79,3 +79,18 @@ its own home as `~`) into one head, which names no one machine, its rows merged 
 order and each wearing its machine; its hide sends each machine's own key. A desktop agent's
 sessions (no folder) stay per machine, and ticked, each machine keeps its own
 (`one_list_over_two_machines_labels_routes_and_greys_each_machine`).
+
+**The first scan says how far it has got** (#s939). A monitor just started answers its first
+`/api/sessions` only after a scan of every session, tens of seconds for a few hundred. `Index::scan`
+lists every store first, then counts each transcript it goes through, in atomics kept outside the
+state lock (`ScanCount`, read by `Index::scan_progress`), so the count is read while the scan holds
+the lock; the rows, their order and what is registered are as before. In the terminal, the first
+scan (no snapshot yet) runs a heartbeat beside it: once it has run 2 s, a line every 5 s on stderr
+(`agent-monitor: indexing sessions: 120 of 468 (12 s)`), and if it said anything, `agent-monitor:
+indexed 468 sessions in 31 s` as it ends; a quicker first scan, and every later one, says nothing
+(`with_scan_heartbeat` sets the sink and the times, for tests). On the page, `GET /api/scan`
+(optional in `docs/backend-contract.md`) answers the count, and until the first rows are drawn the
+list's placeholder reads `Scanning sessions… 120 of 468`, asked about once a second (`watchScan` in
+`session-list.js`, written only when the words change). A 404 or a failed ask (a host that does not
+serve it, the merged source) keeps the plain `Scanning sessions…`, and the first rows or the unmount
+stop the asking for good.
