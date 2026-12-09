@@ -18632,6 +18632,74 @@ fn a_phone_hides_finished_agents_again_from_its_agents_sheet() {
     drop(m);
 }
 
+/// #s929 on a phone: a sub-agent waiting on its own background work is no finished agent. Upright,
+/// the Agents sheet with one agent running, one waiting and one finished: Active only keeps the
+/// waiting one (its line says so), and the sheet head's control counts only the finished one, each
+/// way — "Show 1 finished agent", then "Hide the 1 finished agent". Red before #s929: the waiting
+/// agent was hidden and counted with the finished.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_s_agents_sheet_keeps_a_waiting_agent_and_counts_only_the_finished() {
+    let _serial = serial();
+    let sid = "eeeeeeee-0000-4000-8000-000000000929";
+    let base = base("phone-waiting-agent");
+    let stores = Stores::new(&base);
+    let mut transcript = harness::long_session(12, harness::Shape::default());
+    transcript += &harness::agent_spawn("call_run", "Explore", 13);
+    transcript += &harness::agent_result("call_run", "a929run", "Explore", 14);
+    transcript += &harness::agent_spawn("call_wait", "general-purpose", 15);
+    transcript += &harness::agent_result("call_wait", "a929wait", "general-purpose", 16);
+    transcript += &harness::agent_waiting("a929wait", "look around", 17);
+    transcript += &harness::agent_spawn("call_done", "Explore", 18);
+    transcript += &harness::agent_result("call_done", "a929done", "Explore", 19);
+    transcript += &harness::agent_finished("a929done", "look around", 20);
+    transcript += &harness::long_session(4, harness::Shape::default());
+    stores.claude_session(sid, &transcript);
+    let m = Monitor::spawn(Kind::V1, 3930, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 440, 956);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(&tab, "!!document.querySelector('.virtual-window') && document.querySelector('.virtual-window').children.length > 0", "the app shell to mount the fixture", Duration::from_secs(30), "document.body.innerText.slice(0, 120)");
+    phone_tap(&tab, "#phonePane-agents");
+    let sheet = "!document.getElementById('phonePaneMenu').hidden";
+    let read = "(function(){ var f = document.querySelector('#phonePaneMenu .phone-pane-filter'); return { rows: [...document.querySelectorAll('#phonePaneMenu [data-child-outline]')].map(function (r) { return r.dataset.childOutline + ':' + (r.querySelector('small') || {}).textContent; }), head: f && !f.hidden ? f.textContent : null, label: f && !f.hidden ? f.getAttribute('aria-label') : null }; })()";
+    harness::until(
+        &tab,
+        &format!("{sheet} && document.querySelectorAll('#phonePaneMenu .outline-agent-copy').length >= 1 && !!document.querySelector('#phonePaneMenu .phone-pane-filter:not([hidden])')"),
+        "the Agents sheet with its head's control",
+        Duration::from_secs(10),
+        "document.getElementById('phonePaneMenu').innerText.slice(0, 200)",
+    );
+    let live = harness::probe(&tab, read);
+    assert_eq!(
+        harness::eval(&tab, AGENTS_FILTER_ON),
+        serde_json::json!(true)
+    );
+    assert_eq!(
+        (&live["rows"], &live["head"]),
+        (
+            &serde_json::json!(["a929run:Explore", "a929wait:general-purpose · waiting"]),
+            &serde_json::json!("Show 1 finished agent")
+        ),
+        "Active only keeps the waiting agent and holds back only the finished one: {live}"
+    );
+    finger_on_filter(&tab, "#phonePaneMenu .phone-pane-filter");
+    harness::until(
+        &tab,
+        &format!("{sheet} && document.querySelectorAll('#phonePaneMenu .outline-agent-copy').length === 3 && !!document.querySelector('#phonePaneMenu .phone-pane-filter[data-hide-finished]:not([hidden])')"),
+        "every agent listed, the head offering to hide the finished",
+        Duration::from_secs(10),
+        "document.getElementById('phonePaneMenu').innerText.slice(0, 200)",
+    );
+    let all = harness::probe(&tab, read);
+    assert_eq!(
+        all["label"], "Hide the 1 finished agent",
+        "the head's control counts the finished agent alone: {all}"
+    );
+    drop(m);
+}
+
 /// #s616: a sheet's head mirrors the open list's filter row, so it must read the list as each press
 /// leaves it. The head was once mirrored before the Agents list was redrawn, and so read the list as
 /// the press before left it: with an agent running, every press left the head a step behind. Upright,
