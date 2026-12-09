@@ -12799,11 +12799,32 @@ fn app_shell_a_smooth_step_yields_to_the_readers_wheel() {
 }
 
 // ── scenario: a mounted unit's height does not depend on the window's edge (#201) ─────────────
+/// `long_session`, with another session's message and its answer after every turn, so a peer card
+/// (#s79) stands at the window's edges as the walks below move them (#s911).
+fn edge_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let path = stores.claude_session(
+        SID,
+        &harness::long_session_with_peers(60, Shape::default(), 1),
+    );
+    Fixture {
+        base,
+        path,
+        turns: 60,
+    }
+}
+
 /// The engine's sums treat a unit's height as a property of the unit. The app shell's demo
 /// stylesheet pads the transcript's first turn less (`.turn:first-child{padding-top:8px}` against
-/// the turn's own padding), and the first MOUNTED turn of `.virtual-window` is that first child —
-/// so a turn at the window's top edge measured about 10px shorter than the same turn once a unit
-/// was mounted above it. #196 stage 2 met it twice (11px flips per wheel in the unfold probe
+/// the turn's own padding), and the first child of `.virtual-window` is the first MOUNTED unit, not
+/// the transcript's first. The person's prompt and an answer have padding rules of their own later
+/// in the sheet, which override it, but a peer card has none, so until #s911 a peer card at the
+/// window's top edge measured 10px shorter than the same card once a unit was mounted above it,
+/// and Hong's session flipped by one unit on every scroll event. The derived stylesheet now keeps
+/// that rule to a unit with no unit before it in the transcript (`data-prev-type`), and
+/// `:last-child` to one with none after it (`app-shell.md`). #196 stage 2 met a height that moved
+/// with the window's edge twice (11px flips per wheel in the unfold probe
 /// while two windows were mounted per transaction; the rendering audit watching a formerly-first
 /// turn re-pad and its absolutely positioned buttons move when a remeasure mounted one more
 /// record above it), and stage 5's tail window — the end's screenful, one more record than the
@@ -12813,7 +12834,8 @@ fn app_shell_a_smooth_step_yields_to_the_readers_wheel() {
 /// mounted), and production's own `*:has(+ .process-surface){margin-bottom:8px}` is the same
 /// thing at the bottom edge. The claim, on both pages: every mounted unit measures the same
 /// height — as `itemHeight` measures it, margins included — before and after its neighbours are
-/// mounted. Eight window edges up, then eight down, so the edge unit is of every kind.
+/// mounted. At least eight window edges up, then eight down, each walk going on until a peer card
+/// has stood at the window's top edge, so the edge unit is of every kind the fixture draws.
 fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -12843,12 +12865,26 @@ fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
     );
     let mut violations = Vec::new();
     let mut edges = 0;
+    // The window's first unit after each step, for the claim that a peer card stood there.
+    let is_peer = |unit: &serde_json::Value| {
+        let cls = unit["cls"].as_str().unwrap_or("");
+        match surface {
+            Surface::Classic => cls.split_whitespace().any(|c| c == "pturn"),
+            Surface::AppShell => cls.split_whitespace().any(|c| c == "peer"),
+        }
+    };
+    let mut tops = Vec::new();
     let mut before = start;
     // Up, mounting above (the top edge), then down, mounting below (the bottom edge). A unit
-    // still mounted after a step must measure what it measured before it.
-    for (direction, dy) in [("up", -250), ("down", 250)] {
+    // still mounted after a step must measure what it measured before it. Each walk goes on past
+    // its eighth edge until a peer card has stood at the top edge: at 250px a step the app
+    // shell's edge jumped two or three units at a time and landed only on prompts and answers, so
+    // the walks never put a peer card there and passed on #s911's stylesheet. The steps are short
+    // so the edge lands on most units.
+    for (direction, dy) in [("up", -100), ("down", 100)] {
         let mut moved = 0;
-        for step in 0..40 {
+        let mut peer_on_top = false;
+        for step in 0..80 {
             scroll_by(tab, surface, dy);
             settle();
             let after = snapshot(tab);
@@ -12866,6 +12902,14 @@ fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
             if lo1 != lo0 || hi1 != hi0 {
                 moved += 1;
             }
+            if let Some(top) = after.first() {
+                peer_on_top |= is_peer(top);
+                tops.push((
+                    lo1,
+                    top["cls"].as_str().unwrap_or("").to_string(),
+                    is_peer(top),
+                ));
+            }
             for unit in &before {
                 let key = unit["key"].as_str().unwrap_or("");
                 if let Some(now) = after.iter().find(|u| u["key"].as_str() == Some(key)) {
@@ -12882,7 +12926,7 @@ fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
                 }
             }
             before = after;
-            if moved >= 8
+            if (moved >= 8 && peer_on_top)
                 || (direction == "up" && lo1 <= 0)
                 || (direction == "down" && harness::at_tail(tab, surface))
             {
@@ -12897,6 +12941,11 @@ fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
          almost nothing"
     );
     assert!(
+        tops.iter().any(|(_, _, peer)| *peer),
+        "{surface:?}: a peer card stood at the window's top edge at least once (#s911), the \
+         window's first unit after each step being: {tops:?}"
+    );
+    assert!(
         violations.is_empty(),
         "{surface:?}: a mounted unit's height depends on where the window's edge sits — the \
          sums assume it is a property of the unit (#201):\n{}",
@@ -12908,7 +12957,7 @@ fn scenario_a_unit_height_does_not_depend_on_the_window_edge(
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_unit_height_does_not_depend_on_the_window_edge() {
     let _serial = serial();
-    let fx = fixture("scenario-edge-unit-classic", 60);
+    let fx = edge_fixture("scenario-edge-unit-classic");
     let page = open(Surface::Classic, &fx, 0);
     scenario_a_unit_height_does_not_depend_on_the_window_edge(&page.tab, Surface::Classic, &fx);
 }
@@ -12917,7 +12966,7 @@ fn classic_page_a_unit_height_does_not_depend_on_the_window_edge() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_unit_height_does_not_depend_on_the_window_edge() {
     let _serial = serial();
-    let fx = fixture("scenario-edge-unit-app", 60);
+    let fx = edge_fixture("scenario-edge-unit-app");
     let page = open(Surface::AppShell, &fx, 2980);
     scenario_a_unit_height_does_not_depend_on_the_window_edge(&page.tab, Surface::AppShell, &fx);
 }

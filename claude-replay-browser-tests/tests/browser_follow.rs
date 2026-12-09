@@ -35401,24 +35401,10 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
 
 // ── #s911: a unit measures the same wherever the window starts ───────────────────────────────────
 
-/// Another Claude session's message as Claude Code records it (the shape `peer_fixture` in
-/// `scenarios.rs` writes), from `from`.
-fn peer_record(from: &str, body: &str, ts: &str) -> String {
-    format!(
-        "{}\n",
-        serde_json::json!({
-            "type": "user", "cwd": "/r", "timestamp": ts, "isMeta": true,
-            "promptSource": "system", "turnOrigin": "peer",
-            "origin": {"kind": "peer", "from": "uds:/tmp/s.sock", "verifiedPeerPid": 1, "msg_id": ts,
-                       "name": from, "fromMode": "bypass", "body": body},
-            "message": {"role": "user", "content": format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"{from}\" from-mode=\"bypass\">\n{body}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.")}
-        })
-    )
-}
-
-/// `turns` turns, each drawing every kind of unit a turn of the app shell has: the person's prompt,
-/// a process group (a Bash call and its result), an answer, another session's message (#s79) and
-/// the answer to it. So each kind stands at the window's edges somewhere as the reader scrolls.
+/// `turns` turns, each drawing five units: the person's prompt, a process group (a Bash call and its
+/// result), an answer, another session's message (#s79) and the answer to it. So each of those
+/// kinds, and each pair of them that meets, stands at the window's edges somewhere as the reader
+/// scrolls. The units are short, so a case mounts many of them at once.
 fn edge_units_session(turns: u32) -> String {
     let mut ago = 90_000u64;
     let mut at = || {
@@ -35431,7 +35417,7 @@ fn edge_units_session(turns: u32) -> String {
         s += &harness::bash_call_at(&format!("ls /r/{k}"), &format!("call-{k}"), &at());
         s += &harness::tool_result_lines(&format!("call-{k}"), 3, &at());
         s += &harness::assistant_at(&format!("answer {k}: the logs are clean"), &at());
-        s += &peer_record(
+        s += &harness::peer_record(
             "di-peer",
             &format!("peer {k}: the release is out, pin it"),
             &at(),

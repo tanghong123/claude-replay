@@ -1178,6 +1178,13 @@ impl Default for Shape {
     }
 }
 pub fn long_session(turns: u32, shape: Shape) -> String {
+    long_session_with_peers(turns, shape, 0)
+}
+
+/// `long_session`, with a message from another session (#s79) and the answer to it after every
+/// `peer_every`th turn (none when it is 0). A peer card is a unit of its own on both pages, and the
+/// one kind with no padding rule of its own on the app shell (#s911).
+pub fn long_session_with_peers(turns: u32, shape: Shape, peer_every: u32) -> String {
     let mut out = String::new();
     for i in 0..turns {
         out += &user(
@@ -1207,8 +1214,31 @@ pub fn long_session(turns: u32, shape: Shape) -> String {
             ),
             i,
         );
+        if peer_every > 0 && i % peer_every == 0 {
+            out += &peer_record(
+                "di-peer",
+                &format!("peer {i}: the release is out, pin it"),
+                &stamp(i),
+            );
+            out += &assistant(&format!("answer peer {i}: pinned"), i);
+        }
     }
     out
+}
+
+/// Another Claude session's message as Claude Code records it (the shape `peer_fixture` in
+/// `scenarios.rs` writes), from `from`.
+pub fn peer_record(from: &str, body: &str, ts: &str) -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": ts, "isMeta": true,
+            "promptSource": "system", "turnOrigin": "peer",
+            "origin": {"kind": "peer", "from": "uds:/tmp/s.sock", "verifiedPeerPid": 1, "msg_id": format!("{ts} {body}"),
+                       "name": from, "fromMode": "bypass", "body": body},
+            "message": {"role": "user", "content": format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"{from}\" from-mode=\"bypass\">\n{body}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.")}
+        })
+    )
 }
 
 // ── stores ──────────────────────────────────────────────────────────────────────────────────
