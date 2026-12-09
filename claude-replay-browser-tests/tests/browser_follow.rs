@@ -24815,7 +24815,7 @@ fn a_phone_fling_over_under_estimated_answers_does_not_jitter() {
 /// sets the offset from where the drag started at its next move, so the write was gone: the reader's
 /// content moved by exactly the difference, and the engine took the new offset as the reader's. #372
 /// absorbs a correction into the top pad during a glide, settled once still, but only once the
-/// finger has lifted. `harness::touch_drag` runs the pan as iOS does; the claim is the task's: every
+/// finger has lifted. `harness::touch_drag_on` runs the pan as iOS does; the claim is the task's: every
 /// slow drag moves the unit mid-screen by the finger alone, within 2px, at every move and after the
 /// rest that follows, and the window's first unit never comes back down during an upward drag. Both
 /// directions of a measure are met (units mounted taller and shorter than estimated), or the case
@@ -24890,7 +24890,7 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
     let (mut hops, mut flips, mut walk) = (Vec::new(), Vec::new(), Vec::new());
     let (mut taller, mut shorter, mut writes) = (0, 0, 0);
     for drag in 0..60 {
-        let d = harness::touch_drag(&tab, 100, 18);
+        let d = harness::touch_drag_on(&tab, harness::Surface::AppShell, 100, 18);
         assert!(!d.is_null(), "drag {drag} recorded nothing");
         // A sample with no unit to read is the worst drift there is.
         let drifts: Vec<f64> = d["drifts"]
