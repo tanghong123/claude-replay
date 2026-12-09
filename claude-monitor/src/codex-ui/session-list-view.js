@@ -280,9 +280,9 @@ function loadSessions() { watchFirstScan(); return sessionIndex.refresh(); }
 // hundred, so while the list has had no reply its placeholder says how far that scan has got, asked
 // of `/api/scan` about once a second. It starts with the first read, and stops for good when the
 // first rows are drawn, when the route answers anything but 200 or fails (a host that does not serve
-// it keeps the plain words), and when the list is unmounted. A native source's rows are not the
-// monitor's scan, so it shows nothing then. Only the placeholder's own text is written, and only
-// when it changes.
+// it keeps the plain words), and when the list is unmounted. Native mode's source reads the same
+// monitor's `/api/sessions` first, so its first rows wait on the same scan. Only the placeholder's
+// own text is written, and only when it changes.
 let scanWatch = null, scanWatched = false;
 const scanPlaceholder = () => {
   const holder = tree.firstElementChild;
@@ -295,7 +295,7 @@ function watchFirstScan() {
     ask: () => listBackend().fetch("/api/scan", { cache: "no-store", signal }),
     show: text => {
       const holder = scanPlaceholder();
-      if (!unmounted && !sessionIndex.load && holder && holder.textContent !== text) holder.textContent = text;
+      if (!unmounted && holder && holder.textContent !== text) holder.textContent = text;
     },
     wait: setTimeout,
     cancel: clearTimeout,
