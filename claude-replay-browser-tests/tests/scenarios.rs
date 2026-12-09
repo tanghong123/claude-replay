@@ -20185,6 +20185,71 @@ fn scenario_a_hook_that_added_context_in_a_qoder_app_session_is_named() {
     );
 }
 
+/// A Qoder CLI session (client 1.1.102-hotfix.6) whose answers write a Claude-shaped usage with
+/// `context_usage_ratio` last, rising 0.07, 0.085, 0.1, as the one session on denali does, beside
+/// token counts of 0 and a head whose `contextWindow` is null (#s950). Written by hand.
+fn qoder_context_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    for (i, ratio) in ["0.07", "0.085", "0.1"].iter().enumerate() {
+        let at = 290 - i as u64 * 20;
+        t += &user_at(&format!("prompt {i}"), &now_minus(at));
+        t += &format!(
+            "{{\"type\":\"assistant\",\"version\":\"1.1.102-hotfix.6\",\"timestamp\":\"{}\",\"message\":{{\"id\":\"msg_s950_{i}\",\"role\":\"assistant\",\"model\":\"auto\",\"content\":[{{\"type\":\"text\",\"text\":\"{answer}\"}}],\"usage\":{{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"inference_geo\":\"\",\"credits\":1.5,\"original_credits\":1.5,\"billable\":true,\"context_usage_ratio\":{ratio}}}}}}}\n",
+            now_minus(at - 5)
+        );
+    }
+    let path = stores.qoder_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 3,
+    }
+}
+
+/// #s950: the runtime context row of a Qoder CLI session reads the context left from its latest
+/// answer's `context_usage_ratio` (0.1 used, so 90% left) on both pages, where it read "unknown"
+/// with no window or token counts to go on.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn both_pages_show_a_qoder_sessions_context_left_from_its_ratio() {
+    let _serial = serial();
+    for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 3950)] {
+        let fx = qoder_context_fixture(match surface {
+            Surface::Classic => "qoder-context-classic",
+            _ => "qoder-context-app",
+        });
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        let probe = match surface {
+            Surface::Classic => "(function(){ var r = Array.from(document.querySelectorAll('#runtime .urow')).find(function(r){ return (r.firstChild || {}).textContent === 'context'; }); return r ? r.lastChild.textContent : JSON.stringify((document.getElementById('runtime') || {}).textContent || null); })()",
+            _ => {
+                harness::eval(&page.tab, "var c = document.querySelector('[data-nav-card=\"session\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"session\"]').click(); 'ok'");
+                harness::until(
+                    &page.tab,
+                    "document.querySelectorAll('#navigatorSession .session-info-row').length > 0",
+                    "the session-info rows to render",
+                    Duration::from_secs(10),
+                    "document.getElementById('navigatorSession').innerText.slice(0, 200)",
+                );
+                "(function(){ var out = null; document.querySelectorAll('#navigatorSession .session-info-row').forEach(function(r){ var k = r.querySelector('span'), v = r.querySelector('strong'); if (k && k.textContent.trim() === 'context') out = v ? v.textContent.trim() : ''; }); return out; })()"
+            }
+        };
+        harness::until(
+            &page.tab,
+            &format!("{probe} === '90% left'"),
+            "the context row to read the latest answer's share",
+            Duration::from_secs(15),
+            probe,
+        );
+    }
+}
+
 /// A session whose SessionStart hook added context, ahead of three prompts: on both pages the
 /// note says `named` (a note is a fold whose head is its first 70 characters, so `named` is kept
 /// under that) and `more` (the count of further lines, in its body), the first prompt is still

@@ -493,7 +493,10 @@ Inside `usage`:
   unknown_model}`;
 - `runtime` is what the agent's client said about its session, each field optional: `context_left`,
   `context_used_tokens`, `context_window_tokens`, `effort`, `approvals`, `sandbox`, `permission`,
-  `mode`, `tier`, `client`, `recorded`, `plan`, `reached`, `primary`, `secondary`.
+  `mode`, `tier`, `client`, `recorded`, `plan`, `reached`, `primary`, `secondary`. `context_left`
+  comes from the window and the tokens used where both are recorded, else from the share in use
+  where a client records only that (the Qoder CLI's `context_usage_ratio`, #s950); the token
+  fields stay absent then.
 
 ## The record format
 
