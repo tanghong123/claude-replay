@@ -24958,19 +24958,19 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
 /// #s946, the #s943 question on the classic page (`agent-replay --html`, the offline viewer): the
 /// same world (answers above the open in narrow and in wide letters, so a measure moves the sums
 /// both ways), opened on a phone at its end and landed halfway up, then 60 slow upward drags as
-/// iOS runs them (`harness::touch_drag_on`). The classic page absorbs no correction during a touch
-/// glide (#372 kept that to the app shell), so a unit measured above the reader while the finger
-/// is down may move the page by its measure, as the app shell did before #s943. The claim is the
-/// app shell's: every drag moves the unit mid-screen by the finger alone, within 2px.
+/// iOS runs them (`harness::touch_drag_on`). The claim is the app shell's: every drag moves the unit
+/// mid-screen by the finger alone, within 2px.
 ///
-/// Red, owned by #s947: measured on the build box (2026-12-09), 6 of 60 drags hopped, each by the
+/// Red before #s947, when the classic page absorbed no correction during a touch glide (#372 kept
+/// that to the app shell): measured on the build box (2026-12-09), 6 of 60 drags hopped, each by the
 /// whole change a fresh mount made to the sums under the finger (+120 to +2139px and -603 to
-/// -1142px), the engine writing 8 times under the finger. The pan here is the model #s943 checked
-/// on the Simulator for the app shell's scroller; #s947 walks the document scroller first.
+/// -1142px), the engine writing 8 times under the finger. With the engine's touch glide on this page
+/// (`touchGlide`) the corrections go into the top pad until the view is still. The pan here is the
+/// model #s943 checked on the Simulator for the app shell's scroller; #s953 walks the document
+/// scroller.
 #[test]
 #[ignore = "needs a local Chrome"]
-fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone_known_red_s947(
-) {
+fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone() {
     let _serial = serial();
     let base = harness::base("slow-drag-estimates-classic");
     let src = base.join("39460000-0000-4000-8000-000000000946.jsonl");

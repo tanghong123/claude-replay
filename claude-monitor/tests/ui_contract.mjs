@@ -4463,7 +4463,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 {
   const src = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
   const vpSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
-  assert.match(src, /readerOwnsPosition\(\) \{\s*\n\s*return this\.dragging \|\| performance\.now\(\) - this\.lastUserInput < this\.userIntentMs;/, "a held thumb and a travelling fling own the position");
+  assert.match(src, /inputOwnsPosition\(\) \{\s*\n\s*return this\.dragging \|\| performance\.now\(\) - this\.lastUserInput < this\.userIntentMs;/, "a held thumb and a travelling fling own the position");
+  // #s947: so does a touch glide, on a page that asked the engine for one; the app shell keeps its
+  // own (`Viewport`), and the glide's still test asks the input half alone, or it would wait on itself.
+  assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| \(this\.glides && this\.touchGlide\);/, "…and a touch glide where the page asked for it");
+  assert.match(src, /readerMoving\(\) \{\n    return this\.touching > 0 \|\| this\.inputOwnsPosition\(\) \|\|/, "…while the glide's own still test asks only the input");
+  assert.doesNotMatch(vpSrc, /touchGlide:/, "the app shell keeps its own glide and does not ask the engine for one");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\); this\.trace\("tail:deferred", \{\}\); return "deferred"; \}/, "…so a placement on the TAIL waits for them to rest (#165), and for the event of a move a transaction met unheard (#s481) — an anchor or a model position is written at once, since #196 stage 2: the correction it carries is the engine's own displacement, computed where the reader is now, and withholding it IS the displacement (#180)");
   assert.match(src, /rest\(\) \{\n    if \(this\.dragging\) return;[^\n]*\n    if \(this\.readerOwnsPosition\(\)\) \{ this\.armRest\(\); return; \}/, "…and the one timer re-arms while they are still moving");
   assert.match(src, /this\.dragging = false;\n(?:\s*\/\/.*\n)*\s*this\.updateWindow\(\);/, "a drag ends in the model's own reset — the offset names a record, not the position from before the drag");
