@@ -96,7 +96,16 @@ extraction stays exact. **The page loads neither `reference.css` nor `production
 5b): the same script DERIVES `app-shell.css` (the app's chrome and the page's), `session-list.css`
 (the session list's, every rule hung on `#sessionList`, linked between the two, #s430 stage 3) and
 `session-view.css` (the session view's, every rule hung on `#sessionView`) from those two, through
-`scripts/session-view-css.mjs`, and the contract requires the byte match. A rule is still written in
+`scripts/session-view-css.mjs`, and the contract requires the byte match. The view's file takes one
+rewrite (#s911): in a compound naming a unit of the virtual window (a `.turn` or a
+`.process-surface`), `:first-child` becomes `:first-child:where(:not([data-prev-type]))` and
+`:last-child` becomes `:last-child:where(:not([data-next-type]))`. The window's first child is the
+first unit it mounted, not the session's first, so the demo's `.turn:first-child{padding-top:8px}`
+made a peer card 10px shorter at the window's top edge than in place, and Hong's session flipped by
+one unit on every scroll event. A unit's height must not depend on where the window starts or ends
+(#201): the contract holds the rewrite (`report.unitEdges`), and
+`scenario_a_unit_height_does_not_depend_on_the_window_edge` holds the heights on both pages, on a
+fixture with peer cards. A rule is still written in
 `production.css`; then run the script. A new class the app draws goes in one of the classifier's
 lists, which the contract checks against `app-mount.js` and the shell (which the mount draws from
 `app-shell-markup.js`, generated beside `app-shell.html` and held to it byte for byte). **The view draws no class the
