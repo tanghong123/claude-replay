@@ -334,6 +334,33 @@ pub fn mark_blocked(block: &mut Block, reason: Option<&str>) -> bool {
     true
 }
 
+/// #s949: mark a call the person stopped while it ran ([`Message::ToolStopped`]): Cancelled in
+/// place of the Failed its error made it, or the Declined an edit's refusal text made it, as a
+/// killed command already reads. Its output stays as the result left it. A question (`asked`) is
+/// left to its own reading (#281). Whether it changed the block. Shared with the full parse.
+#[doc(hidden)]
+pub fn mark_stopped(block: &mut Block) -> bool {
+    let Block::ToolUse {
+        execution, asked, ..
+    } = block
+    else {
+        return false;
+    };
+    if asked.is_some() {
+        return false;
+    }
+    execution
+        .get_or_insert(crate::model::ToolExecution {
+            status: None,
+            exit_code: None,
+            duration: None,
+            outside_sandbox: false,
+            hidden_failure: None,
+        })
+        .status = Some(crate::model::ToolStatus::Cancelled);
+    true
+}
+
 /// Record an in-place patch of the block at raw-logical index `logical`: fold it into `floor` (the
 /// running minimum) **iff** it sits below `frontier` — the count of blocks already emitted *before*
 /// this fold batch. A patch at/above `frontier` touched a block appended within this same batch,
@@ -684,6 +711,14 @@ impl<'a> Replayer<'a> {
                 } => {
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
                         if mark_blocked(&mut self.out[rel], reason.as_deref()) {
+                            note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
+                        }
+                    }
+                }
+                // #s949: a call the person stopped while it ran reads Cancelled, not Failed.
+                Message::ToolStopped { tool_use_id } => {
+                    if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
+                        if mark_stopped(&mut self.out[rel]) {
                             note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         }
                     }
