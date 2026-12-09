@@ -25,7 +25,7 @@ macOS and Linux, x86_64 and arm64. `--agents claude,codex` narrows the tree, `--
 another port, and `--no-open` prints the address instead of opening a browser. One monitor runs
 per cache root: started again while one runs, `agent-monitor` opens the running one, says which,
 and does not use its own `--port`. A separate monitor needs a root of its own,
-`AGENT_MONITOR_CACHE=<another folder> agent-monitor --port N`. The page lists
+`AGENT_MONITOR_CACHE=<another absolute folder> agent-monitor --port N`. The page lists
 this machine's sessions by agent, then by project. By default it shows the recently active
 and the blocked ones.
 

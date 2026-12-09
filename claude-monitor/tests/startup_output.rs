@@ -143,9 +143,15 @@ fn a_second_start_on_another_port_says_which_monitor_it_opened() {
     let serving = Reap(monitor(&base, &log, port, true).spawn().unwrap());
     wait_for(&log, "agent-monitor serving");
 
+    // stderr and stdout apart: the notes are stderr's, and stdout stays the one address line a
+    // caller reads.
     let handoff_log = base.join("handoff.log");
-    let status = monitor(&base, &handoff_log, asked, true).status().unwrap();
+    let handoff_out = base.join("handoff.out");
+    let mut second = monitor(&base, &handoff_log, asked, true);
+    second.stdout(std::fs::File::create(&handoff_out).unwrap());
+    let status = second.status().unwrap();
     let handoff = std::fs::read_to_string(&handoff_log).unwrap();
+    let out = std::fs::read_to_string(&handoff_out).unwrap();
     // Nothing took the port asked for: the hand-off served nothing.
     let free = std::net::TcpListener::bind(("127.0.0.1", asked)).is_ok();
     drop(serving);
@@ -173,9 +179,14 @@ fn a_second_start_on_another_port_says_which_monitor_it_opened() {
         free,
         "something serves the port the hand-off was asked for, {asked}"
     );
+    assert_eq!(
+        out,
+        format!("http://127.0.0.1:{port}/\n"),
+        "the hand-off's stdout is not the one address line"
+    );
     let token = std::fs::read_to_string(base.join("state/auth-token")).unwrap();
     assert!(
-        !handoff.contains(token.trim()),
+        !handoff.contains(token.trim()) && !out.contains(token.trim()),
         "the hand-off wrote the token to its log"
     );
     let _ = std::fs::remove_dir_all(&base);

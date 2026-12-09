@@ -179,12 +179,24 @@ fn handoff_notes(running: &str, root: &std::path::Path, asked_port: Option<u16>)
     let example = unused
         .or_else(|| running_port.and_then(|r| r.checked_add(1)))
         .unwrap_or(DEFAULT_PORT + 1);
+    // The separate root is the root's sibling, named from its folder: a string suffix would put it
+    // inside the running monitor's own root when the root was given with a trailing slash.
+    let separate = match root.file_name() {
+        Some(name) => root.with_file_name(format!("{}-2", name.to_string_lossy())),
+        None => root.join("agent-monitor-2"),
+    };
     notes.push(format!(
         "  To run a separate monitor, give it a root of its own: \
-         AGENT_MONITOR_CACHE='{}-2' agent-monitor --port {example}",
-        root.display()
+         AGENT_MONITOR_CACHE={} agent-monitor --port {example}",
+        shell_quoted(&separate.display().to_string())
     ));
     notes
+}
+
+/// A word a POSIX shell reads back as `s`, so a command printed for pasting survives a path with
+/// spaces, `$` or a quote of its own.
+fn shell_quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// The port in a monitor's address (`http://127.0.0.1:2727/`).
@@ -610,6 +622,20 @@ mod tests {
                 "{same:?}: {text}"
             );
         }
+        // A root given with a trailing slash still gets a sibling, never a folder inside itself;
+        // a quote in the path survives a paste.
+        let slashed =
+            super::handoff_notes(url, std::path::Path::new("/data/mon/"), None).join("\n");
+        assert!(
+            slashed.contains("AGENT_MONITOR_CACHE='/data/mon-2' agent-monitor"),
+            "{slashed}"
+        );
+        let quoted =
+            super::handoff_notes(url, std::path::Path::new("/home/o'neil/mon"), None).join("\n");
+        assert!(
+            quoted.contains(r"AGENT_MONITOR_CACHE='/home/o'\''neil/mon-2' agent-monitor"),
+            "{quoted}"
+        );
         assert_eq!(super::port_of("http://127.0.0.1:2727/"), Some(2727));
         assert_eq!(super::port_of("http://127.0.0.1:41000"), Some(41000));
         assert_eq!(super::port_of("not an address"), None);
