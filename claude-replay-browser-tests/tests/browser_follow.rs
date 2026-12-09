@@ -24955,6 +24955,134 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
     );
 }
 
+/// #s946, the #s943 question on the classic page (`agent-replay --html`, the offline viewer): the
+/// same world (answers above the open in narrow and in wide letters, so a measure moves the sums
+/// both ways), opened on a phone at its end and landed halfway up, then 60 slow upward drags as
+/// iOS runs them (`harness::touch_drag_on`). The classic page absorbs no correction during a touch
+/// glide (#372 kept that to the app shell), so a unit measured above the reader while the finger
+/// is down may move the page by its measure, as the app shell did before #s943. The claim is the
+/// app shell's: every drag moves the unit mid-screen by the finger alone, within 2px.
+///
+/// Red, owned by #s947: measured on the build box (2026-12-09), 6 of 60 drags hopped, each by the
+/// whole change a fresh mount made to the sums under the finger (+120 to +2139px and -603 to
+/// -1142px), the engine writing 8 times under the finger. The pan here is the model #s943 checked
+/// on the Simulator for the app shell's scroller; #s947 walks the document scroller first.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone_known_red_s947(
+) {
+    let _serial = serial();
+    let base = harness::base("slow-drag-estimates-classic");
+    let src = base.join("39460000-0000-4000-8000-000000000946.jsonl");
+    let prose = |word: &str, n: usize| {
+        (0..n)
+            .map(|_| vec![word; 40].join(" "))
+            .collect::<Vec<_>>()
+            .join("\\n\\n")
+    };
+    let mut t = String::new();
+    for turn in 0..120u32 {
+        let ago = u64::from(130 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        let n = 1 + turn as usize % 3;
+        let answer = match turn {
+            112.. => prose("answer", n),
+            k if k % 2 == 0 => prose("illil", n),
+            _ => prose("MWMWM", n),
+        };
+        t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 402, 874);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let doc = harness::Surface::Classic.scroller();
+    harness::until(
+        &tab,
+        &format!("!!window.__viewportHistory && document.querySelectorAll('#stream [data-unit-key]').length > 0 && {doc}.scrollTop > 6000"),
+        "the session open at its end",
+        Duration::from_secs(30),
+        &format!("{doc}.scrollTop"),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let end = harness::eval(&tab, &format!("{doc}.scrollTop"))
+        .as_f64()
+        .unwrap_or(0.0);
+    harness::wheel_scroll(&tab, doc, &format!("s.scrollTop = {}", (end / 2.0).round()));
+    std::thread::sleep(Duration::from_millis(2000));
+    let landed = harness::eval(&tab, &format!("{doc}.scrollTop"))
+        .as_f64()
+        .unwrap_or(0.0);
+    assert!(
+        landed < end * 0.75,
+        "the reader landed halfway up before the drags ({landed} of {end})"
+    );
+    let (mut hops, mut walk) = (Vec::new(), Vec::new());
+    let (mut taller, mut shorter, mut writes) = (0, 0, 0);
+    for drag in 0..60 {
+        let d = harness::touch_drag_on(&tab, harness::Surface::Classic, 100, 18);
+        assert!(!d.is_null(), "drag {drag} recorded nothing");
+        let drifts: Vec<f64> = d["drifts"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::MAX)).collect())
+            .unwrap_or_default();
+        let worst = drifts.iter().fold(0f64, |w, v| w.max(v.abs()));
+        if worst > 2.0 {
+            hops.push(format!(
+                "drag {drag}: worst {worst:.1}, settled {}, drifts {:?}, under the finger {}",
+                d["settled"],
+                drifts.iter().map(|v| v.round() as i64).collect::<Vec<_>>(),
+                d["changes"]
+            ));
+        }
+        for change in d["changes"].as_array().into_iter().flatten() {
+            match change[1].as_f64().unwrap_or(0.0) {
+                s if s > 0.0 => taller += 1,
+                s if s < 0.0 => shorter += 1,
+                _ => {}
+            }
+        }
+        writes += d["writes"].as_i64().unwrap_or(0);
+        walk.push(format!(
+            "{drag}: lo {:?} under the finger {} after the lift {} worst {worst:.0}",
+            d["los"].as_array().and_then(|a| a.first()),
+            d["changes"],
+            d["late"]
+        ));
+    }
+    let walk = walk.join("\n");
+    eprintln!(
+        "classic: {} of 60 hopped, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
+        hops.len()
+    );
+    drop(server);
+    assert!(
+        taller > 0 && shorter > 0,
+        "the drags met measures that made the content above both taller and shorter than its \
+         estimate while the finger was down (taller {taller}, shorter {shorter}), or this case \
+         tests nothing:\n{walk}"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken over the drags"
+    );
+    assert!(
+        hops.is_empty(),
+        "every slow drag moves the classic page by the finger alone, within 2px, at each move and \
+         after the rest ({} of 60 hopped; the engine wrote {writes} times under the finger):\n{}",
+        hops.len(),
+        hops.join("\n")
+    );
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
