@@ -798,9 +798,9 @@ const USAGE_KEYS: &[&str] = &[
 /// by `decode_line`, so the rate stands for records that never render, not for a lost time.
 ///
 /// `cache_write_tokens` reads 0 on every transcript measured so far: this client has not been seen
-/// to record a cache write, which is one of the readings #s715 is settling. The row says that
-/// rather than nothing, since the catalog prices a write (`cache_write_micros` on every Gemini
-/// row), so a write the step leaves out is a cost the fold cannot see.
+/// to record a cache write (#s715's conversation on agy 1.5.27 wrote no such field). The row says
+/// that rather than nothing, since the catalog prices a write (`cache_write_micros` on every
+/// Gemini row), so a write the step leaves out is a cost the fold cannot see.
 ///
 /// **An agy step states no client version**, as `note_shape` says, so every row of this agent keys
 /// under `?`, and the drop flag — the newest version against the best of the ones before it — can

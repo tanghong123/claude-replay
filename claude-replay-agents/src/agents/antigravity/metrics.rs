@@ -91,8 +91,8 @@ impl MetricsAcc {
         let model = field(value, "model").unwrap_or_default();
         // A model the catalog prices by prompt length (Gemini 3.1 Pro over 200,000 tokens, #s739)
         // bills this step's tokens at its long rate when its prompt is over the threshold, as the
-        // Claude fold does for Haiku 5.5 (#s47). That a step is one request is assumed, like the
-        // readings of its counts (#s715).
+        // Claude fold does for Haiku 5.5 (#s47). That a step is one request is assumed; the
+        // readings of its counts are confirmed (#s715: input leaves cache reads out).
         //
         // The same judgement is this step's billing class (#s747), for a consumer that prices
         // from classes beside its token deltas (agent-metrics drops `long_prompt` and reads the
@@ -254,9 +254,9 @@ mod tests {
     use serde_json::json;
 
     /// #s713: Antigravity's id for a thinking level (`gemini-3.8-flash-medium`) takes Gemini 3.8
-    /// Flash's published rate, each tier priced on its own count. Two readings of the CLI's counts
-    /// are assumed, not yet confirmed on a transcript (#s715): input leaves the cache reads out,
-    /// and output holds the thinking, which Google's page bills as output.
+    /// Flash's published rate, each tier priced on its own count. Two readings of the CLI's counts,
+    /// confirmed on a real conversation (#s715, agy 1.5.27): input leaves the cache reads out, and
+    /// output holds the thinking, which Google's page bills as output.
     #[test]
     fn a_gemini_thinking_level_is_priced_at_its_models_rate() {
         let mut acc = MetricsAcc::default();
