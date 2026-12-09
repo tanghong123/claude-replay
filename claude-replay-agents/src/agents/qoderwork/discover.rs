@@ -176,7 +176,14 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
 /// the tests pin; the Qwenwork mirrors there (24 transcripts with their sub-agents, 1,927 usage
 /// objects) carry Claude's four token counts alone. A Qoder CLI store is on denali since (one
 /// session, client 1.1.86-hotfix.17): the daily review that first read it, on 2026-12-08, filed
-/// a tool result's keys and a record key from it (#s925, #s926) and no usage key.
+/// a tool result's keys and a record key from it (#s925, #s926) and no usage key. Resumed on
+/// client 1.1.102-hotfix.6, that session's answers write a Claude-shaped `message.usage` (the four
+/// token counts, `server_tool_use`, `service_tier`, `cache_creation`, `inference_geo` and more),
+/// and the review of 2026-12-09 filed a value (#s951) and a key (#s950) from it.
+///
+/// A key of Claude Code's own is listed here only for words the family writes that Claude Code
+/// does not (`family_usage_value_known` in the Claude model), so the same word on a Claude Code
+/// record still reports.
 pub(crate) const FAMILY_USAGE_KEYS: &[&str] = &[
     // Read: Qoder's and QoderWork's money, the deduction (`design/qoder-credits-usd.md` INV-1).
     crate::agents::claude::metrics::USAGE_CREDITS,
@@ -190,6 +197,13 @@ pub(crate) const FAMILY_USAGE_KEYS: &[&str] = &[
     // Read: what the opencode engine figured a step cost, as the Qwenwork mirror writes it (#s662),
     // only where above zero.
     crate::agents::claude::metrics::USAGE_COST_USD,
+    // #s951: Claude Code's region key, listed for the family's empty word. Measured on denali,
+    // 2026-12-09, value types only: the Qoder CLI (1.1.102-hotfix.6) writes it as the empty string
+    // on all 22 usage objects of its one session, with no other word anywhere in the Qoder store,
+    // beside four token counts of 0 (those answers' cost is their credits). The empty word names
+    // no region, and the cost reads US-only inference from exactly `us`, so it carries no
+    // surcharge. Any other word reports here as it does for Claude Code.
+    crate::agents::claude::metrics::USAGE_INFERENCE_GEO,
 ];
 
 /// QoderWork itself.

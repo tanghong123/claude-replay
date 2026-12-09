@@ -3686,6 +3686,17 @@ mod residency_tests {
         assert!(global.per_model["claude-opus-5-5"].us_inference.is_empty());
     }
 
+    /// #s951: the empty word (the Qoder CLI 1.1.102's on every usage object) names no region, so
+    /// an answer carrying it pays no surcharge: priced as a global one, nothing kept apart.
+    #[test]
+    fn an_empty_inference_geo_pays_no_surcharge() {
+        let empty = fold(&[answer("msg_e", "claude-opus-5-5", Some(""), MILLION)]);
+        let global = fold(&[answer("msg_g", "claude-opus-5-5", Some("global"), MILLION)]);
+        assert!(close(empty.cost_usd.unwrap(), 37.2), "{:?}", empty.cost_usd);
+        assert!(close(empty.cost_usd.unwrap(), global.cost_usd.unwrap()));
+        assert!(empty.per_model["claude-opus-5-5"].us_inference.is_empty());
+    }
+
     /// #s885: a compaction is a call of its own, US-only only where its own usage says so
     /// (#s883). Its tokens join the last real model's bucket, and with `inference_geo` "us" that
     /// bucket's `us_inference` too: a million input and a million output on Opus 5.5 are $24,
