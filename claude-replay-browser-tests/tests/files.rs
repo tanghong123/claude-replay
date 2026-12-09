@@ -2032,7 +2032,7 @@ fn a_backgrounded_qoder_commands_output_opens_from_its_note() {
     assert_eq!(link["rest"], "b928.output — the command's output", "{link}");
     assert_eq!(
         link["fsig"], true,
-        "offered for reading: the Qoder CLI's temp folder for the project explains it: {link}"
+        "offered for reading under the default policy (the pane below is what the temp folder earns): {link}"
     );
     eval(
         &tab,

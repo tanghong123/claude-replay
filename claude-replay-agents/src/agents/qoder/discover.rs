@@ -116,10 +116,13 @@ pub(crate) fn load_tasks(path: &Path) -> Option<claude_replay_engine::seam::Task
 /// the temp dir is `std::env::temp_dir()` (`$TMPDIR`, else `/tmp`), which is what Node reads there.
 ///
 /// `confstr` and `$TMPDIR` both name THIS account's folder, so it serves only a transcript this
-/// account owns: `None` for any other `uid`, whose folder this process cannot name.
+/// account owns: `None` for any other `uid`, whose folder this process cannot name. On macOS that
+/// folder is the account's own (`/var/folders/…/T`, mode 700); elsewhere `$TMPDIR` is often the
+/// shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere (#283). An empty override
+/// names nothing (a relative folder would resolve against the monitor's own cwd).
 #[cfg(unix)]
 fn scratch_root(uid: u32) -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("QODER_SCRATCH_ROOT") {
+    if let Some(p) = std::env::var_os("QODER_SCRATCH_ROOT").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
     // SAFETY: `geteuid` takes nothing and cannot fail.
@@ -715,6 +718,28 @@ mod tests {
             "this account's per-user temp dir"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s928: only the account this process runs as has its folder named: a transcript another
+    /// uid owns gets none (this process cannot name that account's temp dir, and must not lend it
+    /// its own), and this account's is `<per-user temp dir>/qoder-cli-<uid>`. An empty
+    /// `QODER_SCRATCH_ROOT` is no override.
+    #[cfg(unix)]
+    #[test]
+    fn only_this_accounts_cli_temp_folder_is_named() {
+        let _env = STORE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("QODER_SCRATCH_ROOT", "");
+        // SAFETY: `geteuid` takes nothing and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        let other = scratch_root(me.wrapping_add(1));
+        let own = scratch_root(me);
+        std::env::remove_var("QODER_SCRATCH_ROOT");
+        assert_eq!(other, None, "another account's transcript names no folder");
+        assert_eq!(
+            own,
+            Some(user_temp_dir().join(format!("qoder-cli-{me}"))),
+            "this account's own"
+        );
     }
 
     /// #s928: on macOS the per-user temp dir is the one `confstr` names, whatever `$TMPDIR` says

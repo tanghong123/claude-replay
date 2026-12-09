@@ -38,9 +38,11 @@ note). The per-user temp dir is what the CLI's own runtime reads, `$TMPDIR`, whi
 `confstr(_CS_DARWIN_USER_TEMP_DIR)` (`/var/folders/…/T/`); the adapter asks `confstr` itself, since
 a LaunchAgent has no promised `$TMPDIR` and this repository's cargo config moves it, and uses
 `std::env::temp_dir()` elsewhere. Either names only this account's folder, so a transcript another
-account owns explains none. `QODER_SCRATCH_ROOT` names the `qoder-cli-<uid>` folder for tests.
-**A background session also
-explains its own job workspace** (#291): Claude Code gives every daemon-hosted session
+account owns explains none. On macOS that folder is the account's own (mode 700); elsewhere
+`$TMPDIR` is often the shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere.
+`QODER_SCRATCH_ROOT` names the `qoder-cli-<uid>` folder for tests (an empty one names nothing).
+**A background session also explains its own job workspace** (#291): Claude Code gives every
+daemon-hosted session
 `<claude home>/jobs/<first 8 chars of its id>/tmp`, and an agent uses it as a scratch — one session
 had built git worktrees and logs there, named on 749 of its transcript's lines. The eight
 characters are a PREFIX, so the job's `state.json` must name that session (`sessionId` or
