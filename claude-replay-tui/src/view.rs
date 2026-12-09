@@ -548,6 +548,20 @@ impl View {
     pub fn can_open_agents(&self) -> bool {
         !self.popup_agent_rows().is_empty()
     }
+    /// The footer's label for the `a` popup: `a active N` while a child runs, else
+    /// `a waiting M` while one waits (#s929), so the popup a waiting agent opens is offered.
+    fn agents_label(&self) -> Option<String> {
+        let rows = self.popup_agent_rows();
+        let waiting = rows.iter().filter(|(_, w)| *w).count();
+        let active = rows.len() - waiting;
+        if active > 0 {
+            Some(format!("a active {active}"))
+        } else if waiting > 0 {
+            Some(format!("a waiting {waiting}"))
+        } else {
+            None
+        }
+    }
     pub fn open_agents_popup(&mut self) {
         if self.can_open_agents() {
             self.agents_popup = Some(0);
@@ -1472,7 +1486,7 @@ impl View {
     }
 
     /// Which footer nav label a click at column `col` on the footer row lands on — so a
-    /// click on `↑ esc back` ascends and one on `a active N` opens the popup, matching
+    /// click on `↑ esc back` ascends and one on `a active N` (or `a waiting M`) opens the popup, matching
     /// the label order `status_line` builds.
     pub fn footer_click(&self, col: usize) -> FooterHit {
         let mut c = 1usize; // leading space
@@ -1483,9 +1497,8 @@ impl View {
             }
             c += w + 3; // " · "
         }
-        let active = self.active_children();
-        if active > 0 {
-            let w = format!("a active {active}").chars().count();
+        if let Some(label) = self.agents_label() {
+            let w = label.chars().count();
             if col >= c && col < c + w {
                 return FooterHit::ActiveAgents;
             }
@@ -1844,9 +1857,8 @@ impl View {
         if self.descended {
             segs.push(("↑ esc back".into(), 0)); // ascend hint + (future) click target
         }
-        let active = self.active_children();
-        if active > 0 {
-            segs.push((format!("a active {active}"), 0));
+        if let Some(label) = self.agents_label() {
+            segs.push((label, 0));
         }
         // The session name (#106) — an agent-supplied title when there is one, else the uuid.
         let name = if self.title_named {
@@ -1875,7 +1887,10 @@ impl View {
                 spans.push(Span::styled(" · ", theme::status()));
             }
             // The nav labels (priority 0, known text) read as targets: dim + underlined.
-            let is_nav = *p == 0 && (t.starts_with("↑ esc back") || t.starts_with("a active"));
+            let is_nav = *p == 0
+                && (t.starts_with("↑ esc back")
+                    || t.starts_with("a active")
+                    || t.starts_with("a waiting"));
             let style = if is_nav {
                 theme::status().add_modifier(Modifier::UNDERLINED)
             } else {
@@ -4782,9 +4797,15 @@ mod tests {
             true,
             FoldPolicy::default(),
         );
-        draw(&mut only, 80, 20);
+        let buf = draw(&mut only, 80, 20);
         assert_eq!(only.active_children(), 0);
         assert!(only.can_open_agents(), "a waiting agent opens the popup");
+        // The footer offers that popup, and a click on its label opens it.
+        let footer = row(&buf, 19);
+        let at = footer.find("a waiting 1").expect("footer offers the popup");
+        assert!(!footer.contains("a active"), "footer: {footer:?}");
+        let col = footer[..at].chars().count();
+        assert_eq!(only.footer_click(col), FooterHit::ActiveAgents);
         only.open_agents_popup();
         let buf = draw(&mut only, 80, 20);
         assert!(
