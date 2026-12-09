@@ -1805,12 +1805,7 @@ fn a_background_commands_output_opens_from_its_note() {
     let _serial = serial();
     let base = base("files-background-output");
     let stores = Stores::new(&base);
-    let tasks = stores
-        .root
-        .join("claude-scratch")
-        .join("-r")
-        .join(SID808)
-        .join("tasks");
+    let tasks = stores.claude_scratch("-r").join(SID808).join("tasks");
     std::fs::create_dir_all(&tasks).unwrap();
     let output_file = tasks.join("b808.output");
     std::fs::write(
@@ -2078,9 +2073,7 @@ fn an_artifact_reads_saved_copy_opens_from_its_note() {
     let base = base("files-artifact-copy");
     let stores = Stores::new(&base);
     let copies = stores
-        .root
-        .join("claude-scratch")
-        .join("-r")
+        .claude_scratch("-r")
         .join(SID814)
         .join("scratchpad")
         .join("artifact-files")

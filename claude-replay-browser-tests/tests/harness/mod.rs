@@ -1507,6 +1507,21 @@ impl Stores {
         path
     }
 
+    /// Claude Code's per-user scratch for the project `slug` (`CLAUDE_SCRATCH_ROOT`, which stands
+    /// for `/tmp/claude-<uid>`), made as Claude Code makes it: the root and the project's folder
+    /// each mode 700. A session explains that folder only when no other account could have changed
+    /// either (#s931), so a folder `create_dir_all` made under a loose umask would explain nothing.
+    pub fn claude_scratch(&self, slug: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = self.root.join("claude-scratch");
+        let project = root.join(slug);
+        std::fs::create_dir_all(&project).unwrap();
+        for d in [&root, &project] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        project
+    }
+
     /// A Qoder session under `qoder/-r/<sid>.jsonl` (the store `QODER_PROJECTS_DIR` points at),
     /// opened with the `runtime-config` head the Qoder desktop app writes, the QoderWork family's
     /// (#s468), so the page reads it through the Qoder adapter as it does the real store.

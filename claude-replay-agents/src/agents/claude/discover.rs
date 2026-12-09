@@ -58,6 +58,10 @@ fn scratch_root(uid: u32) -> PathBuf {
 ///
 /// The uid is the transcript's OWNER: the account that ran Claude Code is the one that owns the
 /// scratch. `502` is one account's uid, never a constant.
+///
+/// The per-user root sits in a temp folder every account shares (`/tmp`), so the project's folder
+/// counts only when that owner alone could have made it what it is (#s931): see
+/// [`project_scratch`].
 pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
     // A transcript that is not there owns nothing — neither scratch below.
     if std::fs::metadata(transcript).is_err() {
@@ -72,7 +76,7 @@ pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
             std::fs::metadata(transcript),
             transcript.parent().and_then(Path::file_name),
         ) {
-            out.push(scratch_root(meta.uid()).join(slug));
+            out.extend(project_scratch(&scratch_root(meta.uid()), slug, meta.uid()));
         }
     }
     if let Some(job) = job_tmp_dir(transcript) {
@@ -82,6 +86,33 @@ pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
         out.push(uploads);
     }
     out
+}
+
+/// The project's folder under the per-user scratch root, `<root>/<slug>`, when only `uid` could
+/// have made it what it is (#s931): the root and the project's folder are each a real directory,
+/// not a symbolic link, owned by `uid`, and writable by neither its group nor anyone else.
+///
+/// The root is `/tmp/claude-<uid>`, in a temp folder every account on the machine may write. The
+/// file gate resolves links on both sides before it compares (`contained_kind`), so another account
+/// that made `claude-<uid>` first, or put a link in its place, would have had the session explain
+/// wherever it pointed. Claude Code makes both folders itself with mode 700 (measured on diablo,
+/// 2026-12-09: `/private/tmp/claude-503` and every project folder in it, `drwx------`, the
+/// account's own), and inside a folder only its owner may write nobody else can plant anything, so
+/// the two checks cover what is below them. A folder that is not there yet explains nothing.
+/// Another family whose agent keeps a per-user scratch in a shared temp folder uses it too.
+#[cfg(unix)]
+pub(crate) fn project_scratch(root: &Path, slug: &std::ffi::OsStr, uid: u32) -> Option<PathBuf> {
+    let dir = root.join(slug);
+    (private_to(root, uid) && private_to(&dir, uid)).then_some(dir)
+}
+
+/// Whether `dir` is a directory only `uid` may change: not a symbolic link (the folder's own entry
+/// is read, never what it points to), owned by `uid`, and with no write bit for its group or others.
+#[cfg(unix)]
+fn private_to(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(dir)
+        .is_ok_and(|m| m.file_type().is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
 }
 
 /// The session whose scratch a working directory lies in (#373), when it lies in one: a session
@@ -1498,15 +1529,94 @@ mod tests {
         std::fs::write(&transcript, "{}\n").unwrap();
         let uid = std::fs::metadata(&transcript).unwrap().uid();
         if std::env::var_os("CLAUDE_SCRATCH_ROOT").is_none() {
-            // The project's per-user scratch first; #324 added the session's uploads beside it
-            // (held by its own case below).
+            // The root is the owner's, by uid; which project folder under it counts is
+            // `project_scratch`'s (#s931), held by the case below.
             assert_eq!(
-                scratch_dirs(&transcript).first(),
-                Some(&PathBuf::from(format!("/tmp/claude-{uid}")).join("-Users-dev-repo"))
+                scratch_root(uid),
+                PathBuf::from(format!("/tmp/claude-{uid}"))
             );
         }
         assert!(scratch_dirs(&project.join("absent.jsonl")).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s931: the per-user root sits in a temp folder every account may write, so its project
+    /// folder counts only when the transcript's owner alone could have made it what it is: the
+    /// root and the project's folder each a real directory, owned by that uid, writable by no
+    /// group and no one else. Claude Code makes both with mode 700. A link in either place, a
+    /// folder another account could write, one owned by another uid (here: asked for a uid that is
+    /// not the owner's) and one not there yet explain nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_s_scratch_counts_only_when_its_owner_alone_could_have_made_it() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let base = std::env::temp_dir().join(format!("cr-scratch-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let private = |p: &Path, mode: u32| {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let slug = std::ffi::OsStr::new("-Users-dev-repo");
+        let root = base.join("claude-1");
+        private(&root, 0o700);
+        private(&root.join(slug), 0o700);
+        let uid = std::fs::metadata(&root).unwrap().uid();
+        assert_eq!(
+            project_scratch(&root, slug, uid),
+            Some(root.join(slug)),
+            "the folders Claude Code makes, the owner's with mode 700"
+        );
+        assert_eq!(
+            project_scratch(&root, slug, uid.wrapping_add(1)),
+            None,
+            "a root another account owns"
+        );
+        assert_eq!(
+            project_scratch(&root, std::ffi::OsStr::new("-absent"), uid),
+            None,
+            "a project folder not made yet"
+        );
+        // Writable by its group or by anyone: another account could swap what is inside.
+        for (at, mode) in [("root", 0o770), ("root", 0o703), ("project", 0o720)] {
+            let r = base.join(format!("claude-{at}-{mode:o}"));
+            private(&r, if at == "root" { mode } else { 0o700 });
+            private(&r.join(slug), if at == "project" { mode } else { 0o700 });
+            assert_eq!(
+                project_scratch(&r, slug, uid),
+                None,
+                "the {at} folder with mode {mode:o}"
+            );
+        }
+        // A link in place of the root, or of the project's folder, to a folder that would pass.
+        let linked_root = base.join("claude-link");
+        std::os::unix::fs::symlink(&root, &linked_root).unwrap();
+        assert_eq!(
+            project_scratch(&linked_root, slug, uid),
+            None,
+            "a linked root"
+        );
+        let r = base.join("claude-2");
+        private(&r, 0o700);
+        std::os::unix::fs::symlink(root.join(slug), r.join(slug)).unwrap();
+        assert_eq!(
+            project_scratch(&r, slug, uid),
+            None,
+            "a linked project folder"
+        );
+        // And through `scratch_dirs`, under the root this run points it at.
+        if std::env::var_os("CLAUDE_SCRATCH_ROOT").is_none() {
+            let store = base.join("store").join(slug);
+            std::fs::create_dir_all(&store).unwrap();
+            let transcript = store.join("f4d4b2d3-c2c0-4e5e-917d-4617babf9cb4.jsonl");
+            std::fs::write(&transcript, "{}\n").unwrap();
+            let want = scratch_root(uid).join(slug);
+            assert_eq!(
+                scratch_dirs(&transcript).contains(&want),
+                project_scratch(&scratch_root(uid), slug, uid).is_some(),
+                "scratch_dirs lists the project folder exactly when it passes"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// #324: the directory Claude Code saves a session's pasted images in, `<claude home>/uploads/

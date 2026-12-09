@@ -16313,7 +16313,10 @@ fn both_shells_offer_every_file_a_send_delivered() {
 fn scratch_fixture(name: &str) -> (Fixture, String, String) {
     let base = base(name);
     let stores = Stores::new(&base);
-    let scratch = base.join("stores").join("claude-scratch");
+    // The root and this project's folder as Claude Code makes them (#s931); another project's
+    // folder beside it is made the same way, so only the project tells them apart.
+    let scratch = stores.claude_scratch("-r").parent().unwrap().to_path_buf();
+    stores.claude_scratch("-elsewhere");
     let write = |rel: &str, body: &str| {
         let p = scratch.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

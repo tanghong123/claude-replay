@@ -29,12 +29,18 @@ relocation fallback (`remap_reveal`). Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
 agent's own scratch for that project, `TranscriptAdapter::scratch_dirs`: for Claude
 `/tmp/claude-<uid>/<project slug>/`, where a session's spawned agents keep theirs too; `<uid>` is
-the transcript owner's, `CLAUDE_SCRATCH_ROOT` moves it for tests). **A Qoder CLI session explains
-its project's folder in the CLI's temp folder** (#s928; Hong on #s930: "Offer it from the Qoder CLI
-temp folder"): `<per-user temp dir>/qoder-cli-<uid>/<project slug>/`, where a command the CLI moved
-to the background writes its output (`<session id>/tasks/<task id>.output`, the result's
-`outputFile`, which the call carries as `ToolUse::background_output` and a page offers as #s808's
-note). The per-user temp dir is what the CLI's own runtime reads, `$TMPDIR`, which macOS sets to
+the transcript owner's, `CLAUDE_SCRATCH_ROOT` moves it for tests). That root sits in a temp folder
+every account may write, and containment resolves links on both sides, so another account that made
+`claude-<uid>` first, or a link in its place, would have had a session explain wherever it pointed:
+the project's folder counts only when it and the root are each a real directory (not a link), owned
+by that uid, writable by no group and no one else (#s931). Claude Code makes both with mode 700
+(measured on diablo, 2026-12-09); a test's scratch is made the same way (`Stores::claude_scratch`).
+**A Qoder CLI session explains its project's folder in the CLI's temp folder** (#s928; Hong on
+#s930: "Offer it from the Qoder CLI temp folder"): `<per-user temp dir>/qoder-cli-<uid>/<project
+slug>/`, where a command the CLI moved to the background writes its output
+(`<session id>/tasks/<task id>.output`, the result's `outputFile`, which the call carries as
+`ToolUse::background_output` and a page offers as #s808's note).
+The per-user temp dir is what the CLI's own runtime reads, `$TMPDIR`, which macOS sets to
 `confstr(_CS_DARWIN_USER_TEMP_DIR)` (`/var/folders/…/T/`); the adapter asks `confstr` itself, since
 a LaunchAgent has no promised `$TMPDIR` and this repository's cargo config moves it, and uses
 `std::env::temp_dir()` elsewhere. Either names only this account's folder, so a transcript another
