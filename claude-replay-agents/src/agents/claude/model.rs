@@ -7,8 +7,8 @@
 //! helpers — lives in the engine's `model`. `parse_main` is the frozen `#[cfg(test)]` reference parser.
 
 use super::metrics::{
-    message_usage, COMPACT_USAGE, INFERENCE_GEO_US, USAGE_CACHE_CREATION, USAGE_COST_USD,
-    USAGE_CREDITS, USAGE_INFERENCE_GEO,
+    message_usage, COMPACT_USAGE, INFERENCE_GEO_US, USAGE_CACHE_CREATION, USAGE_CONTEXT_RATIO,
+    USAGE_COST_USD, USAGE_CREDITS, USAGE_INFERENCE_GEO,
 };
 use claude_replay_engine::seam::*;
 use serde_json::Value;
@@ -3144,6 +3144,14 @@ pub(crate) const QODER_COVERAGE_FIELDS: &[CoverageField] = &[
         applies: is_compact_boundary,
         present: has_compact_credits,
     },
+    // #s950: the context row's one fact for this client (1.1.102 on), asked as every part of
+    // `usage` is, of the answers that report usage: a client that stops writing it reads as a
+    // drop here rather than as a context row gone back to "unknown" with nobody told.
+    CoverageField {
+        name: "assistant.message.usage.context_usage_ratio",
+        applies: answer_reports_usage,
+        present: has_usage_context_ratio,
+    },
     CoverageField {
         name: "assistant.requestId",
         applies: is_answer,
@@ -3314,6 +3322,13 @@ fn has_model_named(v: &Value) -> bool {
 fn has_usage_credits(v: &Value) -> bool {
     message_usage(v)
         .and_then(|u| u.get(USAGE_CREDITS))
+        .is_some_and(Value::is_number)
+}
+/// The share of its context the Qoder CLI says an answer used (#s950), which the fold reads into
+/// `RuntimeInfo::context_used_ratio`.
+fn has_usage_context_ratio(v: &Value) -> bool {
+    message_usage(v)
+        .and_then(|u| u.get(USAGE_CONTEXT_RATIO))
         .is_some_and(Value::is_number)
 }
 /// What the agent itself figured a call cost (#s662), which is the qwork family's own money:
@@ -17989,6 +18004,10 @@ mod tests {
         assert!(named(
             QODER_COVERAGE_FIELDS,
             &format!("system.{COMPACT_USAGE}.{USAGE_CREDITS}")
+        ));
+        assert!(named(
+            QODER_COVERAGE_FIELDS,
+            &format!("{usage_row}.{USAGE_CONTEXT_RATIO}")
         ));
         assert!(named(
             QWORK_FAMILY_COVERAGE_FIELDS,

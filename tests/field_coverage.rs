@@ -543,7 +543,7 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
         concat!(
             // An answer that reports usage AND says what it cost, carrying the TOP-LEVEL
             // `requestId` the fold's dedup key reads (`metrics.rs`, `message.id` + this).
-            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_0","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25}}}"#,
+            r#"{"type":"assistant","cwd":"/work","sessionId":"0f0e0d0c-0000-4000-8000-000000000851","version":"1.1.86","requestId":"req_0","timestamp":"2026-11-01T00:00:00Z","message":{"id":"m0","model":"qoder-opaque-alias","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"output_tokens":0,"credits":1.25,"context_usage_ratio":0.07}}}"#,
             "\n",
             // Usage, but no credits: the money is the thing that went missing. Its request id
             // sits at `requestTokenAnchor.requestId`, which is where the ONE store measured puts
@@ -618,6 +618,12 @@ fn a_qoder_transcript_is_read_and_its_credits_counted() {
         counts("system.compactUsage.credits"),
         n(3, 1),
         "all three boundaries asked, one of them kept its credits"
+    );
+    // #s950: the context row's one fact, asked as every part of `usage` is, of the two answers
+    // that report usage; the one carrying it is counted, and the answer with no usage is not asked.
+    assert_eq!(
+        counts("assistant.message.usage.context_usage_ratio"),
+        n(2, 1)
     );
     assert_eq!(counts("assistant.message.model"), n(3, 3));
     assert_eq!(counts("assistant.message.id"), n(3, 3));
