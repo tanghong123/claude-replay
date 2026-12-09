@@ -521,8 +521,10 @@ the tail waited for good, #s431), and while it lasts:
   at worst — only where content above was estimated far too short with too little estimated above it);
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
-  waited. A command's destination, a smooth write and the tail are written as ever. The classic page
-  declares no touch glide and is unchanged. Held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
+  waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
+  classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), while
+  the app shell keeps its own copy in `Viewport`; on the classic page it is held by
+  `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`. Held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides
   with a turn against them on 1.344.0, none after).
 

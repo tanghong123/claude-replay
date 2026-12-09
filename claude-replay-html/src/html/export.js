@@ -2211,6 +2211,11 @@
     // `?mountall=1` (#232) forces the whole stream, for the parity audit; otherwise a small
     // filtered set is still rendered whole, as it always was.
     renderAll: function () { return shared.mountEverythingRequested() || (!!filter && filterFull); },
+    // #s947: the engine's touch glide (#372, #s943 on the app shell). A correction written under a
+    // moving finger, or into a fling, is lost on iOS, and the page moved by a whole measure; the
+    // engine absorbs it into the top pad instead and settles it once the view is still. The view
+    // this page saves keeps a DOM anchor, which the debt does not move.
+    touchGlide: true,
     page: "classic",
   });
 
