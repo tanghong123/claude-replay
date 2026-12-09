@@ -61,7 +61,7 @@ fn scratch_root(uid: u32) -> PathBuf {
 ///
 /// The per-user root sits in a temp folder every account shares (`/tmp`), so the project's folder
 /// counts only when that owner alone could have made it what it is (#s931): see
-/// [`project_scratch`].
+/// `project_scratch`, private to this crate, so not a doc link.
 pub fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
     // A transcript that is not there owns nothing — neither scratch below.
     if std::fs::metadata(transcript).is_err() {
