@@ -9,7 +9,10 @@ Aries and the box stewards reach an agent on another Claude account by ssh to it
 the one live Claude whose own process record (believed by pid and start, as `claude_registry`
 believes it) gives that `name`, its `nameSource` not `derived` (measured for #s819: a name set by
 the person says `user`); none or two fail, and so does a pane linked to another process of the
-session than the one whose record gave the name (the session resumed in a second pane). A lookup
+session than the one whose record gave the name (the session resumed in a second pane). A helper's
+record names no session (#s937): Claude Code's pre-warmed `claude bg-spare` starts in the pane's
+environment and gives the pane's name under a session of its own, and on diablo it made a relay to
+that pane fail as "2 live sessions are named …" while Hong's answer waited. A lookup
 whose scan gave up on a probe (`ps` or `lsof` over its 15 s, counted by `probes_given_up`) waits
 instead where no session by the name or a pane refusal is what it found, since what it did not see
 may be there (a box under load once read "no live session named" for one that was); two by the

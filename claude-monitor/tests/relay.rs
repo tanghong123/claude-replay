@@ -92,6 +92,7 @@ struct World {
     transcript: PathBuf,
     mux: Child,
     pid: u32,
+    spares: Vec<Child>,
 }
 
 impl World {
@@ -271,6 +272,7 @@ impl World {
             transcript,
             mux,
             pid,
+            spares: Vec::new(),
         };
         w.record("idle");
         w
@@ -278,8 +280,13 @@ impl World {
 
     /// The process's own record, as Claude Code 2.1.335 writes it, with this status.
     fn record(&self, status: &str) {
+        self.record_of(self.pid, &self.sid, status);
+    }
+
+    /// The record of process `pid`, giving this world's name to session `sid`.
+    fn record_of(&self, pid: u32, sid: &str, status: &str) {
         let out = Command::new("ps")
-            .args(["-o", "lstart=", "-p", &self.pid.to_string()])
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
             .env("LC_ALL", "C")
             .env("TZ", "UTC")
             .output()
@@ -291,16 +298,56 @@ impl World {
             .unwrap()
             .as_millis() as u64;
         let record = json!({
-            "pid": self.pid, "sessionId": self.sid, "startedAt": now - 1000, "procStart": start,
+            "pid": pid, "sessionId": sid, "startedAt": now - 1000, "procStart": start,
             "version": "2.1.335", "kind": "interactive", "entrypoint": "cli",
             "name": self.name, "nameSource": "user", "updatedAt": now,
             "status": status, "statusUpdatedAt": now,
         });
         std::fs::write(
-            self.home.join(format!("sessions/{}.json", self.pid)),
+            self.home.join(format!("sessions/{pid}.json")),
             record.to_string(),
         )
         .unwrap();
+    }
+
+    /// Claude Code's pre-warmed `claude bg-spare --bg-spare <socket>` (#s937), as diablo showed
+    /// one beside a restarted pane's session: started in the pane's environment and project, with
+    /// a record of its own that gives the pane's name under a session of its own. The stand-in
+    /// `claude` runs the script `bg-spare` in the project, so its command reads as the real one.
+    fn spare(&mut self) {
+        let proj = self.dir.join("proj");
+        let fifo = self.dir.join("spare.fifo");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(
+            proj.join("bg-spare"),
+            format!("read -t 600 _ <> '{}'\n", fifo.display()),
+        )
+        .unwrap();
+        let child = Command::new(self.dir.join("bin/claude"))
+            .arg("bg-spare")
+            .arg("--bg-spare")
+            .arg(self.dir.join("spare.claim.sock"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.dir.join("home"))
+            .env("HERDR_PANE_ID", "w1:p2")
+            .env("HERDR_SOCKET_PATH", self.dir.join("herdr.sock"))
+            .env("CLAUDE_CONFIG_DIR", &self.home)
+            .current_dir(&proj)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        self.spares.push(child);
+        // A session id of its own, unique to this world as the pane's is.
+        let sid = format!("5e1a7937{}", &self.sid[8..]);
+        self.record_of(pid, &sid, "idle");
     }
 
     /// The agent's transcript shows `id` once the Enter lands, as a turn that started would.
@@ -435,6 +482,10 @@ impl Drop for World {
         let _ = Command::new("kill").args(["-KILL", &pid]).status();
         let _ = self.mux.kill();
         let _ = self.mux.wait();
+        for spare in &mut self.spares {
+            let _ = spare.kill();
+            let _ = spare.wait();
+        }
         if !std::thread::panicking() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -594,6 +645,21 @@ fn a_relay_waits_for_an_agent_stopped_after_its_scan() {
     );
     assert!(w.sent().is_empty(), "nothing typed");
     assert!(w.ledger().is_empty(), "nothing kept");
+}
+
+/// #s937: a `claude bg-spare` beside the pane's session, in the pane's environment and giving the
+/// pane's name under a session of its own, is no second session: the relay finds the pane's one
+/// and delivers. On diablo such a spare held Hong's answer to a pane as "2 live sessions are
+/// named …".
+#[test]
+fn a_relay_is_delivered_beside_a_bg_spare_that_gives_the_pane_s_name() {
+    let mut w = World::new("s");
+    w.spare();
+    w.starts_on_enter("A1979.n1");
+    let (line, stderr, code) = w.relay("A1979.n1", "Hong answers.\n", true);
+    assert_eq!((line.as_str(), code), ("delivered", 0), "{stderr}");
+    assert_eq!(w.sent().len(), 1, "one paste");
+    assert_eq!(w.calls().matches("pane send-keys w1:p2 enter").count(), 1);
 }
 
 /// No session by that name, and no herdr on PATH: failed, nothing typed.

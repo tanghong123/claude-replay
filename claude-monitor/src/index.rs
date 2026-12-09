@@ -485,11 +485,17 @@ pub enum NamedRefusal {
 }
 
 /// The live sessions whose processes' verified records give `name` (#s819): one entry per
-/// session, with each such process and its record's directory, sorted by session. An attach
-/// client and its engine may both carry a record naming one session, which is one session.
+/// session, with each such process and its record's directory, sorted by session. Two processes
+/// whose records name one session are one session.
+///
+/// A helper (`is_helper`) names none (#s937). Claude Code's pre-warmed `claude bg-spare` starts
+/// in the pane's environment and writes a record of its own, under a session of its own, that
+/// gives the pane's name. On diablo it made a relay to that pane fail as "2 live sessions are
+/// named …" while Hong's answer waited. A helper is never the pane's process, so a session only
+/// a helper names has no pane to type into either way.
 fn named_sessions(procs: &[Proc], name: &str) -> Vec<(String, Vec<(u32, PathBuf)>)> {
     let mut found: BTreeMap<String, Vec<(u32, PathBuf)>> = BTreeMap::new();
-    for p in procs {
+    for p in procs.iter().filter(|p| !is_helper(&p.argv)) {
         let (Some(given), Some(sid), Some(dir)) = (
             p.given_name.as_deref(),
             p.native_session.session(),
@@ -5799,6 +5805,43 @@ mod tests {
             [703, 702],
             "two sessions"
         );
+    }
+
+    /// #s937: a helper's record names no session. Claude Code's pre-warmed `bg-spare` carries
+    /// the pane's environment and gives the pane's name under a session of its own, as on diablo
+    /// beside a resumed session; the daemon and a session's engine inherit theirs too. The pane's
+    /// own process is the one session by that name.
+    #[test]
+    fn a_helper_s_record_names_no_session() {
+        let pane_sid = "11111111-2222-4333-8444-555555555937";
+        let spare_sid = "22222222-2222-4333-8444-555555555937";
+        let daemon_sid = "33333333-2222-4333-8444-555555555937";
+        let mut procs = parse_ps(&format!(
+            "16743 claude --name hd-collab --resume {pane_sid}\n\
+             15629 claude bg-spare --bg-spare /tmp/cc-daemon-503/d/spare/a.claim.sock\n\
+             15700 claude daemon run\n\
+             15710 claude --bg-pty-host /tmp/cc-daemon-503/d/pty/b.sock\n"
+        ));
+        for (p, sid) in procs
+            .iter_mut()
+            .zip([pane_sid, spare_sid, daemon_sid, daemon_sid])
+        {
+            p.native_session = Identity::Verified(sid.into());
+            p.given_name = Some("hd-collab".into());
+            p.sessions_dir = Some(PathBuf::from("/fixture/home/sessions"));
+        }
+        assert!(procs[1..].iter().all(|p| is_helper(&p.argv)));
+        let found = named_sessions(&procs, "hd-collab");
+        assert_eq!(
+            found
+                .iter()
+                .map(|f| (f.0.as_str(), f.1.iter().map(|p| p.0).collect::<Vec<_>>()))
+                .collect::<Vec<_>>(),
+            [(pane_sid, vec![16743])],
+            "the pane's session alone, by its own process"
+        );
+        // The spare alone names nothing: no session by that name, rather than one with no pane.
+        assert!(named_sessions(&procs[1..], "hd-collab").is_empty());
     }
 
     /// #s819: a scan that gave up on a probe turns only what a missing source could explain into
