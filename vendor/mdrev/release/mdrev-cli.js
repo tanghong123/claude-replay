@@ -35306,6 +35306,62 @@ function agentLabel(a) {
   return `${a.name ?? "an agent"} on ${a.host}`;
 }
 
+// packages/core/dist/note-where.js
+var ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+var SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+var FENCE = /^ {0,3}(`{3,}|~{3,})/;
+var CLOSING_FENCE = /^ {0,3}(`+|~+)[ \t]*$/;
+var NOT_PARAGRAPH = /^ {0,3}([-*+>]|\d+[.)])([ \t]|$)/;
+var headingText = (raw2) => raw2.replace(/[ \t]+#+[ \t]*$/, "").trim();
+function noteWhere(src, at) {
+  const upTo = Math.max(0, Math.min(at, src.length));
+  const line = src.slice(0, upTo).split("\n").length;
+  const lines = src.split("\n").slice(0, line - 1);
+  const trail2 = [];
+  const enter2 = (level, text10) => {
+    while (trail2.length && trail2[trail2.length - 1].level >= level)
+      trail2.pop();
+    if (text10)
+      trail2.push({ level, text: text10 });
+  };
+  let i = 0;
+  if (lines[0] !== void 0 && /^---[ \t]*$/.test(lines[0])) {
+    const end = lines.findIndex((l, n) => n > 0 && /^(---|\.\.\.)[ \t]*$/.test(l));
+    if (end > 0)
+      i = end + 1;
+  }
+  let fence4 = null;
+  let text9 = null;
+  for (; i < lines.length; i++) {
+    const l = lines[i];
+    const f = FENCE.exec(l);
+    if (fence4) {
+      if (f && f[1][0] === fence4.char && f[1].length >= fence4.size && CLOSING_FENCE.test(l))
+        fence4 = null;
+      continue;
+    }
+    if (f) {
+      fence4 = { char: f[1][0], size: f[1].length };
+      text9 = null;
+      continue;
+    }
+    const a = ATX.exec(l);
+    if (a) {
+      enter2(a[1].length, headingText(a[2] ?? ""));
+      text9 = null;
+      continue;
+    }
+    const s2 = SETEXT.exec(l);
+    if (s2 && text9 !== null) {
+      enter2(s2[1][0] === "=" ? 1 : 2, text9.trim());
+      text9 = null;
+      continue;
+    }
+    text9 = l.trim() && !NOT_PARAGRAPH.test(l) && !/^ {4}/.test(l) ? l : null;
+  }
+  return { line, trail: trail2.map((h2) => h2.text) };
+}
+
 // packages/core/dist/shared.js
 init_annotations();
 import { spawn as spawn5 } from "node:child_process";
@@ -35641,7 +35697,7 @@ function checkedLine(email, server) {
 
 // packages/core/dist/shell-word.js
 function shellWord(s2) {
-  return /^[A-Za-z0-9_@%+:,./-][A-Za-z0-9_@%+=:,./-]*$/.test(s2) ? s2 : `'${s2.replace(/'/g, `'\\''`)}'`;
+  return /^(?!.*[=:]=)[A-Za-z0-9_@%+:,./-][A-Za-z0-9_@%+=:,./-]*$/.test(s2) ? s2 : `'${s2.replace(/'/g, `'\\''`)}'`;
 }
 
 // packages/core/dist/visibility.js
@@ -41377,6 +41433,8 @@ async function collectNotes(source, q = {}) {
         annotation,
         state: m.state,
         ...m.start !== void 0 ? { currentText: text9.slice(m.start, m.end) } : {},
+        // a rendered-space note's offsets index the rendered text, which has no lines of the file: no place for it
+        ...m.start !== void 0 && m.end !== void 0 && src && spaceOf(annotation.anchor) === "source" ? linesOf4(src, m.start, m.end) : {},
         ...await closingSubjectOf(source, annotation, subjects)
       });
     }
@@ -41574,7 +41632,8 @@ function formatNotes(views, o = {}) {
       lines.push(`      read:   mdrev --thread ${shr} --for ${a.id}`);
       lines.push(`      answer: mdrev --reply ${shr} --note "\u2026" --for ${a.id}`);
     }
-    lines.push(a.whole ? "    on:    the whole document" : `    on:    "${ellipsis(a.anchor.exact, 68)}"`);
+    const side = a.anchor.place === "after" ? "right after " : a.anchor.place === "before" ? "right before " : "";
+    lines.push(a.whole ? "    on:    the whole document" : `    on:    ${side}"${ellipsis(a.anchor.exact, 68)}"`);
     if (v.state === "changed" && v.currentText) {
       lines.push(`    now:   "${ellipsis(v.currentText, 68)}"`);
     }
@@ -41626,6 +41685,12 @@ function formatNotes(views, o = {}) {
 function ellipsis(s2, n) {
   const flat = s2.replace(/\s+/g, " ").trim();
   return flat.length <= n ? flat : `${flat.slice(0, n - 1)}\u2026`;
+}
+function linesOf4(src, start, end) {
+  const words = src.slice(start, end);
+  const first = start + (words.length - words.trimStart().length);
+  const last = Math.max(first, start + words.trimEnd().length - 1);
+  return { ...noteWhere(src, first), endLine: noteWhere(src, last).line };
 }
 
 // packages/core/dist/agent-read.js
@@ -43632,6 +43697,12 @@ ${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
             const anchor = record.anchor;
             if (record.whole !== true && (typeof anchor.exact !== "string" || anchor.exact === "")) {
               throw new UsageError('the anchor needs "exact": the text the note points at');
+            }
+            if (anchor.place !== void 0 && anchor.place !== "after" && anchor.place !== "before") {
+              throw new UsageError(`the anchor's "place" is "after" or "before" its quote`);
+            }
+            if (anchor.askedAt !== void 0 && !(Number.isInteger(anchor.askedAt) && anchor.askedAt > 0 && typeof anchor.exact === "string" && anchor.askedAt < anchor.exact.length)) {
+              throw new UsageError(`the anchor's "askedAt" is an offset inside its "exact"`);
             }
             for (const [field, ok3] of [
               ["prefix", (v) => typeof v === "string"],
