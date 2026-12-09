@@ -22,7 +22,9 @@
 //   nothing. A rule that already hangs on `#sessionView` (stage 5a) keeps its own. A rule on the
 //   page's root (`:root`, `html`, `body`) becomes a rule on the view's element, carrying only what
 //   the view inherits from the page: the tokens and the inherited properties (font, colour…).
-//   Nothing in it styles the page around the view.
+//   Nothing in it styles the page around the view. It takes one rewrite (#s911): a window unit's
+//   `:first-child` and `:last-child` read the session's first and last unit (no `data-prev-type`, no
+//   `data-next-type`), not where the window happens to start or end, weighing what they did.
 // - `app-shell.css`: everything else, as it was written: the app's own chrome, the rules that read
 //   an app state on `#app`, and the page's own rules. A rule that styles both the app's elements and
 //   the view's (a glyph button, a generic state class, a bare `button`) is in both files. It takes one
@@ -765,6 +767,8 @@ const HEADER = {
    A rule a source wrote under a size query reads the classes pane-layout.js sets on the view's
    element instead (pl-max-w-1180 for (max-width:1180px), #s431 stage 2), so the view is laid out by
    its own box, not the window; each class sits inside :where(), weighing nothing.
+   A window unit's :first-child is the session's first unit, the one with no data-prev-type, and its
+   :last-child the last, with no data-next-type (#s911), each inside :where(), weighing nothing.
    The first two rules are the reset, for what a host's page leaves at the browser's defaults. The
    app shell loads app-shell.css first and this after it. */
 `,
@@ -796,7 +800,7 @@ export function deriveStylesheets({ reference, production }) {
   // `listChild`: the app's selectors that go on through the list's element (below), as written.
   // `list`: the list's decisions, kept apart so the view's report reads as it did.
   const report = {
-    kinds: {}, keyframes: { view: [], list: [], app: [] }, reachIn: [], rootDeclarations: [], ties: [], listChild: [], arranged: [], appArranged: [],
+    kinds: {}, keyframes: { view: [], list: [], app: [] }, reachIn: [], rootDeclarations: [], ties: [], listChild: [], unitEdges: [], arranged: [], appArranged: [],
     list: { kinds: {}, rootDeclarations: [], ties: [], left: [] },
   };
   // The one rewrite the app's file takes (#s430 stage 3): the tree is a child of the list's element,
@@ -808,6 +812,36 @@ export function deriveStylesheets({ reference, production }) {
     if (out === sel) return sel;
     if (compare(specificity(sel), specificity(out))) throw new Error(`app-shell.css: \`${out}\` weighs ${specificity(out)} where \`${sel}\` weighed ${specificity(sel)}`);
     report.listChild.push(out);
+    return out;
+  };
+  // The one rewrite the view's file takes (#s911). The transcript is the virtual window's units, each
+  // a `.turn` or a `.process-surface` at its root, and the window mounts a run of them: a rule keyed
+  // on where a unit stands among its MOUNTED siblings measures it at the window's edge otherwise than
+  // in place, while the engine's sums take a height to be the unit's own (#201). The demo's
+  // `.turn:first-child` (8px of top padding for the transcript's first turn, against `.turn`'s 18)
+  // left a peer card that the window started at 10px short of its height in place, so the window
+  // around an anchor, walked by those heights, took in the unit above the card and dropped it again
+  // on every scroll event: Hong's Mac app flashed there and would not scroll on. So in a compound
+  // naming a unit, `:first-child` is the session's first unit, the one `stampNeighbours` gives no
+  // `data-prev-type`, and `:last-child` its last, with no `data-next-type`; `:where()`, so each weighs
+  // what it did. An element of those classes outside the window carries neither stamp and matches as
+  // written.
+  const viewSelector = sel => {
+    if (!/:(first|last)-child(?![\w-])/.test(sel)) return sel;
+    let changed = false;
+    const parts = compounds(sel).map(part => {
+      if (!/\.(turn|process-surface)(?![\w-])/.test(withoutNot(part.text))) return part;
+      const text = part.text
+        .replace(/:first-child(?![\w-])/g, ":first-child:where(:not([data-prev-type]))")
+        .replace(/:last-child(?![\w-])/g, ":last-child:where(:not([data-next-type]))");
+      if (text === part.text) return part;
+      changed = true;
+      return { ...part, text };
+    });
+    if (!changed) return sel;
+    const out = joinCompounds(parts);
+    if (compare(specificity(sel), specificity(out))) throw new Error(`session-view.css: \`${out}\` weighs ${specificity(out)} where \`${sel}\` weighed ${specificity(sel)}`);
+    report.unitEdges.push(out);
     return out;
   };
   const count = kind => { report.kinds[kind] = (report.kinds[kind] || 0) + 1; };
@@ -919,7 +953,8 @@ export function deriveStylesheets({ reference, production }) {
             if (gated.written) appGated.set(gated.kind, [...(appGated.get(gated.kind) || []), gated.written]);
           } else if (decision.app && listDecision.keepApp) app.push(appSelector(decision.app));
           else if (decision.app) report.list.left.push(sel);
-          for (const moved of decision.view) {
+          for (const placed of decision.view) {
+            const moved = viewSelector(placed);
             const arranged = gate ? arrangedGate(moved, gate, node.body) : null;
             const written = gate ? gateSelector(moved, arranged ? arranged.alternatives : gate) : moved;
             if (arranged) report.arranged.push({ kind: arranged.kind, sel: written });

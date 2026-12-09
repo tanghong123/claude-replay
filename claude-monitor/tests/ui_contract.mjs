@@ -423,6 +423,9 @@ let droppedAttention = "";
   // sidebar's child, which go on through the list's element at the same weight.
   assert.deepEqual(derived.report.listChild, [".app.sidebar-off .sidebar>:where(.session-list)>.tree", ".sidebar>:where(.session-list)>.tree"], "the demo's two sidebar>tree rules go on through #sessionList, and only they");
   assert.doesNotMatch(productionCss, /\.sidebar>\.(?:tree|arrange-strip)(?![\w-])/, "production.css names no part of the list as the sidebar's child");
+  // #s911: the view's file takes one rewrite, a window unit's first or last child read as the
+  // session's first or last unit; the demo's `.turn:first-child` is the one rule it meets today.
+  assert.deepEqual(derived.report.unitEdges, [":where(#sessionView) .turn:first-child:where(:not([data-prev-type]))"], "the demo's .turn:first-child reads the session's first unit, and it is the only edge rule on a unit");
   const head = read("page-head.html");
   const links = [...head.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
   assert.deepEqual(links, ["monitor-ui/app-shell.css", "monitor-ui/session-list.css", "monitor-ui/session-view.css"], "the page loads the app's stylesheet, then the list's, then the view's, and nothing else of ours");
@@ -544,6 +547,14 @@ let droppedAttention = "";
   const tie = styles.deriveStylesheets({ reference: ".a.b .preview{padding-left:1px}", production: ".app.sidebar-off .preview{padding:0}" });
   assert.deepEqual(tie.report.ties.map(t => t.props), [["padding-left"]], "an app rule reaching in is checked against an earlier view rule, shorthand against longhand");
   assert.throws(() => styles.deriveStylesheets({ reference: ".turn{color:red}@keyframes lost{to{opacity:0}}", production: "" }), /no animation names the keyframes `lost`/);
+  // #s911: an edge rule on a unit, at either end and under any ancestor, reads the model's first or
+  // last unit at the weight it had; one on what sits inside a unit, one on a unit's `:not(…)`-ed
+  // class, and one on an element of no unit's class are left as written.
+  const edges = styles.deriveStylesheets({ reference: ".turn:first-child{padding-top:8px}.dark .process-surface:last-child>.x{margin:0}.turn .body>p:first-child{margin:0}.x:not(.turn):first-child{margin:0}.renderer-turn:last-child{margin:0}", production: "" });
+  assert.deepEqual(edges.report.unitEdges, [":where(#sessionView) .turn:first-child:where(:not([data-prev-type]))", ":where(#sessionView) .dark .process-surface:last-child:where(:not([data-next-type]))>.x"]);
+  assert.match(edges.view, /:where\(#sessionView\) \.turn \.body>p:first-child\{margin:0\}/, "what sits inside a unit keeps its own first child");
+  assert.match(edges.view, /:where\(#sessionView\) \.x:not\(\.turn\):first-child\{margin:0\}/, "a compound that only rules a unit's class out is no unit");
+  assert.match(edges.view, /:where\(#sessionView\) \.renderer-turn:last-child\{margin:0\}/, "a class that merely ends in turn is no unit");
   const spun = styles.deriveStylesheets({ reference: ".turn{animation:spin 1s linear}.tree-row{animation:spin 2s}@keyframes spin{to{opacity:0}}", production: "" });
   assert.match(spun.view, /:where\(#sessionView\) \.turn\{animation:sv-spin 1s linear\}/);
   assert.match(spun.view, /@keyframes sv-spin\{to\{opacity:0\}\}/);
