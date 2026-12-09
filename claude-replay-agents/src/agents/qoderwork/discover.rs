@@ -197,6 +197,13 @@ pub(crate) const FAMILY_USAGE_KEYS: &[&str] = &[
     // Read: what the opencode engine figured a step cost, as the Qwenwork mirror writes it (#s662),
     // only where above zero.
     crate::agents::claude::metrics::USAGE_COST_USD,
+    // Read (#s950): the share of its context the Qoder CLI says an answer used, a float 0 to 1,
+    // the last key of its usage from 1.1.102-hotfix.6. Measured on denali, 2026-12-09, value types
+    // only: all 22 usage objects of its one session, rising from about 0.07 to about 0.10, never
+    // falling; its heads write `contextWindow` null, so it is the session's one context fact. The
+    // fold keeps the latest (`RuntimeInfo::context_used_ratio`), and the context row and the
+    // footer read context left from it.
+    crate::agents::claude::metrics::USAGE_CONTEXT_RATIO,
     // #s951: Claude Code's region key, listed for the family's empty word. Measured on denali,
     // 2026-12-09, value types only: the Qoder CLI (1.1.102-hotfix.6) writes it as the empty string
     // on all 22 usage objects of its one session, with no other word anywhere in the Qoder store,

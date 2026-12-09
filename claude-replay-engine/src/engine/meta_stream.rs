@@ -602,7 +602,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v129: #s949 — a Claude call whose result record says the person stopped it while it ran
 /// (`toolCallEnded` "stopped_during_run", client 2.1.340) folds Cancelled. A v128 fold holds a
 /// Bash call stopped that way as Failed, and an edit as Declined.
-pub const FOLD_VERSION: u16 = 129;
+///
+/// v130: #s950 — a Qoder CLI answer's `context_usage_ratio` (client 1.1.102) is the session's
+/// `RuntimeInfo::context_used_ratio`, which the context row and the footer read context left
+/// from. A v129 fold's metrics hold no context fact for such a session.
+pub const FOLD_VERSION: u16 = 130;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

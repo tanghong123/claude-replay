@@ -29,6 +29,8 @@ pub(crate) const USAGE_CACHE_CREATION: &str = "cache_creation";
 pub(crate) const USAGE_INFERENCE_GEO: &str = "inference_geo";
 /// The `inference_geo` word for US-only inference (#s883).
 pub(crate) const INFERENCE_GEO_US: &str = "us";
+/// The share of its context the Qoder CLI says an answer used, inside its usage (#s950).
+pub(crate) const USAGE_CONTEXT_RATIO: &str = "context_usage_ratio";
 /// A compaction's own usage, on its `compact_boundary` line: where Qoder CLI >= 1.1.86 keeps the
 /// summarization call's credits, and the only place it keeps them.
 pub(crate) const COMPACT_USAGE: &str = "compactUsage";
@@ -213,6 +215,19 @@ impl MetricsAcc {
             if let Some(w) = v.get("contextWindow").and_then(Value::as_u64) {
                 self.runtime.context_window_tokens = Some(w);
             }
+        }
+        // #s950: the Qoder CLI (1.1.102-hotfix.6) writes the share of its context in use on each
+        // answer's usage, `context_usage_ratio`, while its head writes `contextWindow` null and its
+        // four token counts are 0: the only fact a transcript holds about how full its context is.
+        // Measured on denali, 2026-12-09: 22 answers, each a float from about 0.07 rising to about
+        // 0.10, never falling (no compaction in that session). Its meaning, the share at that
+        // answer, is read from the name and that growth. The latest answer's wins.
+        if let Some(ratio) = message_usage(v)
+            .and_then(|u| u.get(USAGE_CONTEXT_RATIO))
+            .and_then(Value::as_f64)
+            .filter(|r| r.is_finite() && *r >= 0.0)
+        {
+            self.runtime.context_used_ratio = Some(ratio.min(1.0));
         }
         // Compactions (#108). Both are true counters, so they fold by addition exactly like
         // tokens do — which is what lets a resumed session keep counting from the meta record
@@ -2372,6 +2387,58 @@ mod runtime_tests {
         assert_eq!(m.runtime.context_window_tokens, Some(128_000));
         let m = fold(&[r#"{"type":"runtime-config","sessionId":"q","model":"","reasoningEffort":null,"contextWindow":null,"timestamp":1}"#]).finish();
         assert!(m.runtime.reasoning_effort.is_none() && m.runtime.context_window_tokens.is_none());
+    }
+
+    /// #s950: the Qoder CLI (1.1.102) writes the share of its context in use on each answer's
+    /// usage, beside a head whose `contextWindow` is null and token counts of 0. The latest
+    /// answer's share is the session's, context left reads from it (93% at 0.07 used, 90% at
+    /// 0.1), the footer says it, and it survives a resume. A session without the key reads as
+    /// before: no context left at all.
+    #[test]
+    fn a_qoder_answers_context_share_is_the_context_left() {
+        let head = r#"{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","reasoningEffort":null,"contextWindow":null,"timestamp":1}"#;
+        let answer = |id: &str, ratio: &str| {
+            format!(
+                r#"{{"type":"assistant","version":"1.1.102-hotfix.6","message":{{"id":"{id}","model":"auto","usage":{{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"inference_geo":"","credits":1.5,"original_credits":1.5,"billable":true,"context_usage_ratio":{ratio}}}}},"timestamp":"2026-12-09T10:00:0{}.000Z"}}"#,
+                id.len()
+            )
+        };
+        let early = answer("m1", "0.07");
+        let late = answer("m22", "0.1");
+        let first = fold(&[head, &early]).finish();
+        assert_eq!(first.runtime.context_used_ratio, Some(0.07));
+        assert_eq!(first.context_left_percent(), Some(93));
+        let acc = fold(&[head, &early, &late]);
+        let state = acc.state();
+        let m = acc.finish();
+        assert_eq!(
+            m.runtime.context_used_ratio,
+            Some(0.1),
+            "the latest answer's"
+        );
+        assert_eq!(m.context_left_percent(), Some(90));
+        assert!(
+            m.footer_segments()
+                .iter()
+                .any(|(text, _)| text == "90% context left"),
+            "the footer says it: {:?}",
+            m.footer_segments()
+        );
+        let mut resumed = MetricsAcc::recording(&["context", "effort"]);
+        resumed.restore(&state);
+        assert_eq!(resumed.finish().context_left_percent(), Some(90));
+        // The token path still wins where a transcript records both counts.
+        let mut both = m.clone();
+        both.runtime.context_window_tokens = Some(200_000);
+        both.runtime.context_used_tokens = Some(50_000);
+        assert_eq!(both.context_left_percent(), Some(75));
+        // A share stored a hair under a whole percent reads as that percent, as tokens would.
+        let mut near = m.clone();
+        near.runtime.context_used_ratio = Some(0.29);
+        assert_eq!(near.context_left_percent(), Some(71));
+        let without = fold(&[head, &answer("m1", "null")]).finish();
+        assert!(without.runtime.context_used_ratio.is_none());
+        assert_eq!(without.context_left_percent(), None);
     }
 
     /// The Qoder family's assistant records name the ROUTER ("auto"); the model the

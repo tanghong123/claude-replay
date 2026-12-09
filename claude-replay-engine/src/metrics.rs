@@ -54,6 +54,12 @@ pub struct AgentAccount {
 pub struct RuntimeInfo {
     pub context_window_tokens: Option<u64>,
     pub context_used_tokens: Option<u64>,
+    /// The share of the context window in use, 0 to 1, where the transcript records it as a
+    /// share rather than as tokens (#s950: the Qoder CLI's `context_usage_ratio` on each answer's
+    /// usage, from 1.1.102, while its head writes `contextWindow` null). Last value wins.
+    /// [`Metrics::context_left_percent`] reads it only when the two token counts are absent.
+    #[serde(default)]
+    pub context_used_ratio: Option<f64>,
     pub reasoning_effort: Option<String>,
     pub approval_policy: Option<String>,
     pub sandbox: Option<String>,
@@ -2026,18 +2032,30 @@ impl Metrics {
         segs
     }
 
-    /// Percentage of the recorded model context still available at the latest usage snapshot.
+    /// Percentage of the recorded model context still available at the latest usage snapshot:
+    /// from the window and the tokens used where both are recorded, else from the share in use
+    /// where the transcript records that instead (#s950), rounded as the token path rounds (the
+    /// used percent down, so the left percent up).
     pub fn context_left_percent(&self) -> Option<u64> {
-        let window = self.runtime.context_window_tokens?;
-        let used = self.runtime.context_used_tokens?;
-        if window == 0 {
-            return None;
-        }
-        Some(
-            100_u64
-                .saturating_sub(used.saturating_mul(100) / window)
-                .min(100),
-        )
+        let tokens = (|| {
+            let window = self.runtime.context_window_tokens?;
+            let used = self.runtime.context_used_tokens?;
+            (window > 0).then(|| {
+                100_u64
+                    .saturating_sub(used.saturating_mul(100) / window)
+                    .min(100)
+            })
+        })();
+        tokens.or_else(|| {
+            let ratio = self.runtime.context_used_ratio?;
+            if !ratio.is_finite() {
+                return None;
+            }
+            // A hair above the floor, so a share stored as 0.29 (28.999… in binary) reads 29%
+            // used, as 29 tokens of 100 do.
+            let used = (ratio.clamp(0.0, 1.0) * 100.0 + 1e-9).floor() as u64;
+            Some(100_u64.saturating_sub(used))
+        })
     }
 
     /// The model for a ONE-LINE footer. With several models in play a single name beside a
