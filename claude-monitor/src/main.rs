@@ -123,11 +123,12 @@ RELAY:
   `relay` types one message, the body on stdin (at most 2,000 characters),
   into the live Claude session on THIS Mac whose name (--name, /rename) is
   NAME, as an envelope the agent reads as another session's message. Only
-  while the agent is idle, its input empty and no dialog open, and only into
-  a pane this Mac's monitor page granted. --wait S tries again every 5 s for
-  up to S seconds. A repeat of an --id types nothing and says what the first
-  came to. Prints ONE line: delivered (exit 0), waiting: (75), failed: (1),
-  unknown: (4, typed but not seen to start); a usage error exits 2.
+  while the agent is idle, its input empty and no dialog open. It asks no
+  pane grant: whoever can run it already acts as this Mac's own user.
+  --wait S tries again every 5 s for up to S seconds. A repeat of an --id
+  types nothing and says what the first came to. Prints ONE line: delivered
+  (exit 0), waiting: (75), failed: (1), unknown: (4, typed but not seen to
+  start); a usage error exits 2.
   Over ssh, run it through a login shell (`zsh -lc '…'`) or with
   /opt/homebrew/bin on PATH, where herdr and tmux are.
 
