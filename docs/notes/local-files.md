@@ -29,7 +29,13 @@ relocation fallback (`remap_reveal`). Containment asks whether a hosted session
 EXPLAINS the path (containment: its cwd, its project, its transcript's directory, and — #283 — the
 agent's own scratch for that project, `TranscriptAdapter::scratch_dirs`: for Claude
 `/tmp/claude-<uid>/<project slug>/`, where a session's spawned agents keep theirs too; `<uid>` is
-the transcript owner's, `CLAUDE_SCRATCH_ROOT` moves it for tests). **A background session also
+the transcript owner's, `CLAUDE_SCRATCH_ROOT` moves it for tests). That root sits in a temp folder
+every account may write, and containment resolves links on both sides, so another account that made
+`claude-<uid>` first, or a link in its place, would have had a session explain wherever it pointed:
+the project's folder counts only when it and the root are each a real directory (not a link), owned
+by that uid, writable by no group and no one else (#s931). Claude Code makes both with mode 700
+(measured on diablo, 2026-12-09); a test's scratch is made the same way (`Stores::claude_scratch`).
+**A background session also
 explains its own job workspace** (#291): Claude Code gives every daemon-hosted session
 `<claude home>/jobs/<first 8 chars of its id>/tmp`, and an agent uses it as a scratch — one session
 had built git worktrees and logs there, named on 749 of its transcript's lines. The eight
