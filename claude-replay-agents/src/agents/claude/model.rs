@@ -1301,7 +1301,9 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // Nothing is drawn: a resume and a compaction show already. With no timestamp, a resume that
     // writes these and nothing else is no activity to the monitor's clock, so no growth. The
     // `derived-from` arm claims a record only when every entry is a `claude_code_session` reached
-    // by one of `DERIVED_FROM_VIA_KNOWN`, or the `unknown` entry via `subprocess` with no id that
+    // by one of `DERIVED_FROM_VIA_KNOWN` (`clear` since #s952, naming the session a `/clear` left;
+    // one naming the record's own session, or none, reports), or the `unknown` entry via
+    // `subprocess` with no id that
     // #s718 measured (clients 2.1.331 and 2.1.332: a process started from inside a Claude session
     // whose id did not reach it, so it names no starter); any other entry reaches the sweep as
     // `derived-from <type> via <via>`, and so does what else was not measured
@@ -1373,11 +1375,17 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
 /// (#s653; see `RECORD_TYPES_KNOWN`): `resume` and `compact` name the session itself (or, in a
 /// fork or a branch, its parent, inherited: #s800, #s854), `fork` a fork's parent, `branch` a
 /// branch's (#s854: the `/branch` command of client 2.1.337, measured on the one branch session
-/// there is, where all five `derived-from` records carry one) and `subprocess` the session whose
-/// tools started this one. Any other entry is
+/// there is, where all five `derived-from` records carry one), `subprocess` the session whose
+/// tools started this one, and `clear` the session a `/clear` left (#s952: client 2.1.337, met
+/// 2026-12-09 on diablo in 4 records of 2 transcripts of one project: a cleared session's head
+/// lists `[clear O]`, its later records after compactions `[clear O, compact N]`, and a fork of it
+/// `[clear O, compact N, fork N]`, the clear entry inherited as #s800's are; O itself holds no
+/// record naming N). A clear entry names ANOTHER session by nature, so one naming the record's own
+/// session, or none, is unmeasured and reports. Any other entry is
 /// reported by the `derived-from` arm, but for the one entry of type `unknown` that
 /// `derived_from_unknown` knows (#s718: via `subprocess`, no id).
-const DERIVED_FROM_VIA_KNOWN: &[&str] = &["branch", "compact", "fork", "resume", "subprocess"];
+const DERIVED_FROM_VIA_KNOWN: &[&str] =
+    &["branch", "clear", "compact", "fork", "resume", "subprocess"];
 
 /// What a `derived-from` record holds outside what was measured (#s653), one sweep name each: a
 /// version other than 1, no `sessionId` (its entries are then not judged: nothing says whose they
@@ -1499,6 +1507,10 @@ fn derived_from_unknown(v: &Value) -> Vec<String> {
             && !id.is_some_and(|i| fork_parent == Some(i) || branch_parent == Some(i))
         {
             out.push(format!("derived-from via {via} of another session"));
+        } else if via == "clear" && id.is_none() {
+            out.push("derived-from via clear naming no session".to_string());
+        } else if via == "clear" && id == own {
+            out.push("derived-from via clear of the session itself".to_string());
         }
         if e.get("started").is_some_and(|s| s.as_str() != own) {
             out.push(format!("derived-from via {via} started another session"));
@@ -15500,6 +15512,52 @@ mod tests {
             )),
             vec!["derived-from via compact of another session".to_string()],
             "a branch entry naming no session excuses nothing"
+        );
+    }
+
+    /// #s952: a `/clear` (client 2.1.337) writes a `derived-from` entry via `clear` naming the
+    /// session it left. The three lists measured on diablo are known: the cleared session's head
+    /// `[clear O]`, its records after a compaction `[clear O, compact N]`, and a fork of it
+    /// `[clear O, compact N, fork N]`, whose clear entry is inherited. A clear entry naming the
+    /// record's own session, or none, is unmeasured and reports.
+    #[test]
+    fn a_derived_from_via_clear_naming_the_session_left_is_known() {
+        let judge = |line: &str| -> Vec<String> {
+            let mut got = derived_from_unknown(&serde_json::from_str::<Value>(line).unwrap());
+            got.sort();
+            got
+        };
+        let measured = [
+            r#"{"type":"derived-from","v":1,"sessionId":"n-s952","sessions":[{"type":"claude_code_session","id":"o-s952","via":"clear"}]}"#,
+            r#"{"type":"derived-from","v":1,"sessionId":"n-s952","sessions":[{"type":"claude_code_session","id":"o-s952","via":"clear"},{"type":"claude_code_session","id":"n-s952","via":"compact"}]}"#,
+            r#"{"type":"derived-from","v":1,"sessionId":"f-s952","sessions":[{"type":"claude_code_session","id":"o-s952","via":"clear"},{"type":"claude_code_session","id":"n-s952","via":"compact"},{"type":"claude_code_session","id":"n-s952","via":"fork"}]}"#,
+        ];
+        for line in measured {
+            assert!(
+                judge(line).is_empty(),
+                "a clear entry naming the session left is known: {line}"
+            );
+        }
+        assert_eq!(
+            judge(
+                r#"{"type":"derived-from","v":1,"sessionId":"n-s952","sessions":[{"type":"claude_code_session","id":"n-s952","via":"clear"}]}"#
+            ),
+            vec!["derived-from via clear of the session itself".to_string()],
+            "a clear names another session by nature"
+        );
+        assert_eq!(
+            judge(
+                r#"{"type":"derived-from","v":1,"sessionId":"n-s952","sessions":[{"type":"claude_code_session","via":"clear"}]}"#
+            ),
+            vec!["derived-from via clear naming no session".to_string()]
+        );
+        // Through the parse too: the measured shapes draw nothing.
+        let prompt = r#"{"type":"user","version":"2.1.337","sessionId":"n-s952","uuid":"u1","timestamp":"2026-12-09T03:00:00.000Z","message":{"role":"user","content":"carry on"}}"#;
+        let with: Vec<&str> = measured.iter().copied().chain([prompt]).collect();
+        assert_eq!(
+            format!("{:?}", parse(&with.join("\n"))),
+            format!("{:?}", parse(prompt)),
+            "derived-from draws nothing"
         );
     }
 
