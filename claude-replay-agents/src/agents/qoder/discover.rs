@@ -118,8 +118,9 @@ pub(crate) fn load_tasks(path: &Path) -> Option<claude_replay_engine::seam::Task
 /// `confstr` and `$TMPDIR` both name THIS account's folder, so it serves only a transcript this
 /// account owns: `None` for any other `uid`, whose folder this process cannot name. On macOS that
 /// folder is the account's own (`/var/folders/…/T`, mode 700); elsewhere `$TMPDIR` is often the
-/// shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere (#283). An empty override
-/// names nothing (a relative folder would resolve against the monitor's own cwd).
+/// shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere (#283), which is why
+/// [`scratch_dirs`] checks who could have made the folders (#s932). An empty override names
+/// nothing (a relative folder would resolve against the monitor's own cwd).
 #[cfg(unix)]
 fn scratch_root(uid: u32) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("QODER_SCRATCH_ROOT").filter(|p| !p.is_empty()) {
@@ -177,6 +178,15 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
 /// whole `qoder-cli-<uid>` root and never one session's folder. The uid is the transcript's
 /// OWNER's, and only this account's own folder can be named (see [`scratch_root`]). A transcript
 /// that is not there owns nothing. Off unix there is no uid to name the folder by, so nothing.
+///
+/// Off macOS the per-user temp dir is often the shared `/tmp`, where another account could make
+/// `qoder-cli-<uid>` first or put a link in its place, and the file gate resolves links on both
+/// sides. So the project's folder counts only when that owner alone could have made it what it is,
+/// by the rule Claude Code's `/tmp/claude-<uid>` takes (#s931, #s932): `project_scratch`, private
+/// to the Claude family, so not a doc link. A folder that is not there yet explains nothing.
+/// The CLI leaves both folders 755, the account's own (measured on denali, 2026-12-09, #s936,
+/// umask 022): it follows the umask, so the rule keeps them on macOS, and on a Linux account
+/// whose umask is 002 they are 775 and explain nothing (#s944).
 pub(crate) fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
     #[cfg(unix)]
     {
@@ -188,8 +198,11 @@ pub(crate) fn scratch_dirs(transcript: &Path) -> Vec<PathBuf> {
             return Vec::new();
         };
         scratch_root(meta.uid())
-            .map(|root| vec![root.join(slug)])
-            .unwrap_or_default()
+            .and_then(|root| {
+                crate::agents::claude::discover::project_scratch(&root, slug, meta.uid())
+            })
+            .into_iter()
+            .collect()
     }
     #[cfg(not(unix))]
     {
@@ -678,15 +691,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The Qoder CLI's scratch for the project `slug` under `root`, the root and the project's
+    /// folder each made with `mode`, as the CLI makes them (#s932).
+    #[cfg(unix)]
+    fn cli_scratch(root: &Path, slug: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let project = root.join(slug);
+        std::fs::create_dir_all(&project).unwrap();
+        for d in [root, project.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        project
+    }
+
     /// #s928: a Qoder CLI session explains its project's folder in the CLI's temp folder,
     /// `<root>/<project slug>/`, the slug being the transcript's own folder: under
     /// `QODER_SCRATCH_ROOT` that root is the override, and without it this account's
-    /// `<per-user temp dir>/qoder-cli-<uid>`. A transcript that is not there owns nothing.
+    /// `<per-user temp dir>/qoder-cli-<uid>` (whose path `only_this_accounts_cli_temp_folder_is_named`
+    /// holds), where this synthetic project never ran, so nothing. A transcript that is not there
+    /// owns nothing, and since #s932 neither does a folder the CLI has not made yet.
     #[cfg(unix)]
     #[test]
     fn a_qoder_session_explains_its_projects_folder_in_the_cli_temp_folder() {
         use claude_replay_engine::seam::TranscriptAdapter;
-        use std::os::unix::fs::MetadataExt;
         let _env = STORE_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("qd-scratch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -698,24 +725,108 @@ mod tests {
         let adapter = &crate::adapters::QoderAdapter;
 
         std::env::set_var("QODER_SCRATCH_ROOT", &scratch);
+        let unmade = adapter.scratch_dirs(&sess);
+        let made = cli_scratch(&scratch, "-w-nests", 0o700);
         let moved = adapter.scratch_dirs(&sess);
         let missing = adapter.scratch_dirs(&proj.join("gone.jsonl"));
         std::env::remove_var("QODER_SCRATCH_ROOT");
         let real = adapter.scratch_dirs(&sess);
 
-        assert_eq!(
-            moved,
-            vec![scratch.join("-w-nests")],
-            "the project's folder"
-        );
+        assert!(unmade.is_empty(), "a folder not made yet: {unmade:?}");
+        assert_eq!(moved, vec![made], "the project's folder");
         assert!(missing.is_empty(), "a missing transcript owns nothing");
+        assert!(
+            real.is_empty(),
+            "no folder for a project the CLI never ran: {real:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s932: off macOS the CLI's temp folder is often the shared `/tmp`, so the project's folder
+    /// counts only when the transcript's owner alone could have made it what it is, by #s931's
+    /// rule: kept as the CLI makes it (755 under umask 022, measured on denali, #s936) and at 700,
+    /// and refused when the root or the project's folder is a link, is another account's, or is
+    /// writable by its group or by anyone.
+    #[cfg(unix)]
+    #[test]
+    fn a_qoder_projects_scratch_counts_only_when_its_owner_alone_could_have_made_it() {
+        use claude_replay_engine::seam::TranscriptAdapter;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let _env = STORE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qd-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let proj = root.join("store").join("-w-nests");
+        std::fs::create_dir_all(&proj).unwrap();
+        let sess = proj.join("s-s932.jsonl");
+        write_fixture(&sess);
         let uid = std::fs::metadata(&sess).unwrap().uid();
+        let adapter = &crate::adapters::QoderAdapter;
+        let chmod = |p: &Path, mode: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        // Each case its own root, named by `QODER_SCRATCH_ROOT`.
+        let mut seen = Vec::new();
+        let mut case = |name: &str, make: &dyn Fn(&Path)| {
+            let scratch = root.join(name);
+            make(&scratch);
+            std::env::set_var("QODER_SCRATCH_ROOT", &scratch);
+            let got = adapter.scratch_dirs(&sess);
+            std::env::remove_var("QODER_SCRATCH_ROOT");
+            seen.push((name.to_string(), got));
+        };
+        case("private", &|s: &Path| {
+            cli_scratch(s, "-w-nests", 0o700);
+        });
+        case("readable", &|s: &Path| {
+            cli_scratch(s, "-w-nests", 0o755);
+        });
+        case("group-root", &|s: &Path| {
+            cli_scratch(s, "-w-nests", 0o700);
+            chmod(s, 0o770);
+        });
+        case("world-root", &|s: &Path| {
+            cli_scratch(s, "-w-nests", 0o700);
+            chmod(s, 0o1777);
+        });
+        case("group-project", &|s: &Path| {
+            cli_scratch(s, "-w-nests", 0o700);
+            chmod(&s.join("-w-nests"), 0o720);
+        });
+        case("linked-root", &|s: &Path| {
+            let real = cli_scratch(&root.join("elsewhere-root"), "-w-nests", 0o700);
+            std::os::unix::fs::symlink(real.parent().unwrap(), s).unwrap();
+        });
+        case("linked-project", &|s: &Path| {
+            let real = cli_scratch(&root.join("elsewhere-project"), "-w-nests", 0o700);
+            cli_scratch(s, "-other", 0o700);
+            std::os::unix::fs::symlink(&real, s.join("-w-nests")).unwrap();
+        });
+        let by = |name: &str| {
+            seen.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, got)| got.clone())
+                .unwrap()
+        };
+        assert_eq!(by("private"), vec![root.join("private").join("-w-nests")]);
+        assert_eq!(by("readable"), vec![root.join("readable").join("-w-nests")]);
+        for refused in [
+            "group-root",
+            "world-root",
+            "group-project",
+            "linked-root",
+            "linked-project",
+        ] {
+            assert!(by(refused).is_empty(), "{refused}: {:?}", by(refused));
+        }
+        // Another account's: the same folders, judged for a uid that did not make them.
         assert_eq!(
-            real,
-            vec![user_temp_dir()
-                .join(format!("qoder-cli-{uid}"))
-                .join("-w-nests")],
-            "this account's per-user temp dir"
+            crate::agents::claude::discover::project_scratch(
+                &root.join("private"),
+                std::ffi::OsStr::new("-w-nests"),
+                uid.wrapping_add(1),
+            ),
+            None,
+            "another account's"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

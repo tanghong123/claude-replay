@@ -433,7 +433,8 @@ impl TranscriptAdapter for QoderAdapter {
         path.starts_with(agents::qoder::discover::projects_dir())
     }
     /// The Qoder CLI's temp folder for the session's project, `<per-user temp dir>/qoder-cli-<uid>/
-    /// <project slug>/`, where a backgrounded command writes its output (#s928, Hong on #s930).
+    /// <project slug>/`, where a backgrounded command writes its output (#s928, Hong on #s930),
+    /// when only the transcript's owner could have made it (#s932).
     fn scratch_dirs(&self, path: &Path) -> Vec<std::path::PathBuf> {
         agents::qoder::discover::scratch_dirs(path)
     }

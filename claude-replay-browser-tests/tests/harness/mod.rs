@@ -1536,6 +1536,21 @@ impl Stores {
         project
     }
 
+    /// The Qoder CLI's scratch for the project `slug` (`QODER_SCRATCH_ROOT`, which stands for
+    /// `<per-user temp dir>/qoder-cli-<uid>`), the root and the project's folder each mode 755, as
+    /// the CLI leaves them under umask 022 (#s936), set whatever the box's umask so a session
+    /// explains it (#s932, by #s931's rule, as `claude_scratch`).
+    pub fn qoder_scratch(&self, slug: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = self.root.join("qoder-scratch");
+        let project = root.join(slug);
+        std::fs::create_dir_all(&project).unwrap();
+        for d in [&root, &project] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        project
+    }
+
     /// A Qoder session under `qoder/-r/<sid>.jsonl` (the store `QODER_PROJECTS_DIR` points at),
     /// opened with the `runtime-config` head the Qoder desktop app writes, the QoderWork family's
     /// (#s468), so the page reads it through the Qoder adapter as it does the real store.
