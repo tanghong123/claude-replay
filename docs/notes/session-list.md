@@ -105,12 +105,14 @@ It counts the rows the head groups as the list shows them: under the filter and 
 not, behind "Show more" or a fork's chip or not, so a row the filter leaves out counts under no head
 (a head with no row in view is not drawn at all, so counting those would cover some and miss others).
 Where the filter governs the rows under a head the count is a button (`data-needs-person`, named
-`3 sessions need you — show Blocked`) that sets the Blocked filter alone through `setBuckets`, the
+`3 needs you — show the Blocked sessions`, its name starting with the words it shows) that sets the Blocked filter alone through `setBuckets`, the
 path the sheet's checkboxes take (remembered, the sheet and the glyph painted from it), answered in
 `tree.onclick` before the head's own toggle, so the head neither folds nor opens; Enter keeps the
 focus on it. An arranged section lists what the app lists whatever the filter says (#s387), so there
 it is plain words, and so it is for a host that switched the filter off. Grouped by state, a
-sub-head carries none: Blocked's would repeat its name, and the others have none by definition. The
+sub-head carries none: Blocked's would repeat its name, and no top-level row under Active or Idle
+needs a person (a side session nested under one is grouped with its starter, uncounted there; the
+section's head counts it). The
 flat list by activity has no heads, so no count. It is written in the head's markup, so the tree's
 one compare keeps a refresh whose count did not change from writing anything. It never shrinks: the
 head's name gives way first (an agent's name is a span, `.agent-label-name`, for it), and on a touch

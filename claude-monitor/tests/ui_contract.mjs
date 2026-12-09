@@ -1594,7 +1594,8 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   // count did not change from writing anything), and an arranged section's in plain words.
   const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
   assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
-  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.label\} — show Blocked`\)\}"/, "a real button, named for what it counts and does");
+  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the words it shows (WCAG 2.5.3), then by what it does");
+  assert.match(listSource, /^const agentRows = agent => agent\.projects\.flatMap\(project => project\.rows\);$/m, "an agent's, a machine's and the rest's rows are the ones in view (`rows`), never every session (`sessions`)");
   assert.match(fnOf("needsCountHtml"), /function needsCountHtml\(rows, actionable = shows\("filter"\)\)/, "a button only while the filter is shown");
   assert.match(fnOf("agentHeadHtml"), /needsCountHtml\(agentRows\(agent\)\)/, "an agent's head counts its projects' rows in view");
   assert.match(fnOf("agentProjectsHtml"), /const needs = needsCountHtml\(rows\);/, "a project's head counts its rows in view");

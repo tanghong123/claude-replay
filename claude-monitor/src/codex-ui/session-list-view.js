@@ -480,16 +480,18 @@ function treeAction(target, kind) {
  *  it groups as the list shows them), so a reader scanning the list, or one who cannot tell the dots'
  *  colours apart, sees who waits without a hover. Where the session filter governs the rows under the
  *  head it is a button that shows the Blocked sessions alone, through `setBuckets`, the path the
- *  filter's checkboxes take; where it does not, plain words: an arranged section lists what the app
+ *  filter's checkboxes take; its name starts with the words it shows (WCAG 2.5.3, so "click 3 needs
+ *  you" by voice finds it). Where the filter does not govern the rows, plain words: an arranged section lists what the app
  *  lists whatever the filter says (#s387), and a host may switch the filter off. Nothing at 0. The
  *  head that draws one also wears `tree-needs-head`, which puts the count at its end. */
 function needsCountHtml(rows, actionable = shows("filter")) {
   const needs = needsYou(rows);
   if (!needs) return "";
   if (!actionable) return `<span class="tree-needs" title="${escapeText(needs.label)}">${escapeText(needs.text)}</span>`;
-  return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.label} — show Blocked`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}">${escapeText(needs.text)}</button>`;
+  return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.text} — show the Blocked sessions`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}">${escapeText(needs.text)}</button>`;
 }
-/** The rows of an agent's projects as the tree shows them. */
+/** The rows of an agent's projects as the tree shows them: each project's `rows` (what the filter and
+ *  the hides leave), never its `sessions` (all of them). */
 const agentRows = agent => agent.projects.flatMap(project => project.rows);
 
 // #s541: the machine a merged source's row or project is on, by its key: its label on a flat row and
@@ -652,8 +654,11 @@ function arrangedSessionsHtml(layout, agents, shownAgents) {
       // A sub-head opens and closes like the app's too: a Codex project folder starts closed unless
       // the person opened it there, and is drawn even when it holds no session, as the app draws it.
       const groupKey = `${key}:${group.id}`, groupOpen = group.collapsed ? indexState.collapsed.has(groupKey) : !indexState.collapsed.has(groupKey);
-      // Grouped by state, a sub-head is a state: Blocked's every session needs a person and the
-      // others' none, so its count would only repeat its name (#s940).
+      // Grouped by state, a sub-head is the state of the sessions at its top level: under Blocked
+      // every one of them needs a person, so its count would only repeat its name, and none does under
+      // Active or Idle. A side session nested under one of those rows is grouped with its starter, not
+      // by its own state, so one that needs a person goes uncounted there; the section's head, which
+      // counts every row it holds, nested ones included, still says it (#s940).
       const groupNeeds = view.group === "state" ? "" : needsCountHtml(arrangedRows(group.nodes), false);
       html += `<div class="tree-row project arranged-group${groupNeeds ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(groupKey)}" aria-expanded="${groupOpen}" title="${escapeText(group.label)}">${svg(groupIcon(view))}<span class="tree-title">${escapeText(group.label)}</span>${groupNeeds}</div>`;
       if (groupOpen) html += group.nodes.length ? list(group.nodes, `${groupKey}:more`, true) : `<div class="arranged-empty">No sessions</div>`;
