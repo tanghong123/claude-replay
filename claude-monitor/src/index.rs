@@ -3826,16 +3826,12 @@ fn proc_agent(p: &Proc) -> Option<Agent> {
     builtin_agent(&p.exe_base)
 }
 
+/// The agent an executable's basename names, any case: `Agent::from_label`'s names, which already
+/// take each binary's own (`qodercli`, `agy`, `qwenworkcn`). This kept a list of its own until
+/// #s935: it lacked `qodercli`, so a running Qoder CLI was no agent process and its live session
+/// read as finished.
 fn builtin_agent(exe_base: &str) -> Option<Agent> {
-    match exe_base.to_ascii_lowercase().as_str() {
-        "claude" => Some(Agent::CLAUDE),
-        "codex" => Some(Agent::CODEX),
-        "qoderwork" => Some(Agent::QODERWORK),
-        "qoder" => Some(Agent::QODER),
-        "qwenwork" | "qwenworkcn" => Some(Agent::QWENWORK),
-        "agy" | "antigravity" => Some(Agent::ANTIGRAVITY),
-        _ => None,
-    }
+    Agent::from_label(&exe_base.to_ascii_lowercase())
 }
 
 /// Whether `p` can be driving a session of `agent` (#s59): a Codex process never drives a Claude
@@ -8414,6 +8410,9 @@ n/Users/x/proj
         assert!(is_agent_exe("codex", "codex --model gpt-5"));
         assert!(is_agent_exe("qoderwork", "qoderwork"));
         assert!(is_agent_exe("qoder", "qoder"));
+        // The Qoder CLI's binary is `qodercli` (#s935): missed, its live session read as finished.
+        assert!(is_agent_exe("qodercli", "qodercli -p hello"));
+        assert!(is_agent_exe("agy", "agy"));
         assert!(is_agent_exe(
             "QwenWorkCN",
             "/Applications/QwenWorkCN.app/Contents/MacOS/QwenWorkCN"
@@ -8423,6 +8422,40 @@ n/Users/x/proj
         // says nothing, and matching its command line by default would claim every `node`.
         assert!(!is_agent_exe("npx", "npx codex --model gpt-5"));
         assert!(!is_agent_exe("node", "node ./node_modules/.bin/codex"));
+    }
+
+    /// The monitor names a process's agent exactly as the engine names a label (#s935): every
+    /// binary name, in any case, places the agent `Agent::from_label` gives it, and a name it
+    /// does not know places none.
+    #[test]
+    fn a_process_s_agent_is_the_engine_s_label_for_its_binary() {
+        let names = [
+            ("claude", Agent::CLAUDE),
+            ("codex", Agent::CODEX),
+            ("qoderwork", Agent::QODERWORK),
+            ("qoder", Agent::QODER),
+            ("qodercli", Agent::QODER),
+            ("qwenwork", Agent::QWENWORK),
+            ("qwenworkcn", Agent::QWENWORK),
+            ("agy", Agent::ANTIGRAVITY),
+            ("antigravity", Agent::ANTIGRAVITY),
+        ];
+        for (name, agent) in names {
+            assert_eq!(
+                Agent::from_label(name),
+                Some(agent),
+                "{name}: the engine's label"
+            );
+            assert_eq!(builtin_agent(name), Some(agent), "{name}: the monitor's");
+            assert_eq!(
+                builtin_agent(&name.to_ascii_uppercase()),
+                Some(agent),
+                "{name}: any case"
+            );
+        }
+        for name in ["node", "npx", "bash", "qoder-helper", ""] {
+            assert_eq!(builtin_agent(name), None, "{name}: no agent");
+        }
     }
 
     #[test]
