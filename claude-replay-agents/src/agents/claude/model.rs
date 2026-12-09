@@ -6430,7 +6430,7 @@ fn decode_record(
             if let Some(found) = content.as_str().and_then(|s| sidechain_notices(v, true, s)) {
                 for el in found {
                     if is_agent_notification(el) {
-                        msgs.push(completion_of(el));
+                        msgs.push(completion_of(v, el));
                     } else if let Some(text) = notice_line(el) {
                         msgs.push(Message::SystemNote {
                             text,
@@ -6581,7 +6581,7 @@ fn decode_record(
                 if op == QueueOpKind::Enqueue {
                     if let Some(c) = &content {
                         if is_agent_notification(c) {
-                            msgs.push(completion_of(c));
+                            msgs.push(completion_of(v, c));
                         }
                     }
                 }
@@ -6715,7 +6715,7 @@ fn decode_record(
                 // 36). A root's pickup still draws nothing.
                 for el in found {
                     if is_agent_notification(el) {
-                        msgs.push(completion_of(el));
+                        msgs.push(completion_of(v, el));
                     } else if let Some(text) = notice_line(el) {
                         msgs.push(Message::SystemNote {
                             text,
@@ -9841,12 +9841,23 @@ fn notice_line(el: &str) -> Option<String> {
 }
 
 /// An agent's report as the fold's completion: its id (`task-id`, else the spawn's
-/// `tool-use-id`), status, the summary's description and the result.
-fn completion_of(c: &str) -> Message {
+/// `tool-use-id`), status, the summary's description and the result. `v` is the record it came
+/// in, named when its wording is one [`report_status`] does not know.
+fn completion_of(v: &Value, c: &str) -> Message {
+    let (status, known) = report_status(c);
+    if !known {
+        note_unknown(
+            "claude",
+            UnknownAt::TextEnvelope,
+            "agent_report_summary",
+            v.get("version").and_then(Value::as_str),
+            v.get("sessionId").and_then(Value::as_str),
+        );
+    }
     Message::Completion {
         tool_use_id: tag_inner(c, "tool-use-id").unwrap_or_default().to_string(),
         task_id: tag_inner(c, "task-id").unwrap_or_default().to_string(),
-        status: tag_inner(c, "status").and_then(status_from_str),
+        status,
         description: tag_inner(c, "summary")
             .map(summary_description)
             .unwrap_or_default(),
@@ -9854,6 +9865,27 @@ fn completion_of(c: &str) -> Message {
             .map(str::trim)
             .filter(|r| !r.is_empty())
             .map(str::to_string),
+    }
+}
+
+/// What an agent's report says of it, and whether its wording is one this adapter knows (#s917,
+/// Hong's choice on #s919). Claude Code gives the status `completed` to two reports and tells
+/// them apart only in the summary's words: "Agent "…" finished", or "Agent "…" is waiting on its
+/// own background work", which stopped with work of its own still running and reads
+/// [`AgentStatus::Waiting`] until its next report. Measured on denali (clients 2.1.331 to
+/// 2.1.339, 5,735 reports): 1,805 and 3,909, 20 others. A `completed` report in neither wording
+/// reads as finished, as before, and is not known, so `--unknown` names it the day it appears;
+/// another status word is its own answer, whatever the summary says.
+fn report_status(c: &str) -> (Option<AgentStatus>, bool) {
+    let status = tag_inner(c, "status").and_then(status_from_str);
+    if status != Some(AgentStatus::Completed) {
+        return (status, true);
+    }
+    let summary = tag_inner(c, "summary").map(str::trim).unwrap_or_default();
+    if summary.ends_with("\" is waiting on its own background work") {
+        (Some(AgentStatus::Waiting), true)
+    } else {
+        (status, summary.ends_with("\" finished"))
     }
 }
 
@@ -9872,9 +9904,7 @@ fn agent_done_of(c: &str) -> Block {
         description: tag_inner(c, "summary")
             .map(summary_description)
             .unwrap_or_default(),
-        status: tag_inner(c, "status")
-            .and_then(status_from_str)
-            .unwrap_or(AgentStatus::Unknown),
+        status: report_status(c).0.unwrap_or(AgentStatus::Unknown),
         result: tag_inner(c, "result")
             .map(str::trim)
             .filter(|r| !r.is_empty())
@@ -21089,6 +21119,80 @@ mod tests {
         // The index derives the same honest terminal status from the finish event.
         let map = claude_replay_engine::seam::build_sub_agents(&blocks);
         assert_eq!(map["aX"].status, AgentStatus::Unknown);
+    }
+
+    /// #s917 (Hong's choice on #s919): Claude Code gives the status `completed` to a report that
+    /// says the agent finished and to one that says it waits on its own background work, and only
+    /// the summary's words tell them apart. The second reads `Waiting`, drawn and streamed as
+    /// "waiting". A `completed` report in neither wording reads finished, as before, and
+    /// `--unknown` names it; another status word is its own answer whatever the summary says, and
+    /// is named by nothing. Fixtures by hand.
+    #[test]
+    fn a_report_waiting_on_its_own_work_reads_waiting_and_an_unknown_wording_is_named() {
+        let spawn = r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"subagent_type":"general-purpose","description":"survey","prompt":"go","run_in_background":true}}]}}
+{"type":"user","toolUseResult":{"agentId":"aX","status":"async_launched"},"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_A","content":"async_launched"}]}}"##;
+        for (i, (status, summary, expected, named)) in [
+            (
+                "completed",
+                r#"Agent \"survey\" finished"#,
+                AgentStatus::Completed,
+                false,
+            ),
+            (
+                "completed",
+                r#"Agent \"survey\" is waiting on its own background work"#,
+                AgentStatus::Waiting,
+                false,
+            ),
+            (
+                "failed",
+                r#"Agent \"survey\" is waiting on its own background work"#,
+                AgentStatus::Failed,
+                false,
+            ),
+            (
+                "completed",
+                r#"Agent \"survey\" wrapped up"#,
+                AgentStatus::Completed,
+                true,
+            ),
+            (
+                "killed",
+                r#"Agent \"survey\" was stopped"#,
+                AgentStatus::Killed,
+                false,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sid = format!("s-s917-wording-{i}");
+            let report = format!(
+                r#"{{"type":"queue-operation","operation":"enqueue","sessionId":"{sid}","content":"<task-notification>\n<task-id>aX</task-id>\n<tool-use-id>toolu_A</tool-use-id>\n<status>{status}</status>\n<summary>{summary}</summary>\n<result>n/a</result>\n</task-notification>"}}"#
+            );
+            let blocks = parse(&format!("{spawn}\n{report}\n"));
+            let done: Vec<AgentStatus> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::AgentDone { status, .. } => Some(*status),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(done, [expected], "{status} / {summary}: {blocks:?}");
+            let map = claude_replay_engine::seam::build_sub_agents(&blocks);
+            assert_eq!(map["aX"].status, expected, "{status} / {summary}");
+            let seen = unknown_shapes().into_iter().any(|x| {
+                x.example.as_deref() == Some(sid.as_str())
+                    && x.at.as_str() == "text.envelope"
+                    && x.name == "agent_report_summary"
+            });
+            assert_eq!(seen, named, "{status} / {summary}: named by --unknown");
+        }
+        assert_eq!(AgentStatus::Waiting.done_verb(), "waiting");
+        assert!(
+            AgentStatus::Waiting.is_terminal(),
+            "an idle wait is no active agent"
+        );
     }
 
     /// #s669: a family child's own spawn still running is named only by its sidecar, filed flat

@@ -41,6 +41,15 @@ would be money the cost does not price: `fallback_credit` while null, `inference
 (`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
 `a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
 
+**An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
+named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
+agent finished ("Agent "…" finished") and to one saying it waits on its own background work
+("Agent "…" is waiting on its own background work"), which reads `AgentStatus::Waiting` until the
+agent's next report; only the summary's words tell them apart. A `completed` report in neither
+wording reads finished, as before, and is named here, so a change in the client's words reaches
+the daily review the day it ships rather than turning every waiting agent back into a finished
+one unseen (`a_report_waiting_on_its_own_work_reads_waiting_and_an_unknown_wording_is_named`).
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read

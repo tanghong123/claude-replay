@@ -493,7 +493,8 @@ intentional baseline changes as in the workflow above. These are implementation 
 not checks reported as passed by this proposed case study.
 
 `--unknown` also receives the adapters' content-free `text.envelope` observations:
-`response_annotations` for Codex and `quoted_reply` for Claude. Include a known-prefix
+`response_annotations` for Codex, and `quoted_reply` and `agent_report_summary` (#s917) for
+Claude. Include a known-prefix
 preamble/marker mutation that leaves the surrounding record shape unchanged, and require both
 the diagnostic and complete ordinary fallback. Require no such diagnostic for valid envelopes
 or later literal mentions. An entirely changed prefix can evade this narrow detector, so a quiet

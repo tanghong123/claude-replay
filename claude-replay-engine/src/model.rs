@@ -1034,6 +1034,14 @@ pub enum AgentStatus {
     Failed,
     Killed,
     Stopped,
+    /// The agent reported, but stopped with background work of its own still running, and waits
+    /// on it until its next report (#s917, Hong's choice on #s919). Claude Code words such a
+    /// report "Agent "…" is waiting on its own background work", under the status `completed`
+    /// it gives a finished one: of 3,909 measured on denali, 3,712 were followed by another
+    /// report, and of 1,805 saying finished, 2. Idle meanwhile, so it is no active agent: it
+    /// counts as [terminal](Self::is_terminal) until a resume opens it again, and its next
+    /// report says whether it finished.
+    Waiting,
     /// A completion event fired, but its status word is not one we recognize (#26 class):
     /// the agent has terminated, yet the outcome is genuinely unknown. Kept distinct so an
     /// unrecognized word is never coerced to the false-positive `Completed` — the same
@@ -1044,10 +1052,17 @@ pub enum AgentStatus {
 impl AgentStatus {
     /// A terminal state — no more activity expected (drives "running" animation off).
     /// [`Unknown`](Self::Unknown) is terminal: a completion event fired, so the agent is done.
+    /// So is [`Waiting`](Self::Waiting) until its next report (#s917): an idle wait is no active
+    /// agent.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Completed | Self::Failed | Self::Killed | Self::Stopped | Self::Unknown
+            Self::Completed
+                | Self::Failed
+                | Self::Killed
+                | Self::Stopped
+                | Self::Waiting
+                | Self::Unknown
         )
     }
     /// Past-tense verb for the completion event line (`Agent "…" completed`).
@@ -1057,6 +1072,7 @@ impl AgentStatus {
             Self::Failed => "failed",
             Self::Killed => "killed",
             Self::Stopped => "stopped",
+            Self::Waiting => "waiting",
             // A completion with an unrecognized status word: honest neutral verb, never the
             // false "completed" (#26 class). Same word as the non-terminal fallback below.
             Self::Unknown => "finished",

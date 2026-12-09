@@ -584,7 +584,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v125: #s925 — a Bash result of `kind` "backgrounded" whose `initialOutput` is not blank (the
 /// Qoder CLI, client 1.1.86-hotfix.17) carries that output in its card's text, after the client's
 /// notice and under its label. A v124 fold's card holds the notice alone.
-pub const FOLD_VERSION: u16 = 125;
+///
+/// v126: #s917 — a Claude agent's report worded "Agent "…" is waiting on its own background
+/// work" (status `completed`) folds to an `AgentDone` of `AgentStatus::Waiting`, its chip and
+/// `--json` status `waiting`, and the agent reads waiting, no active agent, until its next report.
+/// A v125 fold holds it as `Completed`.
+pub const FOLD_VERSION: u16 = 126;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

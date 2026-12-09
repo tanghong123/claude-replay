@@ -363,6 +363,7 @@ fn agent_status(s: AgentStatus) -> &'static str {
         AgentStatus::Failed => "failed",
         AgentStatus::Killed => "killed",
         AgentStatus::Stopped => "stopped",
+        AgentStatus::Waiting => "waiting",
         AgentStatus::Unknown => "unknown",
     }
 }

@@ -479,7 +479,9 @@ The residual diff is **not** decision-free rendering:
   (`fddc…`); the `a` active-agents popup (`ec90c8e`); live-tail of an open child
   (`…`). Lifecycle discovered from real data: launched = spawn (`toolUseResult`),
   terminal = a completion `<task-notification>` keyed by tool-use-id/agentId (status ∈
-  completed/failed/killed/stopped), work = the child `subagents/agent-<id>.jsonl`; no
+  completed/failed/killed/stopped, and since #s917 waiting, a `completed` report worded as
+  waiting on its own background work, until the next one), work = the child
+  `subagents/agent-<id>.jsonl`; no
   mid-run inter-agent events exist. **Remaining: the HTML export drill-down (§4)** — node
   sections, `↓ Children`, node-scoped filter/usage, `⧉` new-tab, hash routing. `--dump`/
   `--dump-html` stay unchanged by design. Below is the original scope for that stage.

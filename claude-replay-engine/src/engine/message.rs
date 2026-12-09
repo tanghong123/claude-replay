@@ -347,9 +347,10 @@ pub enum Message {
     /// An agent/task **completion** — the structured form of Claude's `<task-notification>`,
     /// parsed by L1 so the fold never sees the raw format. The fold emits an `AgentDone`
     /// block and back-patches the matching `SubAgent`'s terminal status. `status` is `None`
-    /// when the source carried no explicit status (the fold then defaults `AgentDone` to
-    /// `Completed` but leaves the spawn's status untouched). Join by `tool_use_id` first,
-    /// else `task_id`.
+    /// when the source carried no status word the adapter knows (the fold then reads
+    /// `AgentDone` as `Unknown` but leaves the spawn's status untouched), and
+    /// `AgentStatus::Waiting` for a report the client words as waiting on the agent's own
+    /// background work (#s917). Join by `tool_use_id` first, else `task_id`.
     Completion {
         /// The spawning `Agent`/`Task` tool_use id (`<tool-use-id>`) — the primary join to the
         /// `SubAgent` spawn. Empty when the notification carried none.
