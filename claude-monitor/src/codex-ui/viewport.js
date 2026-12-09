@@ -201,9 +201,14 @@ export class Viewport extends VirtualWindow {
   }
 
   /** #372: the engine asks before a correction whether a write would stick; during a touch glide
-   *  it would not. A finger still down is a drag, where the engine does not place at all (I14). */
+   *  it would not, and the glide begins at the finger's first move (#s943). Under a moving finger
+   *  iOS's pan sets the offset from where the drag began at its next move, so a write there was
+   *  lost too: on the #s911 walk 21 of 60 slow drags moved the page by exactly what a unit mounted
+   *  above changed the sums, and the engine took the moved offset as the reader's. The debt is
+   *  settled once the view is still, after the lift. (I14, where the engine does not place at all,
+   *  is the held scrollbar thumb, not a finger on the content.) */
   absorbCorrections() {
-    return this.touchGlide && this.touching === 0;
+    return this.touchGlide;
   }
 
   /** #372: a touch glide is the reader moving the view, though no input stands behind it — so what
