@@ -139,6 +139,8 @@ CACHE ROOT:
   $AGENT_MONITOR_CACHE, else $CLAUDE_MONITOR_CACHE (legacy, still honored). With
   neither set, an existing ~/.cache/claude-monitor keeps being used and a fresh
   install creates ~/.cache/agent-monitor. Never the viewer's own root.
+  One monitor runs per root: a second start opens the one running, and its
+  --port is not used. A separate monitor needs a root of its own.
 
 PROCESS RECOGNITION:
   Built-in basenames: claude, codex, qoderwork, qoder, qwenwork, qwenworkcn,
@@ -152,6 +154,43 @@ PROCESS RECOGNITION:
   e.g. AGENT_MONITOR_AGENT_PATTERNS=\"argv:npx codex,basename:my-agent\"
 "
     )
+}
+
+/// #s938: what a start that hands off to the running monitor says under its address. Which
+/// monitor it reused: the one serving this cache root, since one monitor runs per root (#160) and
+/// a second start opens it (#166). The `--port` it was asked for, when that is not the running
+/// one's port, which it therefore did not use. And how to run a separate monitor: under a root of
+/// its own, `$AGENT_MONITOR_CACHE`. The lock stays one writer per root: a port of its own never
+/// means a root of its own (agent-metrics#s1827, its ruling R7).
+fn handoff_notes(running: &str, root: &std::path::Path, asked_port: Option<u16>) -> Vec<String> {
+    let running_port = port_of(running);
+    let mut notes = vec![format!(
+        "  It serves the cache root {}: one monitor runs per root, so this start opened it.",
+        root.display()
+    )];
+    let unused = asked_port.filter(|p| Some(*p) != running_port);
+    if let Some(p) = unused {
+        notes.push(format!(
+            "  --port {p} was not used: the running monitor keeps its own address."
+        ));
+    }
+    // The example names a port the running monitor does not hold: the one asked for, else the
+    // next one up.
+    let example = unused
+        .or_else(|| running_port.and_then(|r| r.checked_add(1)))
+        .unwrap_or(DEFAULT_PORT + 1);
+    notes.push(format!(
+        "  To run a separate monitor, give it a root of its own: \
+         AGENT_MONITOR_CACHE='{}-2' agent-monitor --port {example}",
+        root.display()
+    ));
+    notes
+}
+
+/// The port in a monitor's address (`http://127.0.0.1:2727/`).
+fn port_of(url: &str) -> Option<u16> {
+    let authority = url.split("://").nth(1)?.split('/').next()?;
+    authority.rsplit_once(':')?.1.parse().ok()
 }
 
 fn parse_agent_name(name: &str) -> Result<Agent> {
@@ -175,6 +214,8 @@ fn main() -> Result<()> {
         std::process::exit(claude_monitor::relay::main(&argv[1..]));
     }
     let mut port = DEFAULT_PORT;
+    // #s938: a hand-off to a running monitor says when the port it was asked for went unused.
+    let mut port_given = false;
     let mut only: Vec<Agent> = Vec::new();
     let mut open_browser = true;
     let mut do_pair = false;
@@ -214,6 +255,7 @@ fn main() -> Result<()> {
                     .next()
                     .and_then(|v| v.parse().ok())
                     .context("--port needs a number")?;
+                port_given = true;
             }
             "--agents" => {
                 // R1's narrowing axis: e.g. `--agents claude,codex`.
@@ -312,6 +354,9 @@ fn main() -> Result<()> {
             "agent-monitor is already running — opening {}",
             shown(err_tty)
         );
+        for line in handoff_notes(&url, &root, port_given.then_some(port)) {
+            eprintln!("{line}");
+        }
         if handed.is_some() && !err_tty {
             eprintln!("{}", withheld_token_note());
         }
@@ -536,6 +581,38 @@ mod tests {
         assert!(claude_monitor::ui::asset("monitor-ui/components.js").is_some());
         let help = super::help_text();
         assert!(!help.contains("ui=classic") && !help.contains("TWO INTERFACES"));
+    }
+
+    /// #s938: a hand-off names the root of the monitor it reused, the `--port` it did not use
+    /// when that differs from the running monitor's, and a command that runs a separate one under
+    /// a root of its own, on the port asked for or else the next one up.
+    #[test]
+    fn a_hand_off_names_the_monitor_it_reused_and_the_way_to_a_separate_one() {
+        let root = std::path::Path::new("/home/me/.cache/agent-monitor");
+        let url = "http://127.0.0.1:2727/";
+        let asked = super::handoff_notes(url, root, Some(3000)).join("\n");
+        assert!(
+            asked.contains("cache root /home/me/.cache/agent-monitor:"),
+            "{asked}"
+        );
+        assert!(asked.contains("--port 3000 was not used"), "{asked}");
+        assert!(
+            asked.contains(
+                "AGENT_MONITOR_CACHE='/home/me/.cache/agent-monitor-2' agent-monitor --port 3000"
+            ),
+            "{asked}"
+        );
+        for same in [Some(2727), None] {
+            let text = super::handoff_notes(url, root, same).join("\n");
+            assert!(!text.contains("was not used"), "{same:?}: {text}");
+            assert!(
+                text.contains("agent-monitor --port 2728"),
+                "{same:?}: {text}"
+            );
+        }
+        assert_eq!(super::port_of("http://127.0.0.1:2727/"), Some(2727));
+        assert_eq!(super::port_of("http://127.0.0.1:41000"), Some(41000));
+        assert_eq!(super::port_of("not an address"), None);
     }
 
     #[test]
