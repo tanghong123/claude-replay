@@ -402,10 +402,11 @@ pub(crate) fn generations<'a>(
     }
 }
 
-/// The earlier sessions known to be `chat`'s: each one its entry in `joins` names in the chat's
-/// folder, and the session its binding still names behind a pending candidate (`Chat::bound`,
-/// #s945), each begun before its current one, named as no chat's current or bound one and in no
-/// other chat's entry.
+/// The earlier sessions known to be `chat`'s: each one in the chat's folder that its entry in
+/// `joins` names, or that its binding still names behind a pending candidate (`Chat::bound`,
+/// #s945), begun before its current one, named as no other chat's current or bound one and in no
+/// other chat's entry. A bound session in another folder is not known (#s945 review): the joins
+/// keep only what is in the folder, so it would be the chat's while pending and nobody's once bound.
 fn known<'a>(
     chat: &Chat,
     chats: &[Chat],
@@ -420,9 +421,11 @@ fn known<'a>(
     sessions
         .iter()
         .filter(|s| {
-            let joined = ids.is_some_and(|ids| ids.contains(&s.id)) && s.directory == chat.dir;
+            let joined = ids.is_some_and(|ids| ids.contains(&s.id));
+            let bound = chat.bound.as_deref() == Some(s.id.as_str());
             s.id != native.id
-                && (joined || chat.bound.as_deref() == Some(s.id.as_str()))
+                && s.directory == chat.dir
+                && (joined || bound)
                 && s.created_ms <= native.created_ms
                 && !named(chats, &s.id, Some(chat))
                 && !theirs.contains(s.id.as_str())
@@ -2886,6 +2889,50 @@ mod tests {
             ["ses_b1", "ses_b2"],
             "A's bound session is not B's to take"
         );
+        // #s945 review: a bound session in another folder than its chat's, where a chat alone in
+        // that folder is missing a generation. Known to its own chat while pending, it was counted
+        // twice on the first refresh and, the joins keeping only the folder's, nowhere once bound.
+        // It counts once in each state.
+        let in_dir = |id: &str, dir: &str, created: i64| Session {
+            directory: dir.into(),
+            ..at(id, created)
+        };
+        let x = Chat {
+            id: "chat-x".into(),
+            dir: "/w/x".into(),
+            native: "ses_x2".into(),
+            generation: Some(2),
+            pending: true,
+            bound: Some("ses_x1".into()),
+        };
+        let y = Chat {
+            id: "chat-y".into(),
+            dir: "/w/y".into(),
+            native: "ses_y2".into(),
+            generation: Some(2),
+            ..chat()
+        };
+        let apart = [
+            in_dir("ses_x1", "/w/y", 1),
+            in_dir("ses_y2", "/w/y", 2),
+            in_dir("ses_x2", "/w/x", 3),
+        ];
+        let count = |chats: &[Chat], joins: &Joins| {
+            let gens: Vec<_> = chats
+                .iter()
+                .map(|c| generations(c, chats, &apart, joins))
+                .collect();
+            let n = gens.iter().flatten().filter(|s| s.id == "ses_x1").count();
+            (n, joins_after(chats, &apart, joins, &gens))
+        };
+        let (n, joins) = count(&[x.clone(), y.clone()], &Joins::new());
+        assert_eq!(n, 1, "pending: once");
+        let bound_x = Chat {
+            pending: false,
+            bound: None,
+            ..x
+        };
+        assert_eq!(count(&[bound_x, y], &joins).0, 1, "bound: once");
     }
 
     /// #s662: in a folder two chats share, a join found once stands when the neighbour gains a
