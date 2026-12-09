@@ -41,8 +41,12 @@ would be money the cost does not price: `fallback_credit` while null, `inference
 also knows `inference_geo`'s empty word, which its CLI writes, by listing the key in its own list for
 that word alone (`family_usage_value_known`, #s951), so an empty word on a Claude Code record still
 reports (`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
-`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`). A record key whose words decide
-how a card reads is known the same way, only for the words measured (`record_value_known`):
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`). The same client's
+`context_usage_ratio` is in that list as a key the fold reads (#s950): it is the only fact its
+transcript holds about how full the context is, so it is also a Qoder coverage row, asked of the
+answers that report usage, and a client that stops writing it shows as a drop. A record key whose
+words decide how a card reads is known the same way, only for the words measured
+(`record_value_known`):
 `toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, since the sweep reports
 keys, not values, and a third word would otherwise pass in silence
 (`tool_call_ended_is_known_only_for_its_measured_words`).
