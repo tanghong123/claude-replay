@@ -45,8 +45,14 @@ The per-user temp dir is what the CLI's own runtime reads, `$TMPDIR`, which macO
 a LaunchAgent has no promised `$TMPDIR` and this repository's cargo config moves it, and uses
 `std::env::temp_dir()` elsewhere. Either names only this account's folder, so a transcript another
 account owns explains none. On macOS that folder is the account's own (mode 700); elsewhere
-`$TMPDIR` is often the shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere.
-`QODER_SCRATCH_ROOT` names the `qoder-cli-<uid>` folder for tests (an empty one names nothing).
+`$TMPDIR` is often the shared `/tmp`, as Claude Code's `/tmp/claude-<uid>` is everywhere, so the
+project's folder takes #s931's rule too (#s932): it and `qoder-cli-<uid>` each a real directory,
+the transcript owner's, writable by no group and no one else. The CLI leaves both 755 under
+umask 022 (measured on denali, 2026-12-09, #s936): it follows the umask, so on a Linux account
+whose umask is 002 the folders are 775 and explain nothing (#s944, deferred until a Linux user of
+the Qoder CLI turns up; easing it loosens a check, which is the owner's).
+`QODER_SCRATCH_ROOT` names the `qoder-cli-<uid>` folder for tests (an empty one names nothing), and
+`Stores::qoder_scratch` makes a test's scratch so the rule keeps it.
 **A background session also explains its own job workspace** (#291): Claude Code gives every
 daemon-hosted session
 `<claude home>/jobs/<first 8 chars of its id>/tmp`, and an agent uses it as a scratch — one session

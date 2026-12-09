@@ -1960,12 +1960,7 @@ fn a_backgrounded_qoder_commands_output_opens_from_its_note() {
     let _serial = serial();
     let base = base("files-qoder-background-output");
     let stores = Stores::new(&base);
-    let tasks = stores
-        .root
-        .join("qoder-scratch")
-        .join("-r")
-        .join(SID928)
-        .join("tasks");
+    let tasks = stores.qoder_scratch("-r").join(SID928).join("tasks");
     std::fs::create_dir_all(&tasks).unwrap();
     let output_file = tasks.join("b928.output");
     std::fs::write(
