@@ -39,7 +39,11 @@ the day it arrives; three keys are known only for the values measured or priced,
 would be money the cost does not price: `fallback_credit` while null, `inference_geo` while
 `global`, `not_available`, `us` or null, `server_tool_use` while its counts are 0
 (`usage_value_known`; `an_unknown_usage_key_reports_and_the_known_ones_do_not`,
-`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`).
+`a_new_usage_key_is_a_record_key_row_only_while_the_sweep_watches`). A record key whose words decide
+how a card reads is known the same way, only for the words measured (`record_value_known`):
+`toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, since the sweep reports
+keys, not values, and a third word would otherwise pass in silence
+(`tool_call_ended_is_known_only_for_its_measured_words`).
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the

@@ -1,6 +1,7 @@
 //! #s594: a call the client refused before it ran reads Declined, keeping the person's reason, and
 //! that has to hold across a durable resume as well as a cold fold: a resume after the refusal's
 //! turn committed restores the Declined block from the cache's bytes rather than folding it again.
+//! #s949: so does a call the person stopped while it ran, which reads Cancelled.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::{
     adapter::TranscriptAdapter,
@@ -68,54 +69,19 @@ fn calls(blocks: &[Block]) -> Vec<(Option<ToolStatus>, Option<String>)> {
     out
 }
 
-#[test]
-fn a_call_refused_before_it_ran_is_declined_across_every_resume_point() {
+/// Fold `lines` cold, then resume at every line a durable cache could resume at, through the bytes
+/// a cache holds, and check each resume folds the same. The cold fold, and each resume taken as
+/// (the line it split at, the blocks it restored as committed).
+fn fold_across_resumes(lines: &[String]) -> (Vec<Block>, Vec<(usize, usize)>) {
     use claude_replay_engine::engine::{meta_stream::align, session::InMemoryStore};
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
-    let [a1, a2] = refused(
-        "b1",
-        2,
-        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
-        "User rejected tool use",
-        json!({"toolDenialKind": "user-rejected", "toolDenialBeforeRun": true}),
-    );
-    let [b1, b2] = refused(
-        "b2",
-        5,
-        "Permission for this tool use was denied. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). The user said: use the staging host instead",
-        "Error: Permission for this tool use was denied.",
-        json!({"toolDenialKind": "user-rejected", "userFeedback": "use the staging host instead",
-               "permissionDecision": {"decision": "reject", "source": "user_reject"}}),
-    );
-    let lines = vec![
-        prompt("deploy it", 1),
-        a1,
-        a2,
-        reply(3),
-        prompt("try again", 4),
-        b1,
-        b2,
-        reply(6),
-    ];
     let mut cold = SessionAccumulator::new(adapter);
     let mut offset = 0;
-    for line in &lines {
+    for line in lines {
         cold.advance_at(offset, line);
         offset += line.len() as u64 + 1;
     }
     let expected = cold.fold().0;
-    assert_eq!(
-        calls(&expected),
-        [
-            (Some(ToolStatus::Declined), None),
-            (
-                Some(ToolStatus::Declined),
-                Some("use the staging host instead".to_string())
-            ),
-        ],
-        "{expected:#?}"
-    );
-
     let mut resumed = Vec::new();
     for split in 1..=lines.len() {
         let mut acc = SessionAccumulator::new(adapter);
@@ -146,7 +112,7 @@ fn a_call_refused_before_it_ran_is_declined_across_every_resume_point() {
             &aligned.resume,
         );
         let mut offset = 0;
-        for line in &lines {
+        for line in lines {
             if offset >= aligned.resume.replay_from {
                 run.advance_at(offset, line);
             }
@@ -155,14 +121,103 @@ fn a_call_refused_before_it_ran_is_declined_across_every_resume_point() {
         assert_eq!(run.fold().0, expected, "resumed at line {split}");
         resumed.push((split, aligned.committed));
     }
+    (expected, resumed)
+}
+
+/// Whether some resume restored the first call from the cache's bytes, already reading `status`.
+fn resumed_after_first(expected: &[Block], resumed: &[(usize, usize)], status: ToolStatus) -> bool {
+    resumed.iter().any(|&(_, committed)| {
+        calls(&expected[..committed.min(expected.len())])
+            .first()
+            .is_some_and(|c| c.0 == Some(status))
+    })
+}
+
+#[test]
+fn a_call_refused_before_it_ran_is_declined_across_every_resume_point() {
+    let [a1, a2] = refused(
+        "b1",
+        2,
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+        "User rejected tool use",
+        json!({"toolDenialKind": "user-rejected", "toolDenialBeforeRun": true}),
+    );
+    let [b1, b2] = refused(
+        "b2",
+        5,
+        "Permission for this tool use was denied. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). The user said: use the staging host instead",
+        "Error: Permission for this tool use was denied.",
+        json!({"toolDenialKind": "user-rejected", "userFeedback": "use the staging host instead",
+               "permissionDecision": {"decision": "reject", "source": "user_reject"}}),
+    );
+    let lines = vec![
+        prompt("deploy it", 1),
+        a1,
+        a2,
+        reply(3),
+        prompt("try again", 4),
+        b1,
+        b2,
+        reply(6),
+    ];
+    let (expected, resumed) = fold_across_resumes(&lines);
+    assert_eq!(
+        calls(&expected),
+        [
+            (Some(ToolStatus::Declined), None),
+            (
+                Some(ToolStatus::Declined),
+                Some("use the staging host instead".to_string())
+            ),
+        ],
+        "{expected:#?}"
+    );
     // A resume after the first refusal committed is the one that restores a Declined call from the
     // cache's bytes rather than folding it again.
     assert!(
-        resumed.iter().any(
-            |&(_, committed)| calls(&expected[..committed.min(expected.len())])
-                .first()
-                .is_some_and(|c| c.0 == Some(ToolStatus::Declined))
-        ),
+        resumed_after_first(&expected, &resumed, ToolStatus::Declined),
         "the test must resume after the first refusal committed: {resumed:?}"
+    );
+}
+
+/// #s949: a call the person stopped while it ran (`toolCallEnded` "stopped_during_run", Claude
+/// Code 2.1.340) reads Cancelled from a cold fold and from every resume point.
+#[test]
+fn a_call_stopped_while_it_ran_is_cancelled_across_every_resume_point() {
+    let stopped = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.";
+    let [a1, a2] = refused(
+        "b1",
+        2,
+        stopped,
+        "User rejected tool use",
+        json!({"toolDenialKind": "user-rejected", "toolCallEnded": "stopped_during_run"}),
+    );
+    let [b1, b2] = refused(
+        "b2",
+        5,
+        stopped,
+        "User rejected tool use",
+        json!({"toolDenialKind": "user-rejected", "toolCallEnded": "stopped_during_run"}),
+    );
+    let lines = vec![
+        prompt("deploy it", 1),
+        a1,
+        a2,
+        reply(3),
+        prompt("try again", 4),
+        b1,
+        b2,
+        reply(6),
+    ];
+    let (expected, resumed) = fold_across_resumes(&lines);
+    let statuses: Vec<_> = calls(&expected).into_iter().map(|c| c.0).collect();
+    assert_eq!(
+        statuses,
+        [Some(ToolStatus::Cancelled), Some(ToolStatus::Cancelled)],
+        "{expected:#?}"
+    );
+    assert!(
+        resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
+        "the test must resume after the first stopped call committed: {resumed:?}"
     );
 }

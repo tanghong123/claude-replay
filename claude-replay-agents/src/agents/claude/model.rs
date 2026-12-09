@@ -1998,8 +1998,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // Declined, as the client reads it refused, not Failed. REVISIT: (1) the flag on a
             // result whose `toolDenialKind` is not "user-rejected"; (2) the edit path: `refused()`
             // reads an EDIT stopped while running as Declined from its text, which opens with the
-            // same refusal sentence though the client says it may have run in part — when one is
-            // met (the sentence, then "Correction to the text above"), read it as not refused; (3)
+            // same refusal sentence though the client says it may have run in part. From 2.1.340
+            // `toolCallEnded` (below, #s949) marks such a call and it reads Cancelled; an older
+            // client's still reads Declined, as it has no structured mark to read; (3)
             // its siblings in the same 2.1.328 writer, in no transcript yet and left out of this
             // list so each reports as its own row: `toolDenialAfterRun`, `toolDenialFromHost`,
             // `toolDenialEndsTurn`, `toolDenialMonitorBlocked`, `toolDenialUnanswered`,
@@ -2007,6 +2008,22 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `interruptedByShutdown`. A tenth, `toolResultRemedy`, was met on 2.1.333 and is
             // listed below (#s799).
             "toolDenialBeforeRun",
+            // #s949 (client 2.1.340): a string on the user record carrying a tool result, just
+            // before `sourceToolAssistantUUID`, saying how a call the person stopped ended.
+            // Measured on denali, 2026-12-09, keys and value types only: 2 records in its whole
+            // Claude store (131 transcripts there carry 2.1.340 records), both in main session
+            // c101126b, on two consecutive lines, each the result of one call in a turn the person
+            // stopped, each with `toolDenialKind` "user-rejected" and an `is_error` result: a Bash
+            // result "stopped_during_run" with no `toolDenialBeforeRun`, and an Edit result
+            // "stopped_before_run" with `toolDenialBeforeRun` true. READ: "stopped_during_run"
+            // reads Cancelled (`stopped_during_run`: stopped, may have run in part), never Failed
+            // and never Declined for an edit; "stopped_before_run" reads Declined, the same
+            // evidence as `toolDenialBeforeRun` (`declined_before_run`). Known only for those two
+            // words (`record_value_known`): the 2.1.340 bundle names a third beside them in its
+            // string table, `left_for_move`, met in no transcript, so it and any other word
+            // report under this key's row. REVISIT: (1) `left_for_move`, or any other word; (2)
+            // the key on a record holding more than one result, which says nothing of each.
+            TOOL_CALL_ENDED,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
             // records on 2026-12-01 (2 in one session and one of its sub-agents, 11 in sub-agents
@@ -2730,10 +2747,28 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
     let Some(obj) = v.as_object() else {
         return Vec::new();
     };
-    obj.keys()
-        .map(String::as_str)
-        .filter(|k| !RECORD_KEYS_COMMON.contains(k) && !own.contains(k) && !also_known.contains(k))
+    obj.iter()
+        .filter(|(k, x)| {
+            let k = k.as_str();
+            !RECORD_KEYS_COMMON.contains(&k)
+                && !(own.contains(&k) && record_value_known(k, x))
+                && !also_known.contains(&k)
+        })
+        .map(|(k, _)| k.as_str())
         .collect()
+}
+
+/// Whether a known record key's VALUE is one the census knows (#s949), as `usage_value_known` is
+/// for usage keys: only a key whose words decide how a card reads is judged, so a word nobody has
+/// looked at reports under the key's row instead of passing in silence. Every other known key is
+/// known whatever it holds.
+fn record_value_known(k: &str, x: &Value) -> bool {
+    match k {
+        TOOL_CALL_ENDED => x
+            .as_str()
+            .is_some_and(|w| [STOPPED_BEFORE_RUN, STOPPED_DURING_RUN].contains(&w)),
+        _ => true,
+    }
 }
 
 /// The entry types of `message.usage.iterations` the cost accounts for (#s361): `message` is the
@@ -6521,6 +6556,7 @@ fn decode_record(
                             // #s594: read before the text moves into the result.
                             let declined = declined_before_run(v, &txt, tool_results(arr));
                             let blocked = blocked_before_run(v, &txt, &tur, tool_results(arr));
+                            let stopped = stopped_during_run(v, tool_results(arr));
                             msgs.push(Message::ToolResult {
                                 tool_use_id: tid.to_string(),
                                 text: txt,
@@ -6562,6 +6598,12 @@ fn decode_record(
                                 msgs.push(Message::ToolBlocked {
                                     tool_use_id: tid.to_string(),
                                     reason,
+                                });
+                            }
+                            // #s949: one the person stopped while it ran reads Cancelled.
+                            if stopped {
+                                msgs.push(Message::ToolStopped {
+                                    tool_use_id: tid.to_string(),
                                 });
                             }
                             if let Some(items) = blk.get("content").and_then(|c| c.as_array()) {
@@ -7445,9 +7487,12 @@ fn refused(txt: &str, tur: &Value) -> bool {
 /// ran, by the client's own reading (Claude Code 2.1.328): `toolDenialKind` "user-rejected" with
 /// `toolDenialBeforeRun` true (a turn stopped before the call started, 2.1.326+) or with
 /// `permissionDecision.source` "user_reject" (the person's no at the permission prompt, 2.1.311+),
-/// and neither `toolDenialAfterRun` nor `toolDenialFromHost` true. Never read from the text: a call
-/// stopped WHILE running carries the same opening sentence, a correction after it, and no flag.
-/// Only a record holding one result says it of that one (`results`, the record's count).
+/// and neither `toolDenialAfterRun` nor `toolDenialFromHost` true. `toolCallEnded`
+/// "stopped_before_run" (2.1.340, #s949) is the same evidence as `toolDenialBeforeRun`. Never read
+/// from the text: a call stopped WHILE running carries the same opening sentence and a correction
+/// after it, and from 2.1.340 `toolCallEnded` "stopped_during_run" ([`stopped_during_run`]),
+/// which this never reads as refused. Only a record holding one result says it of that one
+/// (`results`, the record's count).
 ///
 /// `Some(words)` when refused: the person's own reason, from the record's `userFeedback` (when not
 /// empty), else from the text after the client's "the user said:" (its two wordings); `None` inside
@@ -7455,12 +7500,15 @@ fn refused(txt: &str, tur: &Value) -> bool {
 /// draws only its "rejected" note today, so there the reason is kept on the block but not shown.
 fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<String>> {
     let flag = |key: &str| v.get(key).and_then(Value::as_bool) == Some(true);
+    let ended = v.get(TOOL_CALL_ENDED).and_then(Value::as_str);
     let refused = results == 1
         && v.get("toolDenialKind").and_then(Value::as_str) == Some("user-rejected")
         && (flag("toolDenialBeforeRun")
+            || ended == Some(STOPPED_BEFORE_RUN)
             || v.pointer("/permissionDecision/source")
                 .and_then(Value::as_str)
                 == Some("user_reject"))
+        && ended != Some(STOPPED_DURING_RUN)
         && !flag("toolDenialAfterRun")
         && !flag("toolDenialFromHost");
     if !refused {
@@ -7480,6 +7528,20 @@ fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<St
             .or_else(|| said().map(str::trim).filter(|w| !w.is_empty()))
             .map(str::to_string),
     )
+}
+
+/// The key on the record carrying a call's result that says how the call ended (#s949, Claude
+/// Code 2.1.340), and the two words it was measured with (see its row in `RECORD_KEYS_BY_TYPE`).
+const TOOL_CALL_ENDED: &str = "toolCallEnded";
+const STOPPED_BEFORE_RUN: &str = "stopped_before_run";
+const STOPPED_DURING_RUN: &str = "stopped_during_run";
+
+/// #s949: whether the record carrying a call's result says the person stopped the call WHILE it
+/// ran, by the client's own word (`toolCallEnded` "stopped_during_run", Claude Code 2.1.340): it
+/// reads Cancelled (it may have run in part), as a killed command does, never Failed and never
+/// Declined. Only a record holding one result says it of that one (`results`, the record's count).
+fn stopped_during_run(v: &Value, results: usize) -> bool {
+    results == 1 && v.get(TOOL_CALL_ENDED).and_then(Value::as_str) == Some(STOPPED_DURING_RUN)
 }
 
 /// #s600: whether the record carrying a call's result says something stopped the call before it
@@ -8483,6 +8545,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                         blocked_before_run(&v, &txt, &tur, tool_results(arr))
                                     {
                                         mark_blocked(&mut out[idx], reason.as_deref());
+                                    }
+                                    // #s949 mirror: a call the person stopped while it ran.
+                                    if stopped_during_run(&v, tool_results(arr)) {
+                                        mark_stopped(&mut out[idx]);
                                     }
                                     // #s381 mirror: where the command ran.
                                     if sandbox_on
@@ -19077,6 +19143,146 @@ mod tests {
         );
     }
 
+    /// #s949 (Claude Code 2.1.340): a call the person stopped WHILE it ran (`toolCallEnded`
+    /// "stopped_during_run") reads Cancelled, on a Bash call (which read Failed) and on an edit
+    /// (which read Declined from its refusal text), its output as the result left it.
+    /// "stopped_before_run" reads Declined beside `toolDenialBeforeRun` (the measured Edit) and
+    /// alone, as the same evidence. Two results in one record say nothing of either. Both parse
+    /// paths.
+    #[test]
+    fn a_call_the_person_stopped_while_it_ran_reads_cancelled() {
+        const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+        let stopped = format!("{REFUSAL}\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.");
+        let call = |id: &str, name: &str| {
+            let input = if name == "Bash" {
+                serde_json::json!({"command": "cargo build"})
+            } else {
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "alpha", "new_string": "beta"})
+            };
+            serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+                "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let result = |id: &str, text: &str, keys: Value| {
+            let mut record = serde_json::json!({"type": "user",
+                "toolUseResult": "User rejected tool use", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": text}]}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record.to_string()
+        };
+        let during = serde_json::json!({"toolDenialKind": "user-rejected",
+            "toolCallEnded": "stopped_during_run", "sourceToolAssistantUUID": "a"});
+        let jsonl = [
+            // The measured Bash: stopped while it ran, no `toolDenialBeforeRun`.
+            call("b1", "Bash"),
+            result("b1", &stopped, during.clone()),
+            // An edit stopped while it ran, its text the refusal sentence `refused()` matches.
+            call("e1", "Edit"),
+            result("e1", REFUSAL, during.clone()),
+            // The measured Edit: stopped before it ran, beside `toolDenialBeforeRun`.
+            call("e2", "Edit"),
+            result("e2", REFUSAL, serde_json::json!({"toolDenialKind": "user-rejected",
+                "toolDenialBeforeRun": true, "toolCallEnded": "stopped_before_run"})),
+            // Stopped before it ran, the new word alone.
+            call("b2", "Bash"),
+            result("b2", REFUSAL, serde_json::json!({"toolDenialKind": "user-rejected",
+                "toolCallEnded": "stopped_before_run"})),
+            // Two results in one record: the record's word names neither.
+            serde_json::json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make one"}},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "make two"}}]}})
+            .to_string(),
+            serde_json::json!({"type": "user", "toolDenialKind": "user-rejected",
+                "toolCallEnded": "stopped_during_run", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": stopped},
+                {"type": "tool_result", "tool_use_id": "t2", "is_error": true, "content": stopped}]}})
+            .to_string(),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        const IDS: [&str; 6] = ["b1", "e1", "e2", "b2", "t1", "t2"];
+        let seen: Vec<(&str, Option<String>, Option<ToolStatus>)> = streamed
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools,
+                other => vec![other],
+            })
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    output, execution, ..
+                } => Some((output, execution.and_then(|e| e.status))),
+                _ => None,
+            })
+            .zip(IDS)
+            .map(|((output, status), id)| (id, output, status))
+            .collect();
+        assert_eq!(seen.len(), IDS.len(), "every call is drawn: {seen:?}");
+        let status = |id: &str| seen.iter().find(|s| s.0 == id).and_then(|s| s.2);
+        let output = |id: &str| seen.iter().find(|s| s.0 == id).and_then(|s| s.1.clone());
+        assert_eq!(
+            status("b1"),
+            Some(ToolStatus::Cancelled),
+            "a Bash call stopped while it ran is Cancelled, not Failed: {seen:?}"
+        );
+        assert!(
+            output("b1").is_some_and(|o| o.contains("may have run in part")),
+            "it keeps the client's words, which say it may have run: {seen:?}"
+        );
+        assert_eq!(
+            status("e1"),
+            Some(ToolStatus::Cancelled),
+            "an edit stopped while it ran is Cancelled, not Declined: {seen:?}"
+        );
+        for id in ["e2", "b2"] {
+            assert_eq!(
+                status(id),
+                Some(ToolStatus::Declined),
+                "{id}, stopped before it ran, is Declined: {seen:?}"
+            );
+        }
+        for id in ["t1", "t2"] {
+            assert_eq!(
+                status(id),
+                Some(ToolStatus::Failed),
+                "{id}: a record of two results says nothing of either: {seen:?}"
+            );
+        }
+    }
+
+    /// #s949: `toolCallEnded` is known only for the two words measured on 2.1.340, so a third (the
+    /// bundle names `left_for_move`) or a value of another type still reports under its row.
+    #[test]
+    fn tool_call_ended_is_known_only_for_its_measured_words() {
+        let record = |ended: Value| {
+            serde_json::json!({"type": "user", "toolDenialKind": "user-rejected",
+                "toolCallEnded": ended, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": []}})
+        };
+        for word in ["stopped_during_run", "stopped_before_run"] {
+            assert_eq!(
+                unknown_record_keys(&record(serde_json::json!(word)), "user", &[]),
+                Vec::<&str>::new(),
+                "{word} is known"
+            );
+        }
+        for other in [
+            serde_json::json!("left_for_move"),
+            serde_json::json!(""),
+            serde_json::json!(true),
+            Value::Null,
+        ] {
+            assert_eq!(
+                unknown_record_keys(&record(other.clone()), "user", &[]),
+                ["toolCallEnded"],
+                "{other} reports under the key's row"
+            );
+        }
+    }
+
     /// #s600, Hong's ruling on #s599 ("New word: blocked, reason kept") and on #s610 (auto mode's
     /// refusals too): a call a hook, a permission rule or auto mode stopped before it ran reads
     /// Blocked, keyed on the client's own field, `toolDenialKind`, never the text: a PreToolUse
@@ -19436,13 +19642,18 @@ mod tests {
     }
 
     /// #361: every key of the census, on every record type it was met on, is known — so the
-    /// first sweep reports nothing but what is really new.
+    /// first sweep reports nothing but what is really new. A key known only for some words
+    /// (`record_value_known`, #s949) holds one of them; its other words have a test of their own.
     #[test]
     fn every_census_key_is_known_on_its_own_record_type() {
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
             for k in RECORD_KEYS_COMMON.iter().chain(own.iter()) {
-                obj.insert((*k).to_string(), Value::Null);
+                let value = match *k {
+                    TOOL_CALL_ENDED => Value::from(STOPPED_DURING_RUN),
+                    _ => Value::Null,
+                };
+                obj.insert((*k).to_string(), value);
             }
             obj.insert("type".to_string(), Value::String((*ty).to_string()));
             let v = Value::Object(obj);

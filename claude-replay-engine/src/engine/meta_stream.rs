@@ -598,7 +598,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// stream's `AgentEvent::Waiting`, and the header's child carries `waiting` from it until its next
 /// report or a resume, which the agent lists draw. A v127 stream records it as `Finished`, so its
 /// header holds the agent ended.
-pub const FOLD_VERSION: u16 = 128;
+///
+/// v129: #s949 — a Claude call whose result record says the person stopped it while it ran
+/// (`toolCallEnded` "stopped_during_run", client 2.1.340) folds Cancelled. A v128 fold holds a
+/// Bash call stopped that way as Failed, and an edit as Declined.
+pub const FOLD_VERSION: u16 = 129;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

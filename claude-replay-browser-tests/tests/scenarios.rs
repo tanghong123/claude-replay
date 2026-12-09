@@ -8517,6 +8517,125 @@ fn app_shell_a_call_stopped_before_it_ran_says_why() {
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a call the person stopped while it ran says cancelled (#s949) ───────────────────
+
+/// A Claude session whose last turn holds a Bash call the person stopped while it ran, as Claude
+/// Code 2.1.340 records it (`toolCallEnded` "stopped_during_run" beside `toolDenialKind`
+/// "user-rejected" on the record carrying its lone `is_error` result, whose text is the refusal
+/// sentence and the client's correction), and a call that ran and failed, for contrast.
+fn fixture_stopped_mid_run(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &harness::user_at("Build it.", &harness::at("59:01"));
+    t += &tool_open_at("b-stop", &harness::at("59:02"));
+    t += &format!(
+        "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"b-stop\",\"is_error\":true,\"content\":\"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\\n\\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.\"}}]}},\"toolDenialKind\":\"user-rejected\",\"toolCallEnded\":\"stopped_during_run\",\"timestamp\":\"{}\"}}\n",
+        harness::at("59:03")
+    );
+    t += &tool_open_at("b-fail", &harness::at("59:04"));
+    t += &harness::error_result_at("b-fail", "exit 1: no such file", &harness::at("59:05"));
+    t += &assistant_at("Stopped.", &harness::at("59:06"));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s949: a call the person stopped while it ran says `cancelled` where a failed call says it
+/// failed, with failure presentation (it may have run in part), never `failed`.
+fn scenario_a_call_stopped_while_it_ran_says_cancelled(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    if surface == Surface::AppShell {
+        eval(
+            tab,
+            "document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(b => b.click())",
+        );
+        settle();
+    }
+    let heads = probe(
+        tab,
+        match surface {
+            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { target: (h.querySelector('.tool-target,.tool-path') || {}).textContent || '', chips: [...h.querySelectorAll('.chip')].map(c => ({ c: c.className.replace('chip', '').trim(), x: c.textContent })) }; })",
+            Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ target: (r.querySelector('.renderer-target') || {}).textContent || '', state: r.dataset.state || '', pill: (r.querySelector('.renderer-state') || {}).textContent || '' }))",
+        },
+    );
+    let heads = heads.as_array().cloned().unwrap_or_default();
+    let find = |target: &str| {
+        heads
+            .iter()
+            .find(|h| h["target"] == target)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {target} head among {heads:?}"))
+    };
+    let stopped = find("echo b-stop");
+    let failed = find("echo b-fail");
+    match surface {
+        Surface::Classic => {
+            let last = |h: &serde_json::Value| {
+                h["chips"]
+                    .as_array()
+                    .and_then(|c| c.last().cloned())
+                    .unwrap_or_default()
+            };
+            assert_eq!(
+                last(&stopped),
+                serde_json::json!({ "c": "fail", "x": "cancelled" }),
+                "a call the person stopped while it ran says cancelled: {stopped:?}"
+            );
+            assert_eq!(
+                last(&failed),
+                serde_json::json!({ "c": "fail", "x": "failed" }),
+                "a call that ran and failed still says failed: {failed:?}"
+            );
+        }
+        Surface::AppShell => {
+            let said = stopped["pill"].as_str().unwrap_or("");
+            assert!(
+                stopped["state"] == "failed"
+                    && said.ends_with("cancelled")
+                    && !said.contains("failed"),
+                "a call the person stopped while it ran says cancelled, once: {stopped:?}"
+            );
+            assert_eq!(
+                failed["state"].as_str(),
+                Some("failed"),
+                "a call that ran and failed is a failure: {failed:?}"
+            );
+            assert!(
+                !failed["pill"].as_str().unwrap_or("").contains("cancelled"),
+                "…and never says cancelled: {failed:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_call_stopped_while_it_ran_says_cancelled() {
+    let _serial = serial();
+    let fx = fixture_stopped_mid_run("scenario-stopped-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_stopped_while_it_ran_says_cancelled(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_call_stopped_while_it_ran_says_cancelled() {
+    let _serial = serial();
+    let fx = fixture_stopped_mid_run("scenario-stopped-app");
+    let page = open(Surface::AppShell, &fx, 3949);
+    scenario_a_call_stopped_while_it_ran_says_cancelled(&page.tab, Surface::AppShell, &fx);
+}
+
 /// A spawn's `launched` chip is a launch EVENT, not liveness (#117): a closed session's
 /// sub-agents must read as finished work on both pages, not as calls still in flight.
 fn scenario_a_launched_spawn_is_not_a_running_head(

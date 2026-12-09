@@ -276,6 +276,12 @@ pub enum Message {
         tool_use_id: String,
         reason: Option<String>,
     },
+    /// The client says the person stopped a call while it ran (#s949; Claude Code's
+    /// `toolCallEnded` "stopped_during_run", 2.1.340), its result already joined. The fold marks
+    /// the call Cancelled in place of the Failed its error made it (or the Declined an edit's
+    /// refusal text made it): it was stopped, and may have run in part. Its output stays as the
+    /// result left it. A question is left to its own reading (#281).
+    ToolStopped { tool_use_id: String },
     /// A loaded skill's instruction body (L1-detected). The fold nests it into the most
     /// recent `Skill` tool block; if there is none, it falls back to `fallback` as a
     /// `SystemNote`-style result block. Only L1 knows the raw format; the fold only places it.
