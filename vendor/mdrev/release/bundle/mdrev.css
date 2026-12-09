@@ -1096,6 +1096,7 @@
 .mdrev-host .ann-review-commits {white-space:pre-wrap;font-family:var(--mono,monospace);color:var(--ink-soft);margin-top:2px;font-size:11px;display:block}
 .mdrev-host .ann-status {color:var(--ink-faint);border:1px solid var(--rule);white-space:nowrap;border-radius:4px;margin-right:4px;padding:0 6px;font-size:10.5px}
 .mdrev-host .ann-quote {border-left:3px solid var(--accent);color:var(--ink-soft);cursor:pointer;overflow-wrap:anywhere;margin:0 0 5px;padding:2px 8px;font-style:italic}
+.mdrev-host .ann-place {color:var(--accent);margin:0 0 2px;font-size:12px;font-weight:600}
 .mdrev-host .ann-type {color:var(--mod-fg);margin-right:6px;font-weight:600}
 .mdrev-host .ann-repl {color:var(--ins-fg);overflow-wrap:anywhere;padding-top:2px;font-size:12.5px}
 .mdrev-host .ann-resolution {border-top:1px solid var(--rule-soft);color:var(--ink-soft);overflow-wrap:anywhere;margin-top:6px;padding-top:5px;font-size:11.5px}
@@ -1199,6 +1200,7 @@
 .mdrev-host .ann-invite:hover {background:color-mix(in srgb, var(--accent) 24%, transparent);border-color:var(--accent);transform:scale(1.12)}
 .mdrev-host .ann-invite-group.is-beside, .mdrev-host .ann-invite-group.at-foot {background:var(--bg);z-index:6;border-radius:999px;flex-direction:row;gap:6px;width:auto;padding:2px;box-shadow:0 2px 10px #0b0b0b24}
 .mdrev-host .ann-invite-group.has-selection .ann-invite {animation:.16s ease-out both mdv-ann-invite-in}
+.mdrev-host .ann-invite-group.is-under-pointer {pointer-events:none}
 .mdrev-host .ann-invite-group.at-foot {z-index:42}
 .mdrev-host .ann-invite-group.has-selection .ann-invite:last-child {animation-delay:40ms}
 @keyframes mdv-ann-invite-in {0%{opacity:0;transform:translateY(3px)scale(.9)}to{opacity:1;transform:none}}
@@ -1527,6 +1529,26 @@
 }
 .mdrev-host .mdv-slash, .mdrev-host .mdv-footnote-pop {--mdv-pop-w:min(420px, calc(var(--mdv-app-w,100vw) - 32px));z-index:1001;pointer-events:auto;width:var(--mdv-pop-w);box-sizing:border-box;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:12px;font:13px/1.4 system-ui,-apple-system,PingFang SC,sans-serif;position:absolute;box-shadow:0 12px 32px #0000001f,0 2px 6px #0000000f}
 .mdrev-host .mdv-slash {flex-direction:column;max-height:380px;padding:0;display:flex;overflow:hidden}
+.mdrev-host .mdv-at, .mdrev-host .mdv-ask-pop {--mdv-pop-w:min(360px, calc(var(--mdv-app-w,100vw) - 32px));z-index:1001;pointer-events:auto;width:var(--mdv-pop-w);box-sizing:border-box;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:12px;font:13px/1.4 system-ui,-apple-system,PingFang SC,sans-serif;position:absolute;box-shadow:0 12px 32px #0000001f,0 2px 6px #0000000f}
+.mdrev-host .mdv-at {flex-direction:column;padding:4px 0 0;display:flex;overflow:hidden}
+.mdrev-host .mdv-at-item {width:100%;color:inherit;font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;align-items:center;gap:10px;margin:0;padding:7px 12px;display:flex}
+.mdrev-host .mdv-at-item.on, .mdrev-host .mdv-at-item:hover {background:color-mix(in srgb, var(--agent,var(--accent)) 12%, transparent)}
+.mdrev-host .mdv-at-dot {background:var(--agent,var(--accent));border-radius:50%;flex:none;width:9px;height:9px}
+.mdrev-host .mdv-at-pair .mdv-at-dot {border:1.5px dashed var(--ink-faint);background:0 0;width:7px;height:7px}
+.mdrev-host .mdv-at-text {flex-direction:column;min-width:0;display:flex}
+.mdrev-host .mdv-at-name {font-weight:600}
+.mdrev-host .mdv-at-desc {color:var(--ink-faint);font-size:12px}
+.mdrev-host .mdv-at-off {color:var(--ink-faint);padding:7px 12px}
+.mdrev-host .mdv-ask-pop {border-color:color-mix(in srgb, var(--agent,var(--accent)) 45%, var(--rule));flex-direction:column;padding:10px;display:flex;overflow:hidden}
+.mdrev-host .mdv-ask-row {border:1px solid var(--rule);background:var(--bg);border-radius:8px;align-items:flex-start;gap:6px;padding:4px 8px;display:flex}
+.mdrev-host .mdv-ask-row:focus-within {border-color:var(--agent,var(--accent))}
+.mdrev-host .mdv-ask-handle {color:var(--agent,var(--accent));background:color-mix(in srgb, var(--agent,var(--accent)) 12%, transparent);border-radius:6px;flex:none;padding:1px 6px;font-weight:600;line-height:1.6}
+.mdrev-host .mdv-ask-row textarea {resize:none;field-sizing:content;min-width:0;min-height:1.6em;max-height:8em;color:var(--ink);font:inherit;background:0 0;border:0;outline:none;flex:auto;padding:1px 0;line-height:1.6}
+.mdrev-host .mdv-ask-failed {color:var(--danger,#b42318);margin:6px 2px 0;font-size:12px}
+.mdrev-host .mdv-ask-pop .mdv-footnote-actions .primary {background:var(--agent,var(--accent));border-color:var(--agent,var(--accent))}
+@media (pointer:coarse) {
+.mdrev-host .mdv-at-item, .mdrev-host .mdv-ask-pop .mdv-footnote-actions button {min-height:44px}
+}
 .mdrev-host .mdv-footnote-pop {--mdv-pop-w:min(340px, calc(var(--mdv-app-w,100vw) - 32px));flex-direction:column;padding:10px;display:flex;overflow:hidden}
 .mdrev-host .mdv-footnote-label {flex-direction:column;flex:auto;gap:6px;min-height:0;font-weight:600;display:flex}
 .mdrev-host .mdv-footnote-label textarea {flex:auto;min-height:2.6em}

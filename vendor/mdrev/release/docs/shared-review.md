@@ -723,7 +723,8 @@ naming that same repository):
   request or anyone's own code token. What the team listed when it was
   ticked, a switch someone set off, and a store already named are left as
   they are; a repository that would need more (a `.mdrev.json` naming no
-  store, a public one) is listed for the leader to turn on by hand
+  store, a public one), or that code-access says the leader may not write to
+  (#s4097), is listed for the leader to turn on by hand
   ([personal-service.md](personal-service.md)).
 
 **Turning it off, and changing channels.** Anyone who can push to the
@@ -1313,7 +1314,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.96",
+  "mdrev": "1.1.97",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
