@@ -24,7 +24,10 @@
 //!
 //! One chat can be several engine sessions: the chat's binding (`engineSessionBindingV1`) names
 //! the current one and a `generation`, and a new generation starts in the same folder with none of
-//! the history replayed. Where the chat's folder is its own, every top-level engine session in it
+//! the history replayed. A generation a turn is still running in is named first as a candidate
+//! (`engineSessionCandidateV1.binding`, the same keys), which [`current_binding`] takes as the
+//! chat's current one (#s942): otherwise a new chat had no mirror until its first turn ended, and
+//! none at all when it never did. Where the chat's folder is its own, every top-level engine session in it
 //! is one of the chat's generations, joined in the order they began. Where several chats share a
 //! folder (a project folder), only the bound session is mirrored: which earlier session belongs to
 //! which chat is not recorded.
@@ -105,12 +108,47 @@ pub(crate) fn mirror_root_for(home: &Home) -> Option<PathBuf> {
 pub(crate) struct Chat {
     /// `sub_chats.session_id`: the chat's uuid, the mirror's stem and the title's key.
     pub(crate) id: String,
-    /// The folder the chat works in (`engineSessionBindingV1.workingDirectory`).
+    /// The folder the chat works in (its [`current_binding`]'s `workingDirectory`).
     pub(crate) dir: String,
     /// The engine session the binding names now.
     pub(crate) native: String,
     /// How many engine sessions the binding says the chat has been (`generation`), when it says.
     pub(crate) generation: Option<u64>,
+}
+
+/// The binding a chat runs on now (#s942), from its `sub_chats.ext`.
+///
+/// The app names a chat's engine session in two places with the same keys: `engineSessionBindingV1`,
+/// the bound one, and `engineSessionCandidateV1.binding`, the generation a turn runs in before the
+/// app binds it. Measured on denali (2026-12-09, keys, states and counts only): a new chat whose first
+/// turn never ended held a candidate alone (generation 1, history `pending`, 1,184 engine events) and
+/// had no mirror; another held its binding at generation 2 (history `invalidated`) and a candidate at
+/// 3, another engine session in the same folder and its largest (2,615 events), which the mirror left
+/// out. So the candidate is the chat's current binding when it is opencode's and names a folder and a
+/// session, and nothing is bound or it is a later generation than the bound one. A chat bound to
+/// another engine is not this mirror's whatever its candidate says: that engine writes its history as
+/// the family's JSONL under the same name. Otherwise the binding is the chat's, as before.
+pub(crate) fn current_binding(ext: &Value) -> Option<&Value> {
+    let opencode = |b: &&Value| b.get("engineId").and_then(Value::as_str) == Some("opencode");
+    let usable = |b: &&Value| {
+        b.get("workingDirectory").and_then(Value::as_str).is_some()
+            && b.get("nativeSessionId").and_then(Value::as_str).is_some()
+    };
+    let generation = |b: &Value| b.get("generation").and_then(Value::as_u64);
+    let bound = ext.get("engineSessionBindingV1").filter(|b| b.is_object());
+    let candidate = ext
+        .get("engineSessionCandidateV1")
+        .and_then(|c| c.get("binding"))
+        .filter(opencode)
+        .filter(usable);
+    match (bound, candidate) {
+        (None, candidate) => candidate,
+        (Some(b), _) if !opencode(&b) => None,
+        (Some(b), Some(c)) if generation(c).zip(generation(b)).is_some_and(|(c, b)| c > b) => {
+            Some(c)
+        }
+        (Some(b), _) => Some(b),
+    }
 }
 
 /// One engine session: its row and its events, in `seq` order.
@@ -1631,12 +1669,15 @@ mod db {
         Ok(c)
     }
 
-    /// The opencode chats the app database names.
+    /// The opencode chats the app database names, each as its current binding names it
+    /// ([`super::current_binding`]): the bound one, or the pending one a turn runs in (#s942).
     pub(super) fn chats(app: &Path) -> rusqlite::Result<Vec<Chat>> {
         let c = open(app)?;
         let mut q = c.prepare(
             "select session_id, ext from sub_chats \
-             where json_valid(ext) and json_extract(ext, '$.engineSessionBindingV1.engineId') = 'opencode'",
+             where json_valid(ext) \
+             and (json_extract(ext, '$.engineSessionBindingV1.engineId') = 'opencode' \
+             or json_extract(ext, '$.engineSessionCandidateV1.binding.engineId') = 'opencode')",
         )?;
         // A step that fails is an error, never the end of the rows: a list cut short would read as
         // the whole of it. A VALUE that is not text (NULL, which the schema allows, a blob, text
@@ -1656,7 +1697,9 @@ mod db {
             let Ok(ext) = serde_json::from_str::<Value>(&row.1) else {
                 continue;
             };
-            let b = &ext["engineSessionBindingV1"];
+            let Some(b) = super::current_binding(&ext) else {
+                continue;
+            };
             let (Some(dir), Some(native)) = (
                 b.get("workingDirectory").and_then(Value::as_str),
                 b.get("nativeSessionId").and_then(Value::as_str),
@@ -2550,6 +2593,95 @@ mod tests {
         assert_eq!(
             ids(generations(&c, &[c.clone(), wanting], &with_x, &none)),
             ["ses_b"]
+        );
+    }
+
+    /// #s942: a chat's current binding, from the two shapes measured on denali (keys only, the
+    /// values made up): a candidate alone, and a binding with a later candidate beside it.
+    #[test]
+    fn a_pending_candidate_is_a_chat_s_current_binding() {
+        let binding = |engine: &str, native: &str, generation: u64, history: &str| {
+            json!({
+                "artifactIdentity": "a", "engineId": engine, "executionLocationKey": "l",
+                "generation": generation, "historyCompatibilityKey": "h", "historyState": history,
+                "hostSessionId": "host", "inputBudgetTokens": 1, "nativeSessionId": native,
+                "ownerScopeKey": "o", "storageNamespace": "s", "subChatId": "sub-1",
+                "turnHookCompatibilityKey": "t", "version": 1, "workingDirectory": "/work/chat",
+            })
+        };
+        let candidate = |b: Value| json!({ "apiProtocol": "p", "modelId": "m", "binding": b });
+        let native = |ext: &Value| {
+            current_binding(ext)
+                .and_then(|b| b.get("nativeSessionId"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        // A new chat whose first turn never ended: the candidate alone names it.
+        let alone = json!({
+            "engineSessionCandidateV1": candidate(binding("opencode", "ses_new", 1, "pending")),
+        });
+        assert_eq!(native(&alone).as_deref(), Some("ses_new"));
+        // A binding at 2 and a candidate at 3: the candidate is the chat's newest generation.
+        let later = json!({
+            "engineSessionBindingV1": binding("opencode", "ses_two", 2, "invalidated"),
+            "engineSessionCandidateV1": candidate(binding("opencode", "ses_three", 3, "pending")),
+        });
+        assert_eq!(native(&later).as_deref(), Some("ses_three"));
+        assert_eq!(
+            current_binding(&later).and_then(|b| b.get("generation")),
+            Some(&json!(3))
+        );
+        // A binding alone, as before.
+        let bound = json!({
+            "engineSessionBindingV1": binding("opencode", "ses_two", 2, "ready"),
+        });
+        assert_eq!(native(&bound).as_deref(), Some("ses_two"));
+        // A candidate no later than the binding, or with no count on either side: the binding.
+        for (cand, bound_gen) in [(2, 2), (1, 2)] {
+            let ext = json!({
+                "engineSessionBindingV1": binding("opencode", "ses_two", bound_gen, "ready"),
+                "engineSessionCandidateV1": candidate(binding("opencode", "ses_other", cand, "pending")),
+            });
+            assert_eq!(
+                native(&ext).as_deref(),
+                Some("ses_two"),
+                "{cand} vs {bound_gen}"
+            );
+        }
+        let mut uncounted = binding("opencode", "ses_other", 3, "pending");
+        uncounted.as_object_mut().unwrap().remove("generation");
+        let ext = json!({
+            "engineSessionBindingV1": binding("opencode", "ses_two", 2, "ready"),
+            "engineSessionCandidateV1": candidate(uncounted),
+        });
+        assert_eq!(native(&ext).as_deref(), Some("ses_two"));
+        // A candidate that names no folder or no session, or another engine's: the binding, and
+        // nothing where nothing is bound.
+        for broken in ["workingDirectory", "nativeSessionId", "engineId"] {
+            let mut b = binding("opencode", "ses_three", 3, "pending");
+            if broken == "engineId" {
+                b["engineId"] = json!("qoder-cli");
+            } else {
+                b.as_object_mut().unwrap().remove(broken);
+            }
+            let with = json!({
+                "engineSessionBindingV1": binding("opencode", "ses_two", 2, "ready"),
+                "engineSessionCandidateV1": candidate(b.clone()),
+            });
+            assert_eq!(native(&with).as_deref(), Some("ses_two"), "{broken}");
+            let without = json!({ "engineSessionCandidateV1": candidate(b) });
+            assert_eq!(native(&without), None, "{broken}, nothing bound");
+        }
+        // A chat bound to another engine is not the mirror's, whatever its candidate says.
+        let other = json!({
+            "engineSessionBindingV1": binding("qoder-cli", "ses_cli", 1, "ready"),
+            "engineSessionCandidateV1": candidate(binding("opencode", "ses_three", 2, "pending")),
+        });
+        assert_eq!(native(&other), None);
+        // Neither: no chat.
+        assert_eq!(
+            native(&json!({ "modelExecutionRouteV2": { "harness": "opencode" } })),
+            None
         );
     }
 

@@ -1752,6 +1752,151 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #s942: a generation a turn runs in is named first as a candidate
+    /// (`engineSessionCandidateV1.binding`). A new chat with a candidate alone is mirrored and
+    /// listed, and a chat with a binding and a later candidate mirrors the candidate's generation
+    /// after the bound one, in the chat's own folder. Both shapes were measured on denali; the
+    /// values here are made up.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pending_generation_is_mirrored() {
+        use rusqlite::{params, Connection};
+        let _env = STORE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qw-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("projects");
+        std::fs::create_dir_all(&store).unwrap();
+        let harness = root.join(".harness/flash-cli/qwenwork");
+        std::fs::create_dir_all(&harness).unwrap();
+        let app = root.join("agents.db");
+        let new_chat = "c0ffee00-0000-4000-8000-0000000000a1";
+        let grown_chat = "c0ffee00-0000-4000-8000-0000000000a2";
+        let binding = |native: &str, dir: &str, generation: u64, history: &str| {
+            serde_json::json!({
+                "engineId": "opencode", "workingDirectory": dir, "nativeSessionId": native,
+                "generation": generation, "historyState": history, "subChatId": "sub",
+            })
+        };
+        let candidate = |b: serde_json::Value| serde_json::json!({ "apiProtocol": "p", "modelId": "m", "binding": b });
+
+        let a = Connection::open(&app).unwrap();
+        a.execute_batch(
+            "create table sub_chats (session_id text, ext text, name text, updated_at integer);
+             create table chats (id text, name text, updated_at integer);",
+        )
+        .unwrap();
+        let alone = serde_json::json!({
+            "engineSessionCandidateV1": candidate(binding("ses_new", "/work/chats/pending-1", 1, "pending")),
+        });
+        let grown = serde_json::json!({
+            "engineSessionBindingV1": binding("ses_g1", "/work/chats/pending-2", 1, "invalidated"),
+            "engineSessionCandidateV1": candidate(binding("ses_g2", "/work/chats/pending-2", 2, "pending")),
+        });
+        for (chat, ext, name) in [
+            (new_chat, alone, "A new chat"),
+            (grown_chat, grown, "A grown chat"),
+        ] {
+            a.execute(
+                "insert into sub_chats values (?1, ?2, ?3, 5)",
+                params![chat, ext.to_string(), name],
+            )
+            .unwrap();
+        }
+        drop(a);
+
+        let e = Connection::open(harness.join("qwenwork.db")).unwrap();
+        e.execute_batch(
+            "create table session (id text, parent_id text, directory text, version text, time_created integer);
+             create table event_sequence (aggregate_id text, seq integer);
+             create table event (aggregate_id text, seq integer, type text, data text);",
+        )
+        .unwrap();
+        // One whole turn of `ses`, with enough in it to clear the store's size floor.
+        let turn = |ses: &str, dir: &str, created: i64, prompt: &str| {
+            e.execute(
+                "insert into session values (?1, null, ?2, '1.0.0', ?3)",
+                params![ses, dir, created],
+            )
+            .unwrap();
+            let long = "a line the agent printed\n".repeat(200);
+            let events = [
+                (
+                    "message.updated.1",
+                    serde_json::json!({ "sessionID": ses, "info": { "id": format!("msg_u_{ses}"), "role": "user", "modelID": "m", "time": { "created": created } } }),
+                ),
+                (
+                    "message.part.updated.1",
+                    serde_json::json!({ "sessionID": ses, "time": 1, "part": { "id": format!("prt_u_{ses}"), "messageID": format!("msg_u_{ses}"), "type": "text", "text": prompt } }),
+                ),
+                (
+                    "message.updated.1",
+                    serde_json::json!({ "sessionID": ses, "info": { "id": format!("msg_a_{ses}"), "role": "assistant", "modelID": "m", "time": { "created": created } } }),
+                ),
+                (
+                    "message.part.updated.1",
+                    serde_json::json!({ "sessionID": ses, "time": 1, "part": { "id": format!("prt_b_{ses}"), "messageID": format!("msg_a_{ses}"), "type": "tool", "tool": "bash", "callID": format!("call_{ses}"), "state": { "status": "completed", "input": { "command": "ls" }, "output": long, "time": { "start": created + 1, "end": created + 2 } } } }),
+                ),
+                (
+                    "message.updated.1",
+                    serde_json::json!({ "sessionID": ses, "info": { "id": format!("msg_a_{ses}"), "role": "assistant", "modelID": "m", "time": { "created": created, "completed": created + 3 } } }),
+                ),
+            ];
+            for (seq, (ty, data)) in events.iter().enumerate() {
+                e.execute(
+                    "insert into event values (?1, ?2, ?3, ?4)",
+                    params![ses, seq as i64, ty, data.to_string()],
+                )
+                .unwrap();
+            }
+            e.execute(
+                "insert into event_sequence values (?1, ?2)",
+                params![ses, events.len() as i64 - 1],
+            )
+            .unwrap();
+        };
+        turn(
+            "ses_new",
+            "/work/chats/pending-1",
+            1000,
+            "a new chat's first turn",
+        );
+        turn(
+            "ses_g1",
+            "/work/chats/pending-2",
+            1000,
+            "the first generation",
+        );
+        turn(
+            "ses_g2",
+            "/work/chats/pending-2",
+            2000,
+            "the second generation",
+        );
+
+        std::env::set_var("QWENWORK_PROJECTS_DIR", &store);
+        std::env::set_var("QWENWORK_DB", &app);
+        super::super::opencode::refresh_now(&QWENWORK);
+        let listed = store_transcripts_for(&QWENWORK);
+        let new_path = transcript_by_id_for(&QWENWORK, new_chat);
+        let grown_path = transcript_by_id_for(&QWENWORK, grown_chat);
+        std::env::remove_var("QWENWORK_PROJECTS_DIR");
+        std::env::remove_var("QWENWORK_DB");
+
+        let new_path = new_path.expect("a chat with a candidate alone is mirrored");
+        assert!(listed.contains(&new_path), "and listed: {listed:?}");
+        let new_text = std::fs::read_to_string(&new_path).unwrap();
+        assert!(new_text.contains("a new chat's first turn"), "{new_text}");
+        let grown_path = grown_path.expect("the grown chat is mirrored");
+        let grown_text = std::fs::read_to_string(&grown_path).unwrap();
+        let first = grown_text.find("the first generation");
+        let second = grown_text.find("the second generation");
+        assert!(
+            first.is_some() && second.is_some() && first < second,
+            "the candidate's generation after the bound one: {first:?} {second:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #s662: a folder `QWENWORK_MIRROR_DIR` names that holds someone's files is not taken, and
     /// its transcripts, sub-agents included, are neither listed nor read as Qwenwork's; one the
     /// mirror took (it carries the mark) is.
