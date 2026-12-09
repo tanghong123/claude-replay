@@ -1,7 +1,31 @@
-// The app shell's session list as ONE list (#s206). Pure, and importing only the shared grouping,
-// so the contract test runs it under node. It is the app shell's alone: the classic page has no
-// flat list, so it stays out of the shared modules every exported page inlines.
+// The app shell's session list as ONE list (#s206). Pure, and importing only the shared grouping and
+// the shared state table, so the contract test runs it under node. It is the app shell's alone: the
+// classic page has no flat list, so it stays out of the shared modules every exported page inlines.
 import { families, groupSessions } from "./shared/session-visibility.js";
+import { needsPerson } from "./shared/state-labels.js";
+
+/**
+ * What a head of the list says of the sessions under it that need a person (#s940): `{ count, text,
+ * label }`, or null when none does, so a head shows nothing at 0. `rows` are the rows the head groups
+ * as the list shows them (under the filter and the hides, folded or not, behind "Show more" or a
+ * fork's chip or not); each counts by `needsPerson`, the Blocked filter's own test, never a second
+ * one. `text` is what the head shows, `label` the words for a screen reader and a pointer.
+ */
+export function needsYou(rows = []) {
+  let count = 0;
+  for (const row of rows) if (row && needsPerson(row)) count++;
+  if (!count) return null;
+  return { count, text: `${count} needs you`, label: `${count} ${count === 1 ? "session needs" : "sessions need"} you` };
+}
+
+/** The rows an arranged section or sub-head draws (#s387's nodes, `{ row, children }`), its nested
+ *  ones included; an entry the monitor has no row for (`row: null`) has none. */
+export function arrangedRows(nodes = []) {
+  const out = [];
+  const walk = list => { for (const node of list || []) { if (node.row) out.push(node.row); walk(node.children); } };
+  walk(nodes);
+  return out;
+}
 
 /**
  * The grouped index over several machines (#s541): `groupSessions` for each machine's groups (the

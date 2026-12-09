@@ -3895,3 +3895,443 @@ fn the_list_counts_the_first_scan_until_its_rows_arrive() {
         "no ask after the unmount"
     );
 }
+
+/// A host whose list reads a server the page answers itself (#s940): `/api/sessions` answers the
+/// case's rows, `/api/layout` a list of the Claude app's that names some of them, anything else 404.
+/// It counts every change to the list's element, records what the list asks its host to remember,
+/// and reads the list's choices from the kit's own state module, the one the list keeps them in.
+const HOST_NEEDS: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A kit host whose list has sessions that need a person</title>
+<meta name="mermaid-runtime" content="{{MERMAID}}">
+<link rel="stylesheet" href="/kit/bundle/session-list.css">
+<style>
+.host-sessions { position: fixed; top: 0; left: 0; bottom: 0; width: 320px; display: flex; }
+.host-sessions > #sessionList { flex: 1 1 auto; }
+</style>
+</head>
+<body>
+<div class="host-sessions"><div id="sessionList"></div></div>
+<script type="module">
+const host = window.__host = { mounted: false, error: null, errors: [], asked: [], writes: 0, persisted: [] };
+addEventListener("error", event => { if (!(!event.error && /^ResizeObserver loop/.test(String(event.message)))) host.errors.push(String(event.message)); });
+addEventListener("unhandledrejection", event => host.errors.push(String(event.reason && event.reason.message || event.reason)));
+const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const rows = {{ROWS}};
+const layout = {{LAYOUT}};
+const server = {
+  fetch: async path => {
+    const [route, query] = String(path).split("?");
+    host.asked.push(route);
+    if (route === "/api/sessions") return answer(rows);
+    if (route === "/api/layout") return answer(query ? layout : { sources: [{ source: "claude-app", available: true }, { source: "codex-app", available: false, reason: "not here" }, { source: "herdr", available: false, reason: "not here" }] });
+    return answer({ error: "not here" }, 404);
+  },
+};
+try {
+  // Each load starts from the list's own default choices, whatever pairing seeded in the origin.
+  localStorage.setItem("am-prod-session-filter", JSON.stringify(["recent", "blocked"]));
+  for (const key of ["am-prod-session-arrange", "am-prod-session-flat", "am-prod-by-machine"]) localStorage.removeItem(key);
+  const { indexState } = await import("/kit/bundle/state.js");
+  const { mountSessionList } = await import("/kit/bundle/index.js");
+  const element = document.getElementById("sessionList");
+  const list = window.__list = mountSessionList(element, { backend: server, persist: () => host.persisted.push([...indexState.buckets].sort()) });
+  new MutationObserver(records => { host.writes += records.length; }).observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
+  const head = h => { const c = h.querySelector(":scope > .tree-needs"); return { key: h.dataset.toggle, expanded: h.getAttribute("aria-expanded"), needs: c ? c.textContent : null, tag: c ? c.localName : null, name: c ? c.getAttribute("aria-label") : null }; };
+  window.__heads = () => Array.from(element.querySelectorAll("#tree [data-toggle]")).map(head);
+  window.__needs = () => Object.fromEntries(window.__heads().map(h => [h.key, h.needs]));
+  window.__rows = () => Array.from(element.querySelectorAll("#tree .tree-row.session")).map(r => r.dataset.session).sort();
+  window.__filter = () => ({ buckets: [...indexState.buckets].sort(), collapsed: [...indexState.collapsed].sort(), checked: Object.fromEntries(Array.from(element.querySelectorAll("#sessionFilter [data-bucket]")).map(o => [o.dataset.bucket, o.getAttribute("aria-checked")])), on: document.getElementById("filterBtn").classList.contains("on"), title: document.getElementById("filterBtn").title, persisted: host.persisted.length ? host.persisted[host.persisted.length - 1] : null, rows: window.__rows() });
+  list.start();
+  host.mounted = true;
+} catch (error) {
+  host.error = String(error && error.stack || error);
+}
+</script>
+</body>
+</html>
+"##;
+
+/// The sessions of [`each_head_counts_its_sessions_that_need_you_and_its_count_shows_them`]: a waiting
+/// permission and a failed turn (blocked, the second with no wait dot), a recent answer and a running
+/// tool under one project; a project of one recent answer; a project of one question with a name too
+/// long for its head; and, under Codex, a turn that ended with a question (blocked, idle) beside an
+/// old answer (idle, out of the default filter).
+const NEEDS_PERM: &str = "cccccccc-0000-4000-8000-000000940001";
+const NEEDS_FAILED: &str = "cccccccc-0000-4000-8000-000000940002";
+const NEEDS_DONE: &str = "cccccccc-0000-4000-8000-000000940003";
+const NEEDS_TOOL: &str = "cccccccc-0000-4000-8000-000000940004";
+const NEEDS_SKUA: &str = "cccccccc-0000-4000-8000-000000940005";
+const NEEDS_LONG: &str = "cccccccc-0000-4000-8000-000000940006";
+const NEEDS_OWED: &str = "cccccccc-0000-4000-8000-000000940007";
+const NEEDS_OLD: &str = "cccccccc-0000-4000-8000-000000940008";
+const NEEDS_LONG_NAME: &str =
+    "the-longest-folder-of-terns-and-skuas-and-petrels-anyone-has-ever-named";
+
+fn needs_case_world() -> (String, String) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let row = |id: &str, agent: &str, state: &str, reason: &str, ago: Option<u64>| {
+        let legacy = if state == "busy" { "growing" } else { "idle" };
+        let activity = ago.map_or(0, |ago| now - ago);
+        serde_json::json!({
+            "id": id, "name": format!("session {}", &id[id.len() - 3..]), "agent": agent,
+            "state": legacy,
+            "agentState": state, "stateReason": reason, "stateDetail": "",
+            "stateConfidence": "observed", "stateSince": null,
+            "activityTs": activity, "activity": "1m",
+            "ignoreKey": format!("s:{id}"), "hidden": false, "family": id,
+        })
+    };
+    let group = |label: &str, rows: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "kind": "project", "label": label, "secondary": format!("~/{label}"), "metaLine": "",
+            "hasTerm": false, "growing": 0, "idle": 0, "total": rows.len(),
+            "ignoreKey": format!("p:/tmp/{label}"), "hidden": false, "rows": rows,
+        })
+    };
+    let sessions = serde_json::json!({
+        "groups": [
+            group("terns", vec![
+                row(NEEDS_PERM, "claude", "wait", "permission", Some(120)),
+                row(NEEDS_FAILED, "claude", "idle", "failed", Some(300)),
+                row(NEEDS_DONE, "claude", "idle", "done", Some(60)),
+                row(NEEDS_TOOL, "claude", "busy", "tool", Some(5)),
+            ]),
+            group("skuas", vec![row(NEEDS_SKUA, "claude", "idle", "done", Some(90))]),
+            group(NEEDS_LONG_NAME, vec![row(NEEDS_LONG, "claude", "wait", "question", Some(30))]),
+            group("petrels", vec![
+                row(NEEDS_OWED, "codex", "idle", "ended-question", Some(100_000)),
+                row(NEEDS_OLD, "codex", "idle", "done", None),
+            ]),
+        ],
+        "ignoredCount": 0,
+    });
+    let entry = |id: &str| serde_json::json!({ "id": id });
+    let layout = serde_json::json!({
+        "available": true, "source": "claude-app", "label": "the Claude app",
+        "sections": [{
+            "id": "recents", "label": "Recents",
+            "entries": [entry(NEEDS_PERM), entry(NEEDS_FAILED), entry(NEEDS_DONE), entry(NEEDS_TOOL), entry(NEEDS_SKUA), entry(NEEDS_LONG)],
+        }],
+    });
+    (sessions.to_string(), layout.to_string())
+}
+
+/// #s940: each head of the list says how many of the sessions under it need a person, counted by
+/// `needsPerson` over the rows it shows (a failed turn and a turn that ended with a question count,
+/// with no wait dot; a running tool and a recent answer do not), and nothing at 0. A poll that
+/// changes nothing writes nothing. The count is a button: a real click shows the Blocked sessions
+/// alone exactly as the filter's sheet does (the remembered choice, the sheet's boxes, the glyph and
+/// its title, the rows), and the head neither folds nor opens; Enter keeps the focus on it. Arranged
+/// like the Claude app, a section's count is plain words, since the filter does not narrow it, the
+/// rest keeps the button, and grouping a section by state still groups it, its Blocked sub-head
+/// without a count of its own. On a phone the count is a 44px target, whole and on the head's one
+/// line, and the head's name gives way to it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
+    let _serial = serial();
+    let base = base("kit-needs");
+    let stores = Stores::new(&base);
+    let monitor = Monitor::spawn(Kind::V1, 3940, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let (sessions, layout) = needs_case_world();
+    let mut answers: Vec<Answer> = kit_answers("")
+        .into_iter()
+        .filter(|answer| answer.path != "/kit-host")
+        .collect();
+    answers.push(Answer {
+        pattern: "*/kit-needs*".into(),
+        path: "/kit-needs".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: HOST_NEEDS
+            .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path())
+            .replace("{{ROWS}}", &sessions)
+            .replace("{{LAYOUT}}", &layout),
+    });
+    harness::answer_in_browser(&tab, answers);
+    let diag = "JSON.stringify({ host: window.__host, heads: window.__heads && window.__heads(), filter: window.__filter && window.__filter() })";
+    let wait = |js: &str, what: &str| until(&tab, js, what, Duration::from_secs(15), diag);
+    let open = || {
+        tab.navigate_to(&monitor.url("kit-needs")).unwrap();
+        tab.wait_until_navigated().unwrap();
+        until(
+            &tab,
+            "!!(window.__host && (window.__host.mounted || window.__host.error))",
+            "the host to mount the list",
+            Duration::from_secs(20),
+            diag,
+        );
+        assert_eq!(
+            harness::probe(&tab, "window.__host.error"),
+            serde_json::Value::Null
+        );
+        wait(
+            "window.__heads().length > 0",
+            "the list's heads to be drawn",
+        );
+    };
+    let real_click = |selector: &str| {
+        tab.find_element(selector).unwrap().click().unwrap();
+    };
+    let buckets_are = |want: &str, what: &str| {
+        wait(
+            &format!("JSON.stringify(window.__filter().buckets) === {want:?}"),
+            what,
+        )
+    };
+    let terns = "p:p:/tmp/terns";
+    let skuas = "p:p:/tmp/skuas";
+    let long = format!("p:p:/tmp/{NEEDS_LONG_NAME}");
+    let petrels = "p:p:/tmp/petrels";
+    let by_default = serde_json::json!({
+        "a:claude": "3 needs you", terns: "2 needs you", skuas: null, long.as_str(): "1 needs you",
+        "a:codex": "1 needs you", petrels: "1 needs you",
+    });
+
+    // The default filter (active in the last 6 hours, and blocked): each head's count, a button named
+    // for what it counts and does; nothing on the project with none.
+    open();
+    assert_eq!(harness::probe(&tab, "window.__needs()"), by_default);
+    let heads = harness::probe(&tab, "window.__heads()");
+    for head in heads.as_array().unwrap() {
+        if head["needs"].is_null() {
+            assert_eq!(head["tag"], serde_json::Value::Null, "{head}");
+            continue;
+        }
+        assert_eq!(head["tag"], "button", "{head}");
+        let n = head["needs"].as_str().unwrap().split(' ').next().unwrap();
+        let said = if n == "1" {
+            "1 session needs you — show Blocked".to_string()
+        } else {
+            format!("{n} sessions need you — show Blocked")
+        };
+        assert_eq!(head["name"], said.as_str(), "{head}");
+    }
+    assert_eq!(
+        harness::probe(&tab, "window.__rows()"),
+        serde_json::json!([
+            NEEDS_PERM,
+            NEEDS_FAILED,
+            NEEDS_DONE,
+            NEEDS_TOOL,
+            NEEDS_SKUA,
+            NEEDS_LONG,
+            NEEDS_OWED
+        ]),
+        "the recent answer and the running tool are listed beside what needs a person; the old answer is not"
+    );
+
+    // A poll that changes nothing writes nothing.
+    let sessions_asked =
+        "window.__host.asked.filter(function (r) { return r === '/api/sessions'; }).length";
+    let asked_before = eval(&tab, sessions_asked).as_u64().unwrap();
+    let writes = eval(&tab, "window.__host.writes");
+    wait(
+        &format!("{sessions_asked} > {asked_before}"),
+        "the list's next read of its sessions",
+    );
+    eval(&tab, "window.__t = performance.now(); 'ok'");
+    wait("performance.now() - window.__t > 1000", "a second");
+    assert_eq!(
+        eval(&tab, "window.__host.writes"),
+        writes,
+        "a poll whose counts did not change writes nothing"
+    );
+
+    // The sheet's way to the Blocked sessions alone: Active recently unticked.
+    real_click("#filterBtn");
+    wait(
+        "!document.getElementById('sessionFilter').hidden",
+        "the filter's sheet to open",
+    );
+    real_click("#sessionFilter [data-bucket=\"recent\"]");
+    buckets_are("[\"blocked\"]", "the sheet to show the blocked alone");
+    let by_sheet = harness::probe(&tab, "window.__filter()");
+    assert_eq!(
+        by_sheet["rows"],
+        serde_json::json!([NEEDS_PERM, NEEDS_FAILED, NEEDS_LONG, NEEDS_OWED]),
+        "{by_sheet}"
+    );
+    // Back to the default, by the sheet, and the sheet closed.
+    real_click("#sessionFilter [data-filter-reset]");
+    real_click("#sessionFilter [data-bucket=\"idle\"]");
+    buckets_are("[\"blocked\",\"recent\"]", "the default again");
+    real_click("#filterBtn");
+    wait(
+        "document.getElementById('sessionFilter').hidden",
+        "the filter's sheet to close",
+    );
+    assert_eq!(harness::probe(&tab, "window.__needs()"), by_default);
+
+    // The count's way: one real click on the agent's count. The same end, and the head stays open.
+    real_click("#tree [data-toggle=\"a:claude\"] > .tree-needs");
+    buckets_are("[\"blocked\"]", "the count to show the blocked alone");
+    let by_count = harness::probe(&tab, "window.__filter()");
+    assert_eq!(
+        by_count, by_sheet,
+        "the count sets the filter exactly as the sheet does"
+    );
+    let after = harness::probe(
+        &tab,
+        "({ needs: window.__needs(), claude: window.__heads().filter(function (h) { return h.key === 'a:claude'; })[0].expanded, sheet: document.getElementById('sessionFilter').hidden, errors: window.__host.errors })",
+    );
+    assert_eq!(
+        after,
+        serde_json::json!({
+            "needs": { "a:claude": "3 needs you", terns: "2 needs you", long.as_str(): "1 needs you", "a:codex": "1 needs you", petrels: "1 needs you" },
+            "claude": "true", "sheet": true, "errors": [],
+        }),
+        "the head neither folded nor opened the sheet; the project with none needing a person left with its rows"
+    );
+
+    // Enter on a count: the same, and the focus stays on the count, drawn again in its head.
+    eval(
+        &tab,
+        "window.__list.setBuckets(['recent', 'blocked']); 'ok'",
+    );
+    buckets_are("[\"blocked\",\"recent\"]", "the default again");
+    eval(
+        &tab,
+        "(function () { var b = document.querySelector('#tree [data-toggle=\"a:codex\"] > .tree-needs'); b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 'ok'; })()",
+    );
+    buckets_are(
+        "[\"blocked\"]",
+        "Enter on the count to show the blocked alone",
+    );
+    assert_eq!(
+        harness::probe(
+            &tab,
+            "({ focused: document.activeElement === document.querySelector('#tree [data-toggle=\"a:codex\"] > .tree-needs'), codex: window.__heads().filter(function (h) { return h.key === 'a:codex'; })[0].expanded })"
+        ),
+        serde_json::json!({ "focused": true, "codex": "true" }),
+        "Enter kept the focus on the count, and the head as it was"
+    );
+
+    // Arranged like the Claude app: the section's count in plain words, the rest's a button.
+    eval(
+        &tab,
+        "window.__list.setBuckets(['recent', 'blocked']); 'ok'",
+    );
+    buckets_are("[\"blocked\",\"recent\"]", "the default again");
+    real_click("#filterBtn");
+    wait(
+        "!document.getElementById('sessionFilter').hidden",
+        "the filter's sheet to open",
+    );
+    real_click("#sessionFilter [data-arrange=\"claude-app\"]");
+    wait(
+        "!!document.querySelector('#tree .arranged-head[data-toggle=\"L:claude-app:recents\"]')",
+        "the Claude app's sections",
+    );
+    real_click("#filterBtn");
+    let arranged = harness::probe(
+        &tab,
+        "window.__heads().filter(function (h) { return h.key.indexOf('L:') === 0; })",
+    );
+    assert_eq!(
+        arranged,
+        serde_json::json!([
+            { "key": "L:claude-app:recents", "expanded": "true", "needs": "3 needs you", "tag": "span", "name": null },
+            { "key": "L:claude-app:rest", "expanded": "false", "needs": "1 needs you", "tag": "button", "name": "1 session needs you — show Blocked" },
+        ]),
+        "a section the filter does not narrow says its count; the rest, under the filter, offers it"
+    );
+    // Grouped by state from the section's menu: Active, Blocked and Idle, Blocked's sessions under it,
+    // and no sub-head repeating its name with a count; the section's count stays.
+    real_click("#tree .arranged-head [data-section-view]");
+    wait(
+        "!document.getElementById('sectionViewMenu').hidden",
+        "the section's menu",
+    );
+    real_click("#sectionViewMenu [data-view-group=\"state\"]");
+    wait(
+        "document.querySelectorAll('#tree .arranged-group').length === 3",
+        "the section grouped by state",
+    );
+    let by_state = harness::probe(
+        &tab,
+        "(function () { var groups = {}, at = null; Array.from(document.getElementById('tree').children).forEach(function (el) { if (el.classList.contains('arranged-group')) { at = el.querySelector('.tree-title').textContent; groups[at] = { needs: !!el.querySelector('.tree-needs'), rows: [] }; } else if (el.classList.contains('arranged-head')) at = null; else if (at && el.dataset.session) groups[at].rows.push(el.dataset.session); }); Object.keys(groups).forEach(function (k) { groups[k].rows.sort(); }); return { order: Object.keys(groups), groups: groups, section: window.__needs()['L:claude-app:recents'] }; })()",
+    );
+    let mut blocked = vec![NEEDS_PERM, NEEDS_FAILED, NEEDS_LONG];
+    blocked.sort();
+    let mut idle = vec![NEEDS_DONE, NEEDS_SKUA];
+    idle.sort();
+    assert_eq!(
+        by_state,
+        serde_json::json!({
+            "order": ["Active", "Blocked", "Idle"],
+            "groups": {
+                "Active": { "needs": false, "rows": [NEEDS_TOOL] },
+                "Blocked": { "needs": false, "rows": blocked },
+                "Idle": { "needs": false, "rows": idle },
+            },
+            "section": "3 needs you",
+        })
+    );
+    // The rest's count, on a folded head: the filter set, the head still folded. The menu, which may
+    // lie over it, closed first by its own glyph.
+    real_click("#tree .arranged-head [data-section-view]");
+    wait(
+        "document.getElementById('sectionViewMenu').hidden",
+        "the section's menu to close",
+    );
+    real_click("#tree [data-toggle=\"L:claude-app:rest\"] > .tree-needs");
+    buckets_are(
+        "[\"blocked\"]",
+        "the rest's count to show the blocked alone",
+    );
+    assert_eq!(
+        harness::probe(
+            &tab,
+            "({ rest: window.__heads().filter(function (h) { return h.key === 'L:claude-app:rest'; })[0].expanded, errors: window.__host.errors })"
+        ),
+        serde_json::json!({ "rest": "false", "errors": [] }),
+        "the folded head stayed folded"
+    );
+
+    // A phone: the count a 44px target, whole and on the head's one line; the head's name cut.
+    harness::phone(&tab, 390, 844);
+    open();
+    let fit = "(function (key, nameSel) { var h = document.querySelector('#tree [data-toggle=\"' + key + '\"]'), t = h.querySelector(nameSel), c = h.querySelector(':scope > .tree-needs'); var hr = h.getBoundingClientRect(), tr = t.getBoundingClientRect(), cr = c.getBoundingClientRect(); var mid = function (r) { return (r.top + r.bottom) / 2; }; return { coarse: matchMedia('(pointer:coarse)').matches, cut: t.scrollWidth > t.clientWidth, whole: c.scrollWidth <= c.clientWidth + 1 && c.textContent === c.innerText, after: cr.left >= tr.right - 1, within: cr.right <= hr.right + 0.5, oneLine: Math.abs(mid(tr) - mid(cr)) < 2 && hr.height < 50, target: cr.height >= 44 && cr.width >= 44, hit: document.elementFromPoint((cr.left + cr.right) / 2, mid(cr)) === c }; })";
+    let want_fit = |cut: bool| serde_json::json!({ "coarse": true, "cut": cut, "whole": true, "after": true, "within": true, "oneLine": true, "target": true, "hit": true });
+    assert_eq!(
+        harness::probe(&tab, &format!("{fit}({long:?}, '.tree-title')")),
+        want_fit(true),
+        "a project's long name gives way to its count"
+    );
+    assert_eq!(
+        harness::probe(&tab, &format!("{fit}('a:claude', '.agent-label-name')")),
+        want_fit(false),
+        "an agent's name fits beside its count"
+    );
+    assert_eq!(
+        harness::probe(&tab, "window.__needs()"),
+        by_default,
+        "the same counts on a phone, nothing at 0"
+    );
+    // Squeezed narrower than any list is drawn, the agent's name gives way too.
+    eval(
+        &tab,
+        "document.querySelector('.host-sessions').style.width = '170px'; 'ok'",
+    );
+    wait(
+        "document.getElementById('sessionList').getBoundingClientRect().width < 180",
+        "the list squeezed",
+    );
+    assert_eq!(
+        harness::probe(&tab, &format!("{fit}('a:claude', '.agent-label-name')")),
+        want_fit(true),
+        "an agent's name gives way to its count"
+    );
+    let errors = harness::probe(&tab, "window.__host.errors");
+    drop(monitor);
+    assert_eq!(errors, serde_json::json!([]));
+}

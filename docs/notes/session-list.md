@@ -94,3 +94,26 @@ list's placeholder reads `Scanning sessions… 120 of 468`, asked about once a s
 `session-list.js`, written only when the words change). A 404 or a failed ask (a host that does not
 serve it, the merged source) keeps the plain `Scanning sessions…`, and the first rows or the unmount
 stop the asking for good.
+
+**Each head says how many of its sessions need a person** (#s940, option B of the ruling: a row
+says it only with its dot's colour and, on hover, its words, so someone scanning the list, or who
+cannot tell the colours apart, could not see who waits; the rows and the dot stay as they were).
+An agent's head, a project's (the rail's flyout's too), a machine's (Group by machine) and an arranged
+section's, its sub-heads and its "Not in …" head end with `3 needs you`, counted by `needsPerson`
+(`needsYou` in `session-list.js`), the Blocked filter's own test, never a second count; nothing at 0.
+It counts the rows the head groups as the list shows them: under the filter and the hides, folded or
+not, behind "Show more" or a fork's chip or not, so a row the filter leaves out counts under no head
+(a head with no row in view is not drawn at all, so counting those would cover some and miss others).
+Where the filter governs the rows under a head the count is a button (`data-needs-person`, named
+`3 sessions need you — show Blocked`) that sets the Blocked filter alone through `setBuckets`, the
+path the sheet's checkboxes take (remembered, the sheet and the glyph painted from it), answered in
+`tree.onclick` before the head's own toggle, so the head neither folds nor opens; Enter keeps the
+focus on it. An arranged section lists what the app lists whatever the filter says (#s387), so there
+it is plain words, and so it is for a host that switched the filter off. Grouped by state, a
+sub-head carries none: Blocked's would repeat its name, and the others have none by definition. The
+flat list by activity has no heads, so no count. It is written in the head's markup, so the tree's
+one compare keeps a refresh whose count did not change from writing anything. It never shrinks: the
+head's name gives way first (an agent's name is a span, `.agent-label-name`, for it), and on a touch
+screen it is a 44px target whose clear border takes the finger around the 18px pill
+(`each_head_counts_its_sessions_that_need_you_and_its_count_shows_them`). The list's words are
+English, with no i18n.

@@ -11,7 +11,7 @@ import { SessionIndexStore } from "./session-index-store.js";
 import { SESSION_LIST_MARKUP } from "./session-list-markup.js";
 import { indexState, selectedRow } from "./state.js";
 import { families, hideAction, ignoreQuery, visibleTree } from "./shared/session-visibility.js";
-import { SCANNING_TEXT, watchScan, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
+import { SCANNING_TEXT, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
 import { displayState, denoteState, sessionBucket, sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS, BLOCKED_SUMMARY } from "./shared/state-labels.js";
 import { agentName, escapeText } from "./view-model.js";
 import { page } from "./view-root.js";
@@ -476,6 +476,22 @@ function treeAction(target, kind) {
   return `<button class="tree-action" type="button" data-ignore-op="${action.op}" data-ignore-key="${escapeText(action.key)}" title="${escapeText(action.title)}" aria-label="${escapeText(action.title)}">${svg(action.icon)}</button>`;
 }
 
+/** #s940: a head's count of the sessions under it that need a person (`needsYou`: `rows` are the rows
+ *  it groups as the list shows them), so a reader scanning the list, or one who cannot tell the dots'
+ *  colours apart, sees who waits without a hover. Where the session filter governs the rows under the
+ *  head it is a button that shows the Blocked sessions alone, through `setBuckets`, the path the
+ *  filter's checkboxes take; where it does not, plain words: an arranged section lists what the app
+ *  lists whatever the filter says (#s387), and a host may switch the filter off. Nothing at 0. The
+ *  head that draws one also wears `tree-needs-head`, which puts the count at its end. */
+function needsCountHtml(rows, actionable = shows("filter")) {
+  const needs = needsYou(rows);
+  if (!needs) return "";
+  if (!actionable) return `<span class="tree-needs" title="${escapeText(needs.label)}">${escapeText(needs.text)}</span>`;
+  return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.label} — show Blocked`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}">${escapeText(needs.text)}</button>`;
+}
+/** The rows of an agent's projects as the tree shows them. */
+const agentRows = agent => agent.projects.flatMap(project => project.rows);
+
 // #s541: the machine a merged source's row or project is on, by its key: its label on a flat row and
 // a project's head, and, while it does not answer, its rows greyed, saying since when (a head over
 // the list says it too, and says why a machine has no rows at all). One monitor's rows have none.
@@ -626,14 +642,20 @@ function arrangedSessionsHtml(layout, agents, shownAgents) {
     const section = viewSection(arranged, view, facts);
     const open = section.collapsed ? indexState.collapsed.has(key) : !indexState.collapsed.has(key);
     const custom = !isDefaultView(view);
-    html += `<div class="agent-label arranged-head" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}"><span class="arranged-label">${escapeText(section.label)}</span><button class="arranged-view ${custom ? "on" : ""}" type="button" data-section-view="${escapeText(key)}" data-section-label="${escapeText(section.label)}" aria-haspopup="true" aria-expanded="${sectionMenuKey === key}" aria-label="${escapeText(`Sort and group ${section.label}`)}" title="${escapeText(custom ? `Sorted or grouped here, not as in ${layout.label}` : `Sort and group ${section.label}`)}">${svg("filterLines")}</button></div>`;
+    // #s940: the section's sessions that need a person, in plain words: the filter leaves an app's
+    // section as the app has it, so a button that applied it would narrow nothing here.
+    const needs = needsCountHtml(arrangedRows([...section.nodes, ...section.groups.flatMap(group => group.nodes)]), false);
+    html += `<div class="agent-label arranged-head${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}"><span class="arranged-label">${escapeText(section.label)}</span>${needs}<button class="arranged-view ${custom ? "on" : ""}" type="button" data-section-view="${escapeText(key)}" data-section-label="${escapeText(section.label)}" aria-haspopup="true" aria-expanded="${sectionMenuKey === key}" aria-label="${escapeText(`Sort and group ${section.label}`)}" title="${escapeText(custom ? `Sorted or grouped here, not as in ${layout.label}` : `Sort and group ${section.label}`)}">${svg("filterLines")}</button></div>`;
     if (!open) continue;
     html += list(section.nodes, `${key}:more`, false);
     for (const group of section.groups) {
       // A sub-head opens and closes like the app's too: a Codex project folder starts closed unless
       // the person opened it there, and is drawn even when it holds no session, as the app draws it.
       const groupKey = `${key}:${group.id}`, groupOpen = group.collapsed ? indexState.collapsed.has(groupKey) : !indexState.collapsed.has(groupKey);
-      html += `<div class="tree-row project arranged-group" role="treeitem" tabindex="0" data-toggle="${escapeText(groupKey)}" aria-expanded="${groupOpen}" title="${escapeText(group.label)}">${svg(groupIcon(view))}<span class="tree-title">${escapeText(group.label)}</span></div>`;
+      // Grouped by state, a sub-head is a state: Blocked's every session needs a person and the
+      // others' none, so its count would only repeat its name (#s940).
+      const groupNeeds = view.group === "state" ? "" : needsCountHtml(arrangedRows(group.nodes), false);
+      html += `<div class="tree-row project arranged-group${groupNeeds ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(groupKey)}" aria-expanded="${groupOpen}" title="${escapeText(group.label)}">${svg(groupIcon(view))}<span class="tree-title">${escapeText(group.label)}</span>${groupNeeds}</div>`;
       if (groupOpen) html += group.nodes.length ? list(group.nodes, `${groupKey}:more`, true) : `<div class="arranged-empty">No sessions</div>`;
     }
   }
@@ -642,7 +664,9 @@ function arrangedSessionsHtml(layout, agents, shownAgents) {
   const rest = nestSideSessions(flatFamilies(restTree, Date.now() / 1000));
   if (rest.length) {
     const key = `L:${source}:rest`, open = indexState.collapsed.has(key);
-    html += `<div class="agent-label arranged-head arranged-rest" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}" title="Sessions this monitor lists that ${escapeText(layout.label)} does not, under the session filter and hides"><span class="arranged-label">Not in ${escapeText(layout.label)}</span></div>`;
+    // Under the filter, as the tree is, so its count applies it (#s940).
+    const needs = needsCountHtml(restTree.flatMap(agentRows));
+    html += `<div class="agent-label arranged-head arranged-rest${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}" title="Sessions this monitor lists that ${escapeText(layout.label)} does not, under the session filter and hides"><span class="arranged-label">Not in ${escapeText(layout.label)}</span>${needs}</div>`;
     if (open) {
       const overflowKey = `L:${source}:rest`, expanded = indexState.expandedProjects.has(overflowKey);
       let shown = expanded ? rest : rest.slice(0, FLAT_SESSION_LIMIT);
@@ -677,7 +701,8 @@ function agentProjectsHtml(agent) {
     const across = project.machines && project.machines.length > 1 ? [...project.machines].sort((x, y) => listed(x) - listed(y)) : null;
     const stale = across ? across.every(machineStale) : machineStale(project.machine);
     const where = across ? `${across.map(key => machineWords(machineState(key))).join(", ")} · ${project.path}` : project.machine ? `${machineWords(machineState(project.machine))} · ${project.path}` : project.path;
-    html += `<div class="tree-row project ${project.hidden ? "is-hidden" : ""} ${stale ? "machine-stale" : ""}" role="treeitem" tabindex="0" data-machine="${escapeText(project.machine || "")}" data-toggle="${escapeText(projectKey)}" aria-expanded="${openProject}" title="${escapeText(where)}">${svg("folder")}<span class="tree-title">${escapeText(project.name)}</span>${machineTag(project.machine)}${agent.id === "codex" && options.projectActions?.() ? `<button class="native-project-new" type="button" data-native-project="${escapeText(project.nativeProjectId || "")}" data-native-cwd="${escapeText(project.path)}" aria-label="New session in ${escapeText(project.name)}" title="New session in ${escapeText(project.name)}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>` : ""}${project.ignoreKey || across ? treeAction(project, project.kind) : ""}</div>`;
+    const needs = needsCountHtml(rows);
+    html += `<div class="tree-row project ${project.hidden ? "is-hidden" : ""} ${stale ? "machine-stale" : ""}${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-machine="${escapeText(project.machine || "")}" data-toggle="${escapeText(projectKey)}" aria-expanded="${openProject}" title="${escapeText(where)}">${svg("folder")}<span class="tree-title">${escapeText(project.name)}</span>${machineTag(project.machine)}${needs}${agent.id === "codex" && options.projectActions?.() ? `<button class="native-project-new" type="button" data-native-project="${escapeText(project.nativeProjectId || "")}" data-native-cwd="${escapeText(project.path)}" aria-label="New session in ${escapeText(project.name)}" title="New session in ${escapeText(project.name)}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>` : ""}${project.ignoreKey || across ? treeAction(project, project.kind) : ""}</div>`;
     if (!openProject) continue;
     const overflowKey = `${agent.id}:${project.id}`;
     const expanded = indexState.expandedProjects.has(overflowKey);
@@ -693,9 +718,11 @@ function agentProjectsHtml(agent) {
   }
   return html;
 }
-/** An agent's head in the tree, folding under `key`. */
+/** An agent's head in the tree, folding under `key`: its name, and how many of its sessions need a
+ *  person (#s940). */
 function agentHeadHtml(agent, key, open) {
-  return `<div class="agent-label" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}">${escapeText(agent.name)}${agent.id === "codex" && options.projectActions?.() ? `<button class="native-project-add" type="button" data-native-add-project aria-label="Add Codex project" title="Add project"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19H3V5h6l2 2h10v5M17 14v8m-4-4h8"/></svg></button>` : ""}</div>`;
+  const needs = needsCountHtml(agentRows(agent));
+  return `<div class="agent-label${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}"><span class="agent-label-name">${escapeText(agent.name)}</span>${agent.id === "codex" && options.projectActions?.() ? `<button class="native-project-add" type="button" data-native-add-project aria-label="Add Codex project" title="Add project"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19H3V5h6l2 2h10v5M17 14v8m-4-4h8"/></svg></button>` : ""}${needs}</div>`;
 }
 /** The list machine first (#s561, Group by machine): a head per machine, its name and, while it does
  *  not answer, how it answers, folding under `m:<machine>`; under it that machine's own tree (its
@@ -711,7 +738,8 @@ function machineGroupsHtml(agents, flat, filtered) {
     for (const { machine: entry, agents: own } of machineSections(agents, indexState.machines)) {
       const key = `m:${entry.machine}`, open = !indexState.collapsed.has(key);
       const note = machineNote(entry);
-      html += `<div class="agent-label tree-machine-group${GROUP_STATE[entry.state] || ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" data-machine="${escapeText(entry.machine)}" aria-expanded="${open}" title="${escapeText(machineWords(entry, entry.label))}"><span class="tree-machine-name">${escapeText(machineName(entry))}</span>${note ? `<span class="tree-machine-note">${escapeText(note)}</span>` : ""}</div>`;
+      const needs = needsCountHtml(own.flatMap(agentRows));
+      html += `<div class="agent-label tree-machine-group${GROUP_STATE[entry.state] || ""}${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" data-machine="${escapeText(entry.machine)}" aria-expanded="${open}" title="${escapeText(machineWords(entry, entry.label))}"><span class="tree-machine-name">${escapeText(machineName(entry))}</span>${note ? `<span class="tree-machine-note">${escapeText(note)}</span>` : ""}${needs}</div>`;
       if (!open) continue;
       if (!own.length) { html += `<div class="tree-machine-empty">${filtered ? "None in this filter" : "No sessions"}</div>`; continue; }
       if (flat) { html += flatSessionsHtml(own, `flat:${entry.machine}`); continue; }
@@ -1279,6 +1307,19 @@ tree.onclick = event => {
   // #s387: a section head's menu, before the head's own toggle.
   const viewButton = event.target.closest("[data-section-view]");
   if (viewButton) { event.stopPropagation(); openSectionMenu(viewButton.dataset.sectionView, viewButton.dataset.sectionLabel || "", viewButton); return; }
+  // #s940: a head's count of the sessions that need a person shows them alone, the Blocked filter set
+  // as the sheet sets it (`setBuckets`: remembered, the sheet and the glyph painted from it), and the
+  // head neither folds nor opens. A mouse's click hands the page its keys, as a session's does; Enter's
+  // keeps the focus on the count, drawn again in the same head.
+  const needs = event.target.closest("[data-needs-person]");
+  if (needs) {
+    event.stopPropagation();
+    const head = needs.closest("[data-toggle]")?.dataset.toggle, within = railFlyout.contains(needs) ? railFlyout : tree;
+    if (event.detail > 0 && needs.contains(page.active())) needs.blur();
+    setBuckets(["blocked"]);
+    if (event.detail === 0 && head && !needs.isConnected) within.querySelector(`[data-toggle="${CSS.escape(head)}"] [data-needs-person]`)?.focus();
+    return;
+  }
   const addProject = event.target.closest("[data-native-add-project]");
   if (addProject) { event.stopPropagation(); options.newSession?.("add"); return; }
   const newSession = event.target.closest("[data-native-project]");

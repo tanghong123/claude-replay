@@ -30,7 +30,7 @@ import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projectio
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, scanCountText, watchScan, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, scanCountText, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -580,7 +580,7 @@ let droppedAttention = "";
     const listView = read("session-list-view.js");
     const fn = name => { const at = listView.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listView.slice(at, listView.indexOf("\n}\n", at)); };
     assert.match(fn("railFlyoutBody"), /flatSessionsHtml\(\[agent\][^)]*\) : agentProjectsHtml\(agent\)/, "the flyout draws an agent's rows as the tree draws them");
-    const flyoutText = ["railFlyoutBody", "agentProjectsHtml", "flatSessionsHtml", "familyRowsHtml", "sessionTreeRow", "treeAction", "agentGlyph", "machineTag"].map(fn).join("\n");
+    const flyoutText = ["railFlyoutBody", "agentProjectsHtml", "flatSessionsHtml", "familyRowsHtml", "sessionTreeRow", "treeAction", "needsCountHtml", "agentGlyph", "machineTag"].map(fn).join("\n");
     const flyoutNames = new Set();
     for (const m of flyoutText.matchAll(/class=\\?["']((?:[^"'\\$]|\$\{[^}]*\})*)\\?["']/g)) for (const w of words(m[1])) flyoutNames.add(`.${w}`);
     const shown = [...flyoutNames].filter(n => styles.LIST_CHROME.includes(n)).sort();
@@ -1550,6 +1550,71 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   assert.deepEqual(gone.shown, ["Scanning sessions… 2 of 9", SCANNING_TEXT]);
   assert.deepEqual(gone.timers, []);
   console.log("#s939 scan count cases passed");
+}
+// #s940: each head of the list says how many of the sessions under it need a person, by `needsPerson`
+// (the Blocked filter's own test) over the rows the head groups as the list shows them, and nothing at
+// 0; its count, a button where the filter governs the rows, shows the Blocked sessions alone through
+// the filter's own path. The rows and their dots are as they were.
+{
+  const row = (id, agentState, stateReason, more = {}) => ({ id, name: id, agentState, stateReason, activityTs: 0, ...more });
+  const mix = [
+    row("perm", "wait", "permission"), row("ask", "wait", "question"), row("failed", "idle", "failed"),
+    row("owed", "idle", "ended-question"), row("short", "idle", "exited-mid-work"),
+    row("tool", "busy", "tool"), row("done", "idle", "done"), row("gone", "idle", "exited"),
+    { id: "legacy", state: "finished" }, { id: "growing", state: "growing" },
+  ];
+  assert.equal(mix.filter(needsPerson).length, 5, "the fixture holds five that need a person, two of them idle with no wait dot");
+  assert.deepEqual(needsYou(mix), { count: 5, text: "5 needs you", label: "5 sessions need you" }, "counted by needsPerson");
+  assert.deepEqual(needsYou([row("one", "wait", "plan-approval")]), { count: 1, text: "1 needs you", label: "1 session needs you" });
+  for (const none of [[], undefined, [row("tool", "busy", "tool"), row("done", "idle", "done")], [null]]) assert.equal(needsYou(none), null, `nothing at 0: ${JSON.stringify(none)}`);
+  // Under the filter, each head counts the rows it shows: a project's, summed for its agent and its
+  // machine; a row the filter or a hide leaves out is not under any head, and is not counted.
+  const now = 10_000_000;
+  const agents = [{ id: "claude", projects: [
+    { id: "terns", sessions: [row("t1", "wait", "permission"), row("t2", "idle", "failed"), row("t3", "idle", "done", { activityTs: now - 60 }), row("t4", "busy", "tool"), row("t5", "wait", "question", { hidden: true })] },
+    { id: "skuas", sessions: [row("s1", "idle", "done", { activityTs: now - 60 }), row("s2", "idle", "done")] },
+  ] }];
+  const bucketsOf = r => sessionFilterBuckets(r, now);
+  const shown = buckets => visibleTree(agents, { showHidden: false, buckets, bucketsOf });
+  const counts = tree => tree.flatMap(agent => agent.projects.map(project => [project.id, needsYou(project.rows)?.count || 0, project.rows.filter(needsPerson).length]));
+  const byDefault = shown(new Set(["recent", "blocked"]));
+  assert.deepEqual(counts(byDefault), [["terns", 2, 2], ["skuas", 0, 0]], "the default filter shows every blocked row but the hidden one, and the count is exactly those");
+  assert.equal(needsYou(byDefault[0].projects.flatMap(project => project.rows)).count, 2, "an agent's count is its projects' summed");
+  assert.deepEqual(counts(visibleTree(agents, { showHidden: true, buckets: null, bucketsOf })), [["terns", 3, 3], ["skuas", 0, 0]], "Include hidden lists the hidden row, and its head counts it");
+  assert.deepEqual(counts(shown(new Set(["idle"]))), [["skuas", 0, 0]], "a filter that leaves the blocked rows out leaves nothing to count");
+  const blockedOnly = shown(new Set(["blocked"]));
+  assert.deepEqual(blockedOnly.flatMap(agent => agent.projects.flatMap(project => project.rows.map(r => r.id))), ["t1", "t2"], "the Blocked filter alone lists exactly the rows the count counted");
+  // An arranged section's rows, nested ones included; an entry the monitor has no row for has none.
+  const nodes = [{ id: "a", row: row("a", "wait", "permission"), children: [{ id: "b", row: row("b", "idle", "failed"), children: [] }, { id: "x", row: null, children: [{ id: "c", row: row("c", "idle", "done"), children: [] }] }] }, { id: "d", row: null, children: [] }];
+  assert.deepEqual(arrangedRows(nodes).map(r => r.id), ["a", "b", "c"]);
+  assert.equal(needsYou(arrangedRows(nodes)).count, 2);
+  assert.deepEqual(arrangedRows([]), []);
+  // The view: every head that groups sessions under the filter carries the count from the rows it
+  // draws, written inside its markup (so the tree's one compare, `treeWritten`, keeps a refresh whose
+  // count did not change from writing anything), and an arranged section's in plain words.
+  const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
+  assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
+  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.label\} — show Blocked`\)\}"/, "a real button, named for what it counts and does");
+  assert.match(fnOf("needsCountHtml"), /function needsCountHtml\(rows, actionable = shows\("filter"\)\)/, "a button only while the filter is shown");
+  assert.match(fnOf("agentHeadHtml"), /needsCountHtml\(agentRows\(agent\)\)/, "an agent's head counts its projects' rows in view");
+  assert.match(fnOf("agentProjectsHtml"), /const needs = needsCountHtml\(rows\);/, "a project's head counts its rows in view");
+  assert.match(fnOf("machineGroupsHtml"), /needsCountHtml\(own\.flatMap\(agentRows\)\)/, "a machine's head counts its agents' rows in view");
+  const arrangedFn = fnOf("arrangedSessionsHtml");
+  assert.match(arrangedFn, /needsCountHtml\(arrangedRows\(\[\.\.\.section\.nodes, \.\.\.section\.groups\.flatMap\(group => group\.nodes\)\]\), false\)/, "an arranged section's count is plain words: the filter does not narrow it");
+  assert.match(arrangedFn, /const groupNeeds = view\.group === "state" \? "" : needsCountHtml\(arrangedRows\(group\.nodes\), false\);/, "grouped by state, a sub-head's count would repeat its name");
+  assert.match(arrangedFn, /needsCountHtml\(restTree\.flatMap\(agentRows\)\)/, "the rest, under the filter, carries the button");
+  assert.equal((listSource.match(/needsCountHtml\(/g) || []).length, 7, "one definition and six heads draw the count");
+  assert.equal((listSource.match(/const needs = needsCountHtml\(/g) || []).length, 5, "five heads name their count `needs`…");
+  assert.equal((listSource.match(/\$\{needs\}/g) || []).length, 5, "…and each puts it in its markup");
+  assert.equal((listSource.match(/\$\{groupNeeds\}/g) || []).length, 1, "and so does an arranged sub-head");
+  assert.match(fnOf("agentHeadHtml"), /\$\{needs\}<\/div>`;/, "an agent's count ends its head");
+  assert.doesNotMatch(listSource, /querySelector(?:All)?\([^)]*tree-needs/, "no writer reaches the count outside the head's markup");
+  // The click: before the head's own toggle, the filter set as the sheet sets it, and no fold.
+  const onclick = listSource.slice(listSource.indexOf("tree.onclick = event => {"), listSource.indexOf("\n};\n", listSource.indexOf("tree.onclick = event => {")));
+  const needsAt = onclick.indexOf('event.target.closest("[data-needs-person]")'), toggleAt = onclick.indexOf('event.target.closest("[data-toggle]")');
+  assert.ok(needsAt > 0 && needsAt < toggleAt, "the count's click is answered before the head's toggle");
+  assert.match(onclick.slice(needsAt, toggleAt), /event\.stopPropagation\(\);[\s\S]*setBuckets\(\["blocked"\]\);[\s\S]*return;\n  \}/, "through setBuckets, the sheet's own path, and returning before the toggle");
+  console.log("#s940 needs-you count cases passed");
 }
 {
   const rows = new Map([["a", { id: "a", name: "A", hidden: true }], ["b", { id: "b", name: "B" }], ["c", { id: "c", name: "C" }], ["d", { id: "d", name: "D" }]]);

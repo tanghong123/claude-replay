@@ -285,13 +285,13 @@ export const APP_CHROME = Object.freeze([
  *  rule naming one is not the view's. */
 export const LIST_CHROME = Object.freeze([
   "#sessionList", ".session-list", ".session-list-head", ".pl-max-w-231",
-  ".agent-label", ".agent-monogram",
+  ".agent-label", ".agent-label-name", ".agent-monogram",
   ".arrange-strip", ".arrange-strip-box", ".arrange-strip-close", ".arrange-strip-detail", ".arrange-strip-more", ".arrange-strip-text",
   ".arranged-empty", ".arranged-group", ".arranged-head", ".arranged-label", ".arranged-rest", ".arranged-view",
   ".no-results",
   ".machine-stale",
   ".session-age", ".session-end", ".session-state", ".sessions-arranged", ".sessions-flat",
-  ".tree", ".tree-action", ".tree-agent", ".tree-context", ".tree-forks", ".tree-machine", ".tree-machine-empty", ".tree-machine-group", ".tree-machine-group-failed", ".tree-machine-group-stale", ".tree-machine-group-waiting", ".tree-machine-head", ".tree-machine-head-failed", ".tree-machine-head-stale", ".tree-machine-name", ".tree-machine-note", ".tree-machine-stale", ".tree-machines", ".tree-main", ".tree-project", ".tree-project-more", ".tree-row", ".tree-side", ".tree-title",
+  ".tree", ".tree-action", ".tree-agent", ".tree-context", ".tree-forks", ".tree-machine", ".tree-machine-empty", ".tree-machine-group", ".tree-machine-group-failed", ".tree-machine-group-stale", ".tree-machine-group-waiting", ".tree-machine-head", ".tree-machine-head-failed", ".tree-machine-head-stale", ".tree-machine-name", ".tree-machine-note", ".tree-machine-stale", ".tree-machines", ".tree-main", ".tree-needs", ".tree-needs-head", ".tree-project", ".tree-project-more", ".tree-row", ".tree-side", ".tree-title",
 ]);
 
 /** The names of the list's body that the page also shows OUTSIDE `#sessionList`: the rows the rail's
@@ -303,7 +303,7 @@ export const LIST_CHROME = Object.freeze([
 export const LIST_SHOWN_OUTSIDE = Object.freeze([
   ".agent-monogram", ".machine-stale", ".no-results",
   ".session-age", ".session-end", ".session-state",
-  ".tree-action", ".tree-agent", ".tree-context", ".tree-forks", ".tree-machine", ".tree-machine-stale", ".tree-main", ".tree-project", ".tree-project-more", ".tree-row", ".tree-side", ".tree-title",
+  ".tree-action", ".tree-agent", ".tree-context", ".tree-forks", ".tree-machine", ".tree-machine-stale", ".tree-main", ".tree-needs", ".tree-needs-head", ".tree-project", ".tree-project-more", ".tree-row", ".tree-side", ".tree-title",
 ]);
 
 /** What the list draws that the page shows outside `#sessionList` (#s430 stage 3): its head controls
