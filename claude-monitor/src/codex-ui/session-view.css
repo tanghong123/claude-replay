@@ -7,6 +7,8 @@
    A rule a source wrote under a size query reads the classes pane-layout.js sets on the view's
    element instead (pl-max-w-1180 for (max-width:1180px), #s431 stage 2), so the view is laid out by
    its own box, not the window; each class sits inside :where(), weighing nothing.
+   A window unit's :first-child is the session's first unit, the one with no data-prev-type, and its
+   :last-child the last, with no data-next-type (#s911), each inside :where(), weighing nothing.
    The first two rules are the reset, for what a host's page leaves at the browser's defaults. The
    app shell loads app-shell.css first and this after it. */
 :where(#sessionView) select{font:inherit;color:inherit}
@@ -53,7 +55,7 @@
 :where(#sessionView) .transcript{flex:1;overflow:auto;scroll-behavior:smooth}
 :where(#sessionView) .transcript-inner{width:min(820px,calc(100% - 64px));margin:0 auto;padding:34px 0 140px}
 :where(#sessionView) .turn{padding:23px 0;border-bottom:1px solid var(--line)}
-:where(#sessionView) .turn:first-child{padding-top:8px}
+:where(#sessionView) .turn:first-child:where(:not([data-prev-type])){padding-top:8px}
 :where(#sessionView) .speaker{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--faint);margin-bottom:10px}
 :where(#sessionView) .speaker b{color:var(--ink);font-weight:580}
 :where(#sessionView) .turn.user .body{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:14px 16px}

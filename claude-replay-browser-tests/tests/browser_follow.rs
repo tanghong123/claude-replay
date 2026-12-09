@@ -35398,3 +35398,246 @@ fn a_text_change_beside_a_large_page_restyles_only_what_it_touched() {
         "one text change cost {text}ms, against {all}ms to restyle the whole page: some rule makes a text change restyle everything"
     );
 }
+
+// ── #s911: a unit measures the same wherever the window starts ───────────────────────────────────
+
+/// Another Claude session's message as Claude Code records it (the shape `peer_fixture` in
+/// `scenarios.rs` writes), from `from`.
+fn peer_record(from: &str, body: &str, ts: &str) -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": ts, "isMeta": true,
+            "promptSource": "system", "turnOrigin": "peer",
+            "origin": {"kind": "peer", "from": "uds:/tmp/s.sock", "verifiedPeerPid": 1, "msg_id": ts,
+                       "name": from, "fromMode": "bypass", "body": body},
+            "message": {"role": "user", "content": format!("Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"{from}\" from-mode=\"bypass\">\n{body}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.")}
+        })
+    )
+}
+
+/// `turns` turns, each drawing every kind of unit a turn of the app shell has: the person's prompt,
+/// a process group (a Bash call and its result), an answer, another session's message (#s79) and
+/// the answer to it. So each kind stands at the window's edges somewhere as the reader scrolls.
+fn edge_units_session(turns: u32) -> String {
+    let mut ago = 90_000u64;
+    let mut at = || {
+        ago -= 30;
+        harness::rfc3339_secs_ago(ago)
+    };
+    let mut s = String::new();
+    for k in 1..=turns {
+        s += &harness::user_at(&format!("question {k}: look at the logs"), &at());
+        s += &harness::bash_call_at(&format!("ls /r/{k}"), &format!("call-{k}"), &at());
+        s += &harness::tool_result_lines(&format!("call-{k}"), 3, &at());
+        s += &harness::assistant_at(&format!("answer {k}: the logs are clean"), &at());
+        s += &peer_record(
+            "di-peer",
+            &format!("peer {k}: the release is out, pin it"),
+            &at(),
+        );
+        s += &harness::assistant_at(&format!("answer peer {k}: pinned"), &at());
+    }
+    s
+}
+
+/// Each mounted unit's height three ways, in one synchronous pass so the resize observer never sees
+/// the units it moves: in place, with every unit above it taken out of the window's element (the
+/// window starting at it), and with every unit below it taken out (the window ending at it). The
+/// height is the engine's own (`itemHeight`: the border box and the margins).
+const EDGE_HEIGHTS: &str = r#"(function(){
+  var w = document.querySelector('.virtual-window');
+  function h(e){ var s = getComputedStyle(e); return Math.round((e.getBoundingClientRect().height + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0)) * 10) / 10; }
+  var units = [...w.children], out = [];
+  units.forEach(function(u, n){
+    var flow = h(u), padFlow = getComputedStyle(u).paddingTop;
+    var above = document.createDocumentFragment();
+    units.slice(0, n).forEach(function(e){ above.appendChild(e); });
+    var first = h(u), padFirst = getComputedStyle(u).paddingTop;
+    w.insertBefore(above, u);
+    var below = document.createDocumentFragment();
+    units.slice(n + 1).forEach(function(e){ below.appendChild(e); });
+    var last = h(u);
+    w.appendChild(below);
+    out.push({index: u.dataset.unitIndex == null ? null : Number(u.dataset.unitIndex), key: u.dataset.unitKey || null, cls: u.className, prev: u.dataset.prevType || null, flow: flow, first: first, last: last, padFlow: padFlow, padFirst: padFirst});
+  });
+  return out;
+})()"#;
+
+/// #s911: Hong's Mac app would not scroll past one place in a session and flashed there. His
+/// viewport history showed every scroll event's transaction flipping the window between two ranges,
+/// 59 a second: the window around the anchor spends the overscan walking up, and a peer card was
+/// 176px as the window's FIRST child and 186px in flow (reference.css `.turn:first-child`, 8px of
+/// top padding against `.turn`'s 18), so the walk took the unit above it in, the card grew, the walk
+/// stopped short of it and dropped it, and again. The engine's sums assume a height is a property of
+/// the unit (#201), so none may depend on what the window happens to mount beside it. This holds
+/// every unit the session draws to its height in place, at the window's top edge and at its bottom.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_unit_measures_alike_wherever_the_window_starts_or_ends() {
+    let _serial = serial();
+    let base = base("s911-edge-heights");
+    let stores = Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000000911".to_string();
+    stores.claude_session(&sid, &edge_units_session(8));
+    let monitor = Monitor::spawn(Kind::V1, 3911, &base, Some(&stores), true);
+    let port = monitor.port;
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    tab.navigate_to(&format!("http://127.0.0.1:{port}/?ui=app&session={sid}"))
+        .unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "document.querySelectorAll('.virtual-window > .turn.peer').length >= 3 && document.querySelectorAll('.virtual-window > .process-surface').length >= 3",
+        "the session's units to be mounted",
+        Duration::from_secs(20),
+        "document.querySelector('.virtual-window') ? document.querySelector('.virtual-window').children.length : -1",
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let heights = eval(&tab, EDGE_HEIGHTS, false);
+    let units = heights.as_array().cloned().unwrap_or_default();
+    eprintln!(
+        "{}",
+        serde_json::to_string_pretty(&heights).unwrap_or_default()
+    );
+    assert!(
+        units.len() >= 12 && units.iter().all(|u| u["index"].is_number()),
+        "every child of the window is a unit, and enough of them are mounted to see each kind: {heights}"
+    );
+    let moved: Vec<&serde_json::Value> = units
+        .iter()
+        .filter(|u| {
+            let flow = u["flow"].as_f64().unwrap_or(f64::NAN);
+            (u["first"].as_f64().unwrap_or(f64::NAN) - flow).abs() > 0.5
+                || (u["last"].as_f64().unwrap_or(f64::NAN) - flow).abs() > 0.5
+        })
+        .collect();
+    drop(monitor);
+    assert!(
+        moved.is_empty(),
+        "a unit's height must not depend on what the window mounts beside it; these differ at the window's edge (flow, first, last): {}",
+        serde_json::to_string(&moved).unwrap_or_default()
+    );
+}
+
+/// #s911, the loop itself, built where Hong's session met it. The window around an anchor spends the
+/// engine's overscan walking up from it, so when the units between a peer card P and the anchor X
+/// sum, in place, to just past the overscan, the walk stops at P with the unit above it out, P is
+/// the window's first child, and nothing may then change P's height: a P 10px shorter there left
+/// budget for the unit above, which mounted, P grew, the walk stopped at P again, and the window
+/// flipped by that unit on every scroll event (59 a second in his export; WebKit's scrolling thread
+/// turned the engine's ±10px write per event into a view that would not move). The case measures
+/// the units in this browser's own fonts and pads the answer after P so they sum to the overscan
+/// plus 5px, holds the reader on X, and wheels a few pixels at a time: the window's first unit must
+/// stay where it is.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_window_around_an_anchor_holds_still_with_a_peer_card_at_its_edge() {
+    let _serial = serial();
+    let base = base("s911-knife-edge");
+    let stores = Stores::new(&base);
+    let sid = "cccccccc-0000-4000-8000-000000000912".to_string();
+    // Units go user, process, answer, peer, answer, five a turn pair (the first case's table): P is
+    // the peer card of the eleventh pair, X the prompt of the fourteenth, the answer after P the pad.
+    stores.claude_session(&sid, &edge_units_session(30));
+    let (p, x) = (53, 65);
+    let monitor = Monitor::spawn(Kind::V1, 3912, &base, Some(&stores), true);
+    let port = monitor.port;
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    tab.navigate_to(&format!("http://127.0.0.1:{port}/?ui=app&session={sid}"))
+        .unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "document.querySelectorAll('.virtual-window > .turn.peer').length >= 3 && window.__viewportHistory && window.__viewportHistory.export().session.count >= 150",
+        "the session's 150 units",
+        Duration::from_secs(20),
+        "window.__viewportHistory ? window.__viewportHistory.export().session.count : -1",
+    );
+    let unit =
+        |i: usize| format!("document.querySelector('.virtual-window > [data-unit-index=\"{i}\"]')");
+    // The reader on X: its top 20px above the transcript's, so a row inside it is the anchor.
+    let to_x = format!("(function(){{ var s = document.querySelector('.transcript'), u = {}; s.dispatchEvent(new WheelEvent('wheel', {{deltaY: -1, bubbles: true}})); if (!u) {{ s.scrollTop = s.scrollHeight * {x} / 150; return null; }} s.scrollTop += u.getBoundingClientRect().top - s.getBoundingClientRect().top + 20; return Math.round(u.getBoundingClientRect().top - s.getBoundingClientRect().top); }})()", unit(x));
+    let on_x = format!("(function(){{ var s = document.querySelector('.transcript'), u = {}; if (!u) return false; var at = u.getBoundingClientRect().top - s.getBoundingClientRect().top; return at <= -10 && at >= -30; }})()", unit(x));
+    let mut placed = false;
+    for _ in 0..12 {
+        eval(&tab, &to_x, false);
+        std::thread::sleep(Duration::from_millis(350));
+        if eval(&tab, &on_x, false).as_bool() == Some(true) {
+            placed = true;
+            break;
+        }
+    }
+    assert!(placed, "the reader reached X, unit {x}");
+    // The knife edge, in this browser's fonts: P..X-1 measured in place (the unit above P mounted),
+    // and the answer after P padded so they sum to the overscan plus 5px.
+    let knife = eval(
+        &tab,
+        &format!(
+            r#"(function(){{
+  var w = document.querySelector('.virtual-window');
+  function h(e){{ var s = getComputedStyle(e); return e.getBoundingClientRect().height + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0); }}
+  var sum = 0;
+  for (var i = {p}; i < {x}; i++) {{ var e = w.querySelector(':scope > [data-unit-index="' + i + '"]'); if (!e) return {{missing: i}}; sum += h(e); }}
+  var above = !!w.querySelector(':scope > [data-unit-index="{above}"]');
+  var overscan = window.__viewportHistory.export().frame.overscan, padded = w.querySelector(':scope > [data-unit-index="{pad_at}"]');
+  var before = h(padded), pad = overscan + 5 - sum;
+  var style = document.createElement('style');
+  style.textContent = '.virtual-window > [data-unit-index="{pad_at}"]{{padding-bottom:' + (parseFloat(getComputedStyle(padded).paddingBottom) + pad) + 'px !important}}';
+  document.head.appendChild(style);
+  var total = sum - before + h(padded);
+  return {{sum: Math.round(sum * 10) / 10, overscan: overscan, pad: Math.round(pad * 10) / 10, total: Math.round(total * 10) / 10, above: above, key: w.querySelector(':scope > [data-unit-index="{x}"]').dataset.unitKey}};
+}})()"#,
+            above = p - 1,
+            pad_at = p + 1,
+        ),
+        false,
+    );
+    let overscan = knife["overscan"].as_f64().unwrap_or(f64::NAN);
+    let total = knife["total"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        knife["above"] == true
+            && knife["pad"].as_f64().unwrap_or(-1.0) > 0.0
+            && total >= overscan
+            && total < overscan + 10.0,
+        "P..X-1 were measured in place, short of the overscan, and padded to just past it (the 10px a peer card lost at the window's edge): {knife}"
+    );
+    let key = knife["key"].as_str().unwrap_or("").to_string();
+    // Let the engine measure the padded answer, put the reader back on X, then mark the history.
+    std::thread::sleep(Duration::from_millis(700));
+    eval(&tab, &to_x, false);
+    std::thread::sleep(Duration::from_millis(500));
+    eval(
+        &tab,
+        "(function(){ window.__s911Mark = window.__viewportHistory.states.length; return true; })()",
+        false,
+    );
+    for step in 0..16 {
+        let dy = if step % 2 == 0 { 2 } else { -2 };
+        harness::wheel_scroll(&tab, harness::APP_SCROLLER, &format!("s.scrollTop += {dy}"));
+        std::thread::sleep(Duration::from_millis(90));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let seen = eval(
+        &tab,
+        &format!("(function(){{ var u = window.__viewportHistory.states.slice(window.__s911Mark).filter(function (s) {{ return s.cause === 'update'; }}); var flips = 0; for (var i = 1; i < u.length; i++) if (u[i].lo !== u[i - 1].lo) flips++; var items = window.__viewportHistory.export().session.items, w = document.querySelector('.virtual-window'); function h(e){{ if (!e) return null; var s = getComputedStyle(e); return Math.round((e.getBoundingClientRect().height + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0)) * 10) / 10; }} var engine = [], page = []; for (var i = {from}; i < {x}; i++) {{ engine.push(items[i][1]); page.push(h(w.querySelector(':scope > [data-unit-index=\"' + i + '\"]'))); }} return {{ updates: u.length, flips: flips, los: [...new Set(u.map(function (s) {{ return s.lo; }}))], anchors: [...new Set(u.map(function (s) {{ return s.anchor; }}))], sums: [...new Set(u.map(function (s) {{ return s.sums; }}))], tops: u.map(function (s) {{ return s.top; }}), engine: engine, page: page }}; }})()", from = p - 1),
+        false,
+    );
+    drop(monitor);
+    eprintln!("knife edge {knife}; while wheeling {seen}");
+    assert!(
+        seen["updates"].as_u64().unwrap_or(0) >= 8,
+        "the wheel steps reached the engine as the reader's scrolls: {seen}"
+    );
+    assert_eq!(
+        seen["anchors"],
+        serde_json::json!([key]),
+        "the reader stayed anchored on X throughout: {seen}"
+    );
+    assert_eq!(
+        seen["flips"], 0,
+        "the window around X keeps its first unit while the reader wheels a few pixels (knife edge {knife}): {seen}"
+    );
+}
