@@ -167,6 +167,12 @@ fn a_report_waiting_on_its_own_work_reads_waiting_until_one_says_it_finished() {
         let meta = acc.session_meta();
         assert_eq!(meta.children.len(), 1, "{what}");
         assert!(!meta.children[0].running, "{what}: the header agrees");
+        // #s929: the header's child says waiting until the report that says it finished.
+        assert_eq!(
+            meta.children[0].waiting,
+            last == AgentStatus::Waiting,
+            "{what}: the header's waiting"
+        );
     }
 }
 
@@ -196,6 +202,10 @@ fn a_resumed_waiting_agent_runs_until_its_next_report() {
         AgentStatus::AsyncLaunched
     );
     assert!(acc.session_meta().children[0].running, "resumed: working");
+    assert!(
+        !acc.session_meta().children[0].waiting,
+        "resumed: no longer waiting (#s929)"
+    );
     lines.extend(report(false, false, 50));
     let acc = fold(&lines);
     let blocks = acc.fold().0;
@@ -204,15 +214,32 @@ fn a_resumed_waiting_agent_runs_until_its_next_report() {
         AgentStatus::Completed
     );
     assert!(!acc.session_meta().children[0].running, "finished");
+    assert!(
+        !acc.session_meta().children[0].waiting,
+        "finished, not waiting"
+    );
 }
 
 /// A fold restored from any point of the meta stream reads the reports as a cold one does.
 #[test]
 fn a_waiting_agent_reads_the_same_from_every_resume_point() {
+    // #s929: ending waiting, so the header's `waiting` is compared too, and ending finished.
+    // The waiting end goes on for two turns, so a resume point falls after its last report and the
+    // restored header carries `waiting` from the stream rather than from the replay.
+    let mut ends = rounds();
+    let done = ends.pop().unwrap();
+    let mut waiting = ends.pop().unwrap();
+    waiting.extend([prompt("still there?", 41), reply(42)]);
+    waiting.extend([prompt("fine", 43), reply(44)]);
+    assert!(fold(&waiting).session_meta().children[0].waiting);
+    resumes_read_as_a_cold_fold(&waiting);
+    resumes_read_as_a_cold_fold(&done);
+}
+
+fn resumes_read_as_a_cold_fold(lines: &[String]) {
     use claude_replay_engine::engine::{meta_stream::align, session::InMemoryStore};
     let adapter: &'static dyn TranscriptAdapter = &ClaudeAdapter;
-    let lines = rounds().pop().unwrap();
-    let cold = fold(&lines);
+    let cold = fold(lines);
     let expected = cold.fold().0;
     let expected_meta = cold.session_meta();
     let mut points = std::collections::BTreeSet::new();
@@ -244,7 +271,7 @@ fn a_waiting_agent_reads_the_same_from_every_resume_point() {
             &aligned.resume,
         );
         let mut offset = 0;
-        for line in &lines {
+        for line in lines {
             if offset >= aligned.resume.replay_from {
                 run.advance_at(offset, line);
             }
@@ -260,6 +287,15 @@ fn a_waiting_agent_reads_the_same_from_every_resume_point() {
     assert!(
         points.iter().filter(|&&at| at > 0).count() >= 2,
         "resume points compared: {points:?}"
+    );
+    // One of them restores the header from the stream past the last report (#s929).
+    let last_report = expected
+        .iter()
+        .rposition(|b| matches!(b, Block::AgentDone { .. }))
+        .unwrap();
+    assert!(
+        points.iter().any(|&at| at > last_report),
+        "a resume point after the last report ({last_report}): {points:?}"
     );
 }
 

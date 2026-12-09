@@ -173,8 +173,16 @@ fn count_into(rec: &mut crate::engine::meta_stream::MetaRecord, b: &Block) {
             description: sa.description.clone(),
             status: sa.status,
         })),
-        Block::AgentDone { agent_id, .. } if !agent_id.is_empty() => {
-            rec.agents.push(AgentEvent::Finished(agent_id.clone()))
+        // #s929: a report that it waits on its own work marks it waiting, as `SessionMeta::push`.
+        Block::AgentDone {
+            agent_id, status, ..
+        } if !agent_id.is_empty() => {
+            rec.agents
+                .push(if *status == crate::model::AgentStatus::Waiting {
+                    AgentEvent::Waiting(agent_id.clone())
+                } else {
+                    AgentEvent::Finished(agent_id.clone())
+                })
         }
         _ => {}
     }

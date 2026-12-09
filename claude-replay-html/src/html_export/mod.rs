@@ -3039,6 +3039,31 @@ pub(super) struct ChildRef {
     /// completion is a later `AgentDone` block, and a call that put it back to work since opens
     /// it again (#s912). The children's `running` flag is its negation.
     pub(super) terminal: bool,
+    /// The index holds it waiting on its own background work (#s917), terminal until its next
+    /// report: the children's `waiting` flag (#s929).
+    pub(super) waiting: bool,
+}
+
+/// One entry of a meta record's `children`: `{id, title, type, running}`, and `waiting: true` for
+/// an agent waiting on its own background work (#s929). The key is written only when set, as
+/// `usage.compacted` is, so a session with no waiting agent serves the record it always did.
+fn child_json(
+    id: &str,
+    description: &str,
+    agent_type: &str,
+    running: bool,
+    waiting: bool,
+) -> Value {
+    let title = if description.is_empty() {
+        agent_type
+    } else {
+        description
+    };
+    let mut o = json!({ "id": id, "title": title, "type": agent_type, "running": running });
+    if waiting {
+        o["waiting"] = json!(true);
+    }
+    o
 }
 
 /// The direct sub-agents spawned in this source (its own `SubAgent` blocks). Drives lazy
@@ -3060,6 +3085,9 @@ fn collect_child_refs(blocks: &[Block]) -> Vec<ChildRef> {
                     .get(&sa.agent_id)
                     .map(|m| m.status.is_terminal())
                     .unwrap_or(false),
+                waiting: agents
+                    .get(&sa.agent_id)
+                    .is_some_and(|m| m.status == crate::model::AgentStatus::Waiting),
             }),
             _ => None,
         })
@@ -3249,16 +3277,11 @@ pub(super) fn agent_meta(
     let children: Vec<Value> = child_refs
         .iter()
         .map(|c| {
-            let title = if c.description.is_empty() {
-                &c.agent_type
-            } else {
-                &c.description
-            };
             // Running iff the sub-agent index holds it unfinished: neither completion signal
             // fired (an inline-terminal status for a sync `Agent`, an `AgentDone` for an async
-            // `Task`), or a later call put it back to work (#s912).
-            let running = !c.terminal;
-            json!({ "id": c.id, "title": title, "type": c.agent_type, "running": running })
+            // `Task`), or a later call put it back to work (#s912). Waiting (#s929) iff its
+            // latest report said it waits on its own background work.
+            child_json(&c.id, &c.description, &c.agent_type, !c.terminal, c.waiting)
         })
         .collect();
     let ancestors: Vec<Value> = info
@@ -3300,14 +3323,7 @@ pub(super) fn assemble_meta(
     let children: Vec<Value> = sm
         .children
         .iter()
-        .map(|c| {
-            let title = if c.description.is_empty() {
-                &c.agent_type
-            } else {
-                &c.description
-            };
-            json!({ "id": c.id, "title": title, "type": c.agent_type, "running": c.running })
-        })
+        .map(|c| child_json(&c.id, &c.description, &c.agent_type, c.running, c.waiting))
         .collect();
     let ancestors: Vec<Value> = info
         .ancestors
@@ -4391,6 +4407,15 @@ mod tests {
                 }
                 send
             },
+            // #s929: a4 reports that it waits on its own background work.
+            spawn("a4", AgentStatus::AsyncLaunched),
+            Block::AgentDone {
+                agent_id: "a4".into(),
+                agent_type: "gp".into(),
+                description: "do a4".into(),
+                status: AgentStatus::Waiting,
+                result: None,
+            },
         ];
         let info = AgentInfo {
             id: "agent-x".into(),
@@ -4433,7 +4458,16 @@ mod tests {
             oracle["tools"], 4,
             "spawns excluded, absorbed tools included"
         );
-        assert_eq!(oracle["children"].as_array().unwrap().len(), 3);
+        assert_eq!(oracle["children"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            oracle["children"][3],
+            json!({ "id": "a4", "title": "do a4", "type": "gp", "running": false, "waiting": true }),
+            "a4 waits on its own work (#s929)"
+        );
+        assert!(
+            oracle["children"][0].get("waiting").is_none(),
+            "the key is written only when set"
+        );
         assert_eq!(
             oracle["children"][2]["running"], true,
             "a3 back to work after its report (#s912)"
@@ -5757,7 +5791,9 @@ mod tests {
         // The launch event is not liveness (present.rs spawn_chip): an async spawn's chip reads
         // "launched" whatever its status, so the module groups it with the terminal words.
         let module = super::shared::shared_source("tool-head").unwrap();
-        assert!(module.contains(r#"const DONE_WORDS = new Set(["completed", "done", "finished", "stopped", "launched"]);"#));
+        assert!(module.contains(r#"const DONE_WORDS = new Set(["completed", "done", "finished", "stopped", "launched", "waiting"]);"#));
+        // #s929: the waiting report's head has a state of its own.
+        assert!(module.contains(r#"status === WAITING_WORD ? "waiting""#));
         assert!(!module.contains("RUNNING_WORDS"));
     }
 

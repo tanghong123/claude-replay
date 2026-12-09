@@ -179,6 +179,127 @@ fn both_shells_group_a_workflow_fleet_by_its_phases() {
     }
 }
 
+/// #s929: three sub-agents at the tail — one still out, one whose report said it "is waiting on
+/// its own background work" (#s917), one whose report said it finished. Each spawn's result names
+/// its child, which is what makes it a child; the report is what ends it, or makes it wait.
+fn fixture_waiting_agent(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(20, Shape::default());
+    transcript += &agent_spawn("call_run", "Explore", 21);
+    transcript += &harness::agent_result("call_run", WAIT_RUN, "Explore", 22);
+    transcript += &agent_spawn("call_wait", "general-purpose", 23);
+    transcript += &harness::agent_result("call_wait", WAIT_WAITING, "general-purpose", 24);
+    transcript += &harness::agent_waiting(WAIT_WAITING, "look around", 25);
+    transcript += &agent_spawn("call_done", "Explore", 26);
+    transcript += &harness::agent_result("call_done", WAIT_DONE, "Explore", 27);
+    transcript += &harness::agent_finished(WAIT_DONE, "look around", 28);
+    transcript += &harness::assistant("answer 21: three agents went out", 29);
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 21,
+    }
+}
+
+const WAIT_RUN: &str = "a929run";
+const WAIT_WAITING: &str = "a929wait";
+const WAIT_DONE: &str = "a929done";
+
+/// #s929 (Hong's choice on #s919): a sub-agent waiting on its own background work is listed as
+/// WAITING until its next report, never with the agents that ended. The classic page's Agents menu
+/// gives it a group of its own between Active and Completed, and it is not counted active.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn classic_page_lists_a_waiting_agent_as_waiting() {
+    let _serial = serial();
+    let fx = fixture_waiting_agent("waiting-agent-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    let read = "(function(){ var items = document.getElementById('agentitems'); if (!items) return { miss: 'no agent menu' }; var groups = [], cur = null; [...items.children].forEach(function (e) { if (e.classList.contains('agent-sec')) { cur = { label: e.textContent.trim(), ids: [] }; groups.push(cur); } else if (e.classList.contains('agent-item') && cur) { cur.ids.push(decodeURIComponent((e.getAttribute('href') || '').replace('?session=', '')) + ':' + e.className.replace('agent-item', '').trim()); } }); return { groups: groups, label: (document.querySelector('#btn-agents .tf-label') || {}).textContent }; })()";
+    until(
+        &page.tab,
+        "document.querySelectorAll('#agentitems .agent-item').length === 3",
+        "the Agents menu to list the three sub-agents",
+        Duration::from_secs(20),
+        "(document.getElementById('agentitems') || {}).textContent",
+    );
+    let seen = probe(&page.tab, read);
+    assert_eq!(
+        seen["groups"],
+        serde_json::json!([
+            { "label": "Active (1)", "ids": [format!("{WAIT_RUN}:running")] },
+            { "label": "Waiting (1)", "ids": [format!("{WAIT_WAITING}:waiting")] },
+            { "label": "Completed (1)", "ids": [format!("{WAIT_DONE}:")] },
+        ]),
+        "the waiting agent has its own group and mark, neither active nor completed: {seen}"
+    );
+}
+
+/// #s929 on the app shell: the Agents pane's row for a waiting agent reads waiting (its dot's
+/// state and its line's word, since a touch screen shows no hover), the head counts it apart from
+/// both the active and the done, and the live-only filter keeps it: it will report again. Its
+/// report's pill says waiting too (#s917's review: it said completed, by state and by hover).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_lists_a_waiting_agent_as_waiting() {
+    let _serial = serial();
+    let fx = fixture_waiting_agent("waiting-agent-app");
+    let page = open_with(Surface::AppShell, &fx, 3929, "mountall=1");
+    let tab = &page.tab;
+    eval(tab, "for (const key of ['agents']) { var c = document.querySelector('[data-nav-card=\"' + key + '\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"' + key + '\"]').click(); } 'ok'");
+    until(
+        tab,
+        "document.querySelectorAll('#navigatorAgents .outline-agent').length >= 1 && !!document.getElementById('navigatorPanesTrigger')",
+        "the Agents pane to list the sub-agents",
+        Duration::from_secs(20),
+        "(document.getElementById('navigatorAgents') || {}).textContent",
+    );
+    let read = "(function(){ var rows = [...document.querySelectorAll('#navigatorAgents [data-child-outline]')].map(function (r) { var d = r.querySelector('.agent-state'); return { id: r.dataset.childOutline, state: d ? d.className.replace('agent-state', '').trim() : null, dataState: d ? d.dataset.state || null : null, line: (r.querySelector('small') || {}).textContent }; }); var pills = [...document.querySelectorAll('[data-record-kind=\"agent\"] .renderer')].filter(function (r) { return /waiting/.test((r.querySelector('.renderer-state') || {}).textContent || ''); }).map(function (r) { return { state: r.dataset.state, title: (r.querySelector('.renderer-state') || {}).title }; }); return { rows: rows, count: document.getElementById('navigatorAgentCount').textContent.replace(/\\s+/g, ' ').trim(), liveOnly: JSON.parse(localStorage.getItem('am-prod-live-only') || '[]').includes('agents'), pills: pills }; })()";
+    let live = probe(tab, read);
+    assert_eq!(live["liveOnly"], true, "live-only is the default: {live}");
+    assert_eq!(
+        live["rows"],
+        serde_json::json!([
+            { "id": WAIT_RUN, "state": "running", "dataState": "running", "line": "Explore" },
+            { "id": WAIT_WAITING, "state": "waiting", "dataState": "waiting", "line": "general-purpose · waiting" },
+        ]),
+        "live-only keeps the waiting agent, which will report again, and its row reads waiting: {live}"
+    );
+    let count = live["count"].as_str().unwrap_or("");
+    assert!(
+        count.contains("1 active") && count.contains("1 waiting") && count.contains("1/3 done"),
+        "the head counts the waiting agent apart from the active and the done: {live}"
+    );
+    assert_eq!(
+        live["pills"],
+        serde_json::json!([{ "state": "waiting", "title": "waiting on its own background work" }]),
+        "the waiting report's pill has its own state and hover: {live}"
+    );
+    harness::show_every_pane_row(tab);
+    let all = probe(tab, read);
+    let states: Vec<(String, String)> = all["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap_or("").to_string(),
+                r["state"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (WAIT_RUN.to_string(), "running".to_string()),
+            (WAIT_WAITING.to_string(), "waiting".to_string()),
+            (WAIT_DONE.to_string(), "completed".to_string()),
+        ],
+        "every row back, the ended one completed: {all}"
+    );
+}
+
 /// A fixture whose session launched a workflow run: the `Workflow` call that names the run, the
 /// run's journal (one member finished and titled by its result, one still running), and a real
 /// session for each member so the roster's links resolve on both surfaces.

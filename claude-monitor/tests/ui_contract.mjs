@@ -2423,7 +2423,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // was unfindable there (a faint dot beside the decorative dots the counts wear) and, once found,
   // unclickable — the head outranked it, so the pointer toggled the drawer instead.
   assert.doesNotMatch(shellSource, /button\.id = `\$\{key\}LiveOnly`;/, "the dot on the card head is gone (#215)");
-  assert.match(viewSource, /const LIVE_ONLY_PANES = \{ agents: "running sub-agents" \};/, "…the panes that carry a single live box are named once");
+  assert.match(viewSource, /const LIVE_ONLY_PANES = \{ agents: "running and waiting sub-agents" \};/, "…the panes that carry a single live box are named once (#s929: a waiting agent is live)");
   assert.match(viewSource, /if \(!on\) return row;/, "…a sub-row only while its pane is shown");
   // #218, the owner: "for tasks, I think we will need checkboxes for running and pending (not
   // active)". Live work is running work AND pending work, and a reader watching a queue separates

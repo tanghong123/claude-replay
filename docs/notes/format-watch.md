@@ -49,6 +49,11 @@ agent's next report; only the summary's words tell them apart. A `completed` rep
 wording reads finished, as before, and is named here, so a change in the client's words reaches
 the daily review the day it ships rather than turning every waiting agent back into a finished
 one unseen (`a_report_waiting_on_its_own_work_reads_waiting_and_an_unknown_wording_is_named`).
+Since #s929 (FOLD_VERSION 128) the meta stream records such a report as `AgentEvent::Waiting`
+rather than `Finished`, and the header's child carries `waiting` until the agent's next report or
+a resume clears it (never with `running`, so no count of active agents moved); the agent lists on
+both pages and the TUI's `a` popup draw it as waiting. A `Waiting` event resets a spawn exactly
+as `Finished` does but for the mark, so `SessionMeta::push` and the stream's fold stay arm for arm.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving

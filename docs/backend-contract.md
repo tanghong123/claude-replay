@@ -459,7 +459,7 @@ A pull's `meta` is `{t: "meta", ...}`:
 | `tasks` | the session's tasks: `{id, subject, description, active_form, status, blocks, blocked_by}`, optionally with `owner`, `created`, `claimed`, `completed`, `updated`, `outcome`, `accept`, `checks`, `deferred`, `deferred_reason`, and `log: [{ts, by, msg}]`. `status` is `"Pending"`, `"InProgress"` or `"Completed"` |
 | `agent_type` | a sub-agent's type |
 | `ancestors` | `[{id, title}]`, a sub-agent's parents |
-| `children` | `[{id, title, type, running}]`, its sub-agents |
+| `children` | `[{id, title, type, running}]`, its sub-agents, and optionally `waiting: true` (absent means false) for one whose latest report said it is waiting on its own background work, until its next report or a resume; `running` is then false |
 | `path` | the transcript's path on the server machine |
 | `runs` | `[{run, members: [{id, title, running, phase}]}]`, workflow runs, optional |
 

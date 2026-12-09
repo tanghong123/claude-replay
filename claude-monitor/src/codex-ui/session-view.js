@@ -2263,14 +2263,20 @@ function renderNavigator() {
   setMarkup(byId("navigatorWork"), taskRows ? phoneTasksFilter(topLevelOnly, followUps, followAll) + taskRows : noTasks);
   const agents = directAgents(), workers = sessionWorkers();
   const activeAgents = agents.filter(agent => agent.running).length + workers.filter(workerRunning).length;
+  // #s929: an agent waiting on its own background work (`waiting`, never with `running`) is
+  // neither active nor done: it will report again. The head counts it apart from both.
+  const agentWaiting = agent => !agent.running && !!agent.waiting;
+  const waitingAgents = agents.filter(agentWaiting).length;
   const allAgents = agents.length + workers.length;
-  setMarkup(byId("navigatorAgentCount"), outlineSummary(activeAgents, allAgents - activeAgents, allAgents));
+  const finishedAgents = allAgents - activeAgents - waitingAgents;
+  setMarkup(byId("navigatorAgentCount"), outlineSummary(activeAgents, finishedAgents, allAgents, waitingAgents));
   lastWorkers = workersKey(workers);
   // A sub-agent row (#61): the click opens the sub-agent's OWN transcript — the whole view
   // switches, the header shows the child with its way back to the parent — and the spawn point
   // in the parent stays reachable as a small secondary control when the record stream kept it.
   const liveAgentsOnly = uiState.liveOnly.has("agents");
-  const shownAgents = liveAgentsOnly ? agents.filter(agent => agent.running) : agents;
+  // Live-only keeps a waiting agent (#s929): it is not finished, and it will report again.
+  const shownAgents = liveAgentsOnly ? agents.filter(agent => agent.running || agentWaiting(agent)) : agents;
   const shownWorkers = liveAgentsOnly ? workers.filter(workerRunning) : workers;
   const hiddenAgents = allAgents - shownAgents.length - shownWorkers.length;
   const noAgents = liveAgentsOnly && hiddenAgents
@@ -2279,9 +2285,12 @@ function renderNavigator() {
   const agentRows = shownAgents.map(agent => {
     const target = recordState.agentTargets.get(String(agent.id));
     const spawn = target == null ? "" : `<button class="outline-agent-spawn" type="button" data-agent-record="${target}" title="Jump to where the parent launched this agent" aria-label="Jump to where the parent launched ${escapeText(agent.title || agent.id)}"><span aria-hidden="true">↳</span></button>`;
-    return `<div class="outline-agent-row"><button class="outline-agent" type="button" data-child-outline="${escapeText(agent.id)}" title="Open the sub-agent's transcript"><span class="agent-state ${agent.running ? "running" : "completed"}"></span><span class="outline-agent-copy"><strong>${escapeText(agent.title || agent.description || agent.id)}</strong><small>${escapeText(agent.type || agent.agent_type || "agent")}</small></span><span class="outline-agent-tail"></span></button>${spawn}</div>`;
+    // The row says waiting in its line as well as by its dot: a touch screen shows no hover.
+    const state = agent.running ? "running" : agentWaiting(agent) ? "waiting" : "completed";
+    const kind = escapeText(agent.type || agent.agent_type || "agent") + (state === "waiting" ? " · waiting" : "");
+    return `<div class="outline-agent-row"><button class="outline-agent" type="button" data-child-outline="${escapeText(agent.id)}" title="Open the sub-agent's transcript"><span class="agent-state ${state}" data-state="${state}"></span><span class="outline-agent-copy"><strong>${escapeText(agent.title || agent.description || agent.id)}</strong><small>${kind}</small></span><span class="outline-agent-tail"></span></button>${spawn}</div>`;
   }).concat(shownWorkers.map(workerRow)).join("");
-  setMarkup(byId("navigatorAgents"), agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, allAgents - activeAgents) + agentRows : noAgents);
+  setMarkup(byId("navigatorAgents"), agentRows ? phoneAgentsFilter(liveAgentsOnly, hiddenAgents, finishedAgents) + agentRows : noAgents);
   // Once BOTH lists are drawn: the phone drop-down's jumps name the Tasks groups (#319), and its
   // head mirrors the open list's filter row, Agents' too (#s616), so it never shows the one before.
   mobileShell?.tasksChanged();
@@ -2344,7 +2353,10 @@ function phoneAgentsFilter(liveOnly, hidden, finished) {
   if (liveOnly) return hidden ? `<button class="agents-filter-row" type="button" data-show-filtered="agents">Show ${what(hidden)}</button>` : "";
   return finished ? `<button class="agents-filter-row" type="button" data-hide-finished="agents" aria-label="Hide the ${what(finished)}">Hide finished agents</button>` : "";
 }
-const outlineSummary = (active, done, total) => !total ? "0" : `${active ? `<span class="outline-stat-item active"><i class="outline-stat-dot"></i>${active} active</span>` : ""}<span class="outline-stat-item done"><i class="outline-stat-dot"></i>${done}/${total} done</span>`;
+// `waiting` (#s929): the Agents head's sub-agents waiting on their own background work, counted
+// apart from the active and the done; the item is drawn only when some wait, so the head reads as
+// it always did otherwise.
+const outlineSummary = (active, done, total, waiting = 0) => !total ? "0" : `${active ? `<span class="outline-stat-item active"><i class="outline-stat-dot"></i>${active} active</span>` : ""}${waiting ? `<span class="outline-stat-item waiting"><i class="outline-stat-dot"></i>${waiting} waiting</span>` : ""}<span class="outline-stat-item done"><i class="outline-stat-dot"></i>${done}/${total} done</span>`;
 // The info pane (#67, #68): only what the shell does not already show — the title, the agent and
 // the project are in the header and the tree row, so the Session group carries status and
 // counts; the Usage group has the cached-read tokens and, when the session compacted, the
@@ -4160,7 +4172,7 @@ function drawOutline(arrangement) {
 // pointer bridge across the gap, same 120ms grace so the pointer can travel into it. Production
 // -only chrome layered on at runtime, because `reference-shell.html` is extracted from the demo.
 /** The panes whose rows carry a filter sub-row, and what that row is filtering (#215). */
-const LIVE_ONLY_PANES = { agents: "running sub-agents" };
+const LIVE_ONLY_PANES = { agents: "running and waiting sub-agents" };
 /** The Tasks pane's sub-rows: one per state a reader distinguishes (#218). The keys are the pane's
  *  own group keys, so the menu and the grouping cannot drift apart. Agents keeps a single box,
  *  because a sub-agent is running or it is finished and one box already says which. */

@@ -1083,6 +1083,20 @@ pub fn agent_finished(agent_id: &str, description: &str, s: u32) -> String {
     )
 }
 
+/// #s917: the report Claude Code gives a sub-agent that stopped while background work of its own
+/// still runs, hand-written in the measured shape: the status a finished report has
+/// (`completed`), its summary worded "is waiting on its own background work", and the client's
+/// note. The agent reads waiting until its next report (#s929 draws it so in the agent lists).
+pub fn agent_waiting(agent_id: &str, description: &str, s: u32) -> String {
+    let content = format!(
+        "<task-notification>\n<task-id>{agent_id}</task-id>\n<status>completed</status>\n<summary>Agent \"{description}\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running.</note>\n<result>waiting</result>\n</task-notification>"
+    );
+    let line = serde_json::json!({
+        "type": "queue-operation", "operation": "enqueue", "timestamp": stamp(s), "content": content,
+    });
+    format!("{line}\n")
+}
+
 /// A `taskq` STATE record riding a Bash result's stdout — the queue's own audit line
 /// (`##taskq/v1 {…}`, `engine/taskq.rs`), which is how a repo queue's history reaches every
 /// transcript that drove it.

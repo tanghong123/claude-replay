@@ -38,7 +38,13 @@ Pending, Completed, keyed by the pane's own group keys so the menu and the group
 (#218) — running and pending checked, and unchecking the last one puts every state back the way
 the session filter does; a state the vocabulary does not cover (`other`) is always shown, since no
 box would ever bring it back. Agents keeps a single "Active only" box, because a sub-agent is
-running or it is finished. **A pane its filter emptied offers to undo it from where the reader is
+running or it is finished — or, since #s929 (Hong's choice on #s919), waiting on its own
+background work until its next report (the meta's `waiting`). Active only KEEPS a waiting agent,
+since it will report again; only the finished are held back and counted as hidden. Its row reads
+waiting by its dot (`agent-state waiting`, a still ring) and by its line ("· waiting", since a touch
+screen shows no hover), and the head counts it as its own item between active and done
+(`outlineSummary`'s fourth argument, drawn only when some wait). The classic page's Agents menu
+gives it a Waiting group between Active and Completed. **A pane its filter emptied offers to undo it from where the reader is
 looking** (#s356, Hong: "is there way to show those agents?"): the empty line carries Show them,
 which clears the same remembered filter the menu's row does, and on a desktop a hint names that
 row. A phone has no such menu, so its Agents list carries a control for whichever end applies, Hide

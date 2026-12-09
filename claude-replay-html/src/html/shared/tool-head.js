@@ -29,7 +29,11 @@ function displayName(name) {
  *  "still running" or every finished sub-agent in a closed session looks in-flight. */
 const FAILED_WORDS = new Set(["failed", "killed"]); // failure presentation, each keeping its word
 const REFUSED_WORDS = new Set(["declined", "blocked", "cancelled"]); // failure presentation, each keeping its word (#s600: blocked)
-const DONE_WORDS = new Set(["completed", "done", "finished", "stopped", "launched"]);
+const DONE_WORDS = new Set(["completed", "done", "finished", "stopped", "launched", "waiting"]);
+/** #s929: a sub-agent's report that it waits on its own background work (model.rs done_verb,
+ *  #s917) is no failure and no finish: the head's state is its own, "waiting", until the agent's
+ *  next report, which is a record of its own. */
+const WAITING_WORD = "waiting";
 const EXIT = /^exit (-?\d+)$/;
 const LINES = /^(\d+) lines$/;
 /** format_tool_duration: "42ms", "2.50s", "7s", "1m 5s", "12µs", "40ns". */
@@ -41,8 +45,8 @@ function chipText(chips) {
 }
 
 /** Read a record head: its display name, target and chips, and the facts the chips carry —
- *  `state` (failed | completed, or null when there is no chip at all, so a chipless head keeps
- *  its renderer's own word), `status` (the wire word), `exit`, `duration`, `lines`. */
+ *  `state` (failed | waiting | completed, or null when there is no chip at all, so a chipless
+ *  head keeps its renderer's own word), `status` (the wire word), `exit`, `duration`, `lines`. */
 function toolHead(head) {
   const h = head || {};
   const chips = Array.isArray(h.chips) ? h.chips : [];
@@ -67,7 +71,7 @@ function toolHead(head) {
       } else if (DONE_WORDS.has(piece)) status = piece;
     }
   }
-  const state = failed ? "failed" : chips.length ? "completed" : null;
+  const state = failed ? "failed" : status === WAITING_WORD ? "waiting" : chips.length ? "completed" : null;
   return { name: displayName(h.name), target: h.target || "", chips, text: chipText(chips), state, status, exit, duration, lines, failed };
 }
 

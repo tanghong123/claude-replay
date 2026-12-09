@@ -254,7 +254,7 @@ input::placeholder { color: var(--faint); }
   font: 10.5px var(--mono); border: 1px solid var(--border); border-radius: 99px;
   padding: 0 6px; color: var(--faint);
 }
-/* The "Agents ▾" menu: sub-agents grouped Active / Completed, each a nav link. */
+/* The "Agents ▾" menu: sub-agents grouped Active / Waiting / Completed, each a nav link. */
 #agentitems { display: flex; flex-direction: column; gap: 1px; }
 .agent-sec {
   font: 600 10px var(--sans); letter-spacing: 0.06em; text-transform: uppercase;
@@ -284,6 +284,11 @@ input::placeholder { color: var(--faint); }
 .agent-item.running .agent-dot {
   background: var(--kw); box-shadow: 0 0 0 2px color-mix(in srgb, var(--kw) 25%, transparent);
   animation: agentpulse 1.4s ease-in-out infinite; /* the mock's still-working blink */
+}
+/* #s929: waiting on its own background work, until its next report — a still ring in the
+   working colour: not pulsing (it is idle), not the done grey (it will report again). */
+.agent-item.waiting .agent-dot {
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--kw);
 }
 @keyframes agentpulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .agent-item.running .agent-dot { animation: none; } }

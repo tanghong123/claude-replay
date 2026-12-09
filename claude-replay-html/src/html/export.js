@@ -1474,8 +1474,9 @@
     nav.style.display = "";
   }
 
-  // The "Agents ▾" menu: this session's sub-agents, **active first then done**, each in
-  // launch order (the server ships `children` in spawn order with a `running` flag). The
+  // The "Agents ▾" menu: this session's sub-agents, **active first, then waiting (#s929), then
+  // done**, each in launch order (the server ships `children` in spawn order with a `running`
+  // flag, and `waiting` on one waiting on its own background work). The
   // box is **always present** — a leaf sub-agent (no children of its own) shows it grayed
   // and non-interactive, so the control never appears/disappears between views. In a LIVE
   // session it shows even before any agent exists (#70): a spawn can arrive at any moment,
@@ -1559,14 +1560,18 @@
     if (label) label.textContent = n ? "Agents (" + n + ") ▾" : "Agents ▾";
     if (!n) { agentMenu(false); items.textContent = ""; return; }
     items.textContent = "";
+    // #s929: an agent waiting on its own background work (`waiting`, never with `running`) is
+    // neither active nor done: it has its group between them until its next report.
     var active = children.filter(function (c) { return c.running; });
-    var done = children.filter(function (c) { return !c.running; });
+    var waiting = children.filter(function (c) { return !c.running && c.waiting; });
+    var done = children.filter(function (c) { return !c.running && !c.waiting; });
     function section(label, list) {
       if (!list.length) return;
       items.appendChild(el("div", "agent-sec", label + " (" + list.length + ")"));
       list.forEach(function (c) {
         var href = "?session=" + encodeURIComponent(c.id);
-        var a = el("a", "agent-item" + (c.running ? " running" : ""));
+        var a = el("a", "agent-item" + (c.running ? " running" : c.waiting ? " waiting" : ""));
+        if (c.waiting) a.title = "Waiting on its own background work until its next report";
         a.href = href;
         a.appendChild(el("span", "agent-dot"));
         a.appendChild(el("span", "agent-name", c.title || c.id));
@@ -1579,6 +1584,7 @@
       });
     }
     section("Active", active);
+    section("Waiting", waiting);
     section("Completed", done);
   }
 

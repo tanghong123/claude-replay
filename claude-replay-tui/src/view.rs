@@ -524,10 +524,29 @@ impl View {
             .map(|(i, _)| i)
             .collect()
     }
-    /// `a` is offered only when this node has a running child (gated exactly like `s` on
+    /// The `a` popup's rows: THIS node's direct sub-agents still running, and those waiting on
+    /// their own background work until their next report (#s929, Hong's choice on #s919), each
+    /// with whether it waits. Block order. A waiting agent is not active (`active_children`
+    /// leaves it out), but it is not done either, so the popup lists it, marked waiting.
+    fn popup_agent_rows(&self) -> Vec<(crate::model::BlockIndex, bool)> {
+        let agents = crate::engine::build_sub_agents(&self.blocks);
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match &**b {
+                Block::SubAgent(sa) => match agents.get(&sa.agent_id).map(|m| m.status) {
+                    Some(crate::model::AgentStatus::Waiting) => Some((i, true)),
+                    Some(s) if s.is_terminal() => None,
+                    _ => Some((i, false)),
+                },
+                _ => None,
+            })
+            .collect()
+    }
+    /// `a` is offered only when this node has a running or waiting child (gated like `s` on
     /// `can_open_picker`), so a finished replay never shows a dead affordance.
     pub fn can_open_agents(&self) -> bool {
-        !self.active_agent_indices().is_empty()
+        !self.popup_agent_rows().is_empty()
     }
     pub fn open_agents_popup(&mut self) {
         if self.can_open_agents() {
@@ -541,7 +560,7 @@ impl View {
         self.agents_popup = None;
     }
     pub fn agents_popup_move(&mut self, dir: isize) {
-        let n = self.active_agent_indices().len();
+        let n = self.popup_agent_rows().len();
         if let (Some(sel), true) = (self.agents_popup, n > 0) {
             self.agents_popup = Some((sel as isize + dir).rem_euclid(n as isize) as usize);
         }
@@ -584,7 +603,7 @@ impl View {
 
     pub fn agents_popup_confirm(&mut self) -> Option<crate::model::BlockIndex> {
         let sel = self.agents_popup.take()?;
-        self.active_agent_indices().get(sel).copied()
+        self.popup_agent_rows().get(sel).map(|&(i, _)| i)
     }
     /// Hit-test a mouse click against the open `a` popup (a full-content-area overlay:
     /// header at row 0, one agent per row from row 1, footer at the bottom — mirrors
@@ -595,12 +614,12 @@ impl View {
         if self.agents_popup.is_none() {
             return PopupClick::None;
         }
-        let idxs = self.active_agent_indices();
+        let idxs = self.popup_agent_rows();
         let r = row as usize;
         if r >= 1 && r - 1 < idxs.len() {
             let i = r - 1;
             self.agents_popup = Some(i); // reflect the click in the highlight
-            return PopupClick::Descend(idxs[i]);
+            return PopupClick::Descend(idxs[i].0);
         }
         PopupClick::Border
     }
@@ -2010,17 +2029,26 @@ impl View {
         }
         // The `a` active-sub-agents popup.
         if let Some(sel) = self.agents_popup {
-            let rows: Vec<String> = self
-                .active_agent_indices()
+            let rows: Vec<(String, bool)> = self
+                .popup_agent_rows()
                 .iter()
-                .filter_map(|&i| self.subagent_at(i))
-                .map(|sa| {
+                .filter_map(|&(i, waiting)| self.subagent_at(i).map(|sa| (sa, waiting)))
+                .map(|(sa, waiting)| {
                     let id = if sa.agent_id.is_empty() {
                         sa.agent_type.clone()
                     } else {
                         sa.agent_id.clone()
                     };
-                    format!("{id}   {}   {}", sa.agent_type, sa.description)
+                    let row = format!("{id}   {}   {}", sa.agent_type, sa.description);
+                    // #s929: the word as well as the mark, so it reads without a legend.
+                    (
+                        if waiting {
+                            format!("{row}   waiting")
+                        } else {
+                            row
+                        },
+                        waiting,
+                    )
                 })
                 .collect();
             render_agents_popup(f, area, &rows, sel);
@@ -2037,10 +2065,11 @@ impl View {
 }
 
 /// The `a` popup: a full-content-area overlay (mirroring the session picker) — a header
-/// line naming the running count, one selectable row per running sub-agent (caret + a
-/// `⟳` spinner + id · type · description, the selected one highlighted full-width), and a
+/// line naming the running count (and the waiting one, when any wait), one selectable row per
+/// running sub-agent (caret + a `⟳` spinner + id · type · description, the selected one
+/// highlighted full-width) or waiting one (#s929: a still `◌` and the word "waiting"), and a
 /// key-hint footer. `↵`/click opens the selected agent; `Esc`/`a` closes.
-fn render_agents_popup(f: &mut Frame, area: Rect, rows: &[String], sel: usize) {
+fn render_agents_popup(f: &mut Frame, area: Rect, rows: &[(String, bool)], sel: usize) {
     use unicode_width::UnicodeWidthStr;
     let width = area.width as usize;
     let pad = |s: String| -> String {
@@ -2055,19 +2084,32 @@ fn render_agents_popup(f: &mut Frame, area: Rect, rows: &[String], sel: usize) {
         .fg(theme::fold_header())
         .bg(theme::user_bg());
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
+    let waiting = rows.iter().filter(|(_, w)| *w).count();
+    let running = rows.len() - waiting;
     lines.push(Line::from(Span::styled(
-        pad(format!(
-            " active sub-agents of this session — {} running",
-            rows.len()
-        )),
+        pad(if waiting > 0 {
+            format!(" active sub-agents of this session — {running} running · {waiting} waiting")
+        } else {
+            format!(" active sub-agents of this session — {running} running")
+        }),
         header,
     )));
-    for (i, r) in rows.iter().enumerate() {
-        let mark = if i == sel { "❯ ⟳ " } else { "  ⟳ " };
-        let style = if i == sel {
-            theme::agent().bg(theme::focus_bg())
+    for (i, (r, w)) in rows.iter().enumerate() {
+        let glyph = if *w { "◌" } else { "⟳" };
+        let mark = if i == sel {
+            format!("❯ {glyph} ")
+        } else {
+            format!("  {glyph} ")
+        };
+        let base = if *w {
+            theme::agent().add_modifier(Modifier::DIM)
         } else {
             theme::agent()
+        };
+        let style = if i == sel {
+            base.bg(theme::focus_bg())
+        } else {
+            base
         };
         lines.push(Line::from(Span::styled(pad(format!("{mark}{r}")), style)));
     }
@@ -4664,6 +4706,105 @@ mod tests {
         assert!(!done.can_open_agents());
         done.open_agents_popup();
         assert!(!done.agents_popup_open(), "gated when no active children");
+    }
+
+    /// #s929 (Hong's choice on #s919): a sub-agent whose report said it waits on its own
+    /// background work is listed in the `a` popup as WAITING until its next report — after the
+    /// running one in block order, with its own mark and word, and counted apart in the header —
+    /// while it stays out of the active count. Its later report that it finished drops it.
+    #[test]
+    fn agents_popup_lists_a_waiting_agent_as_waiting() {
+        use crate::model::{AgentStatus, SubAgent};
+        let mk = |id: &str| {
+            Block::SubAgent(SubAgent {
+                agent_id: id.into(),
+                tool_use_id: format!("t_{id}"),
+                agent_type: "gp".into(),
+                phase: None,
+                description: "d".into(),
+                prompt: "p".into(),
+                status: AgentStatus::AsyncLaunched,
+                result: None,
+                output_file: None,
+                blocks: vec![Block::UserText("x".into())],
+                subtree_cost: None,
+            })
+        };
+        let report = |id: &str, status| Block::AgentDone {
+            agent_id: id.into(),
+            agent_type: "gp".into(),
+            description: "d".into(),
+            status,
+            result: None,
+        };
+        let blocks = vec![
+            Block::UserText("root".into()),
+            mk("aRUN"),
+            mk("aWAIT"),
+            report("aWAIT", AgentStatus::Waiting),
+            mk("aDONE"),
+            report("aDONE", AgentStatus::Completed),
+        ];
+        let mut v = View::new(blocks.clone(), "t", true, FoldPolicy::default());
+        draw(&mut v, 80, 20);
+        assert_eq!(v.active_children(), 1, "waiting is not active");
+        v.open_agents_popup();
+        let buf = draw(&mut v, 80, 20);
+        assert!(
+            row(&buf, 0).contains("1 running · 1 waiting"),
+            "header: {:?}",
+            row(&buf, 0)
+        );
+        assert!(
+            row(&buf, 1).contains("⟳ aRUN") && !row(&buf, 1).contains("waiting"),
+            "running row: {:?}",
+            row(&buf, 1)
+        );
+        assert!(
+            row(&buf, 2).contains("◌ aWAIT") && row(&buf, 2).contains("waiting"),
+            "waiting row: {:?}",
+            row(&buf, 2)
+        );
+        assert!(
+            !(0..20).any(|r| row(&buf, r).contains("aDONE")),
+            "the ended agent is not listed"
+        );
+        assert_eq!(v.agents_popup_click(2), PopupClick::Descend(2));
+
+        // Only a waiting agent: the popup still opens on it, and says none is running.
+        let mut only = View::new(
+            vec![
+                Block::UserText("root".into()),
+                mk("aWAIT"),
+                report("aWAIT", AgentStatus::Waiting),
+            ],
+            "t",
+            true,
+            FoldPolicy::default(),
+        );
+        draw(&mut only, 80, 20);
+        assert_eq!(only.active_children(), 0);
+        assert!(only.can_open_agents(), "a waiting agent opens the popup");
+        only.open_agents_popup();
+        let buf = draw(&mut only, 80, 20);
+        assert!(
+            row(&buf, 0).contains("0 running · 1 waiting"),
+            "header: {:?}",
+            row(&buf, 0)
+        );
+
+        // Its next report says it finished: no longer listed.
+        let mut ended = blocks;
+        ended.push(report("aWAIT", AgentStatus::Completed));
+        let mut v = View::new(ended, "t", true, FoldPolicy::default());
+        v.open_agents_popup();
+        let buf = draw(&mut v, 80, 20);
+        assert!(
+            row(&buf, 0).contains("1 running") && !row(&buf, 0).contains("waiting"),
+            "header: {:?}",
+            row(&buf, 0)
+        );
+        assert!(!(0..20).any(|r| row(&buf, r).contains("aWAIT")));
     }
 
     /// The rendered footer of a descended view carries `↑ esc back` AND the key-hint run

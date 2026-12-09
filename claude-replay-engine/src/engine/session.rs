@@ -460,6 +460,7 @@ pub fn merged_children(
             agent_type: m.agent_type.clone(),
             phase: m.phase.clone(),
             running: !m.status.is_terminal(),
+            waiting: m.status == AgentStatus::Waiting,
         });
     }
     out
@@ -479,6 +480,12 @@ pub struct ChildMeta {
     /// `!spawn_status.is_terminal()`, cleared when a matching [`Block::AgentDone`] folds and set
     /// again by a call that resumed it ([`Block::resumed_agents`], #s912).
     pub running: bool,
+    /// Its latest report said it is waiting on its own background work ([`AgentStatus::Waiting`],
+    /// #s917), and nothing has put it back to work since (#s929, Hong's choice on #s919: waiting
+    /// until its next report). Never set with `running`, so every count of active agents stays
+    /// as it was; a report that it ended, or a resume, clears it. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 impl SessionMeta {
@@ -500,12 +507,17 @@ impl SessionMeta {
                 agent_type: sa.agent_type.clone(),
                 phase: sa.phase.clone(),
                 running: !sa.status.is_terminal(),
+                waiting: sa.status == AgentStatus::Waiting,
             }),
-            Block::AgentDone { agent_id, .. } if !agent_id.is_empty() => {
+            Block::AgentDone {
+                agent_id, status, ..
+            } if !agent_id.is_empty() => {
                 // Linear scan (children are few) so a duplicate id keeps today's block-walk
                 // behavior; a map lookup would collapse duplicates.
                 for c in self.children.iter_mut().filter(|c| &c.id == agent_id) {
                     c.running = false;
+                    // #s929: a report that it waits on its own work, until its next one.
+                    c.waiting = *status == AgentStatus::Waiting;
                 }
             }
             _ => {}
@@ -515,6 +527,7 @@ impl SessionMeta {
         for id in b.resumed_agents() {
             for c in self.children.iter_mut().filter(|c| c.id == id) {
                 c.running = true;
+                c.waiting = false;
             }
         }
     }

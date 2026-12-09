@@ -593,7 +593,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v127: #s928 — a backgrounded Bash result's absolute `outputFile` (v125's Qoder CLI result, the
 /// file in the CLI's temp folder for the project) is the command's `ToolUse::background_output`,
 /// as #s808's `backgroundOutputPath` is, which a page offers. A v126 fold has no path to offer.
-pub const FOLD_VERSION: u16 = 127;
+///
+/// v128: #s929 — a report that an agent is waiting on its own background work is the meta
+/// stream's `AgentEvent::Waiting`, and the header's child carries `waiting` from it until its next
+/// report or a resume, which the agent lists draw. A v127 stream records it as `Finished`, so its
+/// header holds the agent ended.
+pub const FOLD_VERSION: u16 = 128;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
@@ -758,6 +763,10 @@ pub enum AgentEvent {
     /// A finished agent put back to work (#s912, [`Block::resumed_agents`]): sets **every**
     /// spawn with this id running again, as `SessionMeta::push` does, until a later `Finished`.
     Resumed(AgentId),
+    /// A report that the agent is waiting on its own background work ([`AgentStatus::Waiting`],
+    /// #s917): clears **every** spawn with this id as `Finished` does, and marks it waiting until
+    /// its next `Finished`, `Waiting` or `Resumed` (#s929).
+    Waiting(AgentId),
 }
 
 /// Everything known about one sub-agent at spawn time.
@@ -859,13 +868,15 @@ impl MaterializedMeta {
                             // the meta through `merged_children`, not through this event (#241).
                             phase: None,
                             running: !s.status.is_terminal(),
+                            waiting: s.status == AgentStatus::Waiting,
                         });
                     }
                     for (k, id, ty) in spawn_keys(s) {
                         self.agent_ids.insert(k, (id, ty));
                     }
                 }
-                AgentEvent::Finished(id) => {
+                AgentEvent::Finished(id) | AgentEvent::Waiting(id) => {
+                    let waiting = matches!(e, AgentEvent::Waiting(_));
                     for c in self
                         .session_meta
                         .children
@@ -873,6 +884,7 @@ impl MaterializedMeta {
                         .filter(|c| &c.id == id)
                     {
                         c.running = false;
+                        c.waiting = waiting;
                     }
                 }
                 AgentEvent::Resumed(id) => {
@@ -883,6 +895,7 @@ impl MaterializedMeta {
                         .filter(|c| &c.id == id)
                     {
                         c.running = true;
+                        c.waiting = false;
                     }
                 }
             }
@@ -1096,6 +1109,56 @@ mod tests {
         assert_eq!(running, [true, true, false], "a1 resumed, a2 not");
         mm.push(&rec_agents(vec![AgentEvent::Finished("a1".into())]));
         assert!(mm.session_meta.children.iter().all(|c| !c.running));
+    }
+
+    /// #s929: `Waiting` ends every spawn with that id as `Finished` does and marks it waiting;
+    /// a resume clears the mark as it sets it running, a later `Waiting` sets it again, and a
+    /// `Finished` clears it for good. It is never running and waiting at once. (That the header
+    /// `SessionMeta::push` keeps agrees is the agents crate's `waiting_agents.rs`, from every resume
+    /// point.)
+    #[test]
+    fn waiting_marks_every_spawn_with_that_id_until_its_next_report_or_a_resume() {
+        let state = |mm: &MaterializedMeta| -> Vec<(bool, bool)> {
+            mm.session_meta
+                .children
+                .iter()
+                .map(|c| (c.running, c.waiting))
+                .collect()
+        };
+        let mut mm = MaterializedMeta::default();
+        mm.push(&rec_agents(vec![
+            AgentEvent::Spawned(spawn("a1", "t1", AgentStatus::AsyncLaunched)),
+            AgentEvent::Spawned(spawn("a1", "t2", AgentStatus::AsyncLaunched)),
+            AgentEvent::Spawned(spawn("a2", "t3", AgentStatus::AsyncLaunched)),
+            AgentEvent::Waiting("a1".into()),
+            AgentEvent::Waiting("ghost".into()),
+        ]));
+        assert_eq!(
+            state(&mm),
+            [(false, true), (false, true), (true, false)],
+            "both a1 spawns wait, a2 still runs"
+        );
+        mm.push(&rec_agents(vec![AgentEvent::Resumed("a1".into())]));
+        assert_eq!(state(&mm), [(true, false), (true, false), (true, false)]);
+        mm.push(&rec_agents(vec![
+            AgentEvent::Waiting("a1".into()),
+            AgentEvent::Finished("a2".into()),
+        ]));
+        assert_eq!(state(&mm), [(false, true), (false, true), (false, false)]);
+        mm.push(&rec_agents(vec![AgentEvent::Finished("a1".into())]));
+        assert_eq!(state(&mm), [(false, false), (false, false), (false, false)]);
+        // A spawn the fold already holds waiting (its report back-patched onto it) is born so.
+        let mut born = MaterializedMeta::default();
+        born.push(&rec_agents(vec![AgentEvent::Spawned(spawn(
+            "a3",
+            "t4",
+            AgentStatus::Waiting,
+        ))]));
+        assert_eq!(state(&born), [(false, true)]);
+        // The record round-trips through the cache's encoding.
+        let rec = rec_agents(vec![AgentEvent::Waiting("a1".into())]);
+        let back: MetaRecord = serde_json::from_slice(&serde_json::to_vec(&rec).unwrap()).unwrap();
+        assert_eq!(back, rec);
     }
 
     /// A spawn registers under BOTH keys, and one whose id has not arrived still registers
