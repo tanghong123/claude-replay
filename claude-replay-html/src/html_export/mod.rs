@@ -2771,6 +2771,7 @@ fn build_page(
        panel is anchored, and their menus opened underneath it. Tasks stays on the right, beside
        the panel it opens; it has no menu of its own to be covered. -->
   <div class="tbrow">
+    <button id="btn-turns" class="tbtn ticon" aria-expanded="false" aria-controls="sidebar" aria-label="Turns" title="Turns">☰</button>
     <div class="toolfilter">
       <button id="btn-tools" class="tbtn"><span class="tf-label">Filter ▾</span><span class="tf-prev" title="Previous match (N)">‹</span><span class="tf-next" title="Next match (n)">›</span><span class="tf-x" title="Clear filter">✕</span></button>
       <div id="toolmenu">

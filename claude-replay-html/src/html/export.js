@@ -3209,6 +3209,44 @@
     if (si) goToTurn(si.dataset.t);
   });
 
+  // #s957: on a phone (`PHONE_QUERY`) the side list is a layer the top bar's ☰ opens over the
+  // transcript (export.css), never a column beside it. A turn chosen there shuts it on the way to
+  // the turn; a tap beside it shuts it and is spent on that, as a scrim's would be. Open or shut is
+  // this page view's alone: nothing is stored. Off a phone the class is never set, so the column
+  // and its clicks are as they were.
+  var turnsBtn = $("btn-turns"), sidebarEl = $("sidebar");
+  var sideOpen = function () { return document.body.classList.contains("side-open"); };
+  function setSideOpen(on) {
+    if (sideOpen() === on) return;
+    document.body.classList.toggle("side-open", on);
+    if (turnsBtn) turnsBtn.setAttribute("aria-expanded", on ? "true" : "false");
+    if (!on || !sidebarEl) return;
+    // The scrollspy's own scrollIntoView did nothing while the list was not drawn: bring the
+    // current turn into the layer's view, moving the layer alone.
+    var act = turnlist.querySelector(".side-item.active");
+    if (!act) return;
+    var r = act.getBoundingClientRect(), s = sidebarEl.getBoundingClientRect();
+    if (r.top < s.top || r.bottom > s.bottom) sidebarEl.scrollTop += r.top - s.top - (s.height - r.height) / 2;
+  }
+  if (turnsBtn) turnsBtn.addEventListener("click", function () { setSideOpen(!sideOpen()); });
+  document.addEventListener("click", function (e) {
+    if (!sideOpen()) return;
+    var t = e.target;
+    if (!(t instanceof Element) || t.closest("#btn-turns")) return;
+    if (t.closest("#sidebar")) {
+      if (t.closest(".side-item, .side-epoch")) setSideOpen(false);
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    setSideOpen(false);
+  }, true);
+  if (typeof matchMedia === "function") {
+    var phoneMq = matchMedia(shared.PHONE_QUERY);
+    var offPhone = function () { if (!phoneMq.matches) setSideOpen(false); };
+    if (phoneMq.addEventListener) phoneMq.addEventListener("change", offPhone);
+  }
+
   var themeBtn = $("btn-theme");
   if (themeBtn) themeBtn.addEventListener("click", function () {
     var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";

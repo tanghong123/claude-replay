@@ -206,3 +206,15 @@ driven by `harness::phone` (emulated BEFORE the first load, since the page store
 default), `harness::pinch` and `harness::chrome_with`. `harness::finger_tap` delivers what a phone
 does for a tap — touch, then the compatibility mouse events and a click — on Linux too, where
 Chrome's synthesized tap stops at `touchend` (#366: two cases were red on every CI run for it).
+
+**The classic page on a phone** (`export.js`, `agent-replay --html`; #s957, walked on an iPhone 17 Pro
+upright): it has no phone layout of its own beyond this. Under `PHONE_QUERY` its 240px side list is
+no column (upright it left the transcript 114px, three characters of a diff a line): the transcript
+takes the width, and the list opens from the top bar's ☰ (`#btn-turns`, first in the second row) as
+a layer over the transcript, dimmed around by its own shadow. The layer never changes the
+transcript's width, so opening and shutting it re-measures nothing and moves no reader; shut, it is
+not drawn. A turn chosen in it shuts it on the way to the turn; a tap beside it shuts it and does
+nothing else. Open or shut is not stored. The query takes a phone held sideways too, where the
+column had read fine. The `viewRoot`/`page` rule is the app shell's modules', not this page's. Held
+by `a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer`. Its top
+bar's first row still runs past a 402px screen.
