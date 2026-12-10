@@ -1078,8 +1078,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   .mermaid-fence .mermaid-source, .mermaid-fence .cpy { min-height: 44px; min-width: 44px; }
   #btn-turns { display: inline-block; }
   #sidebar { display: none; }
+  /* `align-self: auto` undoes the column's `flex-start`. A fixed box keeps its self-alignment, and
+     with `flex-start` Safari sized the layer to its rows and, taller than the room between its
+     insets, moved it up to the screen's top: drawn over the bar and ☰, 1425px tall upright, never
+     scrolling (walked on an iPhone 17 Pro, #s957; Chrome does the same once the rows outnumber the
+     room). `auto` is `normal` for a fixed box, which stretches it from the bar's foot to the
+     screen's. */
   body.side-open #sidebar {
     display: flex; position: fixed; top: var(--topbar-h); bottom: 0; left: 0; z-index: 45;
+    align-self: auto;
     width: min(280px, 85vw); height: auto; padding: 14px 8px 14px 12px;
     overflow-y: auto; overscroll-behavior: contain;
     background: var(--bg); border-right: 1px solid var(--border);
