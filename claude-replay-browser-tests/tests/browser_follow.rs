@@ -23196,6 +23196,97 @@ fn app_shell_a_held_turn_tap_gives_way_to_the_reader() {
     assert_eq!(harness::eval(&tab, VIOLATIONS).as_str(), Some("[]"));
 }
 
+/// #s967 (the owner's decision s969): the session menu's row to the top, pressed while a tail-first
+/// open's head is still held (stage 1: the loading card stands for it, and nothing above the tail is
+/// a place to land). It is held as a turn tapped on its way is, the toast says so, and when the head
+/// lands the reader is taken to the session's first record at the transcript's very top, no longer
+/// following; a turn appended after it leaves them there.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_record() {
+    let _serial = serial();
+    let base = harness::base("tail-first-control-top");
+    let stores = harness::Stores::new(&base);
+    let path = stores.claude_session(
+        TAIL_SID,
+        &harness::long_session(60, harness::Shape::default()),
+    );
+    let m = harness::Monitor::spawn(harness::Kind::V1, 3971, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    m.pair(&tab);
+    harness::hold_the_head(&tab);
+    m.open(
+        &tab,
+        &format!("?ui=app&session={TAIL_SID}&tailBudget=8192&windowed=0"),
+    );
+    harness::until(
+        &tab,
+        "window.__headRequested >= 1 && !!document.querySelector('.transcript .turn.user') && !!document.querySelector('.turn.pending-head')",
+        "the tail drawn, the head asked for behind it and the loading card standing for it",
+        Duration::from_secs(20),
+        "JSON.stringify({ asked: window.__headRequested, turns: document.querySelectorAll('.transcript .turn.user').length })",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        harness::at_tail(&tab, harness::Surface::AppShell),
+        "a fresh open lands at the tail"
+    );
+    let s = harness::Surface::AppShell.scroller();
+    let read = format!("(function(){{ var s = {s}; var t = s.getBoundingClientRect().top; var u = document.querySelector('.virtual-window > [data-unit-index=\"0\"]'); return JSON.stringify({{ scrollTop: Math.round(s.scrollTop), first: u ? u.dataset.unitKey : null, firstTop: u ? Math.round(u.getBoundingClientRect().top - t) : null, from: u ? Number(u.dataset.unitFrom) : null, following: document.getElementById('jumpToBottom').getAttribute('aria-hidden') === 'true', toast: (document.getElementById('toast') || {{}}).textContent || '' }}); }})()");
+    tab.find_element("#sessionTitle")
+        .expect("the session's title")
+        .click()
+        .expect("press it");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "the session's menu to open",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    tab.find_element("#sessionCopyMenu [data-session-top]")
+        .expect("the session menu's row to the top")
+        .click()
+        .expect("press it");
+    std::thread::sleep(Duration::from_millis(400));
+    let held = harness::eval(&tab, &read);
+    harness::eval(&tab, "window.__releaseHead(); 1");
+    harness::until(
+        &tab,
+        HEAD_LANDED,
+        "the head to land",
+        Duration::from_secs(20),
+        OUTLINE_TURNS,
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    let landed: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
+    assert!(
+        landed["scrollTop"].as_i64().is_some_and(|t| t <= 2)
+            && landed["from"] == 0
+            && landed["firstTop"]
+                .as_i64()
+                .is_some_and(|t| (0..200).contains(&t))
+            && landed["following"] == false,
+        "once the head is here the reader is on the session's first record at the very top, no \
+         longer following (held: {held}; landed: {landed})"
+    );
+    harness::append(
+        &path,
+        &harness::user_at("a turn after the move to the top", &harness::now_minus(5)),
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    let after: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
+    assert!(
+        after["scrollTop"] == landed["scrollTop"]
+            && after["firstTop"] == landed["firstTop"]
+            && after["following"] == false,
+        "a turn appended after it leaves the reader where they are: {landed} -> {after}"
+    );
+    assert_eq!(harness::eval(&tab, VIOLATIONS).as_str(), Some("[]"));
+}
+
 /// #314: a reader who has scrolled up INSIDE the tail keeps their place when the head lands in
 /// front of it — the same unit at the same pixel, ±1 — because the engine moves their position
 /// with the index space (option A), and the landing is not a move of theirs: they stay unpinned.
