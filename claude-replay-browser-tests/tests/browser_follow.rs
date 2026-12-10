@@ -26044,6 +26044,204 @@ fn side_list_finger_follows_the_tail(name: &str, width: u32, height: u32, layer:
     );
 }
 
+/// A short classic session for the #s966 cases: four questions and answers, then a task (so the
+/// bar's Tasks menu is shown and `menuLabel` writes its label), its last records at `last`.
+fn classic_meta_world(name: &str, sid: &str, last: &str) -> std::path::PathBuf {
+    let base = harness::base(name);
+    let src = base.join(format!("{sid}.jsonl"));
+    let mut t = String::new();
+    for turn in 0..4u32 {
+        let ago = u64::from(20 - turn) * 60;
+        t += &harness::user_at(
+            &format!("question {turn}: read the gauge"),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        t += &harness::assistant_at(
+            "the gauge reads twelve",
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    t += &format!(
+        "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc0\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"calibrate the gauge\",\"description\":\"calibrate the gauge\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
+         {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc0\",\"content\":\"Task #1 created successfully: calibrate the gauge\"}}]}},\"timestamp\":\"{last}\"}}\n"
+    );
+    t += &harness::assistant_at("The task is queued.", last);
+    std::fs::write(&src, t).unwrap();
+    src
+}
+
+/// #s966, from the review of #s963: the server sends the classic page a meta record whenever the
+/// session's usage moves, and `renderMeta` emptied the session's bits and drew them again each
+/// time. On a live session the id, on a phone a tap target in the masthead and the only control
+/// that copies the transcript's path, was a new node every few seconds: a touch that began on one
+/// ended on none, and on iOS even a write that changes nothing costs a tap its click
+/// (`page-performance.md`). Upright on a phone, a tail record that moves the usage and nothing else
+/// the masthead or the bar shows (no prompt, no call, the last record's time) writes nothing to the
+/// session's bits, the title, the duration line or a menu's label (`menuLabel` compares, #s963), and
+/// the id is the node it was.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_tail_record_that_changes_no_classic_session_bit_writes_none() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let src = classic_meta_world(
+        "classic-meta-writes",
+        "39660000-0000-4000-8000-000000000966",
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 402, 874);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "!!document.querySelector('.session-header #sessionbits #sid') && !!document.querySelector('#sessionbits .sb-counts') && getComputedStyle(document.getElementById('tasknav')).display !== 'none' && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the session drawn, its bits in the masthead and its Tasks menu shown",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    // Every write from here on to the session's bits, the title, the duration line and the
+    // menus' labels.
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var reading = window.__s966read = function () { return JSON.stringify({ sid: document.getElementById('sid').textContent, cwd: (document.querySelector('#sessionbits .sb-cwd') || {}).textContent || null, counts: (document.querySelector('#sessionbits .sb-counts') || {}).textContent || null, title: document.getElementById('title').textContent, meta: document.getElementById('meta').textContent, labels: [...document.querySelectorAll('#topbar .tf-label')].map(function (l) { return l.textContent; }) }); };
+        var w = window.__s966 = { sid: document.getElementById('sid'), writes: [], usage: document.getElementById('usage').textContent, before: reading() };
+        var obs = window.__s966obs = new MutationObserver(function (ms) { ms.forEach(function (m) {
+            var t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+            w.writes.push(m.type + ' ' + (t ? (t.id ? '#' + t.id : t.className || t.tagName) : '?') + (m.attributeName ? ' @' + m.attributeName : ''));
+        }); });
+        var opts = { subtree: true, childList: true, characterData: true, attributes: true };
+        ['sessionbits', 'title', 'meta'].forEach(function (id) { obs.observe(document.getElementById(id), opts); });
+        document.querySelectorAll('#topbar .tf-label').forEach(function (l) { obs.observe(l, opts); });
+        return 'ok';
+    })()"#,
+    );
+    harness::append(
+        &src,
+        &harness::assistant_at("One more reading: still twelve.", &last),
+    );
+    harness::until(
+        &tab,
+        "document.getElementById('usage').textContent !== window.__s966.usage",
+        "the tail record's usage counted, from its meta record",
+        Duration::from_secs(15),
+        "document.getElementById('usage').textContent",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            &tab,
+            "(function(){ var w = window.__s966; window.__s966obs.takeRecords().forEach(function (m) { w.writes.push(m.type + ' (late)'); }); var s = document.getElementById('sid'); return JSON.stringify({ same: s === w.sid, attached: w.sid.isConnected, writes: w.writes, before: w.before, now: window.__s966read() }); })()",
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap();
+    assert!(
+        r["same"] == true && r["attached"] == true,
+        "the session id is the node it was, still on the page: {r}"
+    );
+    assert!(
+        r["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "nothing is written to the session's bits, the title, the duration line or a menu's label \
+         by a record that changes none of them: {r}"
+    );
+    assert!(
+        r["before"] == r["now"]
+            && r["now"].as_str().is_some_and(|n| n.contains("4 turns")
+                && n.contains("\"Tasks (")
+                && n.contains("39660000")),
+        "the id, the bits, the title, the duration line and the labels read as before: {r}"
+    );
+    drop(server);
+}
+
+/// #s966, from the review of #s963: the classic page's search box and the session's bits take
+/// their phone places (`placeSearch`, `placeBits`) when the window crosses `PHONE_QUERY`'s width,
+/// not only at the open. A loaded page in a desktop window, narrowed from 1280 to 760 and widened
+/// again: at 760 the box is in the bar's first row before the view buttons and the bits are in the
+/// masthead after the duration line; back at 1280 the box is before Tasks in the second row and the
+/// bits before the view buttons in the first, and the ☰ list opened at 760 is shut.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_classic_page_narrowed_to_a_phone_s_width_and_back_moves_its_search_and_session_bits() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let src = classic_meta_world(
+        "classic-resize-bits",
+        "39660000-0000-4000-8000-000000009661",
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::resize(&tab, 1280.0, 900.0);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "!!document.getElementById('sid') && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the session drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    let places = r#"(function(){
+        var rows = document.querySelectorAll('#topbar .tbrow'), box = document.querySelector('#topbar .searchbox'), bits = document.getElementById('sessionbits');
+        var nm = function (e) { return e ? (e.id || e.className) : null; };
+        return JSON.stringify({ vw: innerWidth, boxRow: [...rows].indexOf(box.parentElement), boxBefore: nm(box.nextElementSibling),
+            bits: rows[0].contains(bits) ? 'bar' : bits.parentElement.classList.contains('session-header') ? 'masthead' : 'elsewhere',
+            bitsAfter: nm(bits.previousElementSibling), bitsBefore: nm(bits.nextElementSibling),
+            sideOpen: document.body.classList.contains('side-open') });
+    })()"#;
+    let desktop = "(function(){ var p = JSON.parse(PLACES); return p.vw === 1280 && p.boxRow === 1 && p.boxBefore === 'tasknav' && p.bits === 'bar' && p.bitsBefore === 'btn-exp' && !p.sideOpen; })()".replace("PLACES", places);
+    let phone = "(function(){ var p = JSON.parse(PLACES); return p.vw === 760 && p.boxRow === 0 && p.boxBefore === 'btn-exp' && p.bits === 'masthead' && p.bitsAfter === 'meta' && p.bitsBefore === null; })()".replace("PLACES", places);
+    let facts = format!("JSON.stringify({places})");
+    harness::until(
+        &tab,
+        &desktop,
+        "1280 wide: the search box before Tasks in the second row, the bits in the first",
+        Duration::from_secs(5),
+        &facts,
+    );
+    harness::resize(&tab, 760.0, 900.0);
+    harness::until(
+        &tab,
+        &phone,
+        "760 wide: the search box in the first row before the view buttons, the bits in the masthead after the duration line",
+        Duration::from_secs(5),
+        &facts,
+    );
+    harness::eval(&tab, "document.getElementById('btn-turns').click(); 'ok'");
+    harness::until(
+        &tab,
+        "document.body.classList.contains('side-open')",
+        "the ☰ list opened at 760",
+        Duration::from_secs(5),
+        "document.body.className",
+    );
+    harness::resize(&tab, 1280.0, 900.0);
+    harness::until(
+        &tab,
+        &desktop,
+        "1280 again: the search box and the bits back in the bar where they were, the ☰ list shut",
+        Duration::from_secs(5),
+        &facts,
+    );
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
