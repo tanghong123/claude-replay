@@ -1125,7 +1125,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .brand, .searchbox .mag, .tbrow .tf-chev, .tbrow .tf-more, #btn-theme .tw { display: none; }
   #btn-theme { min-width: 0; padding: 5px 9px; }
   #qscopemenu { right: auto; left: 0; }
-  .toolfilter:has(> #btn-tools) { flex: 0 1 auto; min-width: 0; }
+  #filternav { flex: 0 1 auto; min-width: 0; }
   #btn-tools { max-width: 100%; }
   #btn-tools .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
