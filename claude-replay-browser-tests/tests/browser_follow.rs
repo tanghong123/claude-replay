@@ -25561,7 +25561,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         var qh = qr.width > 0 ? document.elementFromPoint(qr.left + qr.width / 2, qr.top + qr.height / 2) : null;
         var rows = document.querySelectorAll('#topbar .tbrow');
         return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out,
-            q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q },
+            q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q, fs: parseFloat(getComputedStyle(q).fontSize) },
             shown: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }),
             searchRow: [...rows].indexOf(document.querySelector('.searchbox').parentElement),
             brand: getComputedStyle(document.querySelector('#topbar .brand')).display });
@@ -25614,6 +25614,12 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             m["q"]["w"].as_i64().unwrap_or(0) >= 80,
             "with no query the search field has room to type in (80px at least): 402×874: {m}"
         );
+        // Safari zooms the page into a field drawn under 16px when it takes focus, and leaves the bar
+        // zoomed past the screen's edge after the keyboard goes (walked on an iPhone 17 Pro, #s963).
+        assert!(
+            m["q"]["fs"].as_f64().unwrap_or(0.0) >= 16.0,
+            "on a phone the search field is drawn at 16px at least, so focusing it zooms nothing: 402×874: {m}"
+        );
         // A finger on the field focuses it, and text goes in.
         harness::finger_tap(
             &tab,
@@ -25661,7 +25667,12 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         let (_browser, tab) = harness::chrome_tab();
         harness::phone(&tab, 874, 402);
         load(&tab);
-        check(&read(&tab), "874×402 sideways");
+        let m = read(&tab);
+        check(&m, "874×402 sideways");
+        assert!(
+            m["q"]["fs"].as_f64().unwrap_or(0.0) >= 16.0,
+            "on a phone the search field is drawn at 16px at least, so focusing it zooms nothing: 874×402: {m}"
+        );
     }
     {
         let (_browser, tab) = harness::chrome_tab();
