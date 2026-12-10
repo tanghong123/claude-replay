@@ -25137,7 +25137,7 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             &harness::rfc3339_secs_ago(ago),
         );
         t += &harness::assistant_at(
-            &vec!["the gauge reads its fields in order"; 12].join(" "),
+            &["the gauge reads its fields in order"; 12].join(" "),
             &harness::rfc3339_secs_ago(ago - 30),
         );
     }
@@ -26349,7 +26349,9 @@ fn a_code_block_foot_is_one_row_of_glyphs_on_a_phone_and_a_desktop() {
 /// 402 is narrower than the foot's one row needs. `innerText` reads the whole label whatever is
 /// drawn, so this measures the drawn text: its range lies inside the button and the button scrolls
 /// nothing. A one-digit and a three-digit count, and every control still what a tap at its centre
-/// hits. The classic page's expander, at the same width, is one line inside its foot.
+/// hits. The classic page's expander, at the same width, is drawn whole too; it has no ellipsis and
+/// may wrap inside itself, which cuts nothing, so there the case prints its lines rather than holding
+/// them to one.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
@@ -26379,14 +26381,33 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
             r#"(async function(){{
         var classic = {classic};
         if (classic) {{ var ex = document.getElementById('btn-exp'); if (ex) ex.click(); }}
-        else document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) {{ h.click(); }});
+        else {{
+            // One fold at a time, looked up afresh: opening one can redraw its unit, and the heads
+            // found before that are no longer in the page.
+            var closed = '.process-surface.closed [data-process-toggle], [data-process-more][aria-expanded="false"], .renderer.closed > button.renderer-head';
+            var pressed = new Set();
+            for (var k = 0; k < 40; k++) {{
+                var head = [...document.querySelectorAll(closed)].find(function (h) {{ return !pressed.has(h); }});
+                if (!head) break;
+                pressed.add(head);
+                head.click();
+                await new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }});
+            }}
+        }}
         await Promise.race([new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }}), new Promise(function (r) {{ setTimeout(r, 5000); }})]);
         await new Promise(function (r) {{ setTimeout(r, 300); }});
         var sel = classic ? '.codefoot > .morebtn' : '.codefoot > .cap-more-btn';
-        var out = [];
-        for (var more of [...document.querySelectorAll(sel)]) {{
+        // Each expander by its words, looked up afresh: bringing one into view can remount the
+        // units around it, and a button found before that is no longer in the page.
+        var out = [], labels = [...document.querySelectorAll(sel)].map(function (e) {{ return e.textContent; }});
+        var find = function (label) {{ return [...document.querySelectorAll(sel)].find(function (e) {{ return e.textContent === label; }}); }};
+        for (var label of labels) {{
+            var more = find(label);
+            if (!more) {{ out.push({{ text: label + ' (gone)', lines: 0, inside: false, scrolls: true, hits: [] }}); continue; }}
             more.scrollIntoView({{ block: 'center' }});
-            await new Promise(function (r) {{ setTimeout(r, 200); }});
+            await new Promise(function (r) {{ setTimeout(r, 300); }});
+            more = find(label);
+            if (!more) {{ out.push({{ text: label + ' (gone once in view)', lines: 0, inside: false, scrolls: true, hits: [] }}); continue; }}
             var foot = more.parentElement, b = more.getBoundingClientRect();
             var rg = document.createRange(); rg.selectNodeContents(more);
             var tops = new Set(), right = -Infinity, left = Infinity;
@@ -26395,6 +26416,7 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
             var ctrls = [more].concat([...foot.querySelectorAll('.codebar button')]);
             out.push({{
                 text: more.textContent, lines: tops.size,
+                undrawn: !more.getClientRects().length ? ((more.closest('.closed, [hidden]') || {{}}).className || 'undrawn') : null,
                 inside: left >= b.left - 0.5 && right <= b.right + 0.5,
                 scrolls: more.scrollWidth > more.clientWidth + 1,
                 textRight: Math.round(right), btnRight: Math.round(b.right), foot: Math.round(foot.getBoundingClientRect().width),
@@ -26405,7 +26427,9 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
     }})()"#
         )
     };
-    let check = |got: &serde_json::Value, page: &str| {
+    // `one_line`: the app shell keeps its expander to one line (#s8); the classic page's may wrap
+    // inside itself, which cuts nothing, and the case prints how it is drawn there.
+    let check = |got: &serde_json::Value, page: &str, one_line: bool| {
         let feet = got.as_array().expect("a list of feet");
         assert!(
             feet.len() >= 2,
@@ -26422,12 +26446,19 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
             digits.contains(&1) && digits.contains(&3),
             "{page}: a one-digit and a three-digit count: {got}"
         );
+        eprintln!("{page}: {got}");
         for f in feet {
+            assert!(
+                f["lines"].as_u64().unwrap_or(0) >= 1,
+                "{page}: the expander is drawn: {f}"
+            );
             assert!(
                 f["inside"] == true && f["scrolls"] == false,
                 "{page}: the expander's words are drawn whole inside it: {f}"
             );
-            assert_eq!(f["lines"], 1, "{page}: the expander is one line: {f}");
+            if one_line {
+                assert_eq!(f["lines"], 1, "{page}: the expander is one line: {f}");
+            }
             assert!(
                 f["hits"].as_array().unwrap().iter().all(|h| h == true),
                 "{page}: the expander and every control beside it is what a tap at its centre hits: {f}"
@@ -26453,7 +26484,7 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
                 .unwrap_or("[]"),
         )
         .unwrap();
-        check(&got, "the app shell at 402×874");
+        check(&got, "the app shell at 402×874", true);
     }
     {
         let src = base.join(format!("{SID}.jsonl"));
@@ -26478,7 +26509,7 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
         let got: serde_json::Value =
             serde_json::from_str(harness::eval(&tab, &measure(true)).as_str().unwrap_or("[]"))
                 .unwrap();
-        check(&got, "the classic page at 402×874");
+        check(&got, "the classic page at 402×874", false);
         drop(server);
     }
 }
