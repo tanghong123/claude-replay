@@ -77,8 +77,9 @@ pub fn spawn_chip(sa: &SubAgent) -> String {
 /// `… +N lines` marker (the full content isn't dumped into the transcript view).
 pub const WRITE_PREVIEW: usize = 10;
 
-/// Why an edit changed nothing (#s22): the call FAILED (or was interrupted), or the reader
-/// REJECTED it. A not-applied edit used to read exactly like an applied one — its diff and
+/// Why an edit may not have changed what its diff shows (#s22): the call FAILED, the reader
+/// REJECTED it, or the person STOPPED it while it ran (#s954), when it may have run in part. A
+/// not-applied edit used to read exactly like an applied one — its diff and
 /// `Added 1 line, removed 1 line` — with only a chip on its head to say otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotApplied {
