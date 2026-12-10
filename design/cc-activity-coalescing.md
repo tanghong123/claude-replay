@@ -34,11 +34,14 @@ breaks a span at Edit/Write/NotebookEdit and draws each expanded with its diff. 
 Claude app's grouping instead, on every surface: an Edit, MultiEdit, Write or NotebookEdit, and a
 Bash command whose result carries `bashEditDiff` (CC 2.1.270+; #s20 had lifted these out of the
 run), is a member of the run it happened in. The run's line names it ("edited 2 files, created 1
-file", and "N edits not applied" for one that changed nothing) and carries the run's change as
-`+N −N`, green and red (`present::run_changes`; the TUI's collapsed line, the pages' run head). A
-run made of NOTHING but edits — no thinking, no other call — is not a process: each edit stays a
-card of its own. Expanding a run shows each edit with its diff in the TUI; the pages start an
-edit closed (`FoldPolicy::pages_default`), its `+N −N` on its head and the diff one tap away.
+file", "N edits not applied" for one that changed nothing, and "N edits stopped" for one stopped
+once it may have started, #s956) and carries the run's change as `+N −N`, green and red
+(`present::run_changes`; the TUI's collapsed line, the pages' run head). A stopped edit may have
+run in part, so it is neither a change nor "not applied": it is counted apart and last ("edited 1
+file, 1 edit not applied, 2 edits stopped"), its file is not named as edited, and it adds nothing
+to `+N −N`. A run made of NOTHING but edits — no thinking, no other call — is not a process: each
+edit stays a card of its own. Expanding a run shows each edit with its diff in the TUI; the pages
+start an edit closed (`FoldPolicy::pages_default`), its `+N −N` on its head and the diff one tap away.
 
 **Transparent** (does NOT break, invisible to CC): attachment events
 (`edited_text_file` etc.) — CC's 22s span carries across one. replay keeps
