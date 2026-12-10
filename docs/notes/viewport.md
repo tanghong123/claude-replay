@@ -75,12 +75,17 @@ lasts a scroll update keeps the window's edge the reader heads toward (`keepLead
 units mounted at the edge at the estimate and measured taller used to be trimmed by the next update
 and mounted again by the glide, the window's first unit stepping back by one or two in an upward
 drag. The classic page
-has had the same glide since #s947, from the shared engine (`touchGlide: true`, `listenForGlides`), where
+has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), where
 the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the
 window's first unit never comes back down during an upward drag, is held apart on the same drags by
 `a_phone_slow_drag_keeps_the_classic_page_first_unit` (#s961): with the transcript a phone's
-width (#s957), drag 17 stepped it back by one (101→98→99) in every run until `keepLeadingEdge`. Reproducing a
+width (#s957), drag 17 stepped it back by one (101→98→99) in every run until `keepLeadingEdge`. The classic page hears touches at
+the window, so `touchGlide` is its test of a touch's target, `onTranscript` (#s955): a finger on the
+side list, the task panel, a menu or the image view starts no glide, and
+`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail` holds that. The drag helper's finger
+lands on the unit it measures, since upright the window's middle is in the side list (#s957). Both
+glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a
 measure that misses its estimate takes two things a headless Chrome does not give by itself: its
 fonts make a run of ordinary prose measure exactly what the per-kind means learned, so the case
 alternates answers of narrow and of wide letters; and the open's first window is sized by the seed

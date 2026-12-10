@@ -285,7 +285,8 @@ const ECHO_MS = 120;
  *  event before it may be still, and how far apart the two reads that confirm it are. A fling on
  *  iOS goes on for seconds after the finger lifts with no input behind it, only scroll events, and
  *  the main thread can go 100ms without delivering one while the glide carries on in the compositor,
- *  so quiet alone is not enough: two reads must agree. The app shell's own copy keeps the same two. */
+ *  so quiet alone is not enough: two reads must agree. The app shell's own glide imports these two
+ *  (#s955), so both pages time stillness alike. */
 const GLIDE_STILL_MS = 200;
 const GLIDE_STILL_READ_MS = 50;
 
@@ -592,7 +593,10 @@ class VirtualWindow {
     // #s947: the touch glide, for a page that asks for it (`touchGlide`). The app shell keeps its own
     // copy in its `Viewport` (#372, #s943) and does not ask, so every method below that reads the
     // glide reads it only where `glides` is set, and means for that page what it always did.
+    // `touchGlide` may be a test of a touch's target (#s955): only a finger moving what the frame
+    // scrolls starts a glide, where the frame's listeners hear more than that.
     this.glides = !!touchGlide;
+    this.glidesFrom = typeof touchGlide === "function" ? touchGlide : () => true;
     if (this.glides) this.listenForGlides();
   }
 
@@ -606,7 +610,11 @@ class VirtualWindow {
    *  honours a write: it ends the glide. Every finger on the glass is counted (`touching`), and every
    *  touch's end is heard at the window and on the element it began on, since one the page redraws
    *  under the finger is out of the page and its `touchend` reaches neither (#s431). Listeners go
-   *  through the frame, so on the classic page they are the window's. */
+   *  through the frame, so on the classic page they are the window's, and a finger moving its side
+   *  list, task panel, a menu or the image view would start a glide too: the corrections would go
+   *  into the pad while the document stood, and the tail and the estimates would wait for the lift.
+   *  So a move starts a glide only where the page's test of its target says it is on what the frame
+   *  scrolls (`glidesFrom`, #s955). */
   listenForGlides() {
     this.lastScrollAt = -1e9;
     this.touching = 0;
@@ -622,8 +630,8 @@ class VirtualWindow {
       }
     }, { passive: true, capture: true });
     for (const type of ["touchend", "touchcancel"]) addEventListener(type, touchEnded, { passive: true, capture: true });
-    this.frame.on("touchmove", () => {
-      if (this.touchGlide) return;
+    this.frame.on("touchmove", event => {
+      if (this.touchGlide || !this.glidesFrom(event.target)) return;
       this.touchGlide = true;
       // Still: the absorbed corrections are written back (one write, which sticks now), then
       // whatever waited for the reader to rest runs, the estimates first (#194).
@@ -2994,4 +3002,4 @@ function mountEverythingRequested(search) {
   }
 }
 
-export { mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView };
+export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView };

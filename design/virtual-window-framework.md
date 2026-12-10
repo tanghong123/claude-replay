@@ -531,7 +531,11 @@ the tail waited for good, #s431), and while it lasts:
   classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), while
   the app shell keeps its own copy in `Viewport`; on the classic page it is held by
   `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (its
-  first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit`, #s961). On the app
+  first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit`, #s961). There the
+  frame is the window, which hears every touch, so `touchGlide` is the page's test of a touch's
+  target (`onTranscript`, #s955): a finger moving the side list, the task panel, a menu or the image
+  view starts no glide (`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail`). Both
+  glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides
   with a turn against them on 1.344.0, none after).
