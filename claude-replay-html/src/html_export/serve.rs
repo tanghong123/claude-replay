@@ -171,7 +171,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // `relay` (where it came from, its task and note), where it was the person's prompt.
     // v37: #s895 — a turn's label reads as its card renders its Markdown (`**ready**` is
     // `ready`), so every turn opener's record is rendered again.
-    const RECORD_SCHEMA: u16 = 37;
+    // v38: #s954 — an edit or a write the person stopped while it ran (Cancelled) says "Stopped
+    // while it ran; may be partly applied" above its diff or preview, where it drew "Error: not
+    // applied" alone, so every record holding one is rendered again.
+    const RECORD_SCHEMA: u16 = 38;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

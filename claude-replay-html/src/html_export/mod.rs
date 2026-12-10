@@ -2067,9 +2067,11 @@ impl Emitter<'_> {
                     ) {
                         // #s22: an edit that changed nothing says why, in place of a diff that
                         // never happened — or, rejected by the reader, says so above the diff
-                        // they said no to. Neither carries a `+N`/`−N`: nothing changed.
+                        // they said no to. Neither carries a `+N`/`−N`: nothing changed. #s954: one
+                        // stopped while it ran says so above its diff, as a rejected one does, and
+                        // claims no count either: how much of it took is not recorded.
                         Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
-                        Some(NotApplied::Rejected(said)) => {
+                        Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                             body.push(json!({ "p": "note", "x": said }));
                             body.extend(diff_part(b).map(|(part, _, _)| part));
                         }
@@ -2105,7 +2107,7 @@ impl Emitter<'_> {
                             // #s22, as for an edit: a write that failed shows no preview of a
                             // file that was never written.
                             Some(NotApplied::Failed(reason)) => body.push(pre_part(&reason)),
-                            Some(NotApplied::Rejected(said)) => {
+                            Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
                                 body.push(json!({ "p": "note", "x": said }));
                                 if overwrite {
                                     body.extend(diff_part(b).map(|(part, _, _)| part));

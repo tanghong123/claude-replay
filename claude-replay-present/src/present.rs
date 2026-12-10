@@ -88,11 +88,32 @@ pub enum NotApplied {
     /// `User rejected update to <file>` — drawn ABOVE the proposed diff, as Claude Code draws it:
     /// the reader saw it and said no, and what they said no to is the point.
     Rejected(String),
+    /// [`STOPPED_WHILE_IT_RAN`] — drawn ABOVE the diff, as a rejection is (#s954): the person
+    /// stopped the call while it ran (Cancelled, #s949), so it may have run in part, and what it
+    /// was changing is what the reader needs to see.
+    Stopped(String),
 }
 
-/// What a file-changing call says in place of its summary when it changed nothing — `None` when
-/// it was applied, or recorded no outcome. `reason` is the result text the adapter kept for a
-/// failed edit (Claude's `<tool_use_error>`, a patch Codex rejected).
+impl NotApplied {
+    /// The words drawn above the change (its diff, or a fresh write's preview) when the change is
+    /// still shown: a rejected call's and a stopped one's. `None` for a failed or blocked call,
+    /// whose reason is drawn in place of the change.
+    pub fn above_the_change(&self) -> Option<&str> {
+        match self {
+            NotApplied::Rejected(said) | NotApplied::Stopped(said) => Some(said),
+            NotApplied::Failed(_) => None,
+        }
+    }
+}
+
+/// What an edit the person stopped while it ran says above its diff (#s954). It may have run in
+/// part, so it claims neither the change nor its absence.
+pub const STOPPED_WHILE_IT_RAN: &str = "Stopped while it ran; may be partly applied";
+
+/// What a file-changing call says in place of its summary when it changed nothing, or may not
+/// have changed all it meant to (stopped while it ran) — `None` when it was applied, or recorded
+/// no outcome. `reason` is the result text the adapter kept for a failed edit (Claude's
+/// `<tool_use_error>`, a patch Codex rejected).
 pub fn not_applied(
     name: &str,
     target: &str,
@@ -112,7 +133,12 @@ pub fn not_applied(
                 "User rejected {verb} to {target}"
             )))
         }
-        ToolStatus::Failed | ToolStatus::Cancelled => Some(NotApplied::Failed(match reason {
+        // #s954: stopped while it ran (Claude's `toolCallEnded` "stopped_during_run", an
+        // Antigravity step CANCELED): it may have run in part, so it keeps its diff under words
+        // saying so. The result text is not added: Claude's is the refusal sentence, which says the
+        // change was NOT written, the very claim this replaces.
+        ToolStatus::Cancelled => Some(NotApplied::Stopped(STOPPED_WHILE_IT_RAN.to_string())),
+        ToolStatus::Failed => Some(NotApplied::Failed(match reason {
             Some(r) if r.starts_with("Error") => r.to_string(),
             Some(r) => format!("Error: {r}"),
             None => "Error: not applied".to_string(),
@@ -676,15 +702,36 @@ mod tests {
             ))
         );
         assert_eq!(
-            not_applied(
-                "Write",
-                "x.md",
-                false,
-                Some(&ran(ToolStatus::Cancelled)),
-                None
-            ),
+            not_applied("Write", "x.md", false, Some(&failed), None),
             Some(NotApplied::Failed("Error: not applied".into()))
         );
+        // #s954: stopped while it ran, it may have run in part: its words go above the change,
+        // whatever result text it kept.
+        for reason in [
+            None,
+            Some("The user doesn't want to proceed with this tool use."),
+        ] {
+            for name in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+                let said = not_applied(
+                    name,
+                    "x.md",
+                    false,
+                    Some(&ran(ToolStatus::Cancelled)),
+                    reason,
+                );
+                assert_eq!(
+                    said,
+                    Some(NotApplied::Stopped(
+                        "Stopped while it ran; may be partly applied".into()
+                    )),
+                    "{name} {reason:?}"
+                );
+                assert_eq!(
+                    said.as_ref().and_then(NotApplied::above_the_change),
+                    Some("Stopped while it ran; may be partly applied")
+                );
+            }
+        }
         let declined = ran(ToolStatus::Declined);
         assert_eq!(
             not_applied("Edit", "x.rs", false, Some(&declined), None),

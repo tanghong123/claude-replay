@@ -908,7 +908,7 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                     execution.as_ref(),
                     None,
                 ));
-                if let Some(NotApplied::Rejected(said)) = &refused {
+                if let Some(said) = refused.as_ref().and_then(NotApplied::above_the_change) {
                     push_result_lines(said, &mut out);
                     write_numbered(write_content(diffs), token, None, hl, &mut out);
                     return out;
@@ -936,8 +936,9 @@ fn render_one(b: &Block, width: usize, hl: Hl) -> Vec<Line<'static>> {
                         .map(|(o, n)| diff_counts(o, n))
                         .fold((0usize, 0usize), |(a, d), (x, y)| (a + x, d + y))
                 };
-                if let Some(NotApplied::Rejected(said)) = &refused {
-                    // What the reader said no to, under the words saying so.
+                if let Some(said) = refused.as_ref().and_then(NotApplied::above_the_change) {
+                    // What the reader said no to (or what a call stopped while it ran was
+                    // changing, #s954), under the words saying so.
                     push_result_lines(said, &mut out);
                     render_diff(diffs, patch.as_deref(), token, hl, &mut out);
                     return out;
@@ -1284,7 +1285,9 @@ fn render_collapsed(b: &Block) -> Vec<Line<'static>> {
                     push_result_lines(&reason, &mut v);
                     return v;
                 }
-                Some(NotApplied::Rejected(said)) => push_result_lines(&said, &mut v),
+                Some(NotApplied::Rejected(said) | NotApplied::Stopped(said)) => {
+                    push_result_lines(&said, &mut v)
+                }
                 None => v.push(Line::styled(
                     format!("  ⎿ \u{a0}Wrote {n} lines to {target}"),
                     theme::result(),
