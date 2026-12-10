@@ -25066,7 +25066,26 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
             d["late"]
         ));
     }
+    // Once the view is still, what the glide absorbed into the top pad has been given back
+    // (`settleDebt`): the content holding still hides a pad left over, so the hop check alone would
+    // not see one. The last state's `debt` says it (a settle writes a state of its own; one with
+    // nothing to settle writes nothing, so that state's `glide` can be the glide's own and is not
+    // read here).
+    std::thread::sleep(Duration::from_millis(1500));
+    let last: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            &tab,
+            "(function(){ var s = window.__viewportHistory.states; var l = s[s.length - 1] || {}; return JSON.stringify({ cause: l.cause || null, debt: l.debt == null ? 0 : l.debt, glide: !!l.glide }); })()",
+        )
+        .as_str()
+        .unwrap_or("null"),
+    )
+    .unwrap_or(serde_json::Value::Null);
     let walk = walk.join("\n");
+    assert!(
+        last["debt"].as_f64() == Some(0.0),
+        "once the view is still the glide's pad debt is settled: {last}\n{walk}"
+    );
     eprintln!(
         "classic: {} of 60 hopped, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
         hops.len()

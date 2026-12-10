@@ -136,8 +136,9 @@ export class Viewport extends VirtualWindow {
     this.life = new AbortController();
     addEventListener("pagehide", () => this.remember(), { signal: this.life.signal });
     // #340: whether the view is still moving, by ANY means — a scroll event of any kind, or a
-    // finger on the glass — for `whenStill`. Kept here rather than in the engine: only this page
-    // makes a change that must wait for it (a tail-first open's head landing, #314).
+    // finger on the glass — for `whenStill`. This page keeps its own copy: the engine's
+    // (`touchGlide`, #s947) serves the classic page, and its GLIDE_STILL_MS and
+    // GLIDE_STILL_READ_MS are meant to equal STILL_MS and STILL_READ_MS here.
     this.lastScrollAt = -1e9;
     this.touching = 0;
     this.stillWaiters = [];
