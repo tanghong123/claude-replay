@@ -5245,7 +5245,22 @@ pub fn touch_drag_on(
     finger: i64,
     steps: u32,
 ) -> serde_json::Value {
+    touch_drag_from(tab, surface, None, finger, steps)
+}
+
+/// `touch_drag_on`, with the finger landing on the middle of the first element `from` selects on
+/// the classic page (#s955, the review of 214be0be): the side list's head, usage line and legend
+/// are no scroll boxes, so a finger dragging there pans the document as one on the transcript does.
+/// The drag is measured on the same unit, mid-screen.
+pub fn touch_drag_from(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    from: Option<&str>,
+    finger: i64,
+    steps: u32,
+) -> serde_json::Value {
     let classic = matches!(surface, Surface::Classic);
+    let from = serde_json::to_string(&from).unwrap();
     let scroller = surface.scroller();
     let units = match surface {
         Surface::Classic => "#stream [data-unit-key]",
@@ -5286,9 +5301,18 @@ pub fn touch_drag_on(
         window.__fingerWrites = 0; window.__dragDone = false;
         window.__drag = {{ key: key, top0: top0, finger: finger, drifts: drifts, topOf: topOf }};
         if (classic) {{ var ub = unit.getBoundingClientRect(); x = ub.left + ub.width / 2; }}
-        var target = classic ? (document.elementFromPoint(x, y) || unit) : s;
-        if (classic && target.closest('#sidebar, #taskpanel')) return 'the finger is not on the transcript';
-        var touch = function (cy) {{ return new Touch({{ identifier: 1, target: target, clientX: x, clientY: cy }}); }};
+        var from = {from}, fy = y, target;
+        if (from) {{
+            target = document.querySelector(from);
+            if (!target) return 'nothing matches ' + from;
+            var fb = target.getBoundingClientRect();
+            if (fb.width < 1 || fb.height < 1 || fb.bottom <= 0 || fb.top >= window.innerHeight) return from + ' is not on the screen: ' + JSON.stringify(fb);
+            x = fb.left + fb.width / 2; fy = fb.top + fb.height / 2;
+        }} else {{
+            target = classic ? (document.elementFromPoint(x, y) || unit) : s;
+            if (classic && target.closest('#sidebar, #taskpanel')) return 'the finger is not on the transcript';
+        }}
+        var touch = function (cy) {{ return new Touch({{ identifier: 1, target: target, clientX: x, clientY: cy - y + fy }}); }};
         var t0 = touch(y - finger / 2);
         target.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
         window.__fingerOn = true; window.__drag.t0 = performance.now();
@@ -5316,7 +5340,7 @@ pub fn touch_drag_on(
     assert_eq!(
         started.as_str(),
         Some("ok"),
-        "the drag could not start on {surface:?}"
+        "the drag could not start on {surface:?} from {from}"
     );
     until(
         tab,

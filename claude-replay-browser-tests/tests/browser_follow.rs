@@ -24974,8 +24974,9 @@ struct ClassicDrags {
 /// #s946's world on the classic page (`agent-replay --html`, the offline viewer): answers above the
 /// open in narrow and in wide letters, so a measure moves the sums both ways, opened on a phone
 /// (402×874) at its end and landed halfway up, then 60 slow upward drags as iOS runs them
-/// (`harness::touch_drag_on`). Both classic slow-drag cases read what this returns.
-fn classic_slow_drags(name: &str) -> ClassicDrags {
+/// (`harness::touch_drag_on`). The finger lands on the transcript, or with `from` on that element
+/// (`harness::touch_drag_from`, #s955). The classic slow-drag cases read what this returns.
+fn classic_slow_drags(name: &str, from: Option<&str>) -> ClassicDrags {
     let base = harness::base(name);
     let src = base.join("39460000-0000-4000-8000-000000000946.jsonl");
     let prose = |word: &str, n: usize| {
@@ -25031,7 +25032,7 @@ fn classic_slow_drags(name: &str) -> ClassicDrags {
     let (mut hops, mut flips, mut walk) = (Vec::new(), Vec::new(), Vec::new());
     let (mut taller, mut shorter, mut writes) = (0, 0, 0);
     for drag in 0..60 {
-        let d = harness::touch_drag_on(&tab, harness::Surface::Classic, 100, 18);
+        let d = harness::touch_drag_from(&tab, harness::Surface::Classic, from, 100, 18);
         assert!(!d.is_null(), "drag {drag} recorded nothing");
         let drifts: Vec<f64> = d["drifts"]
             .as_array()
@@ -25086,7 +25087,7 @@ fn classic_slow_drags(name: &str) -> ClassicDrags {
     .unwrap_or(serde_json::Value::Null);
     let walk = walk.join("\n");
     eprintln!(
-        "classic: {} of 60 hopped, {} first-unit steps back, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
+        "classic, finger from {from:?}: {} of 60 hopped, {} first-unit steps back, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
         hops.len(),
         flips.len()
     );
@@ -25124,7 +25125,7 @@ fn classic_slow_drags(name: &str) -> ClassicDrags {
 #[ignore = "needs a local Chrome"]
 fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone() {
     let _serial = serial();
-    let d = classic_slow_drags("slow-drag-estimates-classic");
+    let d = classic_slow_drags("slow-drag-estimates-classic", None);
     let (taller, shorter, writes, walk) = (d.taller, d.shorter, d.writes, &d.walk);
     assert!(
         d.last["debt"].as_f64() == Some(0.0),
@@ -25151,6 +25152,45 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
     );
 }
 
+/// #s955, from the review of 214be0be: the side list is a sticky column of the page, not a scroll
+/// box. Only its turn list scrolls, so a finger dragging its head, its usage lines under the list or
+/// its legend pans the document as one on the transcript does, and needs the glide as much. At 214be0be, which
+/// glided for no touch inside `#sidebar`, the reviewer's run of the classic slow drags with the
+/// finger on `.usage` hopped in 8 of 60, the engine writing 8 times under the finger (the #s947
+/// failure). The same drags as `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`,
+/// from the usage line, and the same claim.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone() {
+    let _serial = serial();
+    let d = classic_slow_drags("slow-drag-estimates-classic-side", Some("#sidebar .usage"));
+    let (taller, shorter, writes, walk) = (d.taller, d.shorter, d.writes, &d.walk);
+    assert!(
+        d.last["debt"].as_f64() == Some(0.0),
+        "once the view is still the glide's pad debt is settled: {}\n{walk}",
+        d.last
+    );
+    assert!(
+        taller > 0 && shorter > 0,
+        "the drags met measures that made the content above both taller and shorter than its \
+         estimate while the finger was down (taller {taller}, shorter {shorter}), or this case \
+         tests nothing:\n{walk}"
+    );
+    assert_eq!(
+        d.violations.as_deref(),
+        Some("[]"),
+        "no invariant broken over the drags"
+    );
+    assert!(
+        d.hops.is_empty(),
+        "every slow drag from the side list's usage line moves the classic page by the finger \
+         alone, within 2px, at each move and after the rest ({} of 60 hopped; the engine wrote \
+         {writes} times under the finger):\n{}",
+        d.hops.len(),
+        d.hops.join("\n")
+    );
+}
+
 /// #s961: on the classic page, during a slow upward drag, the window's first unit sometimes steps
 /// back by one. The same 60 drags as
 /// `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (through
@@ -25168,7 +25208,7 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
 #[ignore = "needs a local Chrome"]
 fn a_phone_slow_drag_keeps_the_classic_page_first_unit() {
     let _serial = serial();
-    let d = classic_slow_drags("slow-drag-first-unit-classic");
+    let d = classic_slow_drags("slow-drag-first-unit-classic", None);
     let (taller, shorter, walk) = (d.taller, d.shorter, &d.walk);
     assert!(
         taller > 0 && shorter > 0,
@@ -25849,8 +25889,9 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
 /// glide held its corrections in the pad, and the tail and the estimates waited for the lift, where
 /// before #s947 they waited only the intent window after the last touch. Upright at 402 wide the
 /// side list is a 240px column (#s957), so a thumb lands there easily. A finger that moved the side
-/// list and stays down past that window keeps nothing waiting: growth that lands meanwhile is
-/// followed with the finger still on the glass.
+/// list's turn list (one with more turns than it shows, which takes the pan itself and hands none to
+/// the document) and stays down past that window keeps nothing waiting: growth that lands meanwhile
+/// is followed with the finger still on the glass.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
@@ -25901,6 +25942,9 @@ fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
         if (!list) return 'no side list';
         var r = list.getBoundingClientRect();
         if (r.width < 40 || r.height < 120) return 'the side list is not on the screen: ' + JSON.stringify(r);
+        // A list with nothing to scroll hands the finger's pan to the document, which then needs
+        // the glide: this finger must be one the list itself takes.
+        if (list.scrollHeight - list.clientHeight < 60) return 'the side list has nothing to scroll: ' + list.scrollHeight + ' in ' + list.clientHeight;
         var x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 300);
         var target = document.elementFromPoint(x, y);
         if (!target || !target.closest('#sidebar')) return 'the finger is not on the side list';
