@@ -227,7 +227,9 @@ Pro: the layer at 0 and 1425px tall upright, over the bar, so ☰ took no tap an
 scrolled; a plain fixed box with the same insets sat right, and the sidebar moved out of its flex
 parent sat wrong. Chrome does the same once the rows outnumber the room (2364px for sixty turns). With
 `auto` (`normal` for a fixed box) it is 78 to 714, 636px, and a finger drag scrolls the list, not the
-page.
+page. On a touch screen a prompt's `{}` is drawn without a hover: shown only under a hovering
+pointer, it made WebKit spend a tap on a prompt beside the open list on the hover, with no click, so
+the list stayed open.
 
 **The classic page's top bar on a phone** (#s963): it keeps its two rows and its 78px, since the
 sticky turn bar and the page's `GOTO_Y`/`STICKY_Y` hang off that height. The search box moves to the
