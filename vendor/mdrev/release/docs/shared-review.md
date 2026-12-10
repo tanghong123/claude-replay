@@ -956,9 +956,18 @@ Its emails come from the host's CLI when one is logged in as that same
 account: `gh` for github.com (verified emails, which needs the `user:email`
 scope; a refusal says how to add it), `a1` — the corporate code host's CLI — for any other server, asked by the account it is logged in as, not by a host name the binary would carry. The
 email matches one of those emails, the account when it is an email, or the
-account's name. A greeting that names no account (the company GitLab greets
-by display name), no stored credential, or a store on a local path is
-unknown: the pairing goes ahead, marked unconfirmed. The agent's request asks
+account's name. The company's code host greets an ssh key by a person's name
+(`Welcome to Code, <name>!`), which several people may share, so that name
+counts as an account only through `a1` (#s4960): `a1`, logged in on this
+machine, must find exactly one person whose nickname or real name it is, and
+that person's email must be the `a1` login's. The account is then that email,
+and the pairing matches when its email is exactly that one. Any other email,
+several people with the name, an `a1` missing or not logged in, a person
+other than the login, or a list as long as `a1` prints (20, so one more may
+be missing) leave the greeting unknown, never a mismatch: the account is
+mdrev's inference rather than the server's word, so it can confirm an email
+but not refuse one. A greeting that names no account, no stored credential, or a store
+on a local path is unknown: the pairing goes ahead, marked unconfirmed. The agent's request asks
 the server at once, so it hears a mismatch while it can still ask its person
 again; the viewer's Confirm asks it again. The pairing records the check, the
 account and where they came from, and each push commit carries them as
@@ -1314,7 +1323,7 @@ A record is a JSON file, `records/<id>.json` in the store:
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.97",
+  "mdrev": "1.1.99",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
