@@ -5236,6 +5236,9 @@ pub fn touch_glide(tab: &headless_chrome::Tab, distance: i64) -> (Vec<i64>, i64)
 /// document scrolls: the screen is the window's box, the units are `#stream`'s, the touch lands on
 /// the element under the finger and bubbles to `window`, where the engine hears it and its `scroll`
 /// (`documentFrame`), and the engine's writes are to the scrolling element or `window.scrollTo`.
+/// The finger lands on the measured unit's middle, not the window's (#s955): on an upright phone
+/// the window's middle is in the side list (#s957), a finger there moves the side list and not the
+/// transcript, and the page's glide starts only for a finger on the transcript.
 pub fn touch_drag_on(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -5282,7 +5285,9 @@ pub fn touch_drag_on(
         var drifts = [];
         window.__fingerWrites = 0; window.__dragDone = false;
         window.__drag = {{ key: key, top0: top0, finger: finger, drifts: drifts, topOf: topOf }};
-        var target = classic ? (document.elementFromPoint(x, y) || document.body) : s;
+        if (classic) {{ var ub = unit.getBoundingClientRect(); x = ub.left + ub.width / 2; }}
+        var target = classic ? (document.elementFromPoint(x, y) || unit) : s;
+        if (classic && target.closest('#sidebar, #taskpanel')) return 'the finger is not on the transcript';
         var touch = function (cy) {{ return new Touch({{ identifier: 1, target: target, clientX: x, clientY: cy }}); }};
         var t0 = touch(y - finger / 2);
         target.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
