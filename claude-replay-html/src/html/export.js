@@ -2236,10 +2236,10 @@
     // #s947: the engine's touch glide (#372, #s943 on the app shell). A correction written under a
     // moving finger, or into a fling, is lost on iOS, and the page moved by a whole measure; the
     // engine absorbs it into the top pad instead and settles it once the view is still. The view
-    // this page saves keeps a DOM anchor, which the debt does not move. Only a finger moving the
-    // transcript glides (#s955): the side list, the task panel, a menu and the image view scroll
-    // boxes of their own, and the document stands while they move.
-    touchGlide: onTranscript,
+    // this page saves keeps a DOM anchor, which the debt does not move. Only a finger that pans the
+    // document glides (#s955, `pansDocument`): one the turn list, the task panel's list, a menu or
+    // the image view takes for itself leaves the document standing.
+    touchGlide: pansDocument,
     page: "classic",
   });
 
@@ -3947,6 +3947,22 @@
   var SCROLL_KEYS = { ArrowUp: 1, ArrowDown: 1, PageUp: 1, PageDown: 1, Home: 1, End: 1, " ": 1 };
   function onTranscript(t) {
     return !(t instanceof Element && t.closest("#sidebar, #taskpanel, #toolmenu, #agentmenu, #taskmenu, #artifactmenu, .lb-stage"));
+  }
+  // Does a finger dragging from `t` pan the document, and so need the engine's touch glide (#s955)?
+  // Not `onTranscript`: the side list and the task panel are columns of the page, not scroll boxes,
+  // so a drag on the side list's head, its usage lines or its legend pans the document as one on
+  // the transcript does (the review of 214be0be: 8 of 60 slow drags from the usage line hopped
+  // without the glide). Only their lists scroll, as do the top bar's menus, each with
+  // `overscroll-behavior: contain`, so each takes the pan while it has more to show than its
+  // height; one that fits hands it to the document. The image view's stage takes every touch
+  // (`touch-action: none`). Unsure, it glides: a glide the document did not need only makes the
+  // tail and the estimates wait for the lift, where a pan without one lets a correction move the
+  // page under the finger (#s947).
+  function pansDocument(t) {
+    if (!(t instanceof Element)) return true;
+    if (t.closest(".lb-stage")) return false;
+    var box = t.closest("#turnlist, #taskpanel .tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu");
+    return !box || box.scrollHeight <= box.clientHeight;
   }
   // As the image view takes them: no ⌘, Ctrl or ⌥ (a modified arrow scrolls the page under it).
   function pansImage(e) {

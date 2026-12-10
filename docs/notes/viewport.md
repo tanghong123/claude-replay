@@ -81,9 +81,14 @@ holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit
 window's first unit never comes back down during an upward drag, is held apart on the same drags by
 `a_phone_slow_drag_keeps_the_classic_page_first_unit` (#s961): with the transcript a phone's
 width (#s957), drag 17 stepped it back by one (101→98→99) in every run until `keepLeadingEdge`. The classic page hears touches at
-the window, so `touchGlide` is its test of a touch's target, `onTranscript` (#s955): a finger on the
-side list, the task panel, a menu or the image view starts no glide, and
-`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail` holds that. The drag helper's finger
+the window, so `touchGlide` is its test of a touch's target, `pansDocument` (#s955): does the pan
+move the document? The side list and the task panel are columns of the page, not scroll boxes, so a
+drag on the side list's head, usage lines or legend pans the document and glides
+(`a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone`; 8 of 60
+hopped without it). A finger on the turn list, the task panel's list or a menu while it has more to
+show than its height, or on the image view, moves that box alone and starts no glide
+(`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail`). Where unsure it glides: a glide
+the document did not need only makes the tail wait for the lift. The drag helper's finger
 lands on the unit it measures, since upright the window's middle is in the side list (#s957). Both
 glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a
 measure that misses its estimate takes two things a headless Chrome does not give by itself: its

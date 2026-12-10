@@ -4474,11 +4474,16 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| \(this\.glides && this\.touchGlide\);/, "…and a touch glide where the page asked for it");
   assert.match(src, /readerMoving\(\) \{\n    return this\.touching > 0 \|\| this\.inputOwnsPosition\(\) \|\|/, "…while the glide's own still test asks only the input");
   assert.doesNotMatch(vpSrc, /touchGlide:/, "the app shell keeps its own glide and does not ask the engine for one");
-  // #s955: on the classic page the frame is the window, which hears a finger on the side list, the
-  // task panel, a menu or the image view too: only a finger on the transcript starts a glide.
+  // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
+  // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
+  // finger that pans the document starts a glide.
   assert.match(src, /this\.frame\.on\("touchmove", event => \{\n      if \(this\.touchGlide \|\| !this\.glidesFrom\(event\.target\)\) return;/, "a move starts a glide only where the page's test of its target says so");
   const exportSrc = readFileSync(new URL("../../claude-replay-html/src/html/export.js", import.meta.url), "utf8");
-  assert.match(exportSrc, /\n    touchGlide: onTranscript,\n/, "…and the classic page's test is the transcript's (onTranscript)");
+  assert.match(exportSrc, /\n    touchGlide: pansDocument,\n/, "…and the classic page's test is whether the pan moves the document (pansDocument)");
+  // The review of 214be0be: the side list and the task panel are columns of the page, not scroll
+  // boxes, so only their lists, the menus while they overflow and the image view's stage are left out
+  // (a drag on the side list's usage lines pans the document, and hopped 8 of 60 times without it).
+  assert.match(exportSrc, /function pansDocument\(t\) \{\n\s*if \(!\(t instanceof Element\)\) return true;\n\s*if \(t\.closest\("\.lb-stage"\)\) return false;\n\s*var box = t\.closest\("#turnlist, #taskpanel \.tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu"\);\n\s*return !box \|\| box\.scrollHeight <= box\.clientHeight;\n\s*\}/, "…left out only for the boxes that scroll, while they have more to show, and the image view");
   // #s955: one pair of still timings for both pages' glides.
   assert.match(vpSrc, /\nconst STILL_MS = GLIDE_STILL_MS;\nconst STILL_READ_MS = GLIDE_STILL_READ_MS;\n/, "the app shell's still timings are the engine's");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\); this\.trace\("tail:deferred", \{\}\); return "deferred"; \}/, "…so a placement on the TAIL waits for them to rest (#165), and for the event of a move a transaction met unheard (#s481) — an anchor or a model position is written at once, since #196 stage 2: the correction it carries is the engine's own displacement, computed where the reader is now, and withholding it IS the displacement (#180)");
