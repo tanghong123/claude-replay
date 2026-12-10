@@ -3283,6 +3283,14 @@ mod tests {
             "toolCallEnded": "stopped_during_run"});
         let before = serde_json::json!({"toolDenialKind": "user-rejected",
             "toolDenialBeforeRun": true, "toolCallEnded": "stopped_before_run"});
+        // #s962: the write is longer than the closed preview, so its last line shows only when
+        // the write is drawn open: that is what tells the open drawing from the closed one.
+        let cap = crate::present::WRITE_PREVIEW;
+        let written: Vec<String> = std::iter::once("PROBE_S954_WRITE".to_string())
+            .chain((2..=cap + 2).map(|n| format!("line {n}")))
+            .chain(std::iter::once("PROBE_S962_TAIL".to_string()))
+            .collect();
+        let hidden = written.len() - cap;
         let lines = [
             r#"{"type":"user","message":{"role":"user","content":"rename the tern fields"}}"#
                 .to_string(),
@@ -3303,7 +3311,7 @@ mod tests {
             call(
                 "w1",
                 "Write",
-                serde_json::json!({"file_path": "/w/new.rs", "content": "PROBE_S954_WRITE"}),
+                serde_json::json!({"file_path": "/w/new.rs", "content": written.join("\n")}),
             ),
             result("w1", REFUSAL, during),
             r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Stopped."}]}}"#
@@ -3352,6 +3360,19 @@ mod tests {
         assert!(
             notes.len() == 2 && write.is_some_and(|w| notes[1] < w),
             "the open stopped write says so above its preview: {opened:#?}"
+        );
+        // #s962: drawn open, the write shows every line, past the closed preview's cap; drawn
+        // closed (above), it stops at the cap and counts the rest.
+        assert!(
+            at(&opened, "PROBE_S962_TAIL").is_some()
+                && !opened
+                    .iter()
+                    .any(|r| r.contains(&format!("+{hidden} lines"))),
+            "the open stopped write shows its whole content: {opened:#?}"
+        );
+        assert!(
+            !has("PROBE_S962_TAIL") && has(&format!("+{hidden} lines")),
+            "the closed stopped write shows only its preview: {rows:#?}"
         );
         assert!(
             !opened.iter().any(|r| r.contains("Wrote")),
