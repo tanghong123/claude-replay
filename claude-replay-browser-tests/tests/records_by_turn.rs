@@ -19,7 +19,7 @@
 //! for under one (#s758); 2698 for a fill held under a mouse's wheel and thumb, and 2694 for the
 //! pieces that waited going in in one pass (#s769); 2693 for a background read taking small turns
 //! together (#s785), and 2692 for a head read by turn that ends (#s789); 2708 for a still phone
-//! reader on placeholders as they fill (#s794).
+//! reader on placeholders as they fill (#s794); 3970 for the session menu's row to the top (#s967).
 
 mod harness;
 
@@ -858,6 +858,89 @@ fn a_turn_tapped_on_its_way_lands_at_once_and_is_read_first() {
         named.as_str(),
         Some("[\"Turn 5 \",\"5\"]"),
         "the subtitle and the Turns pane name it"
+    );
+    assert_eq!(
+        harness::eval(&tab, VIOLATIONS).as_str(),
+        Some("[]"),
+        "no invariant broken"
+    );
+}
+
+/// #s967 (the owner's decision s969): the session menu's row to the top, pressed at the end of a
+/// session whose head is out. The session's first unit is still a placeholder, and the press lands
+/// on it at once, at the transcript's very top, and lets go of the end; its turn is read first
+/// (`jumpOrFetch`). The head then goes in piece by piece around and below the reader, and they are
+/// still on the session's first record at the top, the placeholders filled, no invariant broken; a
+/// turn appended at the end leaves them there.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_control_to_the_top_lands_on_the_first_record_while_the_head_is_out() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = open(3970, "by-turn-control-top", &session(60), false, false, "");
+    harness::until(
+        &tab,
+        LAID_OUT,
+        "the placeholders laid out",
+        Duration::from_secs(10),
+        STATE,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        harness::at_tail(&tab, Surface::AppShell),
+        "the open lands at the tail"
+    );
+    let read = "(function(){ var s = document.querySelector('.transcript'), t = s.getBoundingClientRect().top; var u = document.querySelector('.virtual-window > [data-unit-index=\"0\"]'); return JSON.stringify({ scrollTop: Math.round(s.scrollTop), from: u ? Number(u.dataset.unitFrom) : null, placeholder: u ? u.classList.contains('unit-placeholder') : null, firstTop: u ? Math.round(u.getBoundingClientRect().top - t) : null, following: document.getElementById('jumpToBottom').getAttribute('aria-hidden') === 'true' }); })()";
+    let parse = |v: serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(v.as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    tab.find_element("#sessionTitle")
+        .expect("the session's title")
+        .click()
+        .expect("press it");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "the session's menu to open",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    tab.find_element("#sessionCopyMenu [data-session-top]")
+        .expect("the session menu's row to the top")
+        .click()
+        .expect("press it");
+    std::thread::sleep(Duration::from_millis(600));
+    let landed = parse(harness::eval(&tab, read));
+    assert!(
+        landed["scrollTop"].as_i64().is_some_and(|t| t <= 2)
+            && landed["from"] == 0
+            && landed["firstTop"].as_i64().is_some_and(|t| (0..200).contains(&t))
+            && landed["following"] == false,
+        "the press lands at once on the session's first unit at the very top, no longer following: \
+         {landed}, {}",
+        harness::eval(&tab, STATE)
+    );
+    release_until(&tab, WHOLE, "the whole head to arrive");
+    std::thread::sleep(Duration::from_millis(600));
+    let whole = parse(harness::eval(&tab, read));
+    assert!(
+        whole["scrollTop"].as_i64().is_some_and(|t| t <= 2)
+            && whole["from"] == 0
+            && whole["placeholder"] == false
+            && whole["firstTop"] == landed["firstTop"]
+            && whole["following"] == false,
+        "the first record stays at the top while the head fills in: {landed} -> {whole}"
+    );
+    harness::append(
+        &path,
+        &harness::user_at("a turn after the move to the top", &harness::now_minus(5)),
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    let after = parse(harness::eval(&tab, read));
+    assert!(
+        after["scrollTop"] == whole["scrollTop"]
+            && after["firstTop"] == whole["firstTop"]
+            && after["following"] == false,
+        "a turn appended at the end leaves the reader where they are: {whole} -> {after}"
     );
     assert_eq!(
         harness::eval(&tab, VIOLATIONS).as_str(),
