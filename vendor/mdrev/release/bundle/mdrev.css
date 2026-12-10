@@ -1360,8 +1360,8 @@
 .mdrev-host .ann-whole-new-session, .mdrev-host .ann-whole-drop {border:1px solid var(--rule);font:inherit;color:var(--ink-soft);cursor:pointer;white-space:nowrap;background:0 0;border-radius:6px;flex:none;padding:4px 8px;font-size:12px}
 .mdrev-host .ann-whole-new-session:hover {color:var(--accent);border-color:var(--accent)}
 .mdrev-host .ann-whole-drop:hover, .mdrev-host .ann-whole-drop.ann-drop-armed {color:var(--danger,#c0392b);border-color:var(--danger,#c0392b)}
-.mdrev-host .ann-whole-panel.ann-chat {width:360px;height:var(--ann-whole-h);border-radius:14px;max-height:none}
-.mdrev-host .ann-chat .ann-whole-head {padding:10px 12px;font-size:13px}
+.mdrev-host .ann-whole-panel.ann-chat {width:360px;height:var(--ann-whole-h);border-radius:14px;max-height:none;overflow:hidden auto}
+.mdrev-host .ann-chat .ann-whole-head {z-index:1;background:var(--bg);padding:10px 12px;font-size:13px;position:sticky;top:0}
 .mdrev-host .ann-chat-list {background:var(--bg-soft,var(--bg));flex-direction:column;flex:1;gap:10px;min-height:0;padding:12px;display:flex;overflow-y:auto}
 .mdrev-host .ann-chat-empty {text-align:center;color:var(--ink-faint);margin:auto 8px;font-size:12.5px;line-height:1.6}
 .mdrev-host .ann-chat-msg {flex-direction:column;gap:3px;max-width:85%;display:flex}
@@ -1886,6 +1886,78 @@
 .mdrev-host .agent-outcome-status {color:var(--warn,#b45309);margin-bottom:4px;font-weight:600}
 .mdrev-host .agent-outcome-tip {color:var(--ink);line-height:1.45}
 .mdrev-host .agent-outcome>.agent-pair-field {margin-top:6px}
+.mdrev-host .agent-outcome-offer {gap:7px;margin-top:2px;display:grid}
+.mdrev-host .agent-outcome-acts {flex-wrap:wrap;align-items:center;gap:6px 10px;display:flex}
+.mdrev-host .agent-outcome-act {font:inherit;color:var(--bg);background:var(--accent);cursor:pointer;overflow-wrap:anywhere;text-align:left;border:0;border-radius:6px;max-width:100%;padding:4px 12px;font-size:12px;font-weight:600}
+.mdrev-host .agent-outcome-act:hover {opacity:.88}
+.mdrev-host .agent-outcome-act:disabled, .mdrev-host .agent-outcome-not-now:disabled {opacity:.4;cursor:default}
+.mdrev-host .agent-outcome-not-now {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;padding:0;font-size:12px;text-decoration:underline}
+.mdrev-host .agent-outcome-into {gap:3px;display:grid}
+.mdrev-host .agent-outcome-into>span {color:var(--ink-soft)}
+.mdrev-host .agent-outcome .agent-outcome-until {text-align:left;margin:0}
+.mdrev-host .agent-outcome-press {margin-top:7px;font-weight:600;line-height:1.45}
+.mdrev-host .agent-outcome-press[data-result=failed], .mdrev-host .agent-outcome-press[data-result=refused], .mdrev-host .agent-outcome-press[data-result=unknown] {color:var(--warn,#b45309)}
+.mdrev-host .agent-outcome-bar {background:var(--rule);border-radius:3px;height:5px;margin-top:5px;overflow:hidden}
+.mdrev-host .agent-outcome-bar>span {background:var(--accent);height:100%;transition:width .4s;display:block}
+.mdrev-host .agent-outcome-by-hand {margin-top:8px}
+.mdrev-host .agent-outcome-by-hand>summary {cursor:pointer;color:var(--ink-soft)}
+.mdrev-host .agent-outcome-by-hand>.agent-outcome-tip {margin-top:5px}
+@media (pointer:coarse),(width<=600px) {
+.mdrev-host .agent-outcome-act {padding:10px 16px;min-height:44px!important}
+.mdrev-host .agent-outcome-not-now {padding:11px 0;min-height:44px!important}
+.mdrev-host .agent-outcome-into input {padding:8px;font-size:16px}
+.mdrev-host .agent-outcome-by-hand>summary {padding:8px 0}
+.mdrev-host .folder-field-choose, .mdrev-host .folder-picker button, .mdrev-host .folder-field-suggest button, .mdrev-host .agent-new-session {min-height:44px!important}
+.mdrev-host .folder-picker-naming>input, .mdrev-host .folder-picker-field>input {padding:8px;font-size:16px}
+}
+.mdrev-host .agent-outcome-into input {font:12px var(--mono,ui-monospace, monospace);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;min-width:0;padding:5px 7px}
+.mdrev-host .folder-field-row {align-items:stretch;gap:6px;display:flex}
+.mdrev-host .folder-field-row>input {flex:auto}
+.mdrev-host .folder-field-choose {white-space:nowrap}
+.mdrev-host .folder-field-suggest {border:1px solid var(--rule-soft);background:var(--bg);border-radius:8px;margin:2px 0 0;padding:4px;list-style:none;box-shadow:0 6px 16px #0000001a}
+.mdrev-host .folder-field-suggest button {width:100%;font:12px var(--mono,ui-monospace, monospace);color:var(--ink);text-align:left;cursor:pointer;background:0 0;border:0;border-radius:5px;align-items:center;gap:7px;padding:4px 8px;display:flex}
+.mdrev-host .folder-field-suggest button:hover, .mdrev-host .folder-field-suggest button.is-at {background:var(--bg-soft)}
+.mdrev-host .folder-field-target, .mdrev-host .folder-picker-target {color:var(--ink-soft);overflow-wrap:anywhere;font-size:11.5px}
+.mdrev-host .folder-field-target.is-warn, .mdrev-host .folder-picker-target.is-warn, .mdrev-host .folder-picker-note.is-warn {color:var(--warn,#b45309)}
+.mdrev-host .folder-picker {color:var(--ink);background:var(--bg);border:1px solid var(--rule-soft);border-radius:10px;gap:8px;margin-top:6px;padding:10px;display:grid;box-shadow:0 8px 24px #0000001f}
+.mdrev-host .folder-picker-head {justify-content:space-between;align-items:center;gap:8px;display:flex}
+.mdrev-host .folder-picker-title {font-weight:600}
+.mdrev-host .folder-picker-close {font:inherit;color:var(--ink-soft);cursor:pointer;background:0 0;border:0;border-radius:5px;padding:2px 6px;font-size:16px;line-height:1}
+.mdrev-host .folder-picker-close:hover {background:var(--bg-soft)}
+.mdrev-host .folder-picker-places {flex-wrap:wrap;gap:5px;display:flex}
+.mdrev-host .folder-picker-place {font:inherit;text-overflow:ellipsis;white-space:nowrap;max-width:100%;color:var(--ink);background:var(--bg-soft);border:1px solid var(--rule-soft);cursor:pointer;border-radius:999px;padding:3px 9px;font-size:11.5px;overflow:hidden}
+.mdrev-host .folder-picker-place.is-here {color:var(--accent);border-color:var(--accent)}
+.mdrev-host .folder-picker-crumbs {font:12px var(--mono,ui-monospace, monospace);background:var(--bg-soft);border-radius:6px;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px;display:flex}
+.mdrev-host .folder-picker-crumb {align-items:center;gap:2px;min-width:0;display:inline-flex}
+.mdrev-host .folder-picker-crumb>button {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;border-radius:4px;padding:1px 3px}
+.mdrev-host .folder-picker-crumb>button:disabled {color:var(--ink);cursor:default;font-weight:600}
+.mdrev-host .folder-picker-sep {color:var(--ink-faint)}
+.mdrev-host .folder-picker-up {font:inherit;color:var(--ink-soft);border:1px solid var(--rule-soft);cursor:pointer;background:0 0;border-radius:5px;margin-left:auto;padding:1px 6px;font-size:11.5px}
+.mdrev-host .folder-picker-list {border:1px solid var(--rule-soft);border-radius:8px;outline:none;max-height:13rem;margin:0;padding:3px;list-style:none;overflow-y:auto}
+.mdrev-host .folder-picker-list:focus-visible {border-color:var(--accent)}
+.mdrev-host .folder-picker-item>button {width:100%;font:inherit;color:var(--ink);text-align:left;cursor:pointer;background:0 0;border:0;border-radius:5px;align-items:center;gap:7px;padding:5px 8px;display:flex}
+.mdrev-host .folder-picker-item.is-at>button {background:var(--bg-soft)}
+.mdrev-host .folder-picker-name {text-overflow:ellipsis;white-space:nowrap;flex:auto;min-width:0;overflow:hidden}
+.mdrev-host .folder-picker-icon {border:1.5px solid var(--ink-faint);border-radius:2px;flex:none;width:14px;height:10px;margin-top:2px;position:relative}
+.mdrev-host .folder-picker-icon:before {content:"";border:1.5px solid var(--ink-faint);border-bottom:0;border-radius:2px 2px 0 0;width:6px;height:3px;position:absolute;top:-4px;left:-1.5px}
+.mdrev-host .folder-picker-tag {color:var(--ink-soft);background:var(--bg-soft);border:1px solid var(--rule-soft);border-radius:999px;flex:none;padding:0 6px;font-size:10.5px}
+.mdrev-host .folder-picker-tag.is-warn {color:var(--warn,#b45309);border-color:currentColor}
+.mdrev-host .folder-picker-note {color:var(--ink-soft);padding:8px}
+.mdrev-host .folder-picker-new {display:flex}
+.mdrev-host .folder-picker-add {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;padding:0;font-size:12px;text-decoration:underline}
+.mdrev-host .folder-picker-add:disabled {opacity:.4;cursor:default}
+.mdrev-host .folder-picker-naming {align-items:center;gap:8px;width:100%;display:flex}
+.mdrev-host .folder-picker-naming>input, .mdrev-host .folder-picker-field>input {min-width:0;font:12px var(--mono,ui-monospace, monospace);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;flex:auto;padding:5px 7px}
+.mdrev-host .folder-picker-field {gap:3px;display:grid}
+.mdrev-host .folder-picker-field>span {color:var(--ink-soft)}
+.mdrev-host .folder-picker-acts {justify-content:flex-end;align-items:center;gap:14px;display:flex}
+@media (width<=600px) {
+.mdrev-host .folder-picker {z-index:90;max-height:calc(var(--mdv-app-h,100vh) * .82);padding:14px 14px calc(14px + var(--mdv-edge-b));border-radius:14px 14px 0 0;margin:0;position:fixed;bottom:0;left:0;right:0;overflow-y:auto;box-shadow:0 -10px 30px #0003}
+.mdrev-host .folder-picker-list {max-height:calc(var(--mdv-app-h,100vh) * .4)}
+}
+.mdrev-host .agent-panel-place {border:1px solid var(--rule-soft);border-radius:8px;margin:8px 0;padding:8px 10px}
+.mdrev-host .agent-panel-place-line {margin:0 0 4px;font-weight:600}
+.mdrev-host .agent-panel-place>.agent-pair-field {margin-top:6px}
 .mdrev-host .agent-new-branch-form {flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;display:flex}
 .mdrev-host .agent-new-branch-form>input {flex:10em;min-width:0}
 .mdrev-host .agent-new-branch-form>.new-branch-refused {overflow-wrap:anywhere;flex:100%}
@@ -1941,9 +2013,15 @@
 .mdrev-host .agent-panel-doing {overflow-wrap:anywhere;margin:0 0 8px;font-weight:600}
 .mdrev-host .agent-pair-copy-first {gap:7px;display:grid}
 .mdrev-host .agent-pair-copy-first .agent-pair-note {text-align:left;overflow-wrap:anywhere;margin:0;line-height:1.5}
-.mdrev-host .agent-copy-first-make {font:inherit;color:var(--bg);background:var(--accent);cursor:pointer;border:0;border-radius:7px;justify-self:start;margin-top:2px;padding:6px 14px;font-size:12.5px;font-weight:600}
-.mdrev-host .agent-copy-first-make:hover {opacity:.88}
-.mdrev-host .agent-copy-first-make:disabled {opacity:.4;cursor:default}
+.mdrev-host .agent-copy-first-make, .mdrev-host .agent-copy-first-open {font:inherit;color:var(--bg);background:var(--accent);cursor:pointer;border:0;border-radius:7px;justify-self:start;margin-top:2px;padding:6px 14px;font-size:12.5px;font-weight:600}
+.mdrev-host .agent-copy-first-make:hover, .mdrev-host .agent-copy-first-open:hover {opacity:.88}
+.mdrev-host .agent-copy-first-make:disabled, .mdrev-host .agent-copy-first-open:disabled {opacity:.4;cursor:default}
+.mdrev-host .agent-pair-made-before {text-align:left;overflow-wrap:anywhere;margin:0;font-weight:600;line-height:1.5}
+.mdrev-host .agent-copy-first-another {font:inherit;color:var(--accent);cursor:pointer;background:0 0;border:0;justify-self:start;padding:4px 0;font-size:12.5px;text-decoration:underline}
+.mdrev-host .agent-copy-first-another:disabled {opacity:.4;cursor:default}
+@media (pointer:coarse) {
+.mdrev-host .agent-copy-first-another {padding:11px 0}
+}
 .mdrev-host .agent-pair-made {overflow-wrap:anywhere;margin:0 0 9px;font-weight:600}
 @media (width<=600px) {
 .mdrev-host .agent-chip-wrap>.agent-panel {top:calc(var(--mdv-bar-h,56px) + 6px);width:auto;max-height:calc(var(--mdv-app-h,100vh) - var(--mdv-bar-h,56px) - 24px);position:fixed;left:8px;right:8px;overflow-y:auto}

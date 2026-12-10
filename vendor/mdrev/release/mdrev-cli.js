@@ -534,8 +534,42 @@ function walkNote(map3, note, revDate) {
   }
   return out;
 }
+var birthsCache = /* @__PURE__ */ new WeakMap();
+function birthsOf(map3) {
+  let births = birthsCache.get(map3);
+  if (births)
+    return births;
+  births = /* @__PURE__ */ new Map();
+  const present = /* @__PURE__ */ new Set();
+  const movedAway = /* @__PURE__ */ new Set();
+  map3.steps.forEach((step, i) => {
+    const destinations = new Set(step.moves.values());
+    for (const source of step.moves.keys())
+      movedAway.add(source);
+    for (const [path2, blob] of step.entries) {
+      if (blob !== "" && !present.has(path2) && !destinations.has(path2) && movedAway.has(path2)) {
+        const list4 = births.get(path2);
+        if (list4)
+          list4.push(i);
+        else
+          births.set(path2, [i]);
+      }
+    }
+    for (const [path2, blob] of step.entries) {
+      if (blob === "")
+        present.delete(path2);
+      else {
+        present.add(path2);
+        movedAway.delete(path2);
+      }
+    }
+  });
+  birthsCache.set(map3, births);
+  return births;
+}
 function namesOf(map3, path2) {
   const { steps } = map3;
+  const births = birthsOf(map3);
   const out = [];
   let name = path2;
   let until = null;
@@ -548,11 +582,16 @@ function namesOf(map3, path2) {
         break;
       }
     }
-    if (before === void 0)
+    if (before !== void 0) {
+      out.push({ name, since: i, until });
+      name = before;
+      until = i;
       continue;
-    out.push({ name, since: i, until });
-    name = before;
-    until = i;
+    }
+    if (i > 0 && births.get(name)?.includes(i)) {
+      out.push({ name, since: i, until });
+      return out;
+    }
   }
   out.push({ name, since: null, until });
   return out;
@@ -698,10 +737,23 @@ var CatFile = class {
     });
   }
 };
-function walkBranch(name, steps) {
+function walkBranch(name, steps, windows, bornPresent) {
+  const born = windows[windows.length - 1];
+  if (name === null && born.since === null)
+    return null;
+  let has = bornPresent;
   for (const step of steps) {
     if (!step)
       continue;
+    if (name === null) {
+      const blob = step.entries.get(born.name);
+      if (blob === void 0)
+        continue;
+      if (blob !== "" && !has)
+        name = born.name;
+      has = blob !== "";
+      continue;
+    }
     const to = step.moves.get(name);
     if (to !== void 0)
       name = to;
@@ -879,7 +931,11 @@ var GitBlobSource = class {
     rev = this.standing(rev);
     if (rev === WORKTREE2)
       return readFile(join(this.repoRoot, path2), "utf8");
-    const name = await this.nameAt(rev, path2) ?? path2;
+    const placed2 = await this.nameAt(rev, path2);
+    if (placed2 === null && (await this.renameCache()).absent.has(`${rev}\0${path2}`)) {
+      throw new GitError(`no such document at that revision: ${path2} at ${rev}`);
+    }
+    const name = placed2 ?? path2;
     const commit = `${rev}^{commit}`;
     const batched = await this.batch.read(commit, name);
     if (batched !== null)
@@ -908,54 +964,128 @@ var GitBlobSource = class {
    * branch made of it: the name at the fork point, walked forward through
    * the branch's own first-parent chain up to `rev`, read by the same map
    * builder. A branch cut from a branch recurses, a few levels deep.
+   *
+   * The answer is the name, `null` for a revision the map placed where the
+   * document has no name, or `undefined` for one it could not place — a fork
+   * deeper than the recursion goes, which reads by the literal path as main
+   * does (#s2738).
    */
   async nameAt(rev, path2, depth = 0) {
     const cache = await this.renameCache();
     const map3 = await cache.map;
     const windows = namesOf(map3, path2);
-    if (windows.length === 1)
+    if (windows.length === 1 && windows[0].since === null)
       return path2;
     const key2 = `${rev}\0${path2}`;
     let hit = cache.named.get(key2);
     if (!hit) {
-      hit = this.placeName(cache, map3, windows, rev, path2, depth);
+      hit = this.placeName(cache, map3, windows, rev, path2, depth).then((placed2) => {
+        if (placed2 === null)
+          cache.absent.add(key2);
+        return placed2;
+      });
       cache.named.set(key2, hit);
     }
     return hit;
   }
+  /**
+   * The map step a revision is placed at on the trunk, or undefined when it is off
+   * the trunk or names no commit. A step of the map is its own position; a trunk
+   * commit that touched no document is placed at the last step before it.
+   */
+  async trunkStep(cache, map3, rev) {
+    const sha = /^[0-9a-f]{40}$/.test(rev) ? rev : (await this.git("rev-parse", "--verify", "--quiet", `${rev}^{commit}`).catch(() => "")).trim();
+    if (!sha)
+      return void 0;
+    const own12 = map3.steps.findIndex((s2) => s2.sha === sha);
+    if (own12 >= 0)
+      return own12;
+    const trunk = await this.trunkPositions(cache);
+    const pos = trunk.at.get(sha);
+    if (pos === void 0)
+      return void 0;
+    let at = -1;
+    for (let i = 0; i < map3.steps.length; i++) {
+      const p2 = trunk.at.get(map3.steps[i].sha);
+      if (p2 === void 0 || p2 > pos)
+        break;
+      at = i;
+    }
+    return at;
+  }
+  /**
+   * The name a branch commit gives a document: the branch's own steps walked
+   * forward from what the fork had. When the fork had no name for it, the walk
+   * needs to know whether the birth name was already there, because a branch
+   * editing the previous occupant of the path is editing that document, not
+   * creating this one (#s2738). A fork on the trunk is read from the map's own
+   * entries up to it. A branch cut from a branch forks at a commit the trunk
+   * map does not carry, so git is asked what the path held there.
+   */
+  async placeOnBranch(cache, map3, windows, base3, fork, steps) {
+    if (base3 !== null)
+      return walkBranch(base3, steps, windows, false);
+    const born = windows[windows.length - 1];
+    if (born.since === null)
+      return null;
+    const at = await this.trunkStep(cache, map3, fork);
+    let present;
+    if (at === void 0) {
+      present = await this.heldAt(cache, fork, born.name);
+    } else {
+      present = false;
+      for (let i = 0; i <= at; i++) {
+        const blob = map3.steps[i].entries.get(born.name);
+        if (blob !== void 0)
+          present = blob !== "";
+      }
+    }
+    return walkBranch(null, steps, windows, present);
+  }
+  /**
+   * Whether `name` held a file at `rev`, for a fork the trunk map does not
+   * cover: a branch cut from a branch forks on the other branch, so the map's
+   * entries say nothing about it and git is asked instead (#s2738). A file,
+   * not a folder of that name, which is what the map's entries record. One
+   * run per fork and name, kept for the life of the map, as the others are.
+   */
+  heldAt(cache, rev, name) {
+    const key2 = `${rev}\0${name}`;
+    let hit = cache.held.get(key2);
+    if (!hit) {
+      hit = this.git("cat-file", "-t", `${rev}^{commit}:${name}`).then((out) => out.trim() === "blob", () => false);
+      cache.held.set(key2, hit);
+    }
+    return hit;
+  }
+  /**
+   * The name a revision gives a document. `null` is a revision the map placed
+   * where the document has no name; `undefined` is one the map could not place
+   * (no such commit, too deep a branch, no merge to read). nameAt tells the two
+   * apart so a read knows which absence is definitive (#s2738).
+   */
   async placeName(cache, map3, windows, rev, path2, depth) {
     const sha = /^[0-9a-f]{40}$/.test(rev) ? rev : (await this.git("rev-parse", "--verify", "--quiet", `${rev}^{commit}`).catch(() => "")).trim();
     if (!sha)
-      return null;
-    const own12 = map3.steps.findIndex((s2) => s2.sha === sha);
-    if (own12 >= 0)
-      return nameAtStep(windows, own12);
-    const trunk = await this.trunkPositions(cache);
-    const pos = trunk.at.get(sha);
-    if (pos !== void 0) {
-      let at = -1;
-      for (let i = 0; i < map3.steps.length; i++) {
-        const p2 = trunk.at.get(map3.steps[i].sha);
-        if (p2 === void 0 || p2 > pos)
-          break;
-        at = i;
-      }
+      return void 0;
+    const at = await this.trunkStep(cache, map3, sha);
+    if (at !== void 0)
       return nameAtStep(windows, at);
-    }
     if (depth > 2)
-      return null;
+      return void 0;
+    const trunk = await this.trunkPositions(cache);
     const branch = await this.branchOf(cache, trunk, sha);
     if (branch === void 0)
       return this.placeByGit(trunk, sha, path2, depth);
     if (branch === null)
-      return null;
+      return void 0;
     const base3 = await this.nameAt(branch.fork, path2, depth + 1);
-    if (base3 === null)
-      return null;
+    if (base3 === void 0)
+      return void 0;
     const steps = await this.stepsOf(cache, branch.chain);
     if (!steps)
       return this.placeByGit(trunk, sha, path2, depth);
-    return walkBranch(base3, steps);
+    return this.placeOnBranch(cache, map3, windows, base3, branch.fork, steps);
   }
   /** placeName off the trunk, by git alone: the merge found by bisection, the fork by merge-base, the chain by log, for this one commit. */
   async placeByGit(trunk, sha, path2, depth) {
@@ -969,29 +1099,37 @@ var GitBlobSource = class {
         lo = mid + 1;
     }
     if (lo === 0 || lo >= trunk.shas.length)
-      return null;
+      return void 0;
     const merged = trunk.shas[lo];
     const fork = (await this.git("merge-base", `${merged}^1`, sha).catch(() => "")).trim();
     if (!fork)
-      return null;
+      return void 0;
     const base3 = await this.nameAt(fork, path2, depth + 1);
-    if (base3 === null)
-      return null;
+    if (base3 === void 0)
+      return void 0;
     const chain = await this.git("log", "--first-parent", "--raw", "--no-abbrev", "-M", "--format=%H%x09%aI", `${fork}..${sha}`, "--", "*.md").catch(() => "");
-    return walkBranch(base3, buildRenameMap(chain).steps);
+    const cache = await this.renameCache();
+    const map3 = await cache.map;
+    const windows = namesOf(map3, path2);
+    return this.placeOnBranch(cache, map3, windows, base3, fork, buildRenameMap(chain).steps);
   }
   /**
    * PLACING MANY COMMITS AT ONCE (#s1583 review). Each (revision, document)
-   * pair whose document was ever renamed, at a commit off the trunk, is
-   * placed together: the graph is listed once, every branch is read from it,
-   * and what every branch commit did to the names is asked of git in one run.
-   * `pathAt` then answers each pair without a git run of its own. A listing
-   * calls this first; it changes no answer, only what the answers cost.
+   * pair whose document was ever renamed or re-created, at a commit off the
+   * trunk, is placed together: the graph is listed once, every branch is read
+   * from it, and what every branch commit did to the names is asked of git in
+   * one run. `pathAt` then answers each pair without a git run of its own. A
+   * listing calls this first; it changes no answer, only what the answers cost.
    */
   async placeAll(asks) {
     const cache = await this.renameCache();
     const map3 = await cache.map;
-    const shas = [...new Set(asks.filter((a) => /^[0-9a-f]{40}$/.test(a.rev) && namesOf(map3, a.path).length > 1).map((a) => a.rev))];
+    const shas = [...new Set(asks.filter((a) => {
+      if (!/^[0-9a-f]{40}$/.test(a.rev))
+        return false;
+      const windows = namesOf(map3, a.path);
+      return windows.length > 1 || windows[0].since !== null;
+    }).map((a) => a.rev))];
     if (shas.length === 0)
       return;
     const trunk = await this.trunkPositions(cache);
@@ -1205,7 +1343,7 @@ var GitBlobSource = class {
 ${staged}`;
     if (this.renames?.key !== key2) {
       const log = this.git("log", "--first-parent", "--raw", "--no-abbrev", "-M", "--format=%H%x09%aI", ...this.tip, "--", "*.md").catch(() => "");
-      this.renames = { key: key2, mark: mark3 ?? "", map: log.then((out) => buildRenameMap(out, staged)), named: /* @__PURE__ */ new Map(), branches: /* @__PURE__ */ new Map(), steps: /* @__PURE__ */ new Map() };
+      this.renames = { key: key2, mark: mark3 ?? "", map: log.then((out) => buildRenameMap(out, staged)), named: /* @__PURE__ */ new Map(), absent: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Map(), branches: /* @__PURE__ */ new Map(), steps: /* @__PURE__ */ new Map() };
     } else {
       this.renames.mark = mark3 ?? "";
     }
@@ -35497,6 +35635,47 @@ function parseSshGreeting(text9) {
   const gl = /\bWelcome to [^,\n]+, @([A-Za-z0-9_.-]+)!/.exec(text9);
   return gl ? gl[1] : null;
 }
+function parseCodeGreeting(text9) {
+  const m = /\bWelcome to Code, ([^@!\n][^!\n]*)!/.exec(text9);
+  return m && m[1].trim() ? m[1].trim() : null;
+}
+var A1_STAFF_LIST_LIMIT = 20;
+function codeAccount(name, staffOut, login) {
+  const said = staffOut.trim();
+  if (/^No staff found\b/i.test(said))
+    return { unknown: `a1 finds no one named "${name}"` };
+  let list4;
+  try {
+    list4 = JSON.parse(said);
+  } catch {
+    return { unknown: `a1's answer for "${name}" is not a list mdrev can read` };
+  }
+  if (!Array.isArray(list4))
+    return { unknown: `a1's answer for "${name}" is not a list mdrev can read` };
+  if (list4.length >= A1_STAFF_LIST_LIMIT) {
+    return { unknown: `a1 lists ${list4.length} people for "${name}", as many as it prints, so it cannot say that only one has the name` };
+  }
+  const wanted = name.trim().normalize("NFC").toLowerCase();
+  const same2 = (s2) => typeof s2 === "string" && s2.trim().normalize("NFC").toLowerCase() === wanted;
+  const people = /* @__PURE__ */ new Map();
+  for (const p2 of list4) {
+    if (!p2 || typeof p2 !== "object" || !(same2(p2.nickname) || same2(p2.realName)))
+      continue;
+    const email = typeof p2.email === "string" && p2.email.trim() ? p2.email.trim().toLowerCase() : void 0;
+    const key2 = typeof p2.employeeId === "string" && p2.employeeId ? `id:${p2.employeeId}` : email ? `email:${email}` : `row:${people.size}`;
+    people.set(key2, { email });
+  }
+  if (people.size === 0)
+    return { unknown: `a1 finds no one named "${name}"` };
+  if (people.size > 1)
+    return { unknown: `a1 finds ${people.size} people named "${name}", so the name does not say whose account it is` };
+  const [only] = people.values();
+  if (!only.email)
+    return { unknown: `a1 gives no email for the one person named "${name}"` };
+  if (only.email !== login.trim().toLowerCase())
+    return { unknown: `the one person a1 finds named "${name}" is not the account a1 is logged in as here` };
+  return { email: only.email };
+}
 function remoteHost(remote) {
   const r = remote.trim();
   const https = /^https?:\/\/(?:[^@/]+@)?(\[[^\]/]+\]|[^/:]+)(?::(\d+))?\//i.exec(r);
@@ -35638,6 +35817,40 @@ async function a1Emails(user) {
     return { emails: [] };
   }
 }
+var A1_TIMEOUT_MS = 3e4;
+async function codeGreetingIdentity(name, host) {
+  const unknown2 = (why) => ({ unknown: `${host} greets this machine's ssh key as "${name}", a person's name rather than an account, and ${why}` });
+  const [who, staff] = await Promise.all([
+    runQuiet("a1", ["auth", "whoami", "-f", "json"], { timeoutMs: A1_TIMEOUT_MS }),
+    // '--query=': the name is one argument, never read as an option, whatever it starts with
+    runQuiet("a1", ["staff", "list", `--query=${name}`, "-f", "json"], { timeoutMs: A1_TIMEOUT_MS })
+  ]);
+  if (!who)
+    return unknown2("a1, which could say whose account that is, is not installed here");
+  if (who.code !== 0)
+    return unknown2(who.timedOut ? "a1 did not say in time which account it is logged in as" : "a1 is not logged in here to say whose account that is");
+  let login = "";
+  try {
+    const d = JSON.parse(who.out);
+    if (typeof d.email === "string")
+      login = d.email.trim();
+  } catch {
+  }
+  if (!login.includes("@"))
+    return unknown2("a1 does not say which email it is logged in as");
+  if (!staff || staff.code !== 0)
+    return unknown2(staff?.timedOut ? "a1 did not look the name up in time" : "a1 could not look the name up");
+  const found = codeAccount(name, staff.out, login);
+  if ("unknown" in found)
+    return unknown2(found.unknown);
+  return {
+    user: found.email,
+    host,
+    emails: [found.email],
+    via: "ssh greeting, its one account and email from a1",
+    otherEmailUnknown: `${host} greets this machine's ssh key as "${name}", and the one account a1 finds for it is ${found.email}, not the email given`
+  };
+}
 var defaultLookup = async (remote, cwd) => {
   const where = remoteHost(remote);
   if (!where)
@@ -35663,11 +35876,16 @@ var defaultLookup = async (remote, cwd) => {
   } else {
     const target = `${where.user ?? "git"}@${where.host}`;
     const r = await runQuiet("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ...where.port ? ["-p", where.port] : [], "--", target]);
-    user = r ? parseSshGreeting(`${r.out}
-${r.err}`) : null;
+    const greeting = r ? `${r.out}
+${r.err}` : "";
+    user = parseSshGreeting(greeting);
     via = "ssh greeting";
-    if (!user)
+    if (!user) {
+      const name = parseCodeGreeting(greeting);
+      if (name)
+        return codeGreetingIdentity(name, where.host);
       return { unknown: `${where.host} does not say which account an ssh key belongs to` };
+    }
   }
   const extra = where.host === "github.com" ? await githubEmails(user) : await a1Emails(user);
   const cli = where.host === "github.com" ? "gh" : "a1";
@@ -35683,7 +35901,11 @@ async function checkServerIdentity(remote, cwd, email) {
   }
   if ("unknown" in found)
     return { result: "unknown", why: found.unknown };
-  return { result: matches(email, found) ? "matched" : "mismatch", server: found };
+  if (matches(email, found))
+    return { result: "matched", server: found };
+  if (found.otherEmailUnknown)
+    return { result: "unknown", why: found.otherEmailUnknown };
+  return { result: "mismatch", server: found };
 }
 function mismatchMessage(email, server) {
   const where = server.host ?? "the store's server";
@@ -42217,6 +42439,9 @@ async function canonicalAnchor(source, blob, anchor) {
     return null;
   }
 }
+
+// packages/core/dist/worktree-search.js
+var CLONE_MS = 30 * 6e4;
 
 // packages/core/dist/env-proxy.js
 import * as http from "node:http";
