@@ -1098,7 +1098,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* #s963: the bar keeps its two rows and its 78px (the sticky turn bar, GOTO_Y and STICKY_Y hang
      off it), and every control fits a 402px screen. The search box moves to the first row
      (export.js `placeSearch`), where the brand and its own ⌕ give way, and the session's bits move
-     to the masthead under the title (`placeBits`), wrapping there; the theme button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
+     to the masthead after the title and its duration line (`placeBits`), wrapping there; the theme
+     button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
      (`menuLabel`). Upright the second row's Agents, Artifacts and Tasks had left the box an 18px ⌕
      with no field and pushed Tasks off the screen, and the theme ran 26px off the first. A long
      filter's name gives way before anything else does. The first row's gaps and the box's own are

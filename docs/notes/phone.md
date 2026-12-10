@@ -208,8 +208,9 @@ does for a tap — touch, then the compatibility mouse events and a click — on
 Chrome's synthesized tap stops at `touchend` (#366: two cases were red on every CI run for it).
 
 **The classic page on a phone** (`export.js`, `agent-replay --html`; #s957, walked on an iPhone 17 Pro
-upright): it has no phone layout of its own beyond this. Under `PHONE_QUERY` its 240px side list is
-no column (upright it left the transcript 114px, three characters of a diff a line): the transcript
+upright): its phone layout is this side list and its top bar (below), and nothing else. Under
+`PHONE_QUERY` its 240px side list is no column (upright it left the transcript 114px, three
+characters of a diff a line): the transcript
 takes the width, and the list opens from the top bar's ☰ (`#btn-turns`, first in the second row) as
 a layer over the transcript, dimmed around by its own shadow. The layer never changes the
 transcript's width, so opening and shutting it re-measures nothing and moves no reader; shut, it is
@@ -237,11 +238,12 @@ first row (`placeSearch`), and the brand and the ⌕ give way; off a phone the b
 Tasks. The session's bits (its id, directory and turn and call counts, #127) have no room in the bar
 on a phone, and they are the only place that names the session; their id is the only control that
 copies the transcript's path. So on a phone, sideways too and in a desktop window 760px or narrower,
-they move under the title in the masthead (`placeBits`), where they wrap, and back after the brand
-off a phone: shown once, as #127 wants, never in both places. The masthead over the ☰ list's head:
-the list opens scrolled to the current turn, so its head would be as far off as the masthead's, and
-it would add a second thing for the reader to open; the masthead is where a reader looks for which
-session this is, the way it was before #127 moved them up. The theme button is its glyph, the second row's menus drop their " ▾" and
+they move into the masthead after the title and its duration line (`placeBits`), where they wrap,
+and back after the brand off a phone: shown once, as #127 wants, never in both places. The masthead
+over the ☰ list's head: the list opens scrolled to the current turn, so its head would be as far
+off as the masthead's, and it would add a second thing for the reader to open; the masthead is
+where a reader looks for which session this is, the way it was before #127 moved them up. The
+theme button is its glyph, the second row's menus drop their " ▾" and
 Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a long filter name gives
 way first, and the scope menu opens to the right of its button. The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
@@ -253,6 +255,19 @@ without a query and with a tool filter, sideways, the scope menu opened on the s
 id in the masthead taking a tap that copies, a 760px desktop window, and a desktop's bar unchanged:
 its bits, chevrons, Tasks' " open", the theme's word, the ⌕ and its gaps). `menuLabel` compares
 before it writes, since the live tail calls it on every update.
+
+The bits and the masthead are written only where they differ (#s966). The server sends a meta record
+whenever the session's usage moves, and `renderMeta` used to empty the bits and draw them again
+each time, so on a live session the id, a tap target in the masthead on a phone, was a new node
+every few seconds, and a touch that began on one ended on none. Now the id keeps its node (and its
+"copied" note keeps its words until it goes), and the title, the directory, the counts and the
+duration line are each compared before a write. Held by
+`a_tail_record_that_changes_no_classic_session_bit_writes_none` (upright: a tail record that moves
+only the usage writes nothing to the bits, the title, the duration line or a menu's label, and
+the id is the node it was) and, for the moves across the width,
+`a_classic_page_narrowed_to_a_phone_s_width_and_back_moves_its_search_and_session_bits` (1280 to
+760 and back on a loaded page: the box and the bits go to their phone places and back, and the ☰
+list opened at 760 is shut at 1280).
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
