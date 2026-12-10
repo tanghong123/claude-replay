@@ -303,6 +303,15 @@ input::placeholder { color: var(--faint); }
 .agent-newtab:hover { color: var(--link); background: var(--hover); }
 .fold-h .agent-newtab { opacity: 0.55; margin-left: 4px; }
 .fold-h .agent-newtab:hover { opacity: 1; }
+/* #s964: on a touch screen hover reveals nothing (#s41). WebKit spends a tap whose hover shows the
+   row's ⧉ as that hover and sends no click, so a row of the Agents menu took two taps. The ⧉ is
+   drawn at rest there, as the inline one is, and keeps that look under the :hover iOS leaves on
+   what was tapped last. */
+@media (hover:none) {
+  .agent-newtab, .agent-item:hover .agent-newtab, .agent-newtab:hover, .fold-h .agent-newtab:hover {
+    opacity: 0.55; color: var(--faint); background: none;
+  }
+}
 /* Breadcrumb: root › … › parent › current — ascend without the URL bar / browser Back. */
 #crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; font-size: 12px; }
 .crumb { color: var(--link); text-decoration: none; }

@@ -198,7 +198,11 @@ keeps on screen after a tap whose resting background is clear (the search box's 
 session title) has its hover tint cleared on a touch screen (the owner saw ↓ keep a grey shade); a
 record's # (a turn's and a call's, drawn at rest on an iPad) keeps its resting look under that hover,
 the copied mark and a keyboard's focus ring keeping theirs (#s791,
-`a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look`). Chrome's touch emulation
+`a_touch_screen_s_tapped_record_link_goes_back_to_its_resting_look`). On the classic page a row of
+the Agents menu showed its ⧉ (open in a new tab) on the row's hover, so a tap on the row was spent;
+on a touch screen the ⧉ is drawn at rest, as the inline one is, and keeps that look under a hover
+(#s964, `a_touch_screen_s_tap_on_a_classic_agents_menu_row_shows_nothing_and_opens_the_agent`, which
+reads what a forced `:hover` reveals with the harness's `hover_reveals`). Chrome's touch emulation
 models neither, so these are walked on the iOS Simulator. Choosing a session shuts the drawer at once and a veil (`sessionLoading`, every
 width) dims the session area with how much of the records has arrived. The rules are `production.css`
 under `#313`; the cases are `a_phone*` in `browser_follow.rs` and the preview pinch in `files.rs`,
