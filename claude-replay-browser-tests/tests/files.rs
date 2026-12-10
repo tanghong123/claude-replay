@@ -24,8 +24,9 @@ use std::time::Duration;
 
 mod harness;
 use harness::{
-    assistant_at, at, base, chrome_tab, compaction_at, eval, read_tool_at, restored_file_at,
-    serial, tool_result_at, until, user_at, Kind, Monitor, Stores,
+    assistant_at, at, base, chrome_tab, compaction_at, enable_css_agent, eval, force_hover,
+    hover_chain, hover_reveals, read_tool_at, restored_file_at, serial, tool_result_at,
+    touch_screen, until, user_at, Kind, Monitor, Stores,
 };
 
 const SID: &str = "5e5510a1-0000-4000-8000-000000000272";
@@ -2887,92 +2888,6 @@ fn consecutive_images_are_one_block_and_open_in_the_pane_one_by_one_or_all() {
     );
 }
 
-/// Every element of the session view by a number it is given once, with its label and whether its own
-/// computed style hides it (no box, `visibility: hidden` or an opacity of 0: the three WebKit's
-/// content-change observer counts as hidden).
-const VIEW_ELEMENTS: &str = "JSON.stringify((function(){ var all = document.querySelectorAll('#sessionView *'); window.__hk = window.__hk || 0; var out = {}; for (var i = 0; i < all.length; i++) { var e = all[i]; if (e.__hk == null) e.__hk = ++window.__hk; var s = getComputedStyle(e); out[e.__hk] = [(e.id ? '#' + e.id : '') + '.' + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className).trim().split(/\\s+/).join('.'), s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0']; } return out; })())";
-
-/// CSS.forcePseudoState needs the CSS agent, which needs the DOM agent first (Linux's Chrome refuses
-/// CSS.enable without it; the Mac's took it).
-fn enable_css_agent(tab: &headless_chrome::Tab) {
-    tab.call_method(headless_chrome::protocol::cdp::DOM::Enable {
-        include_whitespace: None,
-    })
-    .expect("the DOM agent is enabled");
-    tab.call_method(headless_chrome::protocol::cdp::CSS::Enable(None))
-        .expect("the CSS agent is enabled");
-}
-
-/// The node ids of the element `target` names and of every element above it, the chain WebKit gives
-/// a tap's `:hover` to, read in ONE document request: headless_chrome's `find_element` asks for the
-/// document each time, which renumbers the DOM agent's nodes and drops the state forced on the ones
-/// before (only `<html>`, forced last, kept its hover). A target the page does not draw fails the
-/// case rather than forcing nothing and passing. Marks the chain `data-hk-hover`, clearing any
-/// earlier mark first.
-fn hover_chain(
-    tab: &headless_chrome::Tab,
-    target: &str,
-) -> Vec<headless_chrome::protocol::cdp::DOM::NodeId> {
-    use headless_chrome::protocol::cdp::DOM;
-    let n = eval(tab, &format!("(function(){{ document.querySelectorAll('[data-hk-hover]').forEach(function (e) {{ e.removeAttribute('data-hk-hover'); }}); var e = document.querySelector({target:?}); if (!e) return null; var n = 0; for (; e; e = e.parentElement) {{ e.setAttribute('data-hk-hover', ''); n++; }} return n; }})()"))
-        .as_i64()
-        .filter(|n| *n >= 2)
-        .unwrap_or_else(|| panic!("{target} is drawn, to give a tap's hover"));
-    let root = tab
-        .call_method(DOM::GetDocument {
-            depth: Some(0),
-            pierce: Some(false),
-        })
-        .expect("the document")
-        .root
-        .node_id;
-    let ids = tab
-        .call_method(DOM::QuerySelectorAll {
-            node_id: root,
-            selector: "[data-hk-hover]".to_string(),
-        })
-        .expect("the tapped element and its ancestors")
-        .node_ids;
-    assert_eq!(
-        ids.len() as i64,
-        n,
-        "{target} and every element above it are found"
-    );
-    ids
-}
-
-/// Force `:hover` on every node of a `hover_chain`, or take it off.
-fn force_hover(
-    tab: &headless_chrome::Tab,
-    ids: &[headless_chrome::protocol::cdp::DOM::NodeId],
-    on: bool,
-) {
-    for &node in ids {
-        tab.call_method(headless_chrome::protocol::cdp::CSS::ForcePseudoState {
-            node_id: node,
-            forced_pseudo_classes: if on {
-                vec!["hover".to_string()]
-            } else {
-                vec![]
-            },
-        })
-        .expect(":hover is forced on the tapped chain's node");
-    }
-}
-
-/// A touch screen in the desktop layout, as an iPad held sideways reports itself: Chrome's touch
-/// emulation alone, at the window's own size (no phone viewport), so the page reads `pointer: coarse`
-/// and `hover: none` (see the #s573 case for why not the two media features).
-fn touch_screen(tab: &headless_chrome::Tab, on: bool) {
-    tab.call_method(
-        headless_chrome::protocol::cdp::Emulation::SetTouchEmulationEnabled {
-            enabled: on,
-            max_touch_points: if on { Some(5) } else { None },
-        },
-    )
-    .unwrap();
-}
-
 /// #s573: on a touch screen hover reveals nothing (#s41), in the desktop layout too. A sideways iPad
 /// is that layout on a touch screen (`hover: none`, `pointer: coarse`, 1210px), and there a tap on a
 /// lone image's thumbnail opened it in the pane only on a second tap: WebKit spends a tap that shows
@@ -3045,25 +2960,7 @@ fn a_touch_screen_beside_the_list_reveals_nothing_on_a_hover_inside_a_record() {
     tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point { x: away.x, y: 8.0 })
         .unwrap();
     enable_css_agent(&tab);
-    let revealed = |target: &str| -> Vec<String> {
-        std::thread::sleep(Duration::from_millis(400));
-        let before: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(eval(&tab, VIEW_ELEMENTS).as_str().unwrap_or("{}")).unwrap();
-        let ids = hover_chain(&tab, target);
-        force_hover(&tab, &ids, true);
-        std::thread::sleep(Duration::from_millis(400));
-        let after: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(eval(&tab, VIEW_ELEMENTS).as_str().unwrap_or("{}")).unwrap();
-        force_hover(&tab, &ids, false);
-        eval(&tab, "document.querySelectorAll('[data-hk-hover]').forEach(function (e) { e.removeAttribute('data-hk-hover'); }); 1");
-        // Hidden before and still there, shown now: an element the page drew or dropped meanwhile
-        // is not a hover's reveal.
-        before
-            .iter()
-            .filter(|(k, was)| was[1] == true && after.get(*k).is_some_and(|now| now[1] == false))
-            .map(|(_, was)| was[0].as_str().unwrap_or("").to_string())
-            .collect()
-    };
+    let revealed = |target: &str| hover_reveals(&tab, "#sessionView", target);
     let thumb = ".renderer-image .image-thumb";
     let turn = ".turn.assistant .body";
     for target in [thumb, turn] {
