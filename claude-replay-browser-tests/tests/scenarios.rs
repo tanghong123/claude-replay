@@ -236,6 +236,105 @@ fn classic_page_lists_a_waiting_agent_as_waiting() {
     );
 }
 
+/// #s964: on a touch screen a row of the classic page's Agents menu acts on the first tap. WebKit
+/// spends a tap whose hover SHOWS content as that hover and sends no click (#s41), and the row's ⧉
+/// (open in a new tab) was hidden at rest and shown by the row's hover. Chrome does not spend the
+/// tap, so the case measures the cause as the #s573 case does: a tap's `:hover` is forced on each
+/// row and every element above it, and nothing in the menu that was hidden before shows after,
+/// checked against the old rule put back. iOS also leaves `:hover` on what was tapped last, so the
+/// ⧉ keeps its resting look under its own hover. Then a finger's tap on a row opens that agent.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_touch_screen_s_tap_on_a_classic_agents_menu_row_shows_nothing_and_opens_the_agent() {
+    let _serial = serial();
+    let fx = fixture_waiting_agent("agents-menu-touch-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    let tab = &page.tab;
+    harness::resize(tab, 1210.0, 834.0);
+    harness::touch_screen(tab, true);
+    let layout = probe(
+        tab,
+        "({ hoverNone: matchMedia('(hover:none)').matches, coarse: matchMedia('(pointer:coarse)').matches })",
+    );
+    assert!(
+        layout["hoverNone"] == true && layout["coarse"] == true,
+        "the page reads a touch screen: {layout}"
+    );
+    until(
+        tab,
+        "document.querySelectorAll('#agentitems .agent-item').length === 3",
+        "the Agents menu to list the three sub-agents",
+        Duration::from_secs(20),
+        "(document.getElementById('agentitems') || {}).textContent",
+    );
+    eval(tab, "document.getElementById('btn-agents').click(); 'ok'");
+    until(
+        tab,
+        "document.getElementById('agentmenu').classList.contains('on') && document.querySelector('#agentitems .agent-item').getBoundingClientRect().height > 0",
+        "the Agents menu to open",
+        Duration::from_secs(10),
+        "document.getElementById('agentmenu').className",
+    );
+    // The mouse rests below the menu, over the transcript, so it hovers nothing the case reads.
+    let height = eval(tab, "innerHeight").as_f64().unwrap_or(834.0);
+    tab.move_mouse_to_point(headless_chrome::browser::tab::point::Point {
+        x: 8.0,
+        y: height - 8.0,
+    })
+    .unwrap();
+    harness::enable_css_agent(tab);
+    let rows = [
+        "#agentitems .agent-item.running .agent-name",
+        "#agentitems .agent-item.waiting .agent-name",
+        "#agentitems .agent-item:not(.running):not(.waiting) .agent-name",
+    ];
+    for row in rows {
+        let shown = harness::hover_reveals(tab, "#agentmenu", row);
+        assert!(
+            shown.is_empty(),
+            "a hover over {row} shows nothing a tap would be spent on: {shown:?}"
+        );
+    }
+    // The ⧉ under its own hover, as iOS leaves it after a tap: its resting look.
+    let look = "(function(){ var s = getComputedStyle(document.querySelector('#agentitems .agent-item.running .agent-newtab')); return [s.opacity, s.color, s.backgroundColor].join(' '); })()";
+    let rest = eval(tab, look);
+    let ids = harness::hover_chain(tab, "#agentitems .agent-item.running .agent-newtab");
+    harness::force_hover(tab, &ids, true);
+    std::thread::sleep(Duration::from_millis(400));
+    let hovered = eval(tab, look);
+    harness::force_hover(tab, &ids, false);
+    assert_eq!(
+        hovered, rest,
+        "a tapped ⧉ keeps its resting look under the hover iOS leaves on it"
+    );
+    // The instrument against the old rule: the ⧉ hidden at rest and shown by the row's hover, with
+    // no transition, so the reading does not wait on the animation clock of a busy renderer.
+    eval(tab, "(function(){ var s = document.createElement('style'); s.id = 's964-old'; s.textContent = '.agent-newtab{opacity:0;transition:none} .agent-item:hover .agent-newtab{opacity:1}'; document.head.appendChild(s); return 'ok'; })()");
+    let shown = harness::hover_reveals(tab, "#agentmenu", rows[0]);
+    assert!(
+        shown.iter().any(|c| c.contains("agent-newtab")),
+        "with the ⧉ hidden at rest again, the row's hover shows it: {shown:?}"
+    );
+    eval(tab, "document.getElementById('s964-old').remove(); 'ok'");
+    // A finger's tap on a row's name opens that agent, on the first tap.
+    let at = probe(
+        tab,
+        "(function(){ var r = document.querySelector('#agentitems .agent-item:not(.running):not(.waiting) .agent-name').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()",
+    );
+    harness::finger_tap(
+        tab,
+        at[0].as_f64().expect("the row has a box"),
+        at[1].as_f64().expect("the row has a box"),
+    );
+    until(
+        tab,
+        &format!("location.search.indexOf('session={WAIT_DONE}') >= 0"),
+        "one tap on the row to open the agent",
+        Duration::from_secs(10),
+        "location.href",
+    );
+}
+
 /// #s929 on the app shell: the Agents pane's row for a waiting agent reads waiting (its dot's
 /// state and its line's word, since a touch screen shows no hover), the head counts it apart from
 /// both the active and the done, and the live-only filter keeps it: it will report again. Its
