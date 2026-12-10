@@ -519,6 +519,12 @@ the tail waited for good, #s431), and while it lasts:
 - **a correction the pad cannot hold is yielded**: no write, the reader is where the glide put them,
   the window mounts around that offset and `P` is re-read there (`placed: "yielded"`; one visible jump
   at worst — only where content above was estimated far too short with too little estimated above it);
+- **the window keeps the edge the reader heads toward** (`keepLeadingEdge`, #s961): a scroll update
+  does not trim the first unit on the way up or the last on the way down. Units just mounted at an
+  edge at the estimate and measured taller fill the overscan with fewer of them, and the next update
+  gave the extra ones back, only for the glide to mount and measure them again a moment later (2 of
+  60 slow classic drags at a phone's transcript width, #s957). The edge behind trims as ever, so the
+  window stays bounded, and the first update after the glide trims to the overscan;
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
   waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
