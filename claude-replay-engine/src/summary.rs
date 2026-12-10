@@ -460,6 +460,33 @@ mod tests {
             "edited 1 file, 1 edit not applied, 2 edits stopped"
         );
         assert_eq!(thinking_summary("", None, &run[1..2]), "1 edit stopped");
+
+        // #s962: one file edited and also stopped is named once as edited, and its stopped edit
+        // is still counted apart, whichever came first.
+        let edited = tool("Edit", "a.rs", None);
+        let stopped = with(tool("Edit", "a.rs", None), ToolStatus::Cancelled);
+        for (order, run) in [
+            ("edited, then stopped", [edited.clone(), stopped.clone()]),
+            ("stopped, then edited", [stopped.clone(), edited.clone()]),
+        ] {
+            assert_eq!(
+                activities(&run),
+                "edited 1 file, 1 edit stopped",
+                "one file {order}"
+            );
+        }
+
+        // #s962: a stopped notebook edit is an edit stopped, never a notebook created.
+        let notebook = [with(
+            tool("NotebookEdit", "nb.ipynb", None),
+            ToolStatus::Cancelled,
+        )];
+        assert_eq!(
+            activities(&notebook),
+            "1 edit stopped",
+            "a stopped notebook edit"
+        );
+        assert_eq!(thinking_summary("", None, &notebook), "1 edit stopped");
     }
 
     /// The CC bash classes (#57, `design/cc-activity-coalescing.md`): single-segment
