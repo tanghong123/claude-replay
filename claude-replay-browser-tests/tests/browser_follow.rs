@@ -26810,6 +26810,10 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
         eprintln!("{page}: {got}");
         for f in feet {
             assert!(
+                f["undrawn"].is_null(),
+                "{page}: the expander is drawn, not left inside a closed fold (`undrawn` names it): {f}"
+            );
+            assert!(
                 f["lines"].as_u64().unwrap_or(0) >= 1,
                 "{page}: the expander is drawn: {f}"
             );
