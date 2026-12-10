@@ -3255,6 +3255,96 @@ mod tests {
         );
     }
 
+    /// #s954: an edit the person stopped WHILE it ran (`toolCallEnded` "stopped_during_run",
+    /// Claude Code 2.1.340, Cancelled since #s949) may have run in part: it keeps its diff under a
+    /// note saying so, never "Error: not applied", and claims no `Added N lines`. A fresh write
+    /// stopped that way keeps its preview, closed (the default folds writes) as open. The same
+    /// edit stopped BEFORE it ran still reads as rejected above its diff. Parsed through the public
+    /// path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn an_edit_stopped_while_it_ran_keeps_its_diff() {
+        const REFUSAL: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+        let corrected = format!("{REFUSAL}\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.");
+        let call = |id: &str, name: &str, input: serde_json::Value| {
+            serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let result = |id: &str, text: &str, keys: serde_json::Value| {
+            let mut record = serde_json::json!({"type": "user",
+                "toolUseResult": "User rejected tool use", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": text}]}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record.to_string()
+        };
+        let during = serde_json::json!({"toolDenialKind": "user-rejected",
+            "toolCallEnded": "stopped_during_run"});
+        let before = serde_json::json!({"toolDenialKind": "user-rejected",
+            "toolDenialBeforeRun": true, "toolCallEnded": "stopped_before_run"});
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"rename the tern fields"}}"#
+                .to_string(),
+            call(
+                "e1",
+                "Edit",
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "field_a",
+                "new_string": "PROBE_S954_DURING"}),
+            ),
+            result("e1", &corrected, during.clone()),
+            call(
+                "e2",
+                "Edit",
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "field_b",
+                "new_string": "PROBE_S954_BEFORE"}),
+            ),
+            result("e2", REFUSAL, before),
+            call(
+                "w1",
+                "Write",
+                serde_json::json!({"file_path": "/w/new.rs", "content": "PROBE_S954_WRITE"}),
+            ),
+            result("w1", REFUSAL, during),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Stopped."}]}}"#
+                .to_string(),
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s954-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::default());
+        let buf = draw(&mut v, 120, 80);
+        let rows: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        let has = |s: &str| rows.iter().any(|r| r.contains(s));
+        let said = rows
+            .iter()
+            .filter(|r| r.contains("Stopped while it ran; may be partly applied"))
+            .count();
+        assert_eq!(
+            said, 2,
+            "the stopped edit and the stopped write each say so: {rows:#?}"
+        );
+        assert!(
+            has("PROBE_S954_DURING"),
+            "the stopped edit keeps its diff: {rows:#?}"
+        );
+        assert!(
+            has("PROBE_S954_WRITE"),
+            "the stopped write keeps its preview: {rows:#?}"
+        );
+        assert!(
+            has("User rejected update to") && has("PROBE_S954_BEFORE"),
+            "the edit stopped before it ran still reads rejected above its diff: {rows:#?}"
+        );
+        assert!(
+            !has("Error:") && !has("Added") && !has("Wrote"),
+            "nothing claims an error or a change: {rows:#?}"
+        );
+    }
+
     /// The transient flash (#110): `set_flash` takes over the status row on the next draw,
     /// `clear_flash` (what any keystroke calls) hands the row back. This is the surface a
     /// refused mid-session switch reports through, so it must actually reach the screen.

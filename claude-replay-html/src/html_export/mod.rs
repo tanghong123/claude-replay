@@ -6938,6 +6938,104 @@ mod tests {
         );
     }
 
+    /// #s954: an edit the person stopped WHILE it ran (Cancelled, #s949) may have run in part, so
+    /// it keeps its diff under a note saying so, never the "Error: not applied" that claims the
+    /// change never happened, whatever result text it kept; it claims no `+N`/`−N` either. A
+    /// fresh write stopped that way keeps its preview the same way.
+    #[test]
+    fn an_edit_stopped_while_it_ran_keeps_its_diff() {
+        let stopped = |b: Block, output: Option<&str>| match b {
+            Block::ToolUse {
+                name,
+                target,
+                diffs,
+                patch,
+                ..
+            } => Block::ToolUse {
+                name,
+                target,
+                diffs,
+                output: output.map(str::to_string),
+                patch,
+                read_lines: None,
+                cwd: String::new(),
+                execution: Some(ToolExecution {
+                    status: Some(ToolStatus::Cancelled),
+                    exit_code: None,
+                    duration: None,
+                    outside_sandbox: false,
+                    hidden_failure: None,
+                }),
+                published: None,
+                asked: None,
+                delivered: Vec::new(),
+                sent: None,
+                sent_to: None,
+                saved_output: None,
+                background_output: None,
+                saved_copy: None,
+                resumes: None,
+            },
+            _ => unreachable!(),
+        };
+        let parts = |b: Block| {
+            let out = stream(&[b], &FoldPolicy::none());
+            let chips: Vec<String> = out[0]["head"]["chips"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| c["x"].as_str().unwrap_or("").to_string())
+                .collect();
+            let body: Vec<(String, String)> = out[0]["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let x = p["x"].as_str().unwrap_or("").to_string();
+                    (p["p"].as_str().unwrap_or("").to_string(), x)
+                })
+                .collect();
+            (chips, body)
+        };
+        let said = "Stopped while it ran; may be partly applied".to_string();
+        for output in [None, Some("Error: the call was interrupted")] {
+            let (chips, body) = parts(stopped(edit_with_patch(), output));
+            assert_eq!(chips, ["cancelled"], "{output:?}");
+            assert_eq!(
+                body,
+                [
+                    ("note".to_string(), said.clone()),
+                    ("diff".to_string(), String::new())
+                ],
+                "{output:?}: the stopped edit says so above its diff"
+            );
+        }
+        let mut fresh = edit_with_patch();
+        if let Block::ToolUse {
+            name,
+            target,
+            diffs,
+            patch,
+            ..
+        } = &mut fresh
+        {
+            *name = "Write".into();
+            *target = "src/new.rs".into();
+            *diffs = vec![(String::new(), "fn a() {}\nfn b() {}".into())];
+            *patch = None;
+        }
+        let (chips, body) = parts(stopped(fresh, None));
+        assert_eq!(chips, ["cancelled"]);
+        assert_eq!(
+            body,
+            [
+                ("note".to_string(), said),
+                ("num".to_string(), String::new())
+            ],
+            "a stopped fresh write says so above its preview"
+        );
+    }
+
     #[test]
     fn diff_rows_classify_add_del_context_with_real_line_numbers() {
         let out = stream(&[edit_with_patch()], &FoldPolicy::none());

@@ -21224,6 +21224,96 @@ fn scenario_an_edit_that_changed_nothing_says_why() {
     }
 }
 
+/// Three Edits the person stopped, as Claude Code 2.1.340 records them (#s949): two stopped WHILE
+/// they ran (`toolCallEnded` "stopped_during_run" beside `toolDenialKind` "user-rejected"), one
+/// whose result text carries the client's correction after the refusal sentence and one the bare
+/// sentence, and one stopped BEFORE it ran (`toolDenialBeforeRun` true, "stopped_before_run").
+fn stopped_edits_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let answer = (0..60)
+        .map(|i| format!("Paragraph {i} of the answer."))
+        .collect::<Vec<_>>()
+        .join("\\n\\n");
+    let mut t = String::new();
+    t += &user_at("first prompt", &now_minus(300));
+    t += &assistant_at(&answer, &now_minus(295));
+    t += &user_at("rename the fields", &now_minus(280));
+    let call = |id: &str, old: &str, new: &str, ts: String| {
+        serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": "Edit",
+            "input": {"file_path": "/w/x.rs", "old_string": old, "new_string": new}}]}})
+    };
+    let stopped = |id: &str, text: &str, ended: serde_json::Value, ts: String| {
+        let mut record = serde_json::json!({"type": "user", "timestamp": ts,
+            "toolUseResult": "User rejected tool use", "toolDenialKind": "user-rejected",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+            "is_error": true, "content": text}]}});
+        for (k, v) in ended.as_object().unwrap() {
+            record[k] = v.clone();
+        }
+        record
+    };
+    let refusal = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    let corrected = format!("{refusal}\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.");
+    let during = serde_json::json!({"toolCallEnded": "stopped_during_run"});
+    for line in [
+        call("e1", "field_a", "PROBE_S954_DURING", now_minus(279)),
+        stopped("e1", &corrected, during.clone(), now_minus(278)),
+        call("e2", "field_b", "PROBE_S954_BARE", now_minus(277)),
+        stopped("e2", refusal, during, now_minus(276)),
+        call("e3", "field_c", "PROBE_S954_BEFORE", now_minus(275)),
+        stopped(
+            "e3",
+            refusal,
+            serde_json::json!({"toolDenialBeforeRun": true, "toolCallEnded": "stopped_before_run"}),
+            now_minus(274),
+        ),
+    ] {
+        t += &format!("{line}\n");
+    }
+    t += &assistant_at(&answer, &now_minus(270));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 2,
+    }
+}
+
+/// #s954 — an edit the person stopped while it ran may have run in part, so on both pages it says
+/// so above the diff it was making, where it said "Error: not applied" and hid the diff; it claims
+/// no `Added N lines`. One stopped before it ran still says the reader rejected it above its diff.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_an_edit_stopped_while_it_ran_keeps_its_diff() {
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let fx = stopped_edits_fixture(match surface {
+            Surface::Classic => "stopped-edits-classic",
+            Surface::AppShell => "stopped-edits-app",
+        });
+        let port = if surface == Surface::Classic { 0 } else { 3170 };
+        let page = open_with(surface, &fx, port, "mountall=1");
+        settle();
+        // An edit is a one-line card on the pages (#s23): open every one before reading them.
+        eval(&page.tab, match surface {
+            Surface::Classic => "(function(){ document.querySelectorAll('#stream .fold[data-kind=\"edit\"]').forEach(function (f) { if (f.dataset.open === '0') f.querySelector('.fold-h').click(); }); return 'ok'; })()",
+            Surface::AppShell => "(function(){ for (var i = 0; i < 6; i++) { var r = document.querySelector('.renderer[data-renderer-kind=\"edit\"].closed'); if (!r) break; r.querySelector(':scope > .renderer-head').click(); } return 'ok'; })()",
+        });
+        settle();
+        let seen = eval(
+            &page.tab,
+            "(function(){ var t = document.body.innerText; var n = t.split('Stopped while it ran; may be partly applied').length - 1; return JSON.stringify({ stopped: n, during: t.indexOf('PROBE_S954_DURING') >= 0, bare: t.indexOf('PROBE_S954_BARE') >= 0, rejected: t.indexOf('User rejected update to') >= 0, before: t.indexOf('PROBE_S954_BEFORE') >= 0, error: t.indexOf('Error:') >= 0, added: t.indexOf('Added 1 line') >= 0 }); })()",
+        );
+        assert_eq!(
+            seen.as_str(),
+            Some(r#"{"stopped":2,"during":true,"bare":true,"rejected":true,"before":true,"error":false,"added":false}"#),
+            "{surface:?}: each edit stopped while it ran says so above its diff, the one stopped before it ran says rejected above its diff, and none claims an error or a change"
+        );
+    }
+}
+
 /// A turn whose run made three changes — a shell command that edited a file, a new file and an
 /// Edit — then an Edit alone between two messages (#s23). Each change carries a probe string in
 /// the lines it changed; the run's sum is +5 −2 (+1 −1, +3, +1 −1) and the lone edit's +2.
