@@ -26343,6 +26343,146 @@ fn a_code_block_foot_is_one_row_of_glyphs_on_a_phone_and_a_desktop() {
     }
 }
 
+/// #s958, walked on an iPhone 17 Pro upright (402×874): under a collapsed Write preview the app
+/// shell's expander read "⋯ 2 more l…". The foot gave the expander what the bar's four 44px
+/// targets left and cut the rest with an ellipsis, and inside a turn's process surface a code box at
+/// 402 is narrower than the foot's one row needs. `innerText` reads the whole label whatever is
+/// drawn, so this measures the drawn text: its range lies inside the button and the button scrolls
+/// nothing. A one-digit and a three-digit count, and every control still what a tap at its centre
+/// hits. The classic page's expander, at the same width, is one line inside its foot.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
+    let _serial = serial();
+    const SID: &str = "5e5510a1-0000-4000-8000-000000000958";
+    let base = harness::base("cap-label-phone");
+    let stores = harness::Stores::new(&base);
+    let mut t = harness::user_at("write the two scripts", &harness::at("00:01"));
+    t += &harness::write_tool_at(
+        "w1",
+        "/w/petrel-log/src/colony.rs",
+        12,
+        &harness::at("00:02"),
+    );
+    t += &harness::write_tool_at(
+        "w2",
+        "/w/petrel-log/src/burrows.rs",
+        200,
+        &harness::at("00:03"),
+    );
+    t += &harness::assistant_at("Stopped.", &harness::at("00:04"));
+    stores.claude_session(SID, &t);
+    // Every code foot's expander: its words, whether its drawn text lies inside it, how many lines
+    // it draws, and whether it and each control beside it is what a tap at its centre hits.
+    let measure = |classic: bool| {
+        format!(
+            r#"(async function(){{
+        var classic = {classic};
+        if (classic) {{ var ex = document.getElementById('btn-exp'); if (ex) ex.click(); }}
+        else document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) {{ h.click(); }});
+        await Promise.race([new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }}), new Promise(function (r) {{ setTimeout(r, 5000); }})]);
+        await new Promise(function (r) {{ setTimeout(r, 300); }});
+        var sel = classic ? '.codefoot > .morebtn' : '.codefoot > .cap-more-btn';
+        var out = [];
+        for (var more of [...document.querySelectorAll(sel)]) {{
+            more.scrollIntoView({{ block: 'center' }});
+            await new Promise(function (r) {{ setTimeout(r, 200); }});
+            var foot = more.parentElement, b = more.getBoundingClientRect();
+            var rg = document.createRange(); rg.selectNodeContents(more);
+            var tops = new Set(), right = -Infinity, left = Infinity;
+            [...rg.getClientRects()].forEach(function (x) {{ if (x.width > 0 && x.height > 0) {{ tops.add(Math.round(x.top)); right = Math.max(right, x.right); left = Math.min(left, x.left); }} }});
+            var hit = function (el) {{ var r = el.getBoundingClientRect(); var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && el.contains(h); }};
+            var ctrls = [more].concat([...foot.querySelectorAll('.codebar button')]);
+            out.push({{
+                text: more.textContent, lines: tops.size,
+                inside: left >= b.left - 0.5 && right <= b.right + 0.5,
+                scrolls: more.scrollWidth > more.clientWidth + 1,
+                textRight: Math.round(right), btnRight: Math.round(b.right), foot: Math.round(foot.getBoundingClientRect().width),
+                hits: ctrls.map(hit),
+            }});
+        }}
+        return JSON.stringify(out);
+    }})()"#
+        )
+    };
+    let check = |got: &serde_json::Value, page: &str| {
+        let feet = got.as_array().expect("a list of feet");
+        assert!(
+            feet.len() >= 2,
+            "{page}: both capped code blocks have an expander: {got}"
+        );
+        let digits: Vec<usize> = feet
+            .iter()
+            .filter_map(|f| f["text"].as_str())
+            .filter_map(|c| c.strip_prefix("⋯ "))
+            .filter_map(|c| c.split(' ').next())
+            .map(str::len)
+            .collect();
+        assert!(
+            digits.contains(&1) && digits.contains(&3),
+            "{page}: a one-digit and a three-digit count: {got}"
+        );
+        for f in feet {
+            assert!(
+                f["inside"] == true && f["scrolls"] == false,
+                "{page}: the expander's words are drawn whole inside it: {f}"
+            );
+            assert_eq!(f["lines"], 1, "{page}: the expander is one line: {f}");
+            assert!(
+                f["hits"].as_array().unwrap().iter().all(|h| h == true),
+                "{page}: the expander and every control beside it is what a tap at its centre hits: {f}"
+            );
+        }
+    };
+    let m = harness::Monitor::spawn(harness::Kind::V1, 3958, &base, Some(&stores), true);
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        m.pair(&tab);
+        m.open(&tab, &format!("?ui=app&session={SID}"));
+        harness::until(
+            &tab,
+            "!!document.querySelector('.renderer-turn, .renderer')",
+            "the session drawn",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        let got: serde_json::Value = serde_json::from_str(
+            harness::eval(&tab, &measure(false))
+                .as_str()
+                .unwrap_or("[]"),
+        )
+        .unwrap();
+        check(&got, "the app shell at 402×874");
+    }
+    {
+        let src = base.join(format!("{SID}.jsonl"));
+        std::fs::write(&src, &t).unwrap();
+        let args = Args {
+            no_cache: true,
+            ..Default::default()
+        };
+        let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+        let url = server.url_for_root(0).expect("hosted");
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0",
+            "the session drawn",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        let got: serde_json::Value =
+            serde_json::from_str(harness::eval(&tab, &measure(true)).as_str().unwrap_or("[]"))
+                .unwrap();
+        check(&got, "the classic page at 402×874");
+        drop(server);
+    }
+}
+
 /// #s25, the owner (iPhone, 1.352.0, with a viewport history): "when I open a file in turn 40 in the
 /// mdrev window, and return back on mobile, the view point drifts to turn 34 (header still says 40)".
 /// The export: the TAP that opened the file began #372's touch glide (from a touchstart until the
