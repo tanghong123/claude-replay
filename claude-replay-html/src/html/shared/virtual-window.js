@@ -608,11 +608,11 @@ class VirtualWindow {
    *  honours a write: it ends the glide. Every finger on the glass is counted (`touching`), and every
    *  touch's end is heard at the window and on the element it began on, since one the page redraws
    *  under the finger is out of the page and its `touchend` reaches neither (#s431). Listeners go
-   *  through the frame, so on the classic page they are the window's, and a finger moving its side
-   *  list, task panel, a menu or the image view would start a glide too: the corrections would go
-   *  into the pad while the document stood, and the tail and the estimates would wait for the lift.
-   *  So a move starts a glide only where the page's test of its target says it is on what the frame
-   *  scrolls (`glidesFrom`, #s955). */
+   *  through the frame, so on the classic page they are the window's, and a finger moving a box
+   *  that takes the pan for itself (its turn list, a menu, the image view) would start a glide too:
+   *  the corrections would go into the pad while the document stood, and the tail and the estimates
+   *  would wait for the lift. So a move starts a glide only where the page's test of its target says
+   *  the pan moves what the frame scrolls (`glidesFrom`, #s955). */
   listenForGlides() {
     this.lastScrollAt = -1e9;
     this.touching = 0;
