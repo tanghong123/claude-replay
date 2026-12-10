@@ -214,10 +214,33 @@ takes the width, and the list opens from the top bar's ☰ (`#btn-turns`, first 
 a layer over the transcript, dimmed around by its own shadow. The layer never changes the
 transcript's width, so opening and shutting it re-measures nothing and moves no reader; shut, it is
 not drawn. A turn chosen in it shuts it on the way to the turn; a tap beside it shuts it and does
-nothing else. Open or shut is not stored. The query takes a phone held sideways too, where the
-column had read fine. The `viewRoot`/`page` rule is the app shell's modules', not this page's. Held
-by `a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer`. Its top
-bar's first row still runs past a 402px screen.
+nothing else, and so do ☰ and Escape. Open or shut is not stored. The query takes a phone held
+sideways too, where the column had read fine. The `viewRoot`/`page` rule is the app shell's modules',
+not this page's. Held by `a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer`
+(sixty turns, upright and sideways).
+
+The layer lies from the bar's foot to the screen's and scrolls as a whole; its rule carries
+`align-self: auto` (#s957). The base `#sidebar` is a flex column with `align-self: flex-start`, and
+a fixed box keeps its self-alignment: with `flex-start` the layer was sized to its rows and, taller
+than the room between its insets, moved up to the screen's top. Measured in Safari on the iPhone 17
+Pro: the layer at 0 and 1425px tall upright, over the bar, so ☰ took no tap and the list never
+scrolled; a plain fixed box with the same insets sat right, and the sidebar moved out of its flex
+parent sat wrong. Chrome does the same once the rows outnumber the room (2364px for sixty turns). With
+`auto` (`normal` for a fixed box) it is 78 to 714, 636px, and a finger drag scrolls the list, not the
+page.
+
+**The classic page's top bar on a phone** (#s963): it keeps its two rows and its 78px, since the
+sticky turn bar and the page's `GOTO_Y`/`STICKY_Y` hang off that height. The search box moves to the
+first row (`placeSearch`), and the brand, the session's bits and the ⌕ give way; off a phone the box
+goes back before Tasks. The theme button is its glyph, the second row's menus drop their " ▾" and
+Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a long filter name gives
+way first, and the scope menu opens to the right of its button. The first row's gaps are 3px, so a
+held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
+at 13px Safari zoomed the page into it as it took focus, and the bar stood above the screen after
+the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme
+button 26px off the screen, put Tasks over the search's scope button and left the field no width.
+Held by `a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen` (upright with and
+without a query and with a tool filter, sideways, and a desktop's bar unchanged).
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
