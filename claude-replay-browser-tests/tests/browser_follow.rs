@@ -25497,10 +25497,14 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 /// ran past the screen. Its second row, with Agents, Artifacts and Tasks shown, squeezed the search
 /// box to a bare ⌕ whose field was 0px wide (a tap focused nothing, nothing could be typed), and
 /// pushed Tasks past the right edge and over the search's scope button; its first row put the theme
-/// button 28pt off. On a phone every control of the bar is on the screen and is what a tap at its
+/// button 26px off. On a phone every control of the bar is on the screen and is what a tap at its
 /// centre hits, the search field has room to type in and takes text, with no query, with a query
-/// and its steps shown, and with a tool filter on; held sideways too. A desktop window keeps its
-/// bar as it was: the brand and the search box in the second row.
+/// and its steps shown, and with a tool filter on; held sideways too. The scope menu opens on the
+/// screen. The session's id, directory and counts leave the bar on a phone for the masthead, once,
+/// and the id there takes a tap and copies the transcript's path (the only control that does);
+/// sideways and in a desktop window 760px wide they are reachable there too. A desktop window keeps
+/// its bar as it was: the brand, the session's bits, the ⌕, the theme's word, the menus' " ▾" and
+/// Tasks' " open" drawn, and the search box in the second row.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
@@ -25619,12 +25623,88 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         std::thread::sleep(Duration::from_millis(600));
     };
+    // The session's bits and their id, read where a reader finds them: at the page's top.
+    let bits = r#"(function(){
+        window.scrollTo(0, 0);
+        var s = document.getElementById('sid'), b = document.getElementById('sessionbits');
+        if (!s || !b) return JSON.stringify({ none: true });
+        var r = s.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
+            x: r.left + r.width / 2, y: r.top + r.height / 2, vw: innerWidth, vh: innerHeight,
+            barBottom: Math.round(document.getElementById('topbar').getBoundingClientRect().bottom),
+            inBar: document.getElementById('topbar').contains(b), inHead: !!b.closest('.session-header'), copies: document.querySelectorAll('#sessionbits, #sid').length,
+            hit: !!h && s.contains(h), hitBy: h ? h.tagName + (h.id ? '#' + h.id : '') : null,
+            counts: (b.querySelector('.sb-counts') || {}).textContent || null });
+    })()"#;
+    let read_bits = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        harness::eval(tab, "window.scrollTo(0, 0); 'ok'");
+        std::thread::sleep(Duration::from_millis(500));
+        serde_json::from_str(harness::eval(tab, bits).as_str().unwrap_or("{}")).unwrap()
+    };
+    // On a phone the bits are in the masthead, never in the bar, and the id is on the screen,
+    // clear of the bar, and what a tap at its centre hits.
+    let check_bits_off_bar = |s: &serde_json::Value, state: &str| {
+        let n = |k: &str| s[k].as_i64().unwrap_or(-9999);
+        assert!(
+            s["inBar"] == false && s["inHead"] == true && n("copies") == 2,
+            "on a phone the session's bits are in the masthead, once, not in the bar: {state}: {s}"
+        );
+        assert!(
+            n("w") > 0
+                && n("l") >= 0
+                && n("r") <= n("vw")
+                && n("t") >= n("barBottom")
+                && n("b") <= n("vh")
+                && s["hit"] == true,
+            "the session id is on the screen below the bar and takes a tap: {state}: {s}"
+        );
+        assert!(
+            s["counts"].as_str().is_some_and(|c| c.contains("turns")),
+            "the session's counts are drawn with it: {state}: {s}"
+        );
+    };
+    // The scope menu, opened by a finger on its funnel, lies on the screen (on a phone it opens to
+    // the funnel's right: the box sits at the first row's left).
+    let scope_menu = |tab: &headless_chrome::Tab, state: &str| {
+        let at: serde_json::Value = serde_json::from_str(harness::eval(tab, "(function(){ var r = document.getElementById('qscope').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()").as_str().unwrap_or("{}")).unwrap();
+        harness::finger_tap(
+            tab,
+            at["x"].as_f64().unwrap_or(0.0),
+            at["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            tab,
+            "document.getElementById('qscopemenu').classList.contains('on')",
+            "the scope menu opened by a finger",
+            Duration::from_secs(5),
+            "document.getElementById('qscopemenu').className",
+        );
+        let r: serde_json::Value = serde_json::from_str(harness::eval(tab, "(function(){ var r = document.getElementById('qscopemenu').getBoundingClientRect(); return JSON.stringify({ l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, vw: innerWidth, vh: innerHeight }); })()").as_str().unwrap_or("{}")).unwrap();
+        let f = |k: &str| r[k].as_f64().unwrap_or(-9999.0);
+        assert!(
+            f("w") > 0.0
+                && f("l") >= -0.5
+                && f("r") <= f("vw") + 0.5
+                && f("t") >= -0.5
+                && f("b") <= f("vh") + 0.5,
+            "the scope menu lies on the screen: {state}: {r}"
+        );
+        harness::key(tab, "Escape", false);
+        harness::until(
+            tab,
+            "!document.getElementById('qscopemenu').classList.contains('on')",
+            "the scope menu shut",
+            Duration::from_secs(5),
+            "document.getElementById('qscopemenu').className",
+        );
+    };
     {
         let (_browser, tab) = harness::chrome_tab();
         harness::phone(&tab, 402, 874);
         load(&tab);
         let m = read(&tab);
         check(&m, "402×874, no query");
+        scope_menu(&tab, "402×874");
         assert!(
             m["q"]["w"].as_i64().unwrap_or(0) >= 80,
             "with no query the search field has room to type in (80px at least): 402×874: {m}"
@@ -25677,6 +25757,34 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         std::thread::sleep(Duration::from_millis(400));
         check(&read(&tab), "402×874, a tool filter on");
+        // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
+        let s = read_bits(&tab);
+        check_bits_off_bar(&s, "402×874");
+        harness::stub_clipboard(&tab);
+        harness::finger_tap(
+            &tab,
+            s["x"].as_f64().unwrap_or(0.0),
+            s["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            &tab,
+            "window.__copied != null",
+            "a finger's tap on the session id to copy",
+            Duration::from_secs(5),
+            "String(window.__copied)",
+        );
+        assert_eq!(
+            harness::copied_text(&tab),
+            src.to_string_lossy(),
+            "a tap on the session id copies the transcript's path: 402×874"
+        );
+        harness::until(
+            &tab,
+            "(document.getElementById('sid') || {}).textContent === 'copied transcript path'",
+            "the session id to say it copied",
+            Duration::from_secs(5),
+            "(document.getElementById('sid') || {}).textContent",
+        );
     }
     {
         let (_browser, tab) = harness::chrome_tab();
@@ -25688,6 +25796,15 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             m["q"]["fs"].as_f64().unwrap_or(0.0) >= 16.0,
             "on a phone the search field is drawn at 16px at least, so focusing it zooms nothing: 874×402: {m}"
         );
+        scope_menu(&tab, "874×402");
+        check_bits_off_bar(&read_bits(&tab), "874×402 sideways");
+    }
+    {
+        // A desktop window as narrow as PHONE_QUERY's 760px.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::resize(&tab, 760.0, 900.0);
+        load(&tab);
+        check_bits_off_bar(&read_bits(&tab), "760×900 desktop window");
     }
     {
         let (_browser, tab) = harness::chrome_tab();
@@ -25698,6 +25815,27 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         assert!(
             m["searchRow"] == 1 && m["brand"] != "none",
             "a desktop keeps its bar: the brand shown and the search box in the second row: {m}"
+        );
+        // None of the phone's rules reaches a desktop's bar.
+        let d: serde_json::Value = serde_json::from_str(harness::eval(&tab, "(function(){ var drawn = function (e) { return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; }; var chev = [...document.querySelectorAll('#topbar .tf-chev')]; return JSON.stringify({ chev: chev.length, chevDrawn: chev.filter(drawn).length, more: drawn(document.querySelector('#btn-tasks .tf-more')), tasks: document.querySelector('#btn-tasks .tf-label').innerText, tw: drawn(document.querySelector('#btn-theme .tw')), theme: document.getElementById('btn-theme').innerText, mag: drawn(document.querySelector('.searchbox .mag')), gap: getComputedStyle(document.querySelectorAll('#topbar .tbrow')[1]).columnGap }); })()").as_str().unwrap_or("{}")).unwrap();
+        assert!(
+            d["chev"].as_u64().unwrap_or(0) >= 4
+                && d["chevDrawn"] == d["chev"]
+                && d["more"] == true
+                && d["tasks"].as_str().is_some_and(|t| t.contains(" open)") && t.ends_with('▾'))
+                && d["tw"] == true
+                && d["theme"].as_str().is_some_and(|t| t.trim().chars().filter(|c| c.is_alphabetic()).count() >= 4)
+                && d["mag"] == true
+                && d["gap"] == "10px",
+            "a desktop's bar draws the menus' chevrons, Tasks' \" open\", the theme's word, the ⌕ and its 10px gaps: {d}"
+        );
+        let s = read_bits(&tab);
+        assert!(
+            s["inBar"] == true
+                && s["inHead"] == false
+                && s["w"].as_i64().unwrap_or(0) > 0
+                && s["hit"] == true,
+            "a desktop keeps the session's bits in the bar, its id drawn and taking a click: {s}"
         );
     }
     drop(server);
