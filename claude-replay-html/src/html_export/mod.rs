@@ -2773,7 +2773,7 @@ fn build_page(
   <div class="tbrow">
     <button id="btn-turns" class="tbtn ticon" aria-expanded="false" aria-controls="sidebar" aria-label="Turns" title="Turns">☰</button>
     <div class="toolfilter">
-      <button id="btn-tools" class="tbtn"><span class="tf-label">Filter ▾</span><span class="tf-prev" title="Previous match (N)">‹</span><span class="tf-next" title="Next match (n)">›</span><span class="tf-x" title="Clear filter">✕</span></button>
+      <button id="btn-tools" class="tbtn"><span class="tf-label">Filter<span class="tf-chev"> ▾</span></span><span class="tf-prev" title="Previous match (N)">‹</span><span class="tf-next" title="Next match (n)">›</span><span class="tf-x" title="Clear filter">✕</span></button>
       <div id="toolmenu">
         <div class="menu-head">Filter by type / tool</div>
         <div id="toolitems"></div>
@@ -2781,14 +2781,14 @@ fn build_page(
     </div>
     <button id="btn-up" class="tbtn ticon" style="display:none" title="Back to the parent session">↑</button>
     <div class="toolfilter" id="agentnav" style="display:none">
-      <button id="btn-agents" class="tbtn disabled"><span class="tf-label">Agents ▾</span></button>
+      <button id="btn-agents" class="tbtn disabled"><span class="tf-label">Agents<span class="tf-chev"> ▾</span></span></button>
       <div id="agentmenu">
         <div class="menu-head">Sub-agents of this session</div>
         <div id="agentitems"></div>
       </div>
     </div>
     <div class="toolfilter" id="artifactnav" style="display:none">
-      <button id="btn-artifacts" class="tbtn disabled"><span class="tf-label">Artifacts ▾</span></button>
+      <button id="btn-artifacts" class="tbtn disabled"><span class="tf-label">Artifacts<span class="tf-chev"> ▾</span></span></button>
       <div id="artifactmenu">
         <div class="menu-head">Artifacts published from this session</div>
         <div id="artifactitems"></div>
@@ -2813,7 +2813,7 @@ fn build_page(
       </span>
     </div>
     <div class="toolfilter" id="tasknav" style="display:none">
-      <button id="btn-tasks" class="tbtn"><span class="tf-label">Tasks ▾</span></button>
+      <button id="btn-tasks" class="tbtn"><span class="tf-label">Tasks<span class="tf-chev"> ▾</span></span></button>
     </div>
   </div>
 </div>

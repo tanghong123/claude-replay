@@ -98,10 +98,26 @@
   var fmtDur = shared.fmtDur;
 
   // ── theme ────────────────────────────────────────────────────────────
+  // #s963: the theme button's word is a span of its own, so on a phone the stylesheet can leave the
+  // glyph alone (`.tw`); its text, "◐ Dark" or "◑ Light", is unchanged.
   function applyTheme(name) {
     root.setAttribute("data-theme", name);
     var b = $("btn-theme");
-    if (b) b.textContent = name === "light" ? "◐ Dark" : "◑ Light";
+    if (!b) return;
+    var word = name === "light" ? "Dark" : "Light";
+    b.textContent = name === "light" ? "◐" : "◑";
+    b.appendChild(el("span", "tw", " " + word));
+    b.setAttribute("aria-label", word);
+  }
+  // #s963: a top-bar menu's label is its words and a trailing " ▾", and Tasks' count says " open".
+  // On a phone the stylesheet drops those two parts (`.tf-chev`, `.tf-more`), so the second row fits
+  // a 402px screen; the label's text is unchanged everywhere.
+  function menuLabel(label, head, more, tail) {
+    if (!label) return;
+    label.textContent = head;
+    if (more) label.appendChild(el("span", "tf-more", more));
+    if (tail) label.appendChild(document.createTextNode(tail));
+    label.appendChild(el("span", "tf-chev", " ▾"));
   }
   var stored = lsGet(THEME_KEY);
   applyTheme(stored === "dark" || stored === "light" ? stored : "light");
@@ -1352,7 +1368,7 @@
     box.textContent = "";
     var open = tasks.filter(function (t) { return t.status !== "Completed"; }).length;
     var label = btn.querySelector(".tf-label");
-    if (label) label.textContent = "Tasks (" + open + " open) ▾";
+    menuLabel(label, "Tasks (" + open, " open", ")");
     var title = $("tp-title");
     if (title) title.textContent = "Session tasks — " + open + " open";
     var byId = function (a, b) {
@@ -1527,12 +1543,12 @@
     var label = btn.querySelector(".tf-label");
     btn.classList.toggle("disabled", list.length === 0);
     if (!list.length) {
-      if (label) label.textContent = "Artifacts ▾";
+      menuLabel(label, "Artifacts");
       artifactMenu(false);
       items.textContent = "";
       return;
     }
-    if (label) label.textContent = "Artifacts (" + list.length + ") ▾";
+    menuLabel(label, "Artifacts (" + list.length + ")");
     items.textContent = "";
     list.forEach(function (a) {
       var row = el("a", "artifact-item");
@@ -1557,7 +1573,7 @@
     var n = (children && children.length) || 0;
     btn.classList.toggle("disabled", n === 0);
     var label = btn.querySelector(".tf-label");
-    if (label) label.textContent = n ? "Agents (" + n + ") ▾" : "Agents ▾";
+    menuLabel(label, n ? "Agents (" + n + ")" : "Agents");
     if (!n) { agentMenu(false); items.textContent = ""; return; }
     items.textContent = "";
     // #s929: an agent waiting on its own background work (`waiting`, never with `running`) is
@@ -2050,7 +2066,9 @@
     });
     // The button becomes "<label> ✕": the label opens the menu, the ✕ clears.
     $("btn-tools").classList.toggle("active", !!filter);
-    document.querySelector("#btn-tools .tf-label").textContent = filter ? label : "Filter ▾";
+    var toolsLabel = document.querySelector("#btn-tools .tf-label");
+    if (filter) toolsLabel.textContent = label;
+    else menuLabel(toolsLabel, "Filter");
     spy();
   }
 
@@ -3241,10 +3259,26 @@
     e.stopPropagation();
     setSideOpen(false);
   }, true);
+  // #s963: on a phone the search box moves to the bar's first row, before the view buttons, where
+  // the brand and the session's bits give way (export.css); the second row keeps ☰ and the menus.
+  // Upright on a 402px phone the second row with the box in it squeezed the field to nothing and
+  // pushed Tasks past the screen. Off a phone the box goes back before Tasks, where the markup has it.
+  var searchBox = document.querySelector("#topbar .searchbox");
+  var barRows = document.querySelectorAll("#topbar .tbrow");
+  function placeSearch(phone) {
+    if (!searchBox || barRows.length < 2) return;
+    var row = phone ? barRows[0] : barRows[1], before = phone ? $("btn-exp") : $("tasknav");
+    if (searchBox.parentNode === row && searchBox.nextElementSibling === before) return;
+    row.insertBefore(searchBox, before);
+  }
   if (typeof matchMedia === "function") {
     var phoneMq = matchMedia(shared.PHONE_QUERY);
-    var offPhone = function () { if (!phoneMq.matches) setSideOpen(false); };
-    if (phoneMq.addEventListener) phoneMq.addEventListener("change", offPhone);
+    var phoneChanged = function () {
+      if (!phoneMq.matches) setSideOpen(false);
+      placeSearch(phoneMq.matches);
+    };
+    placeSearch(phoneMq.matches);
+    if (phoneMq.addEventListener) phoneMq.addEventListener("change", phoneChanged);
   }
 
   var themeBtn = $("btn-theme");
