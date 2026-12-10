@@ -1107,6 +1107,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .tbrow:first-child { gap: 3px; }
   .searchbox { gap: 3px; padding: 0 5px; }
   .qscope { padding: 2px; }
+  /* Safari zooms the page into a field drawn under 16px as it takes focus, and the bar was left
+     standing above the screen's top after the keyboard went (#s963). */
+  #q { font-size: 16px; }
   #topbar .brand, #topbar .sessionbits, .searchbox .mag, .tbrow .tf-chev, .tbrow .tf-more, #btn-theme .tw { display: none; }
   #btn-theme { min-width: 0; padding: 5px 9px; }
   #qscopemenu { right: auto; left: 0; }
