@@ -273,6 +273,13 @@ the id is the node it was) and, for the moves across the width,
 760 and back on a loaded page: the box and the bits go to their phone places and back, and the ☰
 list opened at 760 is shut at 1280).
 
+A finger's 44 points do not fit that bar (#s964): upright the first row holds the field and seven
+controls, nine with a query's steps, on 402px, and its 78px stay. The controls are drawn 15 to 28px
+tall in rows of 38 (the funnel 17px, the steps 15px), so on a phone each one takes a tap across its
+row's height and the gaps beside it, through an empty `::after` a few pixels larger than its face;
+nothing drawn moves. The same case holds it: at each control's centre, 2px inside its row's top and
+bottom, and at every pixel of a gap of 6px or less to the next control, a tap hits one of them.
+
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
 row (a Write inside a turn's process surface at 402px, about 311px of foot), the bar wraps to a row
