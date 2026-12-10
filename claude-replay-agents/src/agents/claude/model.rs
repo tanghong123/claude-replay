@@ -1829,8 +1829,30 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // (3) whether such a note should be labelled a hook's, as `hook_success` is
             // (`hook_note`): a RENDER question for the owner, with these keys as the structural
             // signal, never decided here.
+            // (2) FIRED (#s965, 2026-12-10): the lead is now a longer sentence, opening "The text
+            // below is the output of a hook that the user, their organization or this environment
+            // set up." and going on to tell the model to follow what the hook itself asks and to
+            // take what it only relays as data. On hong-devserver it is on all 240 Stop hook
+            // feedback records of five sessions, from clients before 2.1.341 too; on denali on all
+            // 281 records carrying the key (clients 2.1.337, 2.1.339, 2.1.340 and 2.1.341). The old
+            // sentence is on none. Still unread, so nothing drawn changes. (2) now reads: `hookText`
+            // false, or a lead other than this one.
             "hookText",
             "hookTextLead",
+            // #s965 (client 2.1.341): on the same Stop hook feedback, the kinds of hook that wrote
+            // the text, an array of one string, "PluginHookText local", written between `rowSource`
+            // and `hookText`. Measured 2026-12-10: on hong-devserver on 17 of 17 such records written
+            // by 2.1.341 (five sessions) and on none from an earlier client; on denali on 3 of 3. The
+            // hook's text already ends by naming the plugin it comes from (before 2.1.341 too), so
+            // the key restates in structure what the note shows. Also met once inside an attachment
+            // payload, which this census does not walk: a `hook_additional_context` from 2.1.339
+            // with `isOwnText` true (a notice the client wrote itself, not a hook's) and an empty
+            // array. Unread, as its siblings are. REVISIT: (1) a value other than
+            // "PluginHookText local" (a hook from settings or from a managed policy, or several kinds
+            // in one record); (2) the key on a record that is not Stop hook feedback. It is a second
+            // structural signal for (3) above, whether such a note is labelled a hook's and now
+            // whose hook: the owner's question, not decided here.
+            "hookKinds",
             "permissionMode",
             "turnOrigin",
             "serverClassifierContext",
@@ -3845,6 +3867,26 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "scriptPath",
     "searchCount",
     "sentAt",
+    // #s965 (client 2.1.341), SendMessage, beside `msg_id`: the remote Claude session a send over
+    // the Remote Control bridge went to, `session_` and an opaque id. Measured 2026-12-10, every
+    // record exactly `{success: true, message, display, msg_id, sentToSession}`: on hong-devserver
+    // 31 in four transcripts, 19 addressed by a bridge address (`to: "bridge:session_…"`, and the
+    // value is that address without `bridge:`) and 12 by a peer's name (the value is the session
+    // the name resolved to, which the record names nowhere else); on denali 9 in four, 6 and 3.
+    // Never on a send to a sub-agent, never on a failed send. Unread: the card names the recipient
+    // from the call's input (a name, or a bridge address the fold names from a peer message it
+    // sent, #s355), and the receipt's text already says the route (another machine, over Remote
+    // Control, not confirmed read). The id joins nothing the page holds: no transcript on
+    // hong-devserver has a bridge-session record naming either id (a session writes its own bridge
+    // id in another form, `cse_` and an opaque id). REVISIT: (1) a value matching the bridge id of
+    // a session the monitor lists, here or in the fleet (a name-addressed send could then link to
+    // its recipient: a RENDER question for the owner, with counts); (2) a send to a bridge address
+    // the fold cannot name, in a session where an earlier name-addressed send resolved to the same
+    // session (the key could teach the fold that pair); (3) the key on a failed send or on a tool
+    // other than SendMessage. Known flat, as `msg_id` is, so the census never reports it by name;
+    // a failed send that may have arrived and carries it does report `delivery`, which this key
+    // takes out of `SEND_UNCONFIRMED_SHAPE`.
+    "sentToSession",
     "seq",
     "staleReadFileStateHint",
     "staleRecovered",
@@ -15777,6 +15819,8 @@ mod tests {
             serde_json::json!({"success": true, "message": "Resuming agent", "resumedAgentId": "a1b2c3", "revivedAgentId": "a1b2c3", "pin": {"id": "p", "name": "n", "ref": "r"}}),
             // #s803: a SendMessage that failed but may have arrived, as client 2.1.333 writes it.
             serde_json::json!({"success": false, "message": "Message delivery was not confirmed", "delivery": "unconfirmed"}),
+            // #s965: a SendMessage over the Remote Control bridge, as client 2.1.341 writes it.
+            serde_json::json!({"success": true, "message": "sent", "display": "sent", "msg_id": "6a90484e", "sentToSession": "session_01Skua"}),
         ] {
             assert_eq!(
                 unknown(&known),
@@ -15825,6 +15869,11 @@ mod tests {
             unknown(&serde_json::json!({"success": false, "message": "m", "delivery": "unconfirmed", "files": []})),
             vec!["delivery".to_string(), "files".to_string()],
             "…and `delivery` beside a key outside its SendMessage shape, as a SendFile result would carry it (#s803)"
+        );
+        assert_eq!(
+            unknown(&serde_json::json!({"success": false, "message": "m", "delivery": "unconfirmed", "sentToSession": "session_01Skua"})),
+            vec!["delivery".to_string()],
+            "…and a failed send carrying `sentToSession`, which is known flat, reports `delivery` (#s965 REVISIT 3)"
         );
         // #285, #315, #349: Grep, in each shape it was met in — content mode, limited and not and
         // paged by an offset (client 2.1.285), count mode, and files_with_matches (client 2.1.283).
@@ -19822,6 +19871,25 @@ mod tests {
         assert_eq!(
             unknown_record_keys(&assistant, "assistant", &[]),
             Vec::<&str>::new()
+        );
+    }
+
+    /// #s965: client 2.1.341's Stop hook feedback, with `hookKinds` between `rowSource` and
+    /// `hookText` and the new lead, reports nothing, while a key beside it that nobody has met
+    /// still does. Removing `hookKinds` from the user list turns this red; the census test above
+    /// reads that list itself, so it cannot.
+    #[test]
+    fn client_2_1_341_hook_kinds_are_known() {
+        let user: Value = serde_json::from_str(
+            r#"{"type":"user","version":"2.1.341","sessionId":"s-s965","uuid":"u1","isMeta":true,"rowSource":"hook","hookKinds":["PluginHookText local"],"hookText":true,"hookTextLead":"The text below is the output of a hook that the user, their organization or this environment set up.","message":{"role":"user","content":"Stop hook feedback:\n[command hook]: log the tern count"}}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown_record_keys(&user, "user", &[]), Vec::<&str>::new());
+        let mut later = user.clone();
+        later["aKeyFromTheFuture"] = Value::from(1);
+        assert_eq!(
+            unknown_record_keys(&later, "user", &[]),
+            vec!["aKeyFromTheFuture"]
         );
     }
 
