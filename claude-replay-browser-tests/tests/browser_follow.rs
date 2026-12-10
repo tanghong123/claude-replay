@@ -25317,6 +25317,21 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             "document.body.innerText.slice(0, 200)",
         );
         std::thread::sleep(Duration::from_millis(800));
+        // A prompt's `{}` was drawn only under a hovering pointer. WebKit spends a tap on a hover
+        // that shows something and sends no click, so in Safari a tap beside the open list that
+        // landed on a prompt shut nothing (walked sideways on an iPhone 17 Pro). On a touch screen
+        // it is drawn already, and hovering reveals nothing.
+        let raw = harness::eval(
+            &tab,
+            "JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches, n: document.querySelectorAll('.uturn .rawbtn').length, hidden: [...document.querySelectorAll('.uturn .rawbtn')].filter(function (b) { return getComputedStyle(b).opacity !== '1'; }).length })",
+        );
+        let raw: serde_json::Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).unwrap();
+        assert!(
+            raw["hoverNone"] == true
+                && raw["n"].as_u64().unwrap_or(0) > 0
+                && raw["hidden"].as_u64() == Some(0),
+            "on a touch screen a prompt's {{}} is drawn without a hover, so a tap on it is a tap: {raw}"
+        );
         let shut = read(&tab);
         let at = format!("402×874 upright: {shut}");
         assert!(
