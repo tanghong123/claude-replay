@@ -2,7 +2,7 @@ import { clampPrompts, renderUnit } from "./components.js";
 // The window's arithmetic — the sums, the search, the ranges, the pads, the anchor correction,
 // the follow rule — is the shared module's (#107, html/shared/virtual-window.js): one set of
 // scroll rules for both pages. What reads layout and what writes the DOM stays here.
-import { VirtualWindow, elementFrame, mountEverythingRequested } from "./shared/virtual-window.js";
+import { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, VirtualWindow, elementFrame, mountEverythingRequested } from "./shared/virtual-window.js";
 import { renderMermaid } from "./shared/mermaid.js";
 import { placeholderUnit } from "./view-model.js";
 import { backend } from "./backend.js";
@@ -59,11 +59,12 @@ const HOLD_SLACK = 80;
 const ACQUIRE_SLACK = 2;
 const USER_INTENT_MS = 320;
 // #340: how long the view must go without a scroll event before it may be still, and how far apart
-// the two reads that confirm it are. A fling on iOS goes on for seconds after the finger lifts with
-// no input behind it — only scroll events — and the main thread can go 100ms without delivering one
-// while the glide carries on in the compositor, so quiet alone is not enough: two reads must agree.
-const STILL_MS = 200;
-const STILL_READ_MS = 50;
+// the two reads that confirm it are: the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`, one
+// pair for both pages' glides (#s955). A fling on iOS goes on for seconds after the finger lifts
+// with no input behind it, only scroll events, and the main thread can go 100ms without delivering
+// one while the glide carries on in the compositor, so quiet alone is not enough: two reads must agree.
+const STILL_MS = GLIDE_STILL_MS;
+const STILL_READ_MS = GLIDE_STILL_READ_MS;
 // #s759: how far below the stuck head of its process group a jump lands a record: as far as a phone
 // lands any record below the transcript's top (its `scroll-padding-top`).
 const GROUP_HEAD_GAP = 12;
@@ -136,9 +137,9 @@ export class Viewport extends VirtualWindow {
     this.life = new AbortController();
     addEventListener("pagehide", () => this.remember(), { signal: this.life.signal });
     // #340: whether the view is still moving, by ANY means — a scroll event of any kind, or a
-    // finger on the glass — for `whenStill`. This page keeps its own copy: the engine's
-    // (`touchGlide`, #s947) serves the classic page, and its GLIDE_STILL_MS and
-    // GLIDE_STILL_READ_MS are meant to equal STILL_MS and STILL_READ_MS here.
+    // finger on the glass — for `whenStill`. This page keeps its own copy of the glide: the
+    // engine's (`touchGlide`, #s947) serves the classic page. The two still timings are the
+    // engine's, imported (#s955).
     this.lastScrollAt = -1e9;
     this.touching = 0;
     this.stillWaiters = [];

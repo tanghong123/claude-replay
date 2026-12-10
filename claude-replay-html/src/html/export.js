@@ -2214,8 +2214,10 @@
     // #s947: the engine's touch glide (#372, #s943 on the app shell). A correction written under a
     // moving finger, or into a fling, is lost on iOS, and the page moved by a whole measure; the
     // engine absorbs it into the top pad instead and settles it once the view is still. The view
-    // this page saves keeps a DOM anchor, which the debt does not move.
-    touchGlide: true,
+    // this page saves keeps a DOM anchor, which the debt does not move. Only a finger moving the
+    // transcript glides (#s955): the side list, the task panel, a menu and the image view scroll
+    // boxes of their own, and the document stands while they move.
+    touchGlide: onTranscript,
     page: "classic",
   });
 
