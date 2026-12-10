@@ -25187,6 +25187,13 @@ fn a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961() {
 /// layer over the transcript, which never changes the transcript's width (so neither opening nor
 /// shutting it moves the reader). Choosing a turn there goes to it and shuts the list; a tap beside
 /// the list shuts it and does nothing else. A desktop window keeps the column and no button.
+///
+/// The walk in Safari then found the open layer drawn from the screen's top over the top bar and
+/// ☰, as tall as its rows (1425pt) and not scrolling: the base rule's `align-self: flex-start`, kept
+/// by the phone's fixed layer, sized it to its content and, taller than the room between its insets,
+/// moved it up to the screen's top. So the layer here holds sixty turns, more than its room, upright
+/// and sideways: it starts at the top bar's foot and ends at the screen's, ☰ stays what a tap at its
+/// centre hits, the list scrolls to its last turn, and ☰ and Escape shut it.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer() {
@@ -25194,8 +25201,9 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
     let base = harness::base("classic-phone-width");
     let src = base.join("39570000-0000-4000-8000-000000000957.jsonl");
     let mut t = String::new();
-    for turn in 0..12u32 {
-        let ago = u64::from(20 - turn) * 60;
+    const TURNS: u32 = 60;
+    for turn in 0..TURNS {
+        let ago = u64::from(TURNS + 8 - turn) * 60;
         t += &harness::user_at(
             &format!("question {turn}: walk me through the gauge fields"),
             &harness::rfc3339_secs_ago(ago),
@@ -25219,7 +25227,9 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
         var btn = document.getElementById('btn-turns'), b = btn ? btn.getBoundingClientRect() : null;
         var hit = function (e) { if (!e) return false; var r = e.getBoundingClientRect(); if (!r.width || !r.height) return false; var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && e.contains(h); };
         var items = [...document.querySelectorAll('#sidebar .side-item')];
-        var mid = items[2] || null;
+        // A row a few above the current turn's, which opening brings into the layer's view.
+        var cur = items.findIndex(function (e) { return e.classList.contains('active'); });
+        var mid = items[cur > 3 ? cur - 3 : 2] || null;
         return JSON.stringify({
             stream: box(document.getElementById('stream')), side: box(document.getElementById('sidebar')),
             open: document.body.classList.contains('side-open'), y: Math.round(document.scrollingElement.scrollTop),
@@ -25235,6 +25245,65 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
     let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
         serde_json::from_str(harness::eval(tab, measure).as_str().unwrap_or("{}")).unwrap()
     };
+    let open_list = |tab: &headless_chrome::Tab, x: f64, y: f64, what: &str| {
+        harness::finger_tap(tab, x, y);
+        harness::until(
+            tab,
+            "document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().width > 0",
+            what,
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    // The open layer against the screen: its top at the top bar's foot and its foot at the
+    // screen's, ☰ still what a tap at its centre hits, and whatever scrolls in it reaching the last
+    // turn, which a tap at its centre then hits. The scroll is put back after.
+    let layer = r#"(function(){
+        var sb = document.getElementById('sidebar'), tl = document.getElementById('turnlist'), bt = document.getElementById('btn-turns');
+        var s = sb.getBoundingClientRect(), b = bt.getBoundingClientRect();
+        var h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        var scrolls = function (e) { var o = getComputedStyle(e).overflowY; return (o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight + 1; };
+        var sc = scrolls(sb) ? sb : scrolls(tl) ? tl : null;
+        var out = { top: Math.round(s.top), bottom: Math.round(s.bottom), height: Math.round(s.height),
+            bar: Math.round(document.getElementById('topbar').getBoundingClientRect().bottom), vh: window.innerHeight,
+            btnHit: !!h && bt.contains(h), hitBy: h ? h.tagName + '.' + h.className : null, scroller: sc ? sc.id : null,
+            sb: [sb.scrollHeight, sb.clientHeight], tl: [tl.scrollHeight, tl.clientHeight], alignSelf: getComputedStyle(sb).alignSelf };
+        if (sc) {
+            var keep = sc.scrollTop; sc.scrollTop = sc.scrollHeight;
+            var items = tl.querySelectorAll('.side-item'), last = items[items.length - 1], r = last.getBoundingClientRect();
+            var lh = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            out.lastBottom = Math.round(r.bottom); out.lastHit = !!lh && last.contains(lh);
+            sc.scrollTop = keep;
+        }
+        return JSON.stringify(out);
+    })()"#;
+    let check_layer = |tab: &headless_chrome::Tab, size: &str| {
+        let l: serde_json::Value =
+            serde_json::from_str(harness::eval(tab, layer).as_str().unwrap_or("{}")).unwrap();
+        let at = format!("{size} open layer: {l}");
+        let n = |k: &str| l[k].as_i64().unwrap_or(-9999);
+        assert!(
+            (n("top") - n("bar")).abs() <= 1,
+            "the open list starts at the top bar's foot, never over the bar: {at}"
+        );
+        assert!(
+            (n("bottom") - n("vh")).abs() <= 1,
+            "the open list ends at the screen's foot: {at}"
+        );
+        assert!(
+            l["btnHit"] == true,
+            "with the list open, ☰ is still what a tap at its centre hits: {at}"
+        );
+        assert!(
+            l["scroller"].is_string(),
+            "the list's turns, more than its room, scroll: {at}"
+        );
+        assert!(
+            n("lastBottom") <= n("vh") && l["lastHit"] == true,
+            "scrolled to its end, the list's last turn is on the screen and takes a tap: {at}"
+        );
+    };
     {
         let (_browser, tab) = harness::chrome_tab();
         harness::phone(&tab, 402, 874);
@@ -25242,7 +25311,7 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
         tab.wait_until_navigated().unwrap();
         harness::until(
             &tab,
-            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.querySelectorAll('#sidebar .side-item').length === 12",
+            &format!("document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.querySelectorAll('#sidebar .side-item').length === {TURNS}"),
             "the session drawn",
             Duration::from_secs(30),
             "document.body.innerText.slice(0, 200)",
@@ -25263,23 +25332,12 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             shut["btnHit"] == true,
             "the Turns button is on the screen and is what a tap at its centre hits: {at}"
         );
+        let (bx, by) = (shut["x"].as_f64().unwrap(), shut["by"].as_f64().unwrap());
         // Open the list with a finger.
-        harness::finger_tap(
-            &tab,
-            shut["x"].as_f64().unwrap(),
-            shut["by"].as_f64().unwrap(),
-        );
-        harness::until(
-            &tab,
-            "document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().width > 0",
-            "the side list open",
-            Duration::from_secs(5),
-            "document.body.className",
-        );
-        std::thread::sleep(Duration::from_millis(300));
+        open_list(&tab, bx, by, "the side list open");
         let open = read(&tab);
         let at = format!("402×874 open: {open}");
-        assert_eq!(open["items"], 12, "the list holds every turn: {at}");
+        assert_eq!(open["items"], TURNS, "the list holds every turn: {at}");
         assert!(
             open["side"]["l"].as_i64().unwrap_or(-1) >= 0
                 && open["side"]["l"].as_i64().unwrap_or(0)
@@ -25300,6 +25358,26 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             open["itemHit"] == true,
             "a turn in the list takes a tap: {at}"
         );
+        check_layer(&tab, "402×874");
+        // ☰ again shuts it, and Escape does.
+        harness::finger_tap(&tab, bx, by);
+        harness::until(
+            &tab,
+            "!document.body.classList.contains('side-open')",
+            "the side list shut by ☰",
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        open_list(&tab, bx, by, "the side list open for Escape");
+        harness::key(&tab, "Escape", false);
+        harness::until(
+            &tab,
+            "!document.body.classList.contains('side-open')",
+            "the side list shut by Escape",
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        open_list(&tab, bx, by, "the side list open for a tap beside it");
         // A tap beside the list shuts it and nothing else.
         harness::finger_tap(&tab, f64::from(390), f64::from(600));
         harness::until(
@@ -25321,19 +25399,7 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             "the tap that shut it moved no reader: {beside}"
         );
         // Open again and choose a turn: the page goes to it and the list shuts.
-        harness::finger_tap(
-            &tab,
-            shut["x"].as_f64().unwrap(),
-            shut["by"].as_f64().unwrap(),
-        );
-        harness::until(
-            &tab,
-            "document.body.classList.contains('side-open')",
-            "the side list open again",
-            Duration::from_secs(5),
-            "document.body.className",
-        );
-        std::thread::sleep(Duration::from_millis(300));
+        open_list(&tab, bx, by, "the side list open again");
         let again = read(&tab);
         let text = again["itemText"].as_str().unwrap_or("").to_string();
         let n = text.split(" · ").next().unwrap_or("").trim().to_string();
@@ -25351,6 +25417,38 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
             "the chosen turn reached and the list shut",
             Duration::from_secs(10),
             "document.body.className + ' | ' + document.getElementById('stickytext').textContent",
+        );
+    }
+    {
+        // Held sideways the layer has about 320px: it still lies between the bar and the screen's
+        // foot and scrolls.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 874, 402);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            &format!("document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.querySelectorAll('#sidebar .side-item').length === {TURNS}"),
+            "the session drawn sideways",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        std::thread::sleep(Duration::from_millis(800));
+        let shut = read(&tab);
+        assert!(
+            shut["btnHit"] == true,
+            "sideways, ☰ is on the screen and takes a tap: {shut}"
+        );
+        let (bx, by) = (shut["x"].as_f64().unwrap(), shut["by"].as_f64().unwrap());
+        open_list(&tab, bx, by, "the side list open sideways");
+        check_layer(&tab, "874×402");
+        harness::finger_tap(&tab, bx, by);
+        harness::until(
+            &tab,
+            "!document.body.classList.contains('side-open')",
+            "the side list shut by ☰ sideways",
+            Duration::from_secs(5),
+            "document.body.className",
         );
     }
     {
