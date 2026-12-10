@@ -25478,6 +25478,205 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
     drop(server);
 }
 
+/// #s963, walked on an iPhone 17 Pro upright (402pt wide) in Safari: the classic page's top bar
+/// ran past the screen. Its second row, with Agents, Artifacts and Tasks shown, squeezed the search
+/// box to a bare ⌕ whose field was 0px wide (a tap focused nothing, nothing could be typed), and
+/// pushed Tasks past the right edge and over the search's scope button; its first row put the theme
+/// button 28pt off. On a phone every control of the bar is on the screen and is what a tap at its
+/// centre hits, the search field has room to type in and takes text, with no query, with a query
+/// and its steps shown, and with a tool filter on; held sideways too. A desktop window keeps its
+/// bar as it was: the brand and the search box in the second row.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
+    let _serial = serial();
+    const SID: &str = "39630000-0000-4000-8000-000000000963";
+    let base = harness::base("classic-phone-topbar");
+    let src = base.join(format!("{SID}.jsonl"));
+    let call = |id: &str, name: &str, input: &str, result: &str, ts: &str| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        )
+    };
+    let mut t = String::new();
+    for turn in 0..8u32 {
+        let ago = u64::from(20 - turn) * 60;
+        let ts = harness::rfc3339_secs_ago(ago);
+        t += &harness::user_at(&format!("question {turn}: read the gauge"), &ts);
+        t += &call(
+            &format!("b{turn}"),
+            "Bash",
+            "{\"command\":\"cat gauge.log\"}",
+            "gauge 12",
+            &harness::rfc3339_secs_ago(ago - 10),
+        );
+        t += &harness::assistant_at(
+            "the gauge reads twelve",
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    // What crowds the second row: a sub-agent, an artifact and two open tasks.
+    let ts = harness::rfc3339_secs_ago(90);
+    t += &harness::agent_spawn_at("ag1", "Explore", &ts);
+    t += &format!("{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"a963\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"ag1\",\"content\":\"done\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+    t += &call(
+        "ar1",
+        "Artifact",
+        "{\"file_path\":\"/r/gauge-deck.html\",\"description\":\"The gauge deck.\",\"favicon\":\"🧭\"}",
+        "Published /r/gauge-deck.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f5\\n\\nTo update: republish the same path.",
+        &harness::rfc3339_secs_ago(80),
+    );
+    for (i, subject) in ["calibrate the gauge", "log the readings"]
+        .iter()
+        .enumerate()
+    {
+        t += &call(
+            &format!("tc{i}"),
+            "TaskCreate",
+            &format!("{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}"),
+            &format!("Task #{} created successfully: {subject}", i + 1),
+            &harness::rfc3339_secs_ago(70 - i as u64),
+        );
+    }
+    t += &harness::assistant_at("Both tasks are queued.", &harness::rfc3339_secs_ago(60));
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // Every control of the bar that is drawn: inside the screen and what a tap at its centre hits.
+    // The search field is measured apart, since a field squeezed to nothing is not drawn at all.
+    let controls = r#"(function(){
+        var nm = function (e) { return e ? e.tagName + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : '') : null; };
+        var drawn = function (e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+        var out = [...document.querySelectorAll('#topbar button, #topbar #qscope, #topbar .qnav')].filter(drawn).map(function (e) {
+            var r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return { c: nm(e), text: e.textContent.trim().slice(0, 24), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
+                inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5, hit: !!h && e.contains(h), hitBy: nm(h) };
+        });
+        var q = document.getElementById('q'), qr = q.getBoundingClientRect();
+        var qh = qr.width > 0 ? document.elementFromPoint(qr.left + qr.width / 2, qr.top + qr.height / 2) : null;
+        var rows = document.querySelectorAll('#topbar .tbrow');
+        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out,
+            q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q },
+            shown: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }),
+            searchRow: [...rows].indexOf(document.querySelector('.searchbox').parentElement),
+            brand: getComputedStyle(document.querySelector('#topbar .brand')).display });
+    })()"#;
+    let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, controls).as_str().unwrap_or("{}")).unwrap()
+    };
+    let check = |m: &serde_json::Value, state: &str| {
+        let at = format!("{state}: {m}");
+        assert!(
+            m["shown"]
+                .as_array()
+                .is_some_and(|s| s.iter().all(|x| x == true)),
+            "Agents, Artifacts and Tasks are all shown, as in the walk: {at}"
+        );
+        assert!(
+            m["n"].as_u64().unwrap_or(0) >= 11,
+            "the bar's controls are measured: {at}"
+        );
+        assert!(
+            m["bad"].as_array().is_some_and(|b| b.is_empty()),
+            "every control of the top bar is inside the screen and is what a tap at its centre hits: {at}"
+        );
+        assert!(
+            m["q"]["w"].as_i64().unwrap_or(0) >= 40
+                && m["q"]["r"].as_i64().unwrap_or(9999) <= m["vw"].as_i64().unwrap_or(0)
+                && m["q"]["hit"] == true,
+            "the search field is on the screen, drawn and takes a tap: {at}"
+        );
+    };
+    let load = |tab: &headless_chrome::Tab| {
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('tasknav')).display !== 'none' && getComputedStyle(document.getElementById('agentnav')).display !== 'none'",
+            "the session drawn with its tasks and agents",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        load(&tab);
+        let m = read(&tab);
+        check(&m, "402×874, no query");
+        assert!(
+            m["q"]["w"].as_i64().unwrap_or(0) >= 80,
+            "with no query the search field has room to type in (80px at least): 402×874: {m}"
+        );
+        // A finger on the field focuses it, and text goes in.
+        harness::finger_tap(
+            &tab,
+            m["q"]["x"].as_f64().unwrap_or(0.0),
+            m["q"]["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            &tab,
+            "document.activeElement === document.getElementById('q')",
+            "the search field focused by a finger",
+            Duration::from_secs(5),
+            "document.activeElement && (document.activeElement.tagName + '#' + document.activeElement.id)",
+        );
+        tab.call_method(headless_chrome::protocol::cdp::Input::InsertText {
+            text: "gauge".into(),
+        })
+        .expect("text typed into the field");
+        harness::until(
+            &tab,
+            "document.getElementById('q').value.indexOf('gauge') >= 0 && !!document.getElementById('qcount').textContent",
+            "the typed query searched",
+            Duration::from_secs(10),
+            "document.getElementById('q').value + ' | ' + document.getElementById('qcount').textContent",
+        );
+        harness::eval(&tab, "document.getElementById('q').blur(); 'ok'");
+        std::thread::sleep(Duration::from_millis(400));
+        check(
+            &read(&tab),
+            "402×874, a query held with its count and steps",
+        );
+        harness::eval(&tab, "(function(){ var q = document.getElementById('q'); q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
+        // A tool filter on: the Filter button carries the tool's name and its steps.
+        harness::eval(&tab, "(function(){ var it = document.querySelector('#toolitems .tool-item'); if (it) it.click(); return 'ok'; })()");
+        harness::until(
+            &tab,
+            "document.getElementById('btn-tools').classList.contains('active')",
+            "a tool filter on",
+            Duration::from_secs(5),
+            "document.getElementById('btn-tools').textContent",
+        );
+        std::thread::sleep(Duration::from_millis(400));
+        check(&read(&tab), "402×874, a tool filter on");
+    }
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 874, 402);
+        load(&tab);
+        check(&read(&tab), "874×402 sideways");
+    }
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::resize(&tab, 1280.0, 900.0);
+        load(&tab);
+        let m = read(&tab);
+        check(&m, "1280×900 desktop");
+        assert!(
+            m["searchRow"] == 1 && m["brand"] != "none",
+            "a desktop keeps its bar: the brand shown and the search box in the second row: {m}"
+        );
+    }
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
