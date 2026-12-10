@@ -25844,6 +25844,115 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
     drop(server);
 }
 
+/// #s955, from the review of #s947: the classic page's engine hears touches at the window, so a
+/// finger moving the side list started the transcript's touch glide. The document stood while the
+/// glide held its corrections in the pad, and the tail and the estimates waited for the lift, where
+/// before #s947 they waited only the intent window after the last touch. Upright at 402 wide the
+/// side list is a 240px column (#s957), so a thumb lands there easily. A finger that moved the side
+/// list and stays down past that window keeps nothing waiting: growth that lands meanwhile is
+/// followed with the finger still on the glass.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
+    let _serial = serial();
+    let base = harness::base("side-list-finger-classic");
+    let src = base.join("39550000-0000-4000-8000-000000000955.jsonl");
+    let mut t = String::new();
+    for turn in 0..30u32 {
+        let ago = u64::from(40 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        t += &harness::assistant_at(
+            &format!("answer {turn}: {}", "a line of plain prose. ".repeat(8)),
+            &harness::rfc3339_secs_ago(ago - 30),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 402, 874);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let doc = harness::Surface::Classic.scroller();
+    // At its tail, give or take the few pixels a following page rests short of the very bottom
+    // while its column of about 114px settles (7 were seen). A tail held for the finger's lift
+    // leaves the reader the growth's height above it, hundreds of pixels.
+    let at_tail = format!("({doc}.scrollHeight - {doc}.clientHeight - {doc}.scrollTop <= 24)");
+    let state = format!(
+        "JSON.stringify({{ top: {doc}.scrollTop, height: {doc}.scrollHeight, client: {doc}.clientHeight, following: document.body.classList.contains('following'), live: (document.getElementById('stream').textContent.match(/live answer/g) || []).length }})"
+    );
+    harness::until(
+        &tab,
+        &format!("!!window.__viewportHistory && document.querySelectorAll('#stream [data-unit-key]').length > 0 && {doc}.scrollTop > 1000 && document.body.classList.contains('following') && {at_tail}"),
+        "the session open at its end, following",
+        Duration::from_secs(30),
+        &state,
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // The finger: it lands on the side list's turn list, moves it, and stays down.
+    let held = harness::eval(
+        &tab,
+        r#"(function(){
+        var list = document.getElementById('turnlist');
+        if (!list) return 'no side list';
+        var r = list.getBoundingClientRect();
+        if (r.width < 40 || r.height < 120) return 'the side list is not on the screen: ' + JSON.stringify(r);
+        var x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 300);
+        var target = document.elementFromPoint(x, y);
+        if (!target || !target.closest('#sidebar')) return 'the finger is not on the side list';
+        var touch = function (cy) { return new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }); };
+        var t0 = touch(y);
+        target.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }));
+        for (var k = 1; k <= 3; k++) {
+            var tk = touch(y - 12 * k);
+            target.dispatchEvent(new TouchEvent('touchmove', { touches: [tk], targetTouches: [tk], changedTouches: [tk], bubbles: true }));
+        }
+        window.__heldFinger = { target: target, x: x, y: y - 36 };
+        return 'ok';
+    })()"#,
+    );
+    assert_eq!(
+        held.as_str(),
+        Some("ok"),
+        "the finger held on the side list"
+    );
+    // Past the intent window, with the finger still down.
+    std::thread::sleep(Duration::from_millis(800));
+    let mut growth = String::new();
+    for k in 0..3 {
+        growth += &harness::user_at(&format!("live question {k}"), &harness::rfc3339_secs_ago(5));
+        growth += &harness::assistant_at(
+            &format!(
+                "live answer {k}: {}",
+                "streamed prose at the tail. ".repeat(20)
+            ),
+            &harness::rfc3339_secs_ago(4),
+        );
+    }
+    harness::append(&src, &growth);
+    harness::until(
+        &tab,
+        &format!(
+            "(document.getElementById('stream').textContent.match(/live answer/g) || []).length >= 3 && {at_tail}"
+        ),
+        "the growth followed to the tail while a finger rests on the side list",
+        Duration::from_secs(10),
+        &state,
+    );
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var f = window.__heldFinger, up = new Touch({ identifier: 7, target: f.target, clientX: f.x, clientY: f.y });
+        f.target.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [up], bubbles: true }));
+        return true;
+    })()"#,
+    );
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
