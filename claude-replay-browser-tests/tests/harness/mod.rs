@@ -5998,6 +5998,119 @@ pub fn refuse_the_index(tab: &headless_chrome::Tab) {
     .expect("the index is refused");
 }
 
+/// Every element under `root` by a number it is given once, with its label and whether its own
+/// computed style hides it (no box, `visibility: hidden` or an opacity of 0: the three WebKit's
+/// content-change observer counts as hidden).
+pub fn hidden_states(
+    tab: &headless_chrome::Tab,
+    root: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let js = format!("JSON.stringify((function(){{ var all = document.querySelectorAll({:?}); window.__hk = window.__hk || 0; var out = {{}}; for (var i = 0; i < all.length; i++) {{ var e = all[i]; if (e.__hk == null) e.__hk = ++window.__hk; var s = getComputedStyle(e); out[e.__hk] = [(e.id ? '#' + e.id : '') + '.' + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className).trim().split(/\\s+/).join('.'), s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0']; }} return out; }})())", format!("{root} *"));
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap()
+}
+
+/// CSS.forcePseudoState needs the CSS agent, which needs the DOM agent first (Linux's Chrome refuses
+/// CSS.enable without it; the Mac's took it).
+pub fn enable_css_agent(tab: &headless_chrome::Tab) {
+    tab.call_method(headless_chrome::protocol::cdp::DOM::Enable {
+        include_whitespace: None,
+    })
+    .expect("the DOM agent is enabled");
+    tab.call_method(headless_chrome::protocol::cdp::CSS::Enable(None))
+        .expect("the CSS agent is enabled");
+}
+
+/// The node ids of the element `target` names and of every element above it, the chain WebKit gives
+/// a tap's `:hover` to, read in ONE document request: headless_chrome's `find_element` asks for the
+/// document each time, which renumbers the DOM agent's nodes and drops the state forced on the ones
+/// before (only `<html>`, forced last, kept its hover). A target the page does not draw fails the
+/// case rather than forcing nothing and passing. Marks the chain `data-hk-hover`, clearing any
+/// earlier mark first.
+pub fn hover_chain(
+    tab: &headless_chrome::Tab,
+    target: &str,
+) -> Vec<headless_chrome::protocol::cdp::DOM::NodeId> {
+    use headless_chrome::protocol::cdp::DOM;
+    let n = eval(tab, &format!("(function(){{ document.querySelectorAll('[data-hk-hover]').forEach(function (e) {{ e.removeAttribute('data-hk-hover'); }}); var e = document.querySelector({target:?}); if (!e) return null; var n = 0; for (; e; e = e.parentElement) {{ e.setAttribute('data-hk-hover', ''); n++; }} return n; }})()"))
+        .as_i64()
+        .filter(|n| *n >= 2)
+        .unwrap_or_else(|| panic!("{target} is drawn, to give a tap's hover"));
+    let root = tab
+        .call_method(DOM::GetDocument {
+            depth: Some(0),
+            pierce: Some(false),
+        })
+        .expect("the document")
+        .root
+        .node_id;
+    let ids = tab
+        .call_method(DOM::QuerySelectorAll {
+            node_id: root,
+            selector: "[data-hk-hover]".to_string(),
+        })
+        .expect("the tapped element and its ancestors")
+        .node_ids;
+    assert_eq!(
+        ids.len() as i64,
+        n,
+        "{target} and every element above it are found"
+    );
+    ids
+}
+
+/// Force `:hover` on every node of a `hover_chain`, or take it off.
+pub fn force_hover(
+    tab: &headless_chrome::Tab,
+    ids: &[headless_chrome::protocol::cdp::DOM::NodeId],
+    on: bool,
+) {
+    for &node in ids {
+        tab.call_method(headless_chrome::protocol::cdp::CSS::ForcePseudoState {
+            node_id: node,
+            forced_pseudo_classes: if on {
+                vec!["hover".to_string()]
+            } else {
+                vec![]
+            },
+        })
+        .expect(":hover is forced on the tapped chain's node");
+    }
+}
+
+/// What a tap's hover on `target` reveals under `root`: WebKit gives `:hover` to the tapped element
+/// and every element above it, and spends the tap as that hover when it shows hidden content (#s41),
+/// so this forces that state on the same chain (`hover_chain`, `force_hover`; the CSS agent enabled
+/// first) and lists the elements under `root` hidden before and shown after. An element the page drew
+/// or dropped meanwhile is not a hover's reveal. The hover is taken off again before it returns.
+pub fn hover_reveals(tab: &headless_chrome::Tab, root: &str, target: &str) -> Vec<String> {
+    std::thread::sleep(Duration::from_millis(400));
+    let before = hidden_states(tab, root);
+    let ids = hover_chain(tab, target);
+    force_hover(tab, &ids, true);
+    std::thread::sleep(Duration::from_millis(400));
+    let after = hidden_states(tab, root);
+    force_hover(tab, &ids, false);
+    eval(tab, "document.querySelectorAll('[data-hk-hover]').forEach(function (e) { e.removeAttribute('data-hk-hover'); }); 1");
+    before
+        .iter()
+        .filter(|(k, was)| was[1] == true && after.get(*k).is_some_and(|now| now[1] == false))
+        .map(|(_, was)| was[0].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+/// A touch screen in the desktop layout, as an iPad held sideways reports itself: Chrome's touch
+/// emulation alone, at the window's own size (no phone viewport), so the page reads `pointer: coarse`
+/// and `hover: none` (see the #s573 case in `files.rs` for why not the two media features).
+pub fn touch_screen(tab: &headless_chrome::Tab, on: bool) {
+    tab.call_method(
+        headless_chrome::protocol::cdp::Emulation::SetTouchEmulationEnabled {
+            enabled: on,
+            max_touch_points: if on { Some(5) } else { None },
+        },
+    )
+    .unwrap();
+}
+
 /// A finger's TAP at `(x, y)` (#330): Chrome's own synthesized touch tap, so the page sees what a
 /// phone sends — touch pointer events (down, up, and the LEAVE a lifted finger makes) and then the
 /// click — where a CDP mouse click is a mouse that never leaves.
