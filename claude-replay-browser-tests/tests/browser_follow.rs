@@ -26900,7 +26900,10 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
     t += &harness::assistant_at("Stopped.", &harness::at("00:04"));
     stores.claude_session(SID, &t);
     // Every code foot's expander: its words, whether its drawn text lies inside it, how many lines
-    // it draws, and whether it and each control beside it is what a tap at its centre hits.
+    // it draws, and whether it and each control beside it is what a tap at its centre hits. Each
+    // wait for two frames is `TWO_FRAMES`, which races a clock (#s846): a page that stops painting
+    // must not hang the case.
+    let two = harness::TWO_FRAMES;
     let measure = |classic: bool| {
         format!(
             r#"(async function(){{
@@ -26916,10 +26919,10 @@ fn a_phone_upright_reads_a_code_block_s_more_lines_label_whole() {
                 if (!head) break;
                 pressed.add(head);
                 head.click();
-                await new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }});
+                await {two};
             }}
         }}
-        await Promise.race([new Promise(function (r) {{ requestAnimationFrame(function () {{ requestAnimationFrame(r); }}); }}), new Promise(function (r) {{ setTimeout(r, 5000); }})]);
+        await {two};
         await new Promise(function (r) {{ setTimeout(r, 300); }});
         var sel = classic ? '.codefoot > .morebtn' : '.codefoot > .cap-more-btn';
         // Each expander by its words, looked up afresh: bringing one into view can remount the
