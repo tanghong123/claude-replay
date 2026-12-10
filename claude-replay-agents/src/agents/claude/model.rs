@@ -2052,11 +2052,34 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // "stopped_before_run" with `toolDenialBeforeRun` true. READ: "stopped_during_run"
             // reads Cancelled (`stopped_during_run`: stopped, may have run in part), never Failed
             // and never Declined for an edit; "stopped_before_run" reads Declined, the same
-            // evidence as `toolDenialBeforeRun` (`declined_before_run`). Known only for those two
-            // words (`record_value_known`): the 2.1.340 bundle names a third beside them in its
-            // string table, `left_for_move`, met in no transcript, so it and any other word
-            // report under this key's row. REVISIT: (1) `left_for_move`, or any other word; (2)
-            // the key on a record holding more than one result, which says nothing of each.
+            // evidence as `toolDenialBeforeRun` (`declined_before_run`). Known only for the words
+            // measured (`record_value_known`): the 2.1.340 bundle names two more beside them in
+            // its string table, `left_for_move`, met in no transcript, and `target_unavailable`
+            // (#s968, below), so `left_for_move` and any other word report under this key's row.
+            // REVISIT: (1) `left_for_move`, or any other word; (2) the key on a record holding
+            // more than one result, which says nothing of each.
+            //
+            // #s968 (client 2.1.340): "target_unavailable", on a call that named a tool the
+            // session does not have. Measured by the daily review on diablo, 2026-12-10, keys and
+            // value types only: 1 record in its whole Claude store (its main store and every
+            // agent-accounts store), in one main session, the result of one Grep call, just before
+            // `sourceToolAssistantUUID` as above. The result is `is_error` true, its content opens
+            // with a `tool_use_error` reading "Error: No such tool available", and `toolUseResult`
+            // is the same error as a plain string; no `toolDenialKind` and no
+            // `toolDenialBeforeRun`, so the client does not class it as a refusal. It is the only
+            // "No such tool available" result in that store on any client version: there the word
+            // and that error go together 1 of 1. NOT READ: the call never ran because the model
+            // named a missing tool, and no person or rule refused it, so it reads Failed with the
+            // client's error text (the `is_error` path), not Declined, Blocked or Cancelled. A
+            // lead, inferred and not measured: in the 2.1.340 and 2.1.341 bundles the word sits
+            // beside a sentence saying a tool is not available, so a deferred call was dropped
+            // without running, and the script that made it stopped there with its earlier calls
+            // maybe run: a second route that may write the same word, for a call a script made
+            // rather than the model. REVISIT: (1) "target_unavailable" on a result whose text is
+            // not the "No such tool available" error (a dropped deferred call from a script, say):
+            // judge then whether it reads Failed or wants a status of its own, which would be a
+            // new value in the public `--json` stream and so the owner's decision; (2) the key on
+            // a record holding more than one result, as REVISIT (2) above.
             TOOL_CALL_ENDED,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -2798,9 +2821,9 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
 /// known whatever it holds.
 fn record_value_known(k: &str, x: &Value) -> bool {
     match k {
-        TOOL_CALL_ENDED => x
-            .as_str()
-            .is_some_and(|w| [STOPPED_BEFORE_RUN, STOPPED_DURING_RUN].contains(&w)),
+        TOOL_CALL_ENDED => x.as_str().is_some_and(|w| {
+            [STOPPED_BEFORE_RUN, STOPPED_DURING_RUN, TARGET_UNAVAILABLE].contains(&w)
+        }),
         _ => true,
     }
 }
@@ -7618,10 +7641,13 @@ fn declined_before_run(v: &Value, txt: &str, results: usize) -> Option<Option<St
 }
 
 /// The key on the record carrying a call's result that says how the call ended (#s949, Claude
-/// Code 2.1.340), and the two words it was measured with (see its row in `RECORD_KEYS_BY_TYPE`).
+/// Code 2.1.340), and the words it was measured with (see its row in `RECORD_KEYS_BY_TYPE`).
 const TOOL_CALL_ENDED: &str = "toolCallEnded";
 const STOPPED_BEFORE_RUN: &str = "stopped_before_run";
 const STOPPED_DURING_RUN: &str = "stopped_during_run";
+/// #s968: a call that named a tool the session does not have. Known to the census and read by
+/// nothing: the call reads Failed by its `is_error` result, which carries the client's error.
+const TARGET_UNAVAILABLE: &str = "target_unavailable";
 
 /// #s949: whether the record carrying a call's result says the person stopped the call WHILE it
 /// ran, by the client's own word (`toolCallEnded` "stopped_during_run", Claude Code 2.1.340): it
@@ -19439,8 +19465,9 @@ mod tests {
         }
     }
 
-    /// #s949: `toolCallEnded` is known only for the two words measured on 2.1.340, so a third (the
-    /// bundle names `left_for_move`) or a value of another type still reports under its row.
+    /// #s949: `toolCallEnded` is known only for the words measured on 2.1.340 (two by #s949,
+    /// `target_unavailable` by #s968), so another (the bundle names `left_for_move`) or a value of
+    /// another type still reports under its row.
     #[test]
     fn tool_call_ended_is_known_only_for_its_measured_words() {
         let record = |ended: Value| {
@@ -19448,7 +19475,11 @@ mod tests {
                 "toolCallEnded": ended, "sourceToolAssistantUUID": "a",
                 "message": {"role": "user", "content": []}})
         };
-        for word in ["stopped_during_run", "stopped_before_run"] {
+        for word in [
+            "stopped_during_run",
+            "stopped_before_run",
+            "target_unavailable",
+        ] {
             assert_eq!(
                 unknown_record_keys(&record(serde_json::json!(word)), "user", &[]),
                 Vec::<&str>::new(),
@@ -19467,6 +19498,78 @@ mod tests {
                 "{other} reports under the key's row"
             );
         }
+    }
+
+    /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
+    /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
+    /// error) reads Failed with that error, by both parse paths, and its record is known to the
+    /// census; a call stopped while it ran still reads Cancelled beside it. Before #s968 the
+    /// census half was red: the word reported under `toolCallEnded`'s row.
+    #[test]
+    fn a_call_to_a_missing_tool_reads_failed_and_its_word_is_known() {
+        const MISSING: &str =
+            "<tool_use_error>Error: No such tool available: Grep</tool_use_error>";
+        let stopped = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full.";
+        let call = |id: &str, name: &str, input: Value| {
+            serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+                "id": id, "name": name, "input": input}]}})
+        };
+        let missing = serde_json::json!({"type": "user", "version": "2.1.340",
+            "toolCallEnded": "target_unavailable", "sourceToolAssistantUUID": "a1",
+            "toolUseResult": "Error: No such tool available: Grep",
+            "message": {"role": "user", "content": [{"type": "tool_result",
+                "tool_use_id": "g1", "is_error": true, "content": MISSING}]}});
+        let jsonl = [
+            call("g1", "Grep", serde_json::json!({"pattern": "fn main"})),
+            missing.clone(),
+            call("b1", "Bash", serde_json::json!({"command": "cargo build"})),
+            serde_json::json!({"type": "user", "toolDenialKind": "user-rejected",
+                "toolCallEnded": "stopped_during_run", "sourceToolAssistantUUID": "a2",
+                "toolUseResult": "User rejected tool use",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "b1", "is_error": true, "content": stopped}]}}),
+        ]
+        .map(|v| v.to_string())
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        let seen: Vec<(Option<String>, Option<ToolStatus>)> = streamed
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools,
+                other => vec![other],
+            })
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    output, execution, ..
+                } => Some((output, execution.and_then(|e| e.status))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen.len(), 2, "both calls are drawn: {seen:?}");
+        assert_eq!(
+            seen[0].1,
+            Some(ToolStatus::Failed),
+            "a call to a missing tool reads Failed, not Declined, Blocked or Cancelled: {seen:?}"
+        );
+        assert!(
+            seen[0]
+                .0
+                .as_deref()
+                .is_some_and(|o| o.contains("No such tool available")),
+            "it shows the client's error, which says why: {seen:?}"
+        );
+        assert_eq!(
+            seen[1].1,
+            Some(ToolStatus::Cancelled),
+            "a call stopped while it ran still reads Cancelled: {seen:?}"
+        );
+        assert_eq!(
+            unknown_record_keys(&missing, "user", &[]),
+            Vec::<&str>::new(),
+            "the missing-tool record is known to the census"
+        );
     }
 
     /// #s600, Hong's ruling on #s599 ("New word: blocked, reason kept") and on #s610 (auto mode's

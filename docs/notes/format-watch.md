@@ -47,8 +47,10 @@ transcript holds about how full the context is, so it is also a Qoder coverage r
 answer as the credits are, and a client that stops writing it shows as a drop. A record key whose
 words decide how a card reads is known the same way, only for the words measured
 (`record_value_known`):
-`toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, since the sweep reports
-keys, not values, and a third word would otherwise pass in silence
+`toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, or `target_unavailable`
+(#s968, a call to a tool the session does not have, which reads Failed by its error), since the
+sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
+which the client's bundle names, and any other still report
 (`tool_call_ended_is_known_only_for_its_measured_words`).
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
