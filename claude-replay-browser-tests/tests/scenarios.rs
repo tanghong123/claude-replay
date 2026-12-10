@@ -508,7 +508,22 @@ fn open_with(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
 }
 
 fn open_page(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
+    open_page_as(surface, fx, port, extra, None)
+}
+
+/// `open_page` on a phone of `phone`'s width and height, emulated before the first load: the app
+/// shell decides its phone layout (and stores its outline default) as it opens.
+fn open_page_as(
+    surface: Surface,
+    fx: &Fixture,
+    port: u16,
+    extra: &str,
+    phone: Option<(u32, u32)>,
+) -> Opened {
     let (browser, tab) = harness::chrome_tab();
+    if let Some((w, h)) = phone {
+        harness::phone(&tab, w, h);
+    }
     harness::track_idle(&tab);
     match surface {
         Surface::Classic => {
@@ -906,6 +921,430 @@ fn app_shell_holds_when_unpinned_through_growth() {
     let fx = fixture("scenario-unpinned-app", 40);
     let page = open(Surface::AppShell, &fx, 2858);
     scenario_holds_when_unpinned(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: a scroll to the top with no input, while following (#s967) ──────────────────
+
+/// The scroller's offset.
+fn offset_of(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
+    eval(tab, &format!("{}.scrollTop", surface.scroller()))
+        .as_f64()
+        .unwrap_or(-1.0)
+}
+
+/// The engine's scroll verdicts and placements in its last `n` trace entries, one JSON row each
+/// (the page must be open with `trace=viewport`): what put the reader where they are.
+fn scroll_trace(tab: &headless_chrome::Tab, n: usize) -> String {
+    let js = format!("JSON.stringify((window.__viewportTrace || []).slice(-{n}).map(function (e) {{ return [e.seq, e.event, e.cause || null, e.verdict || null, e.user == null ? null : e.user, e.top, e.following, e.gap == null ? null : e.gap, e.sinceInput]; }}))");
+    eval(tab, &js).as_str().unwrap_or("").to_string()
+}
+
+/// Wait until the offset stops moving (a smooth scroll travels for a few hundred ms), at most 4 s.
+fn until_offset_rests(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
+    let t0 = std::time::Instant::now();
+    let mut last = offset_of(tab, surface);
+    let mut still = 0;
+    while t0.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(150));
+        let now = offset_of(tab, surface);
+        still = if (now - last).abs() < 0.5 {
+            still + 1
+        } else {
+            0
+        };
+        last = now;
+        if still >= 4 {
+            break;
+        }
+    }
+    last
+}
+
+/// #s967: iOS's tap on the status bar scrolls the page to its top with no touch, wheel or key the
+/// page hears, as a script's `scrollTo(0, 0)` does. The follow rule (framework §1.6, #103 as #s542
+/// amends it) heals a scroll with no input behind it that leaves the tail: its scroll event reads
+/// `user: false`, `classifyScroll` answers `heal` once the gap passes 80px, and `convergeBottom`
+/// puts the reader back at the end (a smooth scroll is cut off by that write at its first event
+/// past 80px). The owner kept that rule (decision s969) and gave each page a control of its own to
+/// the top instead (`scenario_the_control_to_the_top_…`). Here, on a short session growing live: the
+/// page follows the growth; a scroll to the top with no input, instant and then smooth as the tap's
+/// animation is, is put back at the end with follow kept; and growth after it is followed.
+fn scenario_a_scroll_to_the_top_with_no_input_is_healed(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    let s = surface.scroller();
+    let script = growth_script();
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Growth while following: the page still follows it.
+    let last_before = last_mounted_turn(tab, surface);
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        script[..4].to_vec(),
+        Duration::from_millis(1200),
+    );
+    assert_eq!(
+        growth.finish(Duration::from_secs(30)),
+        4,
+        "the first half appended"
+    );
+    std::thread::sleep(Duration::from_millis(3000));
+    let last_grown = last_mounted_turn(tab, surface);
+    assert!(
+        last_grown > last_before && at_tail(tab, surface),
+        "{surface:?}: following, the page took the growth to its end (last turn {last_before} -> \
+         {last_grown}, at the tail: {})",
+        at_tail(tab, surface)
+    );
+    // Both legs run whatever the first one finds, and the case fails once with both.
+    let mut missed = Vec::new();
+    for behavior in ["instant", "smooth"] {
+        if !at_tail(tab, surface) {
+            jump_to_end(tab, surface);
+            await_tail(tab, surface, "the jump back to the end to follow again");
+            settle();
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let from = offset_of(tab, surface);
+        assert!(
+            from > 400.0,
+            "{surface:?}: the page is tall enough ({from})"
+        );
+        // No wheel, key or touch before it: the status-bar tap as the page hears it. Every scroll
+        // event's offset is kept, so a smooth leg says how far up it got before anything turned it.
+        eval(
+            tab,
+            &format!("(function(){{ var s = {s}; window.__s967 = []; if (!window.__s967on) {{ window.__s967on = 1; window.addEventListener('scroll', function () {{ window.__s967.push(Math.round(s.scrollTop)); }}, true); }} s.scrollTo({{ top: 0, behavior: {behavior:?} }}); return 'ok'; }})()"),
+        );
+        until_offset_rests(tab, surface);
+        settle();
+        std::thread::sleep(Duration::from_millis(1200));
+        let rest = offset_of(tab, surface);
+        if !(at_tail(tab, surface) && is_following(tab, surface)) {
+            missed.push(format!(
+                "a {behavior} scroll to the top with no input while following was not put back at \
+                 the end with follow kept (from {from}, now {rest}, at the tail: {}, following: {}; \
+                 top turn {}; scroll events at {})\n{}",
+                at_tail(tab, surface),
+                is_following(tab, surface),
+                turn_at_top(tab, surface),
+                eval(tab, "JSON.stringify(window.__s967.slice(0, 40))")
+                    .as_str()
+                    .unwrap_or(""),
+                scroll_trace(tab, 16)
+            ));
+        }
+    }
+    assert!(missed.is_empty(), "{surface:?}: {}", missed.join("\n"));
+    // Growth after it: the follower is still following, and the page takes it to its end.
+    let last_healed = last_mounted_turn(tab, surface);
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        script[4..].to_vec(),
+        Duration::from_millis(1200),
+    );
+    assert_eq!(
+        growth.finish(Duration::from_secs(30)),
+        4,
+        "the second half appended"
+    );
+    std::thread::sleep(Duration::from_millis(3000));
+    let last_after = last_mounted_turn(tab, surface);
+    assert!(
+        last_after > last_healed && at_tail(tab, surface) && is_following(tab, surface),
+        "{surface:?}: growth after the heal was followed to the end (last turn {last_healed} -> \
+         {last_after}, at the tail: {}, following: {})",
+        at_tail(tab, surface),
+        is_following(tab, surface)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_scroll_to_the_top_with_no_input_while_following_is_healed() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-no-input-classic", 12);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_scroll_to_the_top_with_no_input_is_healed(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_scroll_to_the_top_with_no_input_while_following_is_healed() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-no-input-app", 12);
+    let page = open_with(Surface::AppShell, &fx, 3967, "trace=viewport");
+    scenario_a_scroll_to_the_top_with_no_input_is_healed(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: the page's own control to the top (#s967, the owner's decision s969) ──────────
+
+/// Two live turns for one leg of the control-to-the-top case, each leg's words its own.
+fn top_growth(leg: &str) -> Vec<String> {
+    (0..2)
+        .flat_map(|k| {
+            vec![
+                user_at(
+                    &format!("{leg} live question {k}: {}", "carry on. ".repeat(8)),
+                    &now_minus(40 - k * 10),
+                ),
+                assistant_at(
+                    &format!(
+                        "{leg} live answer {k}: {}",
+                        "more prose at the end. ".repeat(12)
+                    ),
+                    &now_minus(35 - k * 10),
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// Press the page's control to the top as a reader does: a finger's tap on a phone
+/// (`harness::finger_tap`, the touch and then its click), a mouse's click on a desktop. The classic
+/// page's is the top bar's ⤒ (`#btn-top`); the app shell's is the first row of the session's menu
+/// (`[data-session-top]`), which a press on the title opens.
+fn press_the_control_to_the_top(tab: &headless_chrome::Tab, surface: Surface, finger: bool) {
+    let press = |selector: &str, what: &str| {
+        if finger {
+            // As JSON text: `eval` hands an array back by reference, not by value.
+            let at = eval(tab, &format!("(function(){{ var e = document.querySelector('{selector}'); if (!e || !e.getClientRects().length) return 'null'; var r = e.getBoundingClientRect(); return JSON.stringify([r.left + Math.min(40, r.width / 2), r.top + r.height / 2]); }})()"));
+            let at: Vec<f64> =
+                serde_json::from_str(at.as_str().unwrap_or("null")).unwrap_or_default();
+            let [x, y] = at[..] else {
+                panic!("{surface:?}: {what} ({selector}) is drawn, to take a finger");
+            };
+            harness::finger_tap(tab, x, y);
+        } else {
+            tab.find_element(selector)
+                .unwrap_or_else(|e| panic!("{surface:?}: {what} ({selector}) is drawn: {e}"))
+                .click()
+                .unwrap_or_else(|e| panic!("{surface:?}: {what} takes a click: {e}"));
+        }
+    };
+    match surface {
+        Surface::Classic => press("#btn-top", "the top bar's control to the top"),
+        Surface::AppShell => {
+            press("#sessionTitle", "the session's title");
+            until(
+                tab,
+                "document.getElementById('sessionCopyMenu').classList.contains('open')",
+                "the session's menu to open",
+                Duration::from_secs(5),
+                "document.getElementById('sessionCopyMenu').className",
+            );
+            press(
+                "#sessionCopyMenu [data-session-top]",
+                "the session menu's row to the top",
+            );
+        }
+    }
+}
+
+/// Where the session's first record is drawn against the scroller's top: its unit's top and the
+/// height the scroller shows, or null when it is not mounted.
+fn first_unit(tab: &headless_chrome::Tab, surface: Surface) -> serde_json::Value {
+    let (root, view) = match surface {
+        Surface::Classic => ("document.getElementById('stream')", "[0, innerHeight]"),
+        Surface::AppShell => (
+            "document.querySelector('.virtual-window')",
+            "(function(){ var r = document.querySelector('.transcript').getBoundingClientRect(); return [r.top, r.bottom]; })()",
+        ),
+    };
+    let text = eval(tab, &format!("(function(){{ var root = {root}; var e = root && root.querySelector('[data-unit-index=\"0\"]'); if (!e) return 'null'; var v = {view}; var r = e.getBoundingClientRect(); return JSON.stringify({{ top: Math.round(r.top - v[0]), shown: Math.round(v[1] - v[0]) }}); }})()"));
+    serde_json::from_str(text.as_str().unwrap_or("null")).unwrap_or_default()
+}
+
+/// One leg: following a session growing live (or, with `following` false, scrolled up from its
+/// end by the reader), the press takes the reader to the session's first record, at the scroller's
+/// very top (offset 0, where a status-bar tap leaves a reader who is not following), and lets go of
+/// the end; two more turns arrive and the reader stays there.
+fn top_leg(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+    leg: &str,
+    finger: bool,
+    following: bool,
+) -> Option<String> {
+    let growth = top_growth(leg);
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end, to follow");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    let last_before = last_mounted_turn(tab, surface);
+    let live = LiveGrowth::start(
+        fx.path.clone(),
+        growth[..2].to_vec(),
+        Duration::from_millis(700),
+    );
+    assert_eq!(
+        live.finish(Duration::from_secs(20)),
+        2,
+        "{leg}: a turn appended"
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    let last_grown = last_mounted_turn(tab, surface);
+    if !(last_grown > last_before && at_tail(tab, surface) && is_following(tab, surface)) {
+        return Some(format!(
+            "{leg}: following, the page took the growth to its end before the press (last turn \
+             {last_before} -> {last_grown}, at the tail: {}, following: {})",
+            at_tail(tab, surface),
+            is_following(tab, surface)
+        ));
+    }
+    if !following {
+        // The reader's own move off the end first: the press works from anywhere.
+        scroll_by(tab, surface, -700);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        if is_following(tab, surface) || offset_of(tab, surface) < 100.0 {
+            return Some(format!(
+                "{leg}: the reader's scroll up let go of the end before the press (following: {}, \
+                 offset {})",
+                is_following(tab, surface),
+                offset_of(tab, surface)
+            ));
+        }
+    }
+    press_the_control_to_the_top(tab, surface, finger);
+    until_offset_rests(tab, surface);
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    let landed = (
+        offset_of(tab, surface),
+        is_following(tab, surface),
+        first_unit(tab, surface),
+    );
+    let violations = eval(tab, "JSON.stringify(window.__viewportViolations || [])");
+    let at_top = |(offset, following, first): &(f64, bool, serde_json::Value)| {
+        *offset <= 2.0
+            && !following
+            && first["top"]
+                .as_i64()
+                .zip(first["shown"].as_i64())
+                .is_some_and(|(top, shown)| top >= 0 && top < shown)
+    };
+    if !at_top(&landed) || violations.as_str() != Some("[]") {
+        return Some(format!(
+            "{leg}: the press did not take the reader to the session's first record at the top and \
+             let go of the end (offset, following, first unit: {landed:?}; violations {violations}; \
+             top turn {})\n{}",
+            turn_at_top(tab, surface),
+            scroll_trace(tab, 16)
+        ));
+    }
+    let live = LiveGrowth::start(
+        fx.path.clone(),
+        growth[2..].to_vec(),
+        Duration::from_millis(700),
+    );
+    assert_eq!(
+        live.finish(Duration::from_secs(20)),
+        2,
+        "{leg}: a turn appended"
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    let after = (
+        offset_of(tab, surface),
+        is_following(tab, surface),
+        first_unit(tab, surface),
+    );
+    if !at_top(&after) || after.2["top"] != landed.2["top"] {
+        return Some(format!(
+            "{leg}: a turn appended below the reader at the top moved them or followed it \
+             (offset, following, first unit: {landed:?} -> {after:?})\n{}",
+            scroll_trace(tab, 16)
+        ));
+    }
+    None
+}
+
+/// #s967: the owner kept the follow rule's heal of a no-input scroll (decision s969), so iOS's
+/// status-bar tap does nothing while a page follows; each page has a control of its own to the top
+/// instead. A press on it is the reader's input, so it lets go of the end, and what arrives after
+/// it does not pull them back. It goes through the engine's commanded jump, as the outline's turn
+/// does, with the follow pin dropped wherever it lands. On a desktop, by a mouse's click, from the
+/// end of a session growing live; and again from a few screens up, not following.
+fn scenario_the_control_to_the_top_on_a_desktop(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    harness::resize(tab, 1280.0, 900.0);
+    settle();
+    let missed: Vec<String> = [
+        ("desktop, following", true),
+        ("desktop, not following", false),
+    ]
+    .into_iter()
+    .filter_map(|(leg, following)| top_leg(tab, surface, fx, leg, false, following))
+    .collect();
+    assert!(missed.is_empty(), "{surface:?}: {}", missed.join("\n"));
+}
+
+/// A page opened on an upright phone (390 by 844), emulated before its first load.
+fn open_phone(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
+    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)));
+    watch_for_settle(&opened.tab);
+    opened
+}
+
+/// The same on a phone, by a finger's tap: upright, then held sideways.
+fn scenario_the_control_to_the_top_on_a_phone(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    let mut missed = Vec::new();
+    for (leg, w, h) in [("upright", 390, 844), ("sideways", 874, 402)] {
+        harness::phone(tab, w, h);
+        settle();
+        std::thread::sleep(Duration::from_millis(400));
+        if let Some(m) = top_leg(tab, surface, fx, leg, true, true) {
+            missed.push(m);
+        }
+    }
+    assert!(missed.is_empty(), "{surface:?}: {}", missed.join("\n"));
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_control_to_the_top_reaches_the_first_record_on_a_desktop() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-control-classic", 20);
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_the_control_to_the_top_on_a_desktop(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_control_to_the_top_reaches_the_first_record_on_a_desktop() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-control-app", 20);
+    let page = open_with(Surface::AppShell, &fx, 3968, "trace=viewport");
+    scenario_the_control_to_the_top_on_a_desktop(&page.tab, Surface::AppShell, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_control_to_the_top_reaches_the_first_record_on_a_phone() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-control-phone-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_the_control_to_the_top_on_a_phone(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_control_to_the_top_reaches_the_first_record_on_a_phone() {
+    let _serial = serial();
+    let fx = fixture("scenario-top-control-phone-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 3969, "trace=viewport");
+    scenario_the_control_to_the_top_on_a_phone(&page.tab, Surface::AppShell, &fx);
 }
 
 // ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────
