@@ -1067,8 +1067,31 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .mermaid-diagram { padding: 22px; overflow-x: auto; text-align: center; color: var(--muted); }
 .mermaid-diagram svg { display: block; margin: auto; max-width: none; height: auto; }
 .mermaid-error { margin: 0; padding: 10px 14px; color: var(--fg); font-size: 12px; }
+/* #s957: on a phone (PHONE_QUERY, shared/capabilities.js) the side list is no column — upright on a
+   402px phone it left the transcript 114px. It opens from the top bar's ☰ as a layer over the
+   transcript, which keeps its width, so opening and shutting it re-measures nothing. Shut, it is not
+   drawn at all (the scrollspy's scrollIntoView on its active row is then a no-op). The dim around
+   it is its own shadow; a tap there shuts it (export.js `setSideOpen`). */
+#btn-turns { display: none; }
+#btn-turns[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
 @media (max-width:760px),(pointer:coarse) and (max-height:500px) {
   .mermaid-fence .mermaid-source, .mermaid-fence .cpy { min-height: 44px; min-width: 44px; }
+  #btn-turns { display: inline-block; }
+  #sidebar { display: none; }
+  body.side-open #sidebar {
+    display: flex; position: fixed; top: var(--topbar-h); bottom: 0; left: 0; z-index: 45;
+    width: min(280px, 85vw); height: auto; padding: 14px 8px 14px 12px;
+    overflow-y: auto; overscroll-behavior: contain;
+    background: var(--bg); border-right: 1px solid var(--border);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.28);
+  }
+  /* The layer scrolls as a whole: held sideways it is about 320px tall, less than the usage and
+     the keys below the turns. */
+  body.side-open #turnlist { flex: none; overflow: visible; }
+}
+@media (hover:none) {
+  #btn-turns:hover { background: transparent; }
+  #btn-turns[aria-expanded="true"]:hover { background: var(--hover); }
 }
 
 /* syntect token classes (mapped from the shared Claude-Code palette) */
