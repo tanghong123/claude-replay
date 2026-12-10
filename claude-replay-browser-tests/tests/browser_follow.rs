@@ -24962,9 +24962,10 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
 /// mid-screen by the finger alone, within 2px.
 ///
 /// Red before #s947, when the classic page absorbed no correction during a touch glide (#372 kept
-/// that to the app shell): measured on the build box (2026-12-09), 6 of 60 drags hopped, each by the
-/// whole change a fresh mount made to the sums under the finger (+120 to +2139px and -603 to
-/// -1142px), the engine writing 8 times under the finger. With the engine's touch glide on this page
+/// that to the app shell): measured on the build box (2026-12-09), about 6 of 60 drags hopped (6 and
+/// 7 in two runs), each by the whole change a fresh mount made to the sums under the finger (+120 to
+/// +2139px and -603 to -1142px), the engine writing 8 times under the finger. On the iOS Simulator
+/// (#s953) 8 of 60 hopped, by up to 453px, and the window's first unit came back down in 4. With the engine's touch glide on this page
 /// (`touchGlide`) the corrections go into the top pad until the view is still. The pan here is the
 /// model #s943 checked on the Simulator for the app shell's scroller; #s953 walks the document
 /// scroller.
@@ -25024,7 +25025,7 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
         landed < end * 0.75,
         "the reader landed halfway up before the drags ({landed} of {end})"
     );
-    let (mut hops, mut walk) = (Vec::new(), Vec::new());
+    let (mut hops, mut flips, mut walk) = (Vec::new(), Vec::new(), Vec::new());
     let (mut taller, mut shorter, mut writes) = (0, 0, 0);
     for drag in 0..60 {
         let d = harness::touch_drag_on(&tab, harness::Surface::Classic, 100, 18);
@@ -25049,10 +25050,18 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
                 _ => {}
             }
         }
+        let los: Vec<i64> = d["los"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_i64()).collect())
+            .unwrap_or_default();
+        if los.windows(2).any(|w| w[1] > w[0]) {
+            flips.push(format!("drag {drag}: {los:?}"));
+        }
         writes += d["writes"].as_i64().unwrap_or(0);
         walk.push(format!(
-            "{drag}: lo {:?} under the finger {} after the lift {} worst {worst:.0}",
-            d["los"].as_array().and_then(|a| a.first()),
+            "{drag}: lo {:?}..{:?} under the finger {} after the lift {} worst {worst:.0}",
+            los.first(),
+            los.last(),
             d["changes"],
             d["late"]
         ));
@@ -25080,6 +25089,11 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
          after the rest ({} of 60 hopped; the engine wrote {writes} times under the finger):\n{}",
         hops.len(),
         hops.join("\n")
+    );
+    assert!(
+        flips.is_empty(),
+        "the classic page's first unit never comes back down during an upward drag:\n{}",
+        flips.join("\n")
     );
 }
 

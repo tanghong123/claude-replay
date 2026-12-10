@@ -5243,9 +5243,10 @@ pub fn touch_drag_on(
     steps: u32,
 ) -> serde_json::Value {
     let classic = matches!(surface, Surface::Classic);
-    let (scroller, units) = match surface {
-        Surface::Classic => ("document.scrollingElement", "#stream [data-unit-key]"),
-        Surface::AppShell => (APP_SCROLLER, ".virtual-window > [data-unit-key]"),
+    let scroller = surface.scroller();
+    let units = match surface {
+        Surface::Classic => "#stream [data-unit-key]",
+        Surface::AppShell => ".virtual-window > [data-unit-key]",
     };
     let started = eval(
         tab,
