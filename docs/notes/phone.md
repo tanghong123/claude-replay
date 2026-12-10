@@ -233,8 +233,15 @@ the list stayed open.
 
 **The classic page's top bar on a phone** (#s963): it keeps its two rows and its 78px, since the
 sticky turn bar and the page's `GOTO_Y`/`STICKY_Y` hang off that height. The search box moves to the
-first row (`placeSearch`), and the brand, the session's bits and the ⌕ give way; off a phone the box
-goes back before Tasks. The theme button is its glyph, the second row's menus drop their " ▾" and
+first row (`placeSearch`), and the brand and the ⌕ give way; off a phone the box goes back before
+Tasks. The session's bits (its id, directory and turn and call counts, #127) have no room in the bar
+on a phone, and they are the only place that names the session; their id is the only control that
+copies the transcript's path. So on a phone, sideways too and in a desktop window 760px or narrower,
+they move under the title in the masthead (`placeBits`), where they wrap, and back after the brand
+off a phone: shown once, as #127 wants, never in both places. The masthead over the ☰ list's head:
+the list opens scrolled to the current turn, so its head would be as far off as the masthead's, and
+it would add a second thing for the reader to open; the masthead is where a reader looks for which
+session this is, the way it was before #127 moved them up. The theme button is its glyph, the second row's menus drop their " ▾" and
 Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a long filter name gives
 way first, and the scope menu opens to the right of its button. The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
@@ -242,7 +249,10 @@ at 13px Safari zoomed the page into it as it took focus, and the bar stood above
 the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme
 button 26px off the screen, put Tasks over the search's scope button and left the field no width.
 Held by `a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen` (upright with and
-without a query and with a tool filter, sideways, and a desktop's bar unchanged).
+without a query and with a tool filter, sideways, the scope menu opened on the screen, the session
+id in the masthead taking a tap that copies, a 760px desktop window, and a desktop's bar unchanged:
+its bits, chevrons, Tasks' " open", the theme's word, the ⌕ and its gaps). `menuLabel` compares
+before it writes, since the live tail calls it on every update.
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
