@@ -105,16 +105,17 @@ renderer's own, and the follow mode pins the tail again).
 waiting on the owner's ruling). The follow rule (framework §1.6, #103 as #s542 amends it) heals a
 scroll with no input behind it that leaves the tail, and a tap on the status bar is one: measured on
 the iPhone 17 Pro Simulator in Safari (walk967's `probe967b.py`), the page hears no touch, pointer
-or key, only scroll events, the first already about 3,000px up, then an ease-out run of some 55 to
-the top over 1.2s and a `scrollend`. Not following, the page rests at the top. Following, the first
+or key, only scroll events, the first already 2,000 to 3,100px up, then an ease-out run of some 55
+to the top over 1.2s and a `scrollend`. Not following, the page rests at the top. Following, the first
 event reads `user: false`, `classifyScroll` answers `heal` and `convergeBottom` writes the end,
 which ends Safari's animation there. A script's `scrollTo(0, 0)` and a smooth one in headless
 Chrome go the same way on both pages (a smooth one is cut off at its first event past the 80px
 slack): `…_a_scroll_to_the_top_with_no_input_leaves_the_tail_known_red_s967` holds what a carve-out
-would do. On the rig, the driver's tap at the status bar's middle (201, 15) from the Safari driver
-delivers nothing, following or not; a real status-bar tap is a tap on the clock (70, 22) from a
-SpringBoard-targeted driver (`TEST_RUNNER_APP=com.apple.springboard`). walk957's "after a drag the
-status-bar tap reached the top" was its third try, a script's scroll.
+would do. On the rig's iPhone 17 Pro a tap at (201, 15), the middle of the screen's top edge where
+the Dynamic Island sits, delivered nothing, following or not, from the Safari driver and from a
+SpringBoard-targeted one (`TEST_RUNNER_APP=com.apple.springboard`); a tap on the clock at (70, 22)
+from the SpringBoard driver is a status-bar tap (the Safari driver was not tried there). walk957's
+"after a drag the status-bar tap reached the top" was its third try, a script's scroll.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
