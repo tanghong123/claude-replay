@@ -25505,6 +25505,12 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 /// sideways and in a desktop window 760px wide they are reachable there too. A desktop window keeps
 /// its bar as it was: the brand, the session's bits, the ⌕, the theme's word, the menus' " ▾" and
 /// Tasks' " open" drawn, and the search box in the second row.
+///
+/// #s964: on a phone the controls are drawn 15 to 28px tall in rows of 38 (the funnel 17px, the
+/// query's steps 15px), and a finger's 44 points do not fit the bar, so each control takes a tap
+/// across its row's height, 2px inside its top and bottom, and across the 3 or 6px gaps to the
+/// next control in its row, with nothing drawn moved. Before it a tap 5 to 11px above or below a
+/// control's face, still in the bar, hit nothing.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
@@ -25571,15 +25577,37 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
     let controls = r#"(function(){
         var nm = function (e) { return e ? e.tagName + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : '') : null; };
         var drawn = function (e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-        var out = [...document.querySelectorAll('#topbar button, #topbar #qscope, #topbar .qnav')].filter(drawn).map(function (e) {
+        var els = [...document.querySelectorAll('#topbar button, #topbar #qscope, #topbar .qnav')].filter(drawn);
+        var out = els.map(function (e) {
             var r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
             return { c: nm(e), text: e.textContent.trim().slice(0, 24), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
                 inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5, hit: !!h && e.contains(h), hitBy: nm(h) };
         });
+        // #s964: where a tap lands short of a control drawn smaller than its row. At its centre, 2px
+        // inside its row's top and bottom; and across each gap of 6px or less to the next control
+        // in the same row, at every pixel.
+        var short = [];
+        els.forEach(function (e, i) {
+            var r = e.getBoundingClientRect(), row = e.closest('.tbrow'), rr = row.getBoundingClientRect(), x = r.left + r.width / 2;
+            [rr.top + 2, rr.bottom - 2].forEach(function (y) {
+                var h = document.elementFromPoint(x, y);
+                if (!h || !e.contains(h)) short.push({ c: nm(e), x: Math.round(x), y: Math.round(y), by: nm(h) });
+            });
+            var n = els.slice(i + 1).filter(function (o) { return o.closest('.tbrow') === row; })
+                .sort(function (a, b) { return a.getBoundingClientRect().left - b.getBoundingClientRect().left; })
+                .find(function (o) { return o.getBoundingClientRect().left >= r.right - 0.5; });
+            if (!n) return;
+            var nr = n.getBoundingClientRect(), y = r.top + r.height / 2;
+            if (nr.left - r.right > 6.5) return;
+            for (var gx = r.right + 0.5; gx < nr.left; gx += 1) {
+                var g = document.elementFromPoint(gx, y);
+                if (!g || !(e.contains(g) || n.contains(g))) short.push({ c: nm(e) + '|' + nm(n), x: gx, y: Math.round(y), by: nm(g) });
+            }
+        });
         var q = document.getElementById('q'), qr = q.getBoundingClientRect();
         var qh = qr.width > 0 ? document.elementFromPoint(qr.left + qr.width / 2, qr.top + qr.height / 2) : null;
         var rows = document.querySelectorAll('#topbar .tbrow');
-        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out,
+        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out, short: short,
             q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q, fs: parseFloat(getComputedStyle(q).fontSize) },
             shown: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }),
             searchRow: [...rows].indexOf(document.querySelector('.searchbox').parentElement),
@@ -25609,6 +25637,17 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
                 && m["q"]["r"].as_i64().unwrap_or(9999) <= m["vw"].as_i64().unwrap_or(0)
                 && m["q"]["hit"] == true,
             "the search field is on the screen, drawn and takes a tap: {at}"
+        );
+    };
+    // #s964: on a phone, also every control takes a tap across its row's height and the gaps
+    // beside it, though it is drawn smaller.
+    let check_phone = |m: &serde_json::Value, state: &str| {
+        check(m, state);
+        assert!(
+            m["short"].as_array().is_some_and(|s| s.is_empty()),
+            "on a phone every control of the top bar takes a tap across its row's height and the \
+             gaps beside it, though drawn smaller (where a tap fell short): {state}: {}",
+            m["short"]
         );
     };
     let load = |tab: &headless_chrome::Tab| {
@@ -25703,7 +25742,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         harness::phone(&tab, 402, 874);
         load(&tab);
         let m = read(&tab);
-        check(&m, "402×874, no query");
+        check_phone(&m, "402×874, no query");
         scope_menu(&tab, "402×874");
         assert!(
             m["q"]["w"].as_i64().unwrap_or(0) >= 80,
@@ -25741,7 +25780,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         harness::eval(&tab, "document.getElementById('q').blur(); 'ok'");
         std::thread::sleep(Duration::from_millis(400));
-        check(
+        check_phone(
             &read(&tab),
             "402×874, a query held with its count and steps",
         );
@@ -25756,7 +25795,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             "document.getElementById('btn-tools').textContent",
         );
         std::thread::sleep(Duration::from_millis(400));
-        check(&read(&tab), "402×874, a tool filter on");
+        check_phone(&read(&tab), "402×874, a tool filter on");
         // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
         let s = read_bits(&tab);
         check_bits_off_bar(&s, "402×874");
@@ -25791,7 +25830,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         harness::phone(&tab, 874, 402);
         load(&tab);
         let m = read(&tab);
-        check(&m, "874×402 sideways");
+        check_phone(&m, "874×402 sideways");
         assert!(
             m["q"]["fs"].as_f64().unwrap_or(0.0) >= 16.0,
             "on a phone the search field is drawn at 16px at least, so focusing it zooms nothing: 874×402: {m}"
