@@ -1744,6 +1744,8 @@
 :where(#sessionView) .cap-more-btn{white-space:nowrap}
 :where(#sessionView:is(.pl-max-w-760,.pl-coarse.pl-max-h-500)) .codebox .codebar button{min-width:44px;height:44px}
 :where(#sessionView:is(.pl-max-w-760,.pl-coarse.pl-max-h-500)) .cap-more-range{display:none}
+:where(#sessionView:is(.pl-max-w-760,.pl-coarse.pl-max-h-500)) .codebox .codefoot{flex-wrap:wrap;row-gap:2px}
+:where(#sessionView:is(.pl-max-w-760,.pl-coarse.pl-max-h-500)) .codebox .codefoot .cap-more-btn{flex:none;max-width:100%}
 :where(#sessionView) .renderer>.renderer-head{padding-right:34px}
 :where(#sessionView) .renderer.noninteractive>.renderer-head{padding:2px 34px 2px 4px}
 :where(#sessionView) .renderer:has(>.renderer-children-toggle)>.renderer-head{padding-right:62px}
