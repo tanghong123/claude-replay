@@ -865,6 +865,7 @@ mod tests {
                 }),
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             }),
             published: None,
             asked: None,
@@ -918,6 +919,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: Some(crate::model::HiddenFailure::Tests),
+                stop_timing_unknown: false,
             })),
             with(None),
             "--json does not carry it"

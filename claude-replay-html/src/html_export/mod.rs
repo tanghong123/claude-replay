@@ -5478,6 +5478,7 @@ mod tests {
             }),
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         });
         let out = stream(&[block], &FoldPolicy::default());
         assert!(out[0]["head"]["chips"]
@@ -5503,6 +5504,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: outside,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             });
             stream(&[block], &FoldPolicy::default())[0]["head"]["chips"].clone()
         };
@@ -5530,6 +5532,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: true,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             });
         }
         let run = Block::Thinking {
@@ -5559,6 +5562,7 @@ mod tests {
             duration: None,
             outside_sandbox: outside,
             hidden_failure: hidden,
+            stop_timing_unknown: false,
         };
         let call = |e: Option<ToolExecution>| {
             let mut block = bash("cargo test 2>&1 | tail -5", "test result: FAILED");
@@ -6869,6 +6873,7 @@ mod tests {
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 }),
                 published: None,
                 asked: None,
@@ -6967,6 +6972,7 @@ mod tests {
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 }),
                 published: None,
                 asked: None,
@@ -7035,6 +7041,56 @@ mod tests {
                 ("num".to_string(), String::new())
             ],
             "a stopped fresh write says so above its preview"
+        );
+
+        // #s956: the run that holds them says so on its line, as both pages draw it: an edit that
+        // may have run in part is neither a change nor "not applied", and claims no `+N`/`−N`.
+        let mut fresh = edit_with_patch();
+        if let Block::ToolUse {
+            name,
+            target,
+            diffs,
+            patch,
+            ..
+        } = &mut fresh
+        {
+            *name = "Write".into();
+            *target = "src/new.rs".into();
+            *diffs = vec![(String::new(), "fn a() {}".into())];
+            *patch = None;
+        }
+        let run = Block::Thinking {
+            text: String::new(),
+            duration_secs: None,
+            tools: vec![stopped(edit_with_patch(), None), stopped(fresh, None)],
+        };
+        let out = stream(&[run], &FoldPolicy::pages_default());
+        assert_eq!(out[0]["head"]["summary"], json!("✻ 2 edits stopped"));
+        assert!(
+            out[0]["head"]["chips"].is_null(),
+            "nothing claims a change: {}",
+            out[0]["head"]
+        );
+        // And one whose stop is not placed (Antigravity's CANCELED) says only that it stopped.
+        let mut unplaced = stopped(edit_with_patch(), Some("Step was canceled"));
+        if let Block::ToolUse {
+            execution: Some(e), ..
+        } = &mut unplaced
+        {
+            e.stop_timing_unknown = true;
+        }
+        let (chips, body) = parts(unplaced);
+        assert_eq!(chips, ["cancelled"]);
+        assert_eq!(
+            body,
+            [
+                (
+                    "note".to_string(),
+                    "Stopped; may be partly applied".to_string()
+                ),
+                ("diff".to_string(), String::new())
+            ],
+            "a stop with no before or during says only that"
         );
     }
 
@@ -7907,6 +7963,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             }),
             published: None,
             asked: None,

@@ -111,6 +111,11 @@ impl NotApplied {
 /// part, so it claims neither the change nor its absence.
 pub const STOPPED_WHILE_IT_RAN: &str = "Stopped while it ran; may be partly applied";
 
+/// What a stopped edit says when its record does not say whether it was stopped before it ran or
+/// while it ran (`ToolExecution::stop_timing_unknown`, #s956: Antigravity's CANCELED step). It
+/// may have run in part, and it claims no more than that.
+pub const STOPPED_MAYBE_PARTLY: &str = "Stopped; may be partly applied";
+
 /// What a file-changing call says in place of its summary when it changed nothing, or may not
 /// have changed all it meant to (stopped while it ran) — `None` when it was applied, or recorded
 /// no outcome. `reason` is the result text the adapter kept for a failed edit (Claude's
@@ -134,13 +139,21 @@ pub fn not_applied(
                 "User rejected {verb} to {target}"
             )))
         }
-        // #s954: stopped while it ran (Claude's `toolCallEnded` "stopped_during_run", an
-        // Antigravity step CANCELED): it may have run in part, so it keeps its diff under words
-        // saying so. Any result text kept is not added: a Claude edit whose result is the refusal
-        // sentence keeps none (its words say the change was NOT written, the claim this replaces),
-        // and what one may keep (another error text, Antigravity's "Step was canceled") would only
-        // repeat or contradict these words.
-        ToolStatus::Cancelled => Some(NotApplied::Stopped(STOPPED_WHILE_IT_RAN.to_string())),
+        // #s954: stopped while it ran (Claude's `toolCallEnded` "stopped_during_run"): it may have
+        // run in part, so it keeps its diff under words saying so. An Antigravity step CANCELED
+        // does not say whether before or during (#s956), so it says only that it was stopped. Any
+        // result text kept is not added: a Claude edit whose result is the refusal sentence keeps
+        // none (its words say the change was NOT written, the claim this replaces), and what one
+        // may keep (another error text, Antigravity's "Step was canceled") would only repeat or
+        // contradict these words.
+        ToolStatus::Cancelled => Some(NotApplied::Stopped(
+            if execution.is_some_and(|e| e.stop_timing_unknown) {
+                STOPPED_MAYBE_PARTLY
+            } else {
+                STOPPED_WHILE_IT_RAN
+            }
+            .to_string(),
+        )),
         ToolStatus::Failed => Some(NotApplied::Failed(match reason {
             Some(r) if r.starts_with("Error") => r.to_string(),
             Some(r) => format!("Error: {r}"),
@@ -661,6 +674,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             });
         }
         assert_eq!(change_counts(&failed), None, "an edit that changed nothing");
@@ -680,6 +694,7 @@ mod tests {
             duration: None,
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         };
         let failed = ran(ToolStatus::Failed);
         assert_eq!(
@@ -729,6 +744,17 @@ mod tests {
                 assert_eq!(
                     said.as_ref().and_then(NotApplied::above_the_change),
                     Some("Stopped while it ran; may be partly applied")
+                );
+                // #s956: a stop whose record does not say before or during (Antigravity's
+                // CANCELED) claims only that it was stopped.
+                let unknown = ToolExecution {
+                    stop_timing_unknown: true,
+                    ..ran(ToolStatus::Cancelled)
+                };
+                assert_eq!(
+                    not_applied(name, "x.md", false, Some(&unknown), reason),
+                    Some(NotApplied::Stopped("Stopped; may be partly applied".into())),
+                    "{name} {reason:?}: timing unknown"
                 );
             }
         }
@@ -787,6 +813,7 @@ mod tests {
             duration: None,
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         };
         assert_eq!(tool_execution_summary(&blocked), "blocked");
         assert!(tool_execution_failed(&blocked));
@@ -803,6 +830,7 @@ mod tests {
             }),
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         };
         assert_eq!(tool_execution_summary(&execution), "exit 7 · 1.23s");
         assert!(tool_execution_failed(&execution));
@@ -819,6 +847,7 @@ mod tests {
             duration: None,
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         };
         let interpreted = ran(Some(ToolStatus::Completed), Some(1));
         assert!(!tool_execution_failed(&interpreted));

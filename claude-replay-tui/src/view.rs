@@ -3315,10 +3315,11 @@ mod tests {
             .unwrap()
             .blocks();
         let _ = std::fs::remove_file(&path);
-        let mut v = View::new(blocks, "s", false, FoldPolicy::default());
+        let mut v = View::new(blocks.clone(), "s", false, FoldPolicy::default());
         let buf = draw(&mut v, 120, 80);
         let rows: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
         let has = |s: &str| rows.iter().any(|r| r.contains(s));
+        let at = |rows: &[String], s: &str| rows.iter().position(|r| r.contains(s));
         let said = rows
             .iter()
             .filter(|r| r.contains("Stopped while it ran; may be partly applied"))
@@ -3330,6 +3331,51 @@ mod tests {
         assert!(
             has("PROBE_S954_DURING"),
             "the stopped edit keeps its diff: {rows:#?}"
+        );
+        // #s956: the note sits ABOVE the change it speaks of.
+        assert!(
+            at(&rows, "Stopped while it ran") < at(&rows, "PROBE_S954_DURING"),
+            "the stopped edit's note is above its diff: {rows:#?}"
+        );
+        // #s956: the stopped fresh write shown OPEN (render's expanded write) keeps its whole
+        // preview under its note too.
+        let mut open = View::new(blocks.clone(), "s", false, FoldPolicy::none());
+        let buf = draw(&mut open, 120, 80);
+        let opened: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        let notes: Vec<usize> = opened
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.contains("Stopped while it ran; may be partly applied"))
+            .map(|(i, _)| i)
+            .collect();
+        let write = at(&opened, "PROBE_S954_WRITE");
+        assert!(
+            notes.len() == 2 && write.is_some_and(|w| notes[1] < w),
+            "the open stopped write says so above its preview: {opened:#?}"
+        );
+        assert!(
+            !opened.iter().any(|r| r.contains("Wrote")),
+            "the open stopped write claims no write: {opened:#?}"
+        );
+        // #s956: a run holding them says so on its line: neither a change nor "not applied".
+        let tools: Vec<Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::ToolUse { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(tools.len(), 3, "the three calls: {blocks:#?}");
+        let run = Block::Thinking {
+            text: String::new(),
+            duration_secs: None,
+            tools,
+        };
+        let mut v = View::new(vec![run], "s", false, FoldPolicy::default());
+        let buf = draw(&mut v, 120, 20);
+        let line: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        assert!(
+            line.iter()
+                .any(|r| r.contains("1 edit not applied, 2 edits stopped")),
+            "the run's line counts the stopped edits apart: {line:#?}"
         );
         assert!(
             has("PROBE_S954_WRITE"),
@@ -3506,6 +3552,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: Some(h),
+                stop_timing_unknown: false,
             }),
             published: None,
             asked: None,

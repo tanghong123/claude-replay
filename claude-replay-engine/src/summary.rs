@@ -159,7 +159,8 @@ fn classify_bash(cmd: &str, output: Option<&str>) -> BashClass {
 /// A call stopped before it ran (#s620: Blocked by a hook, a rule or auto mode, #s600; Declined
 /// by the person, #s594) did none of those things, so it is counted apart, in its pill's word:
 /// `1 call blocked, 2 calls declined`, after everything that happened and beside an edit's own
-/// `not applied`.
+/// `not applied`. An edit stopped once it may have started (#s956) is neither: `1 edit stopped`,
+/// last.
 pub fn activities(tools: &[Block]) -> String {
     let s = |n: usize| if n == 1 { "" } else { "s" };
     let (mut pat, mut dir, mut ran) = (0usize, 0usize, 0usize);
@@ -172,7 +173,7 @@ pub fn activities(tools: &[Block]) -> String {
     let mut branches: Vec<String> = Vec::new();
     // #s23: the changes a run made, by distinct file, and the edits that changed nothing.
     let (mut edited, mut created) = (Vec::<&str>::new(), Vec::<&str>::new());
-    let mut failed_edits = 0usize;
+    let (mut failed_edits, mut stopped_edits) = (0usize, 0usize);
     let (mut blocked, mut declined) = (0usize, 0usize);
     let mut push_file = |f: String, seen: &mut std::collections::HashSet<String>| {
         if seen.insert(f.clone()) {
@@ -189,20 +190,25 @@ pub fn activities(tools: &[Block]) -> String {
             ..
         } = t
         {
-            let not_applied = execution.as_ref().and_then(|e| e.status).is_some_and(|s| {
+            let status = execution.as_ref().and_then(|e| e.status);
+            let not_applied = status.is_some_and(|s| {
                 matches!(
                     s,
                     crate::model::ToolStatus::Failed
                         | crate::model::ToolStatus::Declined
                         | crate::model::ToolStatus::Blocked
-                        | crate::model::ToolStatus::Cancelled
                 )
             });
+            // #s956: an edit stopped (Cancelled, #s949) may have run in part, as its card says
+            // (#s954), so it is neither a change nor "not applied": it is counted apart.
+            let stopped = status == Some(crate::model::ToolStatus::Cancelled);
             if crate::model::is_edit_tool(name) {
                 let fresh = matches!(name.as_str(), "Write" | "NotebookEdit")
                     && patch.as_deref().is_none_or(<[_]>::is_empty);
                 let list = if fresh { &mut created } else { &mut edited };
-                if not_applied {
+                if stopped {
+                    stopped_edits += 1;
+                } else if not_applied {
                     failed_edits += 1;
                 } else if !list.contains(&target.as_str()) {
                     list.push(target.as_str());
@@ -302,6 +308,9 @@ pub fn activities(tools: &[Block]) -> String {
             s(failed_edits)
         ));
     }
+    if stopped_edits > 0 {
+        parts.push(format!("{stopped_edits} edit{} stopped", s(stopped_edits)));
+    }
     parts.join(", ")
 }
 
@@ -358,6 +367,7 @@ mod tests {
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 });
             }
             b
@@ -390,6 +400,7 @@ mod tests {
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 });
             }
             b
@@ -417,6 +428,38 @@ mod tests {
             "2 calls blocked, 1 call declined, 1 edit not applied"
         );
         assert_eq!(thinking_summary("", None, &stopped[..1]), "1 call blocked");
+    }
+
+    /// #s956: an edit stopped while it ran (Cancelled, #s949) may have run in part, as its card
+    /// says (#s954), so the run's head line neither counts it as a change nor says it was not
+    /// applied: it is counted apart, after the edits that failed. Its file is not named as edited.
+    #[test]
+    fn an_edit_stopped_while_it_ran_is_counted_apart() {
+        use crate::model::{ToolExecution, ToolStatus};
+        let with = |mut b: Block, st: ToolStatus| {
+            if let Block::ToolUse { execution, .. } = &mut b {
+                *execution = Some(ToolExecution {
+                    status: Some(st),
+                    exit_code: None,
+                    duration: None,
+                    outside_sandbox: false,
+                    hidden_failure: None,
+                    stop_timing_unknown: false,
+                });
+            }
+            b
+        };
+        let run = [
+            tool("Edit", "a.rs", None),
+            with(tool("Edit", "b.rs", None), ToolStatus::Cancelled),
+            with(tool("Write", "new.md", None), ToolStatus::Cancelled),
+            with(tool("Edit", "c.rs", None), ToolStatus::Failed),
+        ];
+        assert_eq!(
+            activities(&run),
+            "edited 1 file, 1 edit not applied, 2 edits stopped"
+        );
+        assert_eq!(thinking_summary("", None, &run[1..2]), "1 edit stopped");
     }
 
     /// The CC bash classes (#57, `design/cc-activity-coalescing.md`): single-segment

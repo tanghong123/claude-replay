@@ -401,6 +401,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         duration: None,
                         outside_sandbox: true,
                         hidden_failure: None,
+                        stop_timing_unknown: false,
                     });
                 }
                 b
@@ -423,6 +424,7 @@ pub fn corpus_for(kind: BlockKind) -> Vec<Block> {
                         duration: None,
                         outside_sandbox: false,
                         hidden_failure: Some(crate::model::HiddenFailure::Tests),
+                        stop_timing_unknown: false,
                     });
                 }
                 b

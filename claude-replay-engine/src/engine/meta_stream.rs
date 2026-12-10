@@ -606,7 +606,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v130: #s950 — a Qoder CLI answer's `context_usage_ratio` (client 1.1.102) is the session's
 /// `RuntimeInfo::context_used_ratio`, which the context row and the footer read context left
 /// from. A v129 fold's metrics hold no context fact for such a session.
-pub const FOLD_VERSION: u16 = 130;
+///
+/// v131: #s956 — an Antigravity step CANCELED folds Cancelled with
+/// `ToolExecution::stop_timing_unknown`, since it does not say whether it was stopped before it
+/// ran or while it ran. A v130 fold holds it as stopped while it ran.
+pub const FOLD_VERSION: u16 = 131;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

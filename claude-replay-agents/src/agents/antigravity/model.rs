@@ -685,6 +685,9 @@ fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                // #s956: a CANCELED step does not say whether it was stopped before it ran or
+                // while it ran, so an edit's card claims neither.
+                stop_timing_unknown: status == ToolStatus::Cancelled,
             });
         }
         _ => {}
@@ -1236,6 +1239,30 @@ mod coverage_tests {
         let exec = execution.expect("execution set");
         assert_eq!(exec.status, Some(ToolStatus::Completed));
         assert_eq!(exec.exit_code, None);
+        assert!(!exec.stop_timing_unknown, "a finished call was not stopped");
+    }
+
+    /// #s956: a CANCELED step does not say whether it was stopped before it ran or while it ran,
+    /// so the call is Cancelled with its timing unknown, and an edit's card claims neither (the
+    /// wording is the presenter's, `present::not_applied`).
+    #[test]
+    fn a_canceled_step_is_stopped_at_an_unknown_point() {
+        for (tool, args) in [
+            ("edit_file", json!({"Path": "/w/x.rs"})),
+            ("run_command", json!({"CommandLine": "sleep 9"})),
+        ] {
+            let mut call = build_tool("t6", tool, &args, "");
+            join_result(&mut call, "Step was canceled", &json!("CANCELED"), None);
+            let Block::ToolUse { execution, .. } = call else {
+                panic!("expected ToolUse");
+            };
+            let exec = execution.expect("execution set");
+            assert_eq!(exec.status, Some(ToolStatus::Cancelled), "{tool}");
+            assert!(
+                exec.stop_timing_unknown,
+                "{tool}: before or during is not said"
+            );
+        }
     }
 
     #[test]

@@ -5754,6 +5754,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -5784,6 +5785,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -5826,6 +5828,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     duration: None,
                     outside_sandbox: false,
                     hidden_failure: None,
+                    stop_timing_unknown: false,
                 });
                 if e.exit_code.is_none() {
                     e.exit_code = exit_code;
@@ -5852,6 +5855,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                             duration: None,
                             outside_sandbox: false,
                             hidden_failure: None,
+                            stop_timing_unknown: false,
                         })
                         .hidden_failure = Some(hidden);
                 }
@@ -8164,6 +8168,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             duration: None,
                                             outside_sandbox: false,
                                             hidden_failure: None,
+                                            stop_timing_unknown: false,
                                         });
                                     }
                                 }
@@ -8604,6 +8609,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                                     duration: None,
                                                     outside_sandbox: false,
                                                     hidden_failure: None,
+                                                    stop_timing_unknown: false,
                                                 })
                                                 .outside_sandbox = true;
                                         }
@@ -10343,6 +10349,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             }),
             "the recorded failure is a structural fact"
         );
@@ -10385,6 +10392,7 @@ mod tests {
             duration: None,
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         });
         let cases = [
             ("SendMessage", &sent, true, None, "a delivered send"),

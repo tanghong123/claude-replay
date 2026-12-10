@@ -174,7 +174,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // v38: #s954 — an edit or a write the person stopped while it ran (Cancelled) says "Stopped
     // while it ran; may be partly applied" above its diff or preview, where it drew "Error: not
     // applied" alone, so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 38;
+    // v39: #s956 — a run's line counts an edit stopped while it ran apart (`1 edit stopped`),
+    // where it said `1 edit not applied`, and an Antigravity edit CANCELED says "Stopped; may be
+    // partly applied", so every record holding one is rendered again.
+    const RECORD_SCHEMA: u16 = 39;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

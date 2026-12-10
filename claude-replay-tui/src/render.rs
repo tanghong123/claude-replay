@@ -2323,6 +2323,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             }),
             published: None,
             asked: None,
@@ -2587,6 +2588,7 @@ mod tests {
             }),
             outside_sandbox: false,
             hidden_failure: None,
+            stop_timing_unknown: false,
         });
 
         let collapsed = texts(&render_collapsed(&block)).join("\n");
@@ -2609,6 +2611,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: true,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             };
             let line = with_execution(tool_header("Bash", "curl x", None), Some(&execution), None);
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -2642,6 +2645,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: outside,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             }),
             published: None,
             asked: None,
@@ -2685,6 +2689,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             };
             let line = with_execution(tool_header("Bash", "rg x", None), Some(&execution), None);
             let last = line.spans.last().expect("a summary span").clone();
@@ -2712,6 +2717,7 @@ mod tests {
                 duration: None,
                 outside_sandbox: false,
                 hidden_failure: None,
+                stop_timing_unknown: false,
             };
             let line = with_execution(
                 tool_header("Bash", "make deploy", None),
