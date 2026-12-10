@@ -135,8 +135,10 @@ pub fn not_applied(
         }
         // #s954: stopped while it ran (Claude's `toolCallEnded` "stopped_during_run", an
         // Antigravity step CANCELED): it may have run in part, so it keeps its diff under words
-        // saying so. The result text is not added: Claude's is the refusal sentence, which says the
-        // change was NOT written, the very claim this replaces.
+        // saying so. Any result text kept is not added: a Claude edit whose result is the refusal
+        // sentence keeps none (its words say the change was NOT written, the claim this replaces),
+        // and what one may keep (another error text, Antigravity's "Step was canceled") would only
+        // repeat or contradict these words.
         ToolStatus::Cancelled => Some(NotApplied::Stopped(STOPPED_WHILE_IT_RAN.to_string())),
         ToolStatus::Failed => Some(NotApplied::Failed(match reason {
             Some(r) if r.starts_with("Error") => r.to_string(),
@@ -707,10 +709,7 @@ mod tests {
         );
         // #s954: stopped while it ran, it may have run in part: its words go above the change,
         // whatever result text it kept.
-        for reason in [
-            None,
-            Some("The user doesn't want to proceed with this tool use."),
-        ] {
+        for reason in [None, Some("Step was canceled")] {
             for name in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
                 let said = not_applied(
                     name,
