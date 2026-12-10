@@ -1128,6 +1128,17 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #filternav { flex: 0 1 auto; min-width: 0; }
   #btn-tools { max-width: 100%; }
   #btn-tools .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* #s964: a finger's 44 points do not fit here: upright the first row holds the field and seven
+     controls (nine with a query's steps) on a 402px screen, and the bar's height stays 78px. The
+     controls are drawn 15 to 28px tall in rows of 38, 3 and 6px apart, so each one takes a tap
+     across its row's height and the gaps beside it, through a box nobody sees; nothing drawn
+     moves. The funnel (17px) and the query's steps (15px) gain the most. */
+  #topbar .tbtn, #topbar .qscope, #topbar .qnav.on { position: relative; }
+  #topbar .tbtn::after, #topbar .qscope::after, #topbar .qnav.on::after { content: ""; position: absolute; }
+  /* Measured from the padding edge, so a button's 1px border is inside these: 6 and 3px past it. */
+  #topbar .tbtn::after { top: -7px; bottom: -7px; left: -4px; right: -4px; }
+  #topbar .qscope::after { top: -11px; bottom: -11px; left: -3px; right: -6px; }
+  #topbar .qnav.on::after { top: -12px; bottom: -12px; left: -3px; right: -3px; }
 }
 @media (hover:none) {
   /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and
