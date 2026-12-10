@@ -111,9 +111,12 @@
   }
   // #s963: a top-bar menu's label is its words and a trailing " ▾", and Tasks' count says " open".
   // On a phone the stylesheet drops those two parts (`.tf-chev`, `.tf-more`), so the second row fits
-  // a 402px screen; the label's text is unchanged everywhere.
+  // a 402px screen; the label's text is unchanged everywhere. A label that already reads so, in
+  // its parts, is left alone: the live tail calls this on every update.
   function menuLabel(label, head, more, tail) {
     if (!label) return;
+    if (label.textContent === head + (more || "") + (tail || "") + " ▾" && label.querySelector(".tf-chev") &&
+        (!more || label.querySelector(".tf-more"))) return;
     label.textContent = head;
     if (more) label.appendChild(el("span", "tf-more", more));
     if (tail) label.appendChild(document.createTextNode(tail));
