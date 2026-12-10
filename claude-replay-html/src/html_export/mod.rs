@@ -7094,6 +7094,89 @@ mod tests {
         );
     }
 
+    /// #s962: an Antigravity edit whose step was CANCELED, carried from a transcript through the
+    /// adapter's fold to its card: the fold marks the stop as placed neither before nor during the
+    /// run (#s956), so the card says only that it stopped, above the diff it may have applied in
+    /// part. The test above sets that mark by hand; this one reads it from the adapter.
+    #[test]
+    fn an_antigravity_edit_canceled_says_only_that_it_stopped() {
+        let id = "c962c962-0000-4000-8000-000000000962";
+        let root = std::env::temp_dir().join(format!("cr-s962-agy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let logs = root.join("brain").join(id).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript_full.jsonl");
+        let steps = [
+            json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                "status": "DONE", "created_at": "2026-12-10T09:00:00Z",
+                "content": "rename the tern field"}),
+            json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "status": "DONE", "created_at": "2026-12-10T09:00:01Z",
+                "tool_calls": [{"name": "edit_file", "args": {"Path": "/w/tern.rs",
+                    "Target": "field_a", "Replacement": "PROBE_S962_AGY"}}]}),
+            json!({"step_index": 2, "source": "MODEL", "type": "GENERIC",
+                "status": "CANCELED", "created_at": "2026-12-10T09:00:02Z",
+                "content": "Step was canceled"}),
+        ];
+        let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        let parsed = Transcript::open(crate::Agent::ANTIGRAVITY, &path).parse();
+        std::fs::remove_dir_all(&root).unwrap();
+        let blocks = parsed.unwrap().blocks();
+        fn edits(blocks: &[Block], out: &mut Vec<Block>) {
+            for b in blocks {
+                match b {
+                    Block::ToolUse { name, .. } if name == "Edit" => out.push(b.clone()),
+                    Block::Thinking { tools, .. } => edits(tools, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        edits(&blocks, &mut found);
+        let [edit] = &found[..] else {
+            panic!("one edit in the fold: {blocks:#?}");
+        };
+        let Block::ToolUse { execution, .. } = edit else {
+            unreachable!()
+        };
+        let exec = execution
+            .as_ref()
+            .expect("the canceled step's result joined its call");
+        assert_eq!(exec.status, Some(ToolStatus::Cancelled), "{exec:?}");
+        assert!(
+            exec.stop_timing_unknown,
+            "a CANCELED step does not say before or during: {exec:?}"
+        );
+        let out = stream(std::slice::from_ref(edit), &FoldPolicy::none());
+        let body: Vec<(String, String)> = out[0]["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let x = p["x"].as_str().unwrap_or("").to_string();
+                (p["p"].as_str().unwrap_or("").to_string(), x)
+            })
+            .collect();
+        assert_eq!(
+            body,
+            [
+                (
+                    "note".to_string(),
+                    crate::present::STOPPED_MAYBE_PARTLY.to_string()
+                ),
+                ("diff".to_string(), String::new())
+            ],
+            "the card says only that it stopped, above its diff: {}",
+            out[0]
+        );
+        assert!(
+            !out[0].to_string().contains("while it ran"),
+            "nothing places the stop: {}",
+            out[0]
+        );
+    }
+
     #[test]
     fn diff_rows_classify_add_del_context_with_real_line_numbers() {
         let out = stream(&[edit_with_patch()], &FoldPolicy::none());
