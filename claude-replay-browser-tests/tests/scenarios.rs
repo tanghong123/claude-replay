@@ -8499,6 +8499,32 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
     }
 }
 
+/// #s970: `trace_lines` reads the engine's trace back, one line per entry. Its script once held a
+/// raw newline (a Rust `\n` inside the JS string literal), which is a syntax error, so it read ""
+/// whatever the trace held and the #209 step's failure message carried no trace.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn trace_lines_reads_the_trace_back_one_line_per_entry() {
+    let _serial = serial();
+    let fx = fixture_blocked("scenario-trace-lines");
+    let page = open(Surface::Classic, &fx, 0);
+    eval(
+        &page.tab,
+        "window.__viewportTrace = [{ seq: 1, cause: 'first', lo: 0, hi: 3 }, { seq: 2, cause: 'second', lo: 1, hi: 4 }]",
+    );
+    let tail = trace_lines(&page.tab, 2);
+    let lines: Vec<&str> = tail.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "trace_lines should read both entries back, one line each; it read {tail:?}"
+    );
+    assert!(
+        lines[0].starts_with("1 first lo=0 hi=3") && lines[1].starts_with("2 second lo=1 hi=4"),
+        "trace_lines should read each entry's seq, cause and window in order; it read {tail:?}"
+    );
+}
+
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_call_stopped_before_it_ran_says_why() {
