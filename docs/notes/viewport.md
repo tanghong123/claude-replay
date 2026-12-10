@@ -70,7 +70,11 @@ records by turn and lets in a piece of the head per recorded fill: `sandbox_fill
 (#372, #s943), settled with one write once the view is still: under a moving finger iOS's pan sets
 the offset from where the drag began at its next move, so a write there is lost just as one into
 the momentum is. `harness::touch_drag_on` runs a pan that way on either page, and
-`a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone` holds it. The classic page
+`a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone` holds it. While the glide
+lasts a scroll update keeps the window's edge the reader heads toward (`keepLeadingEdge`, #s961):
+units mounted at the edge at the estimate and measured taller used to be trimmed by the next update
+and mounted again by the glide, the window's first unit stepping back by one or two in an upward
+drag. The classic page
 has had the same glide since #s947, from the shared engine (`touchGlide: true`, `listenForGlides`), where
 the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the

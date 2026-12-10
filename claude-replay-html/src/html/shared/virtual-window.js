@@ -445,6 +445,8 @@ class VirtualWindow {
     // The model's origin moves up with it (`contentTop`), so every offset ↔ record conversion stays
     // exact while the DOM keeps the reader's content where it was.
     this.padDebt = 0;
+    // #s961: the heading of a touch glide, for the edge its window keeps (`keepLeadingEdge`).
+    this.glideEdge = null;
     this.pendingDelta = null;
     if (typeof window !== "undefined") window.__viewportHistory = { actions: this.history.actions, states: this.history.states, deltas: this.history.deltas, export: () => this.exportHistory() };
     this.rememberMs = rememberMs;
@@ -1143,8 +1145,10 @@ class VirtualWindow {
 
   /** #372: give back what `place` absorbed during a glide — the pad grows by the debt again and the
    *  placement writes the same shift to the offset, so nothing on screen moves. One transaction;
-   *  the page calls it once the view is still, where a write sticks. */
+   *  the page calls it once the view is still, where a write sticks. The glide is over, so the
+   *  heading the window kept its edge for goes too (`keepLeadingEdge`, #s961). */
   settleDebt() {
+    this.glideEdge = null;
     if (!this.padDebt) return;
     this.transact("settle", { spontaneous: true, mutate: () => { this.padDebt = 0; } });
     this.lastContentTop = this.contentTop();
@@ -2440,7 +2444,28 @@ class VirtualWindow {
    *  decided whether it dropped the pin. */
   updateWindow() {
     if (!this.count) return;
-    this.transact("update", { range: p0 => this.rangeFor(p0), tail: false });
+    this.transact("update", { range: p0 => this.keepLeadingEdge(this.rangeFor(p0)), tail: false });
+  }
+
+  /** #s961: during a touch glide, the scroll batch's window keeps the edge the reader is moving
+   *  toward. The window is chosen around `P` from the heights known at the time, so units just
+   *  mounted at its edge at the estimate and measured taller fill the overscan with fewer of them,
+   *  and the next update gave back the ones beyond: the window's first unit stepped back by one or
+   *  two units in an upward drag. It did so in 2 of 60 slow drags on the classic page at a phone's
+   *  transcript width (#s957), where a 540px unit at its edge was estimated at 138. The glide needs
+   *  them again a moment later, and each one mounted again is measured again under the finger. So
+   *  while the glide lasts the edge ahead is not trimmed: up, the first unit stays where it is; down,
+   *  the last one. The edge behind is trimmed as ever, so the window stays bounded, and the first
+   *  update after the glide trims to the overscan again. A window away from the mounted one (a jump)
+   *  is taken as it is. The heading is the offset's last move between two updates, kept while it
+   *  stands still, and forgotten when the glide ends (`settleDebt`). */
+  keepLeadingEdge(range) {
+    if (!this.absorbCorrections()) { this.glideEdge = null; return range; }
+    const top = this.frame.scrollTop(), edge = this.glideEdge;
+    const heading = edge && top !== edge.top ? Math.sign(top - edge.top) : edge ? edge.heading : 0;
+    this.glideEdge = { top, heading };
+    if (!heading || range.lo >= this.hi || range.hi <= this.lo) return range;
+    return heading < 0 ? { lo: Math.min(range.lo, this.lo), hi: range.hi } : { lo: range.lo, hi: Math.max(range.hi, this.hi) };
   }
 
   /** The reader changed what is ON the page — opened a fold, expanded a cap, asked for the whole
