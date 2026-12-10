@@ -1100,7 +1100,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
      (export.js `placeSearch`), where the brand and the session's bits give way, and its ⌕ with
      them; the theme button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
      (`menuLabel`). Upright the second row's Agents, Artifacts and Tasks had left the box an 18px ⌕
-     with no field and pushed Tasks off the screen, and the theme ran 28px off the first. A long
+     with no field and pushed Tasks off the screen, and the theme ran 26px off the first. A long
      filter's name gives way before anything else does. The first row's gaps and the box's own are
      narrow, so a held query keeps a field to read beside its count and steps (9px at 6px gaps). */
   #topbar .tbrow { gap: 6px; }
