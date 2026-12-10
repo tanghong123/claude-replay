@@ -925,6 +925,11 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .code-bar-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .cap-more-btn{white-space:nowrap}
 @media(max-width:760px),(pointer:coarse) and (max-height:500px){.codebox .codebar button{min-width:44px;height:44px}.cap-more-range{display:none}}
+/* #s958: with the bar's 44px targets a phone's code box can be narrower than the expander and the
+   bar need on one row (inside a turn's process surface at 402px, about 306px), and the expander's
+   ellipsis cut its own count ("⋯ 2 more l…"). There it keeps its words and the bar takes a row of
+   its own at the right; where both fit (#s8's 440px) the foot is still one row. */
+@media(max-width:760px),(pointer:coarse) and (max-height:500px){.codebox .codefoot{flex-wrap:wrap;row-gap:2px}.codebox .codefoot .cap-more-btn{flex:none;max-width:100%}}
 /* #116: a link to a tool call — beside its head, shown on hover like the turns' spot links. */
 /* #162. A fold head's anchor gets a REAL SLOT, on every head. It cannot be a flex item the way
    the classic page's `.alink` is — the head is a <button> and the anchor cannot nest inside one —
