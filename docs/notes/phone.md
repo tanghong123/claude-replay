@@ -218,3 +218,11 @@ nothing else. Open or shut is not stored. The query takes a phone held sideways 
 column had read fine. The `viewRoot`/`page` rule is the app shell's modules', not this page's. Held
 by `a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer`. Its top
 bar's first row still runs past a 402px screen.
+
+**A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
+range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
+row (a Write inside a turn's process surface at 402px, about 311px of foot), the bar wraps to a row
+of its own at the right; where they fit (#s8's 440px) the foot is one row
+(`a_phone_upright_reads_a_code_block_s_more_lines_label_whole`, which measures the drawn text, since
+`innerText` reads the whole label under an ellipsis). The classic page's expander has no ellipsis:
+at 402 it wraps inside itself to two lines and cuts nothing.
