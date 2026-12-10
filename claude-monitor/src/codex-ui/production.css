@@ -926,7 +926,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .cap-more-btn{white-space:nowrap}
 @media(max-width:760px),(pointer:coarse) and (max-height:500px){.codebox .codebar button{min-width:44px;height:44px}.cap-more-range{display:none}}
 /* #s958: with the bar's 44px targets a phone's code box can be narrower than the expander and the
-   bar need on one row (inside a turn's process surface at 402px, about 306px), and the expander's
+   bar need on one row (inside a turn's process surface at 402px, about 311px), and the expander's
    ellipsis cut its own count ("⋯ 2 more l…"). There it keeps its words and the bar takes a row of
    its own at the right; where both fit (#s8's 440px) the foot is still one row. */
 @media(max-width:760px),(pointer:coarse) and (max-height:500px){.codebox .codefoot{flex-wrap:wrap;row-gap:2px}.codebox .codefoot .cap-more-btn{flex:none;max-width:100%}}
