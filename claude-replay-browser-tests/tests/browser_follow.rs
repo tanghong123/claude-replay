@@ -25116,6 +25116,206 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
     );
 }
 
+/// #s957, walked on an iPhone 17 Pro upright (402×874) in Safari: the classic page
+/// (`agent-replay --html`) kept its 240px side list as a column, so the transcript was about 114px
+/// wide and a diff showed three characters a line. On a phone (`PHONE_QUERY`) the side list is not
+/// a column: the transcript takes the width, and the list opens from the top bar's Turns button as a
+/// layer over the transcript, which never changes the transcript's width (so neither opening nor
+/// shutting it moves the reader). Choosing a turn there goes to it and shuts the list; a tap beside
+/// the list shuts it and does nothing else. A desktop window keeps the column and no button.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a_layer() {
+    let _serial = serial();
+    let base = harness::base("classic-phone-width");
+    let src = base.join("39570000-0000-4000-8000-000000000957.jsonl");
+    let mut t = String::new();
+    for turn in 0..12u32 {
+        let ago = u64::from(20 - turn) * 60;
+        t += &harness::user_at(
+            &format!("question {turn}: walk me through the gauge fields"),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        t += &harness::assistant_at(
+            &vec!["the gauge reads its fields in order"; 12].join(" "),
+            &harness::rfc3339_secs_ago(ago - 30),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // What the layout is: the stream's and the side list's boxes, the Turns button's, and whether a
+    // tap at the button's centre lands on it.
+    let measure = r#"(function(){
+        var box = function (e) { if (!e) return null; var r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
+        var btn = document.getElementById('btn-turns'), b = btn ? btn.getBoundingClientRect() : null;
+        var hit = function (e) { if (!e) return false; var r = e.getBoundingClientRect(); if (!r.width || !r.height) return false; var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && e.contains(h); };
+        var items = [...document.querySelectorAll('#sidebar .side-item')];
+        var mid = items[2] || null;
+        return JSON.stringify({
+            stream: box(document.getElementById('stream')), side: box(document.getElementById('sidebar')),
+            open: document.body.classList.contains('side-open'), y: Math.round(document.scrollingElement.scrollTop),
+            btn: box(btn), btnHit: hit(btn), x: b ? b.left + b.width / 2 : -1, by: b ? b.top + b.height / 2 : -1,
+            items: items.length, itemHit: hit(mid), itemText: mid ? mid.textContent : '',
+            ix: mid ? mid.getBoundingClientRect().left + mid.getBoundingClientRect().width / 2 : -1,
+            iy: mid ? mid.getBoundingClientRect().top + mid.getBoundingClientRect().height / 2 : -1,
+            sticky: (document.getElementById('stickytext') || {}).textContent || '',
+            vw: window.innerWidth, vh: window.innerHeight,
+            bar: Math.round(document.getElementById('topbar').getBoundingClientRect().bottom),
+        });
+    })()"#;
+    let read = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, measure).as_str().unwrap_or("{}")).unwrap()
+    };
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.querySelectorAll('#sidebar .side-item').length === 12",
+            "the session drawn",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        std::thread::sleep(Duration::from_millis(800));
+        let shut = read(&tab);
+        let at = format!("402×874 upright: {shut}");
+        assert!(
+            shut["stream"]["w"].as_i64().unwrap_or(0) >= 330,
+            "the transcript takes the phone's width, not what a 240px side list leaves: {at}"
+        );
+        assert_eq!(
+            shut["side"]["w"].as_i64(),
+            Some(0),
+            "the side list is no column on a phone: {at}"
+        );
+        assert!(
+            shut["btnHit"] == true,
+            "the Turns button is on the screen and is what a tap at its centre hits: {at}"
+        );
+        // Open the list with a finger.
+        harness::finger_tap(
+            &tab,
+            shut["x"].as_f64().unwrap(),
+            shut["by"].as_f64().unwrap(),
+        );
+        harness::until(
+            &tab,
+            "document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().width > 0",
+            "the side list open",
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let open = read(&tab);
+        let at = format!("402×874 open: {open}");
+        assert_eq!(open["items"], 12, "the list holds every turn: {at}");
+        assert!(
+            open["side"]["l"].as_i64().unwrap_or(-1) >= 0
+                && open["side"]["l"].as_i64().unwrap_or(0)
+                    + open["side"]["w"].as_i64().unwrap_or(0)
+                    <= open["vw"].as_i64().unwrap_or(0)
+                && open["side"]["t"].as_i64().unwrap_or(0) >= open["bar"].as_i64().unwrap_or(0) - 1,
+            "the list lies inside the screen, below the top bar: {at}"
+        );
+        assert_eq!(
+            open["stream"]["w"], shut["stream"]["w"],
+            "the list lies over the transcript, never narrowing it: {at}"
+        );
+        assert_eq!(
+            open["y"], shut["y"],
+            "opening the list moves no reader: {at}"
+        );
+        assert!(
+            open["itemHit"] == true,
+            "a turn in the list takes a tap: {at}"
+        );
+        // A tap beside the list shuts it and nothing else.
+        harness::finger_tap(&tab, f64::from(390), f64::from(600));
+        harness::until(
+            &tab,
+            "!document.body.classList.contains('side-open')",
+            "the side list shut by a tap beside it",
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let beside = read(&tab);
+        assert_eq!(
+            beside["side"]["w"].as_i64(),
+            Some(0),
+            "shut, the list is not drawn: {beside}"
+        );
+        assert_eq!(
+            beside["y"], shut["y"],
+            "the tap that shut it moved no reader: {beside}"
+        );
+        // Open again and choose a turn: the page goes to it and the list shuts.
+        harness::finger_tap(
+            &tab,
+            shut["x"].as_f64().unwrap(),
+            shut["by"].as_f64().unwrap(),
+        );
+        harness::until(
+            &tab,
+            "document.body.classList.contains('side-open')",
+            "the side list open again",
+            Duration::from_secs(5),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let again = read(&tab);
+        let text = again["itemText"].as_str().unwrap_or("").to_string();
+        let n = text.split(" · ").next().unwrap_or("").trim().to_string();
+        assert!(!n.is_empty(), "the chosen row names its turn: {again}");
+        harness::finger_tap(
+            &tab,
+            again["ix"].as_f64().unwrap(),
+            again["iy"].as_f64().unwrap(),
+        );
+        harness::until(
+            &tab,
+            &format!(
+                "!document.body.classList.contains('side-open') && (document.getElementById('stickytext').textContent || '').indexOf('Turn {n} ') === 0"
+            ),
+            "the chosen turn reached and the list shut",
+            Duration::from_secs(10),
+            "document.body.className + ' | ' + document.getElementById('stickytext').textContent",
+        );
+    }
+    {
+        // A desktop window keeps the column, and offers no button for it.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::resize(&tab, 1280.0, 900.0);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0",
+            "the session drawn on a desktop",
+            Duration::from_secs(30),
+            "document.body.innerText.slice(0, 200)",
+        );
+        let desk = read(&tab);
+        assert_eq!(
+            desk["side"]["w"].as_i64(),
+            Some(240),
+            "a desktop keeps its side list column: {desk}"
+        );
+        assert!(
+            desk["btn"]["w"].as_i64().unwrap_or(0) == 0,
+            "and draws no Turns button: {desk}"
+        );
+    }
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
