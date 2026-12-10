@@ -3943,6 +3943,8 @@
       artifactMenu(false);
       scopeMenu(false);
       taskPanel(false);
+      // #s957: the phone's open side list is the top layer; this Escape is spent shutting it.
+      if (sideOpen()) { e.preventDefault(); setSideOpen(false); return; }
       if (filter) { setFilter(null); return; }
       if (document.activeElement) document.activeElement.blur();
       return;
