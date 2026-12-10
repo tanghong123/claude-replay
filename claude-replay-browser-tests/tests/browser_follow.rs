@@ -25110,8 +25110,7 @@ fn classic_slow_drags(name: &str) -> ClassicDrags {
 /// iOS runs them (`harness::touch_drag_on`, through [`classic_slow_drags`]). The claim is the app
 /// shell's: every drag moves the unit mid-screen by the finger alone, within 2px, and once the view
 /// is still the glide's pad debt is settled. The window's first unit never coming back down during
-/// an upward drag is held apart, by
-/// `a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961`, until #s961.
+/// an upward drag is held apart, by `a_phone_slow_drag_keeps_the_classic_page_first_unit` (#s961).
 ///
 /// Red before #s947, when the classic page absorbed no correction during a touch glide (#372 kept
 /// that to the app shell): measured on the build box (2026-12-09), about 6 of 60 drags hopped (6 and
@@ -25160,10 +25159,14 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
 /// wide), three runs on the build box (2026-12-10) found drag 17 stepping back in every run and
 /// drag 43 in two of three: the first unit went 101→98→99 (and 90→89→86→87) with the finger down,
 /// each right after units mounted above measured other than their estimates, while no drag hopped
-/// off the finger and the engine wrote nothing under it. The marker goes with #s961's fix.
+/// off the finger and the engine wrote nothing under it. The units mounted at the window's top at
+/// the estimate had measured taller, so they filled the overscan with fewer of them, and the next
+/// scroll update trimmed the extra ones, only for the glide to mount and measure them again. Since
+/// #s961 a scroll update during the glide keeps the edge the reader heads toward
+/// (`keepLeadingEdge` in `virtual-window.js`).
 #[test]
 #[ignore = "needs a local Chrome"]
-fn a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961() {
+fn a_phone_slow_drag_keeps_the_classic_page_first_unit() {
     let _serial = serial();
     let d = classic_slow_drags("slow-drag-first-unit-classic");
     let (taller, shorter, walk) = (d.taller, d.shorter, &d.walk);

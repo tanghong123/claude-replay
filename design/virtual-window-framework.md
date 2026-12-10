@@ -531,8 +531,7 @@ the tail waited for good, #s431), and while it lasts:
   classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), while
   the app shell keeps its own copy in `Viewport`; on the classic page it is held by
   `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (its
-  first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961` until
-  #s961). On the app
+  first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit`, #s961). On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides
   with a turn against them on 1.344.0, none after).
