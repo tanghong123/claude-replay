@@ -1124,35 +1124,58 @@
 
   function renderMeta(m) {
     if (m.version && vw) vw.version = m.version;
+    // #s966: the server sends a meta record whenever the usage moves, so the title, the session's
+    // bits and the duration line are written only where they differ, and the id keeps its node: on
+    // a phone it is a tap target in the masthead, and a touch that began on a node taken out ends
+    // on none (on iOS even a write that changes nothing costs a tap its click).
     if (m.title) {
-      document.title = m.title;
-      $("title").textContent = m.title;
+      if (document.title !== m.title) document.title = m.title;
+      var titleEl = $("title");
+      if (titleEl.textContent !== m.title) titleEl.textContent = m.title;
     }
     // #127: which session, where, and how big now live in the fixed top bar, so they stay
     // readable at any scroll depth. The masthead below keeps the title and the duration —
     // showing the same four facts twice, both visible at once, is worse than either. On a phone
     // the bits themselves move into the masthead (`placeBits`, #s963), still shown once.
     var bar = $("sessionbits");
-    bar.textContent = "";
-    var sid = el("span", null, snipId(m.sid || ""));
-    sid.id = "sid";
-    sid.title = (m.sid || "") + " — click to copy transcript path";
-    sid.dataset.path = m.path || "";
-    bar.appendChild(sid);
-    if (m.cwd) {
-      var cwd = el("span", "sb-cwd", m.cwd);
-      cwd.title = m.cwd;
-      bar.appendChild(cwd);
+    var sid = $("sid");
+    if (!sid) {
+      sid = el("span");
+      sid.id = "sid";
+      bar.insertBefore(sid, bar.firstChild);
     }
+    var sidLabel = snipId(m.sid || ""), sidTip = (m.sid || "") + " — click to copy transcript path";
+    if (sid.dataset.label !== sidLabel) sid.dataset.label = sidLabel;
+    if (!sid._copied && sid.textContent !== sidLabel) sid.textContent = sidLabel;
+    if (sid.title !== sidTip) sid.title = sidTip;
+    if (sid.dataset.path !== (m.path || "")) sid.dataset.path = m.path || "";
+    var cwd = bar.querySelector(".sb-cwd");
+    if (m.cwd) {
+      if (!cwd) {
+        cwd = el("span", "sb-cwd");
+        sid.after(cwd);
+      }
+      if (cwd.textContent !== m.cwd) cwd.textContent = m.cwd;
+      if (cwd.title !== m.cwd) cwd.title = m.cwd;
+    } else if (cwd) cwd.remove();
     var bits = [];
     if (m.turns != null) bits.push(m.turns + " turn" + (m.turns === 1 ? "" : "s"));
     if (m.tools != null) bits.push(m.tools + " call" + (m.tools === 1 ? "" : "s"));
-    if (bits.length) bar.appendChild(el("span", "sb-counts", bits.join(" · ")));
+    var counts = bar.querySelector(".sb-counts"), countsText = bits.join(" · ");
+    if (countsText) {
+      if (!counts) {
+        counts = el("span", "sb-counts");
+        bar.appendChild(counts);
+      }
+      if (counts.textContent !== countsText) counts.textContent = countsText;
+    } else if (counts) counts.remove();
 
     var meta = $("meta");
-    meta.textContent = "";
-    var d = fmtDur(m.duration_secs);
-    if (d) meta.appendChild(el("span", null, d));
+    var d = fmtDur(m.duration_secs), dur = meta.firstElementChild;
+    if (meta.childNodes.length !== (d ? 1 : 0) || (d && (!dur || dur.textContent !== d))) {
+      meta.textContent = "";
+      if (d) meta.appendChild(el("span", null, d));
+    }
 
     var u = m.usage || {};
     var usageBox = $("usage");
@@ -3108,11 +3131,13 @@
 
     var sid = e.target.closest("#sid");
     if (sid) {
-      var sorig = sid.dataset.label || (sid.dataset.label = sid.textContent);
+      // The id keeps its node across meta records (#s966), which leave its words alone while it
+      // says it copied, and the label it goes back to is the one `renderMeta` keeps.
       copyText(sid.dataset.path).then(function (ok) {
         clearTimeout(sid._t);
+        sid._copied = true;
         sid.textContent = ok ? "copied transcript path" : "copy blocked — ⌘C the path";
-        sid._t = setTimeout(function () { sid.textContent = sorig; }, 1400);
+        sid._t = setTimeout(function () { sid._copied = false; sid.textContent = sid.dataset.label || ""; }, 1400);
       });
       return;
     }
@@ -3278,9 +3303,9 @@
     row.insertBefore(searchBox, before);
   }
   // #s963: the session's id, directory and counts (#127's bits) leave the bar on a phone, which has
-  // no room for them, for the masthead under the title, where they wrap. Once: #127 keeps them out
-  // of the masthead because the bar shows them. The id there still copies the transcript's path,
-  // the only control that does. Off a phone they go back after the brand.
+  // no room for them, for the masthead after the title and its duration line, where they wrap.
+  // Once: #127 keeps them out of the masthead because the bar shows them. The id there still copies
+  // the transcript's path, the only control that does. Off a phone they go back after the brand.
   var sessionBits = $("sessionbits"), sessionHead = document.querySelector("#main > .session-header");
   function placeBits(phone) {
     if (!sessionBits || !sessionHead || !barRows.length) return;
