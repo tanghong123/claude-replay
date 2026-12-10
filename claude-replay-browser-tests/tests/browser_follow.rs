@@ -24955,25 +24955,28 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone() {
     );
 }
 
-/// #s946, the #s943 question on the classic page (`agent-replay --html`, the offline viewer): the
-/// same world (answers above the open in narrow and in wide letters, so a measure moves the sums
-/// both ways), opened on a phone at its end and landed halfway up, then 60 slow upward drags as
-/// iOS runs them (`harness::touch_drag_on`). The claim is the app shell's: every drag moves the unit
-/// mid-screen by the finger alone, within 2px.
-///
-/// Red before #s947, when the classic page absorbed no correction during a touch glide (#372 kept
-/// that to the app shell): measured on the build box (2026-12-09), about 6 of 60 drags hopped (6 and
-/// 7 in two runs), each by the whole change a fresh mount made to the sums under the finger (+120 to
-/// +2139px and -603 to -1142px), the engine writing 8 times under the finger. On the iOS Simulator
-/// (#s953) 8 of 60 hopped, by up to 453px, and the window's first unit came back down in 4. With the engine's touch glide on this page
-/// (`touchGlide`) the corrections go into the top pad until the view is still. The pan here is the
-/// model #s943 checked on the Simulator for the app shell's scroller; #s953 walks the document
-/// scroller.
-#[test]
-#[ignore = "needs a local Chrome"]
-fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone() {
-    let _serial = serial();
-    let base = harness::base("slow-drag-estimates-classic");
+/// What 60 slow upward drags on the classic page met ([`classic_slow_drags`]): how many measures
+/// under the finger made the content above taller and shorter than its estimate, the engine's writes
+/// under the finger, the drags that hopped off the finger, the drags whose window's first unit came
+/// back down, the last state's pad debt once the view was still, the engine's invariant violations,
+/// and the walk, one line a drag.
+struct ClassicDrags {
+    taller: u32,
+    shorter: u32,
+    writes: i64,
+    hops: Vec<String>,
+    flips: Vec<String>,
+    last: serde_json::Value,
+    violations: Option<String>,
+    walk: String,
+}
+
+/// #s946's world on the classic page (`agent-replay --html`, the offline viewer): answers above the
+/// open in narrow and in wide letters, so a measure moves the sums both ways, opened on a phone
+/// (402×874) at its end and landed halfway up, then 60 slow upward drags as iOS runs them
+/// (`harness::touch_drag_on`). Both classic slow-drag cases read what this returns.
+fn classic_slow_drags(name: &str) -> ClassicDrags {
+    let base = harness::base(name);
     let src = base.join("39460000-0000-4000-8000-000000000946.jsonl");
     let prose = |word: &str, n: usize| {
         (0..n)
@@ -25082,15 +25085,53 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
     )
     .unwrap_or(serde_json::Value::Null);
     let walk = walk.join("\n");
-    assert!(
-        last["debt"].as_f64() == Some(0.0),
-        "once the view is still the glide's pad debt is settled: {last}\n{walk}"
-    );
     eprintln!(
-        "classic: {} of 60 hopped, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
-        hops.len()
+        "classic: {} of 60 hopped, {} first-unit steps back, taller {taller}, shorter {shorter}, writes {writes}\n{walk}",
+        hops.len(),
+        flips.len()
     );
     drop(server);
+    let violations = harness::eval(&tab, VIOLATIONS).as_str().map(str::to_string);
+    ClassicDrags {
+        taller,
+        shorter,
+        writes,
+        hops,
+        flips,
+        last,
+        violations,
+        walk,
+    }
+}
+
+/// #s946, the #s943 question on the classic page (`agent-replay --html`, the offline viewer): the
+/// same world (answers above the open in narrow and in wide letters, so a measure moves the sums
+/// both ways), opened on a phone at its end and landed halfway up, then 60 slow upward drags as
+/// iOS runs them (`harness::touch_drag_on`, through [`classic_slow_drags`]). The claim is the app
+/// shell's: every drag moves the unit mid-screen by the finger alone, within 2px, and once the view
+/// is still the glide's pad debt is settled. The window's first unit never coming back down during
+/// an upward drag is held apart, by
+/// `a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961`, until #s961.
+///
+/// Red before #s947, when the classic page absorbed no correction during a touch glide (#372 kept
+/// that to the app shell): measured on the build box (2026-12-09), about 6 of 60 drags hopped (6 and
+/// 7 in two runs), each by the whole change a fresh mount made to the sums under the finger (+120 to
+/// +2139px and -603 to -1142px), the engine writing 8 times under the finger. On the iOS Simulator
+/// (#s953) 8 of 60 hopped, by up to 453px, and the window's first unit came back down in 4. With the engine's touch glide on this page
+/// (`touchGlide`) the corrections go into the top pad until the view is still. The pan here is the
+/// model #s943 checked on the Simulator for the app shell's scroller; #s953 walks the document
+/// scroller.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone() {
+    let _serial = serial();
+    let d = classic_slow_drags("slow-drag-estimates-classic");
+    let (taller, shorter, writes, walk) = (d.taller, d.shorter, d.writes, &d.walk);
+    assert!(
+        d.last["debt"].as_f64() == Some(0.0),
+        "once the view is still the glide's pad debt is settled: {}\n{walk}",
+        d.last
+    );
     assert!(
         taller > 0 && shorter > 0,
         "the drags met measures that made the content above both taller and shorter than its \
@@ -25098,21 +25139,44 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
          tests nothing:\n{walk}"
     );
     assert_eq!(
-        harness::eval(&tab, VIOLATIONS).as_str(),
+        d.violations.as_deref(),
         Some("[]"),
         "no invariant broken over the drags"
     );
     assert!(
-        hops.is_empty(),
+        d.hops.is_empty(),
         "every slow drag moves the classic page by the finger alone, within 2px, at each move and \
          after the rest ({} of 60 hopped; the engine wrote {writes} times under the finger):\n{}",
-        hops.len(),
-        hops.join("\n")
+        d.hops.len(),
+        d.hops.join("\n")
+    );
+}
+
+/// #s961: on the classic page, during a slow upward drag, the window's first unit sometimes steps
+/// back by one. The same 60 drags as
+/// `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (through
+/// [`classic_slow_drags`]), whose claim this was until #s957 gave the transcript a phone's width.
+/// With the finger on a 354px transcript (it had been on the 240px side list, the transcript 114px
+/// wide), three runs on the build box (2026-12-10) found drag 17 stepping back in every run and
+/// drag 43 in two of three: the first unit went 101→98→99 (and 90→89→86→87) with the finger down,
+/// each right after units mounted above measured other than their estimates, while no drag hopped
+/// off the finger and the engine wrote nothing under it. The marker goes with #s961's fix.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_slow_drag_keeps_the_classic_page_first_unit_known_red_s961() {
+    let _serial = serial();
+    let d = classic_slow_drags("slow-drag-first-unit-classic");
+    let (taller, shorter, walk) = (d.taller, d.shorter, &d.walk);
+    assert!(
+        taller > 0 && shorter > 0,
+        "the drags met measures that made the content above both taller and shorter than its \
+         estimate while the finger was down (taller {taller}, shorter {shorter}), or this case \
+         tests nothing:\n{walk}"
     );
     assert!(
-        flips.is_empty(),
+        d.flips.is_empty(),
         "the classic page's first unit never comes back down during an upward drag:\n{}",
-        flips.join("\n")
+        d.flips.join("\n")
     );
 }
 
