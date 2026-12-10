@@ -1097,8 +1097,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   body.side-open #turnlist { flex: none; overflow: visible; }
   /* #s963: the bar keeps its two rows and its 78px (the sticky turn bar, GOTO_Y and STICKY_Y hang
      off it), and every control fits a 402px screen. The search box moves to the first row
-     (export.js `placeSearch`), where the brand and the session's bits give way, and its ⌕ with
-     them; the theme button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
+     (export.js `placeSearch`), where the brand and its own ⌕ give way, and the session's bits move
+     to the masthead under the title (`placeBits`), wrapping there; the theme button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
      (`menuLabel`). Upright the second row's Agents, Artifacts and Tasks had left the box an 18px ⌕
      with no field and pushed Tasks off the screen, and the theme ran 26px off the first. A long
      filter's name gives way before anything else does. The first row's gaps and the box's own are
@@ -1110,7 +1110,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* Safari zooms the page into a field drawn under 16px as it takes focus, and the bar was left
      standing above the screen's top after the keyboard went (#s963). */
   #q { font-size: 16px; }
-  #topbar .brand, #topbar .sessionbits, .searchbox .mag, .tbrow .tf-chev, .tbrow .tf-more, #btn-theme .tw { display: none; }
+  .session-header .sessionbits { flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; }
+  .session-header .sessionbits > span { max-width: 100%; }
+  .session-header #sid { padding: 5px 0; }
+  #topbar .brand, .searchbox .mag, .tbrow .tf-chev, .tbrow .tf-more, #btn-theme .tw { display: none; }
   #btn-theme { min-width: 0; padding: 5px 9px; }
   #qscopemenu { right: auto; left: 0; }
   .toolfilter:has(> #btn-tools) { flex: 0 1 auto; min-width: 0; }

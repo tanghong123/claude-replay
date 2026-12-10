@@ -1127,7 +1127,8 @@
     }
     // #127: which session, where, and how big now live in the fixed top bar, so they stay
     // readable at any scroll depth. The masthead below keeps the title and the duration —
-    // showing the same four facts twice, both visible at once, is worse than either.
+    // showing the same four facts twice, both visible at once, is worse than either. On a phone
+    // the bits themselves move into the masthead (`placeBits`, #s963), still shown once.
     var bar = $("sessionbits");
     bar.textContent = "";
     var sid = el("span", null, snipId(m.sid || ""));
@@ -3260,9 +3261,9 @@
     setSideOpen(false);
   }, true);
   // #s963: on a phone the search box moves to the bar's first row, before the view buttons, where
-  // the brand and the session's bits give way (export.css); the second row keeps ☰ and the menus.
-  // Upright on a 402px phone the second row with the box in it squeezed the field to nothing and
-  // pushed Tasks past the screen. Off a phone the box goes back before Tasks, where the markup has it.
+  // the brand gives way (export.css); the second row keeps ☰ and the menus. Upright on a 402px
+  // phone the second row with the box in it squeezed the field to nothing and pushed Tasks past the
+  // screen. Off a phone the box goes back before Tasks, where the markup has it.
   var searchBox = document.querySelector("#topbar .searchbox");
   var barRows = document.querySelectorAll("#topbar .tbrow");
   function placeSearch(phone) {
@@ -3271,13 +3272,26 @@
     if (searchBox.parentNode === row && searchBox.nextElementSibling === before) return;
     row.insertBefore(searchBox, before);
   }
+  // #s963: the session's id, directory and counts (#127's bits) leave the bar on a phone, which has
+  // no room for them, for the masthead under the title, where they wrap. Once: #127 keeps them out
+  // of the masthead because the bar shows them. The id there still copies the transcript's path,
+  // the only control that does. Off a phone they go back after the brand.
+  var sessionBits = $("sessionbits"), sessionHead = document.querySelector("#main > .session-header");
+  function placeBits(phone) {
+    if (!sessionBits || !sessionHead || !barRows.length) return;
+    var home = phone ? sessionHead : barRows[0], before = phone ? null : $("btn-exp");
+    if (sessionBits.parentNode === home && sessionBits.nextElementSibling === before) return;
+    home.insertBefore(sessionBits, before);
+  }
   if (typeof matchMedia === "function") {
     var phoneMq = matchMedia(shared.PHONE_QUERY);
     var phoneChanged = function () {
       if (!phoneMq.matches) setSideOpen(false);
       placeSearch(phoneMq.matches);
+      placeBits(phoneMq.matches);
     };
     placeSearch(phoneMq.matches);
+    placeBits(phoneMq.matches);
     if (phoneMq.addEventListener) phoneMq.addEventListener("change", phoneChanged);
   }
 
