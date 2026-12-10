@@ -62,7 +62,7 @@ fn trace_query() -> &'static str {
 /// The engine's last `n` trace entries as one block of text, for a failure message — empty when
 /// the trace is off.
 fn trace_lines(tab: &headless_chrome::Tab, n: usize) -> String {
-    let js = format!("(function(){{ var t = window.__viewportTrace || []; return t.slice(-{n}).map(function (e) {{ return [e.seq, e.cause, 'lo=' + e.lo, 'hi=' + e.hi, 'p0=' + (e.p0 == null ? '' : e.p0), 'placed=' + (e.placed == null ? '' : e.placed), 'top=' + Math.round(e.top || 0), 'sums=' + Math.round(e.sums || 0), 'pads=' + (e.pads || []).map(Math.round).join('/'), 'est=' + (e.estimate == null ? '' : Math.round(e.estimate)), 'live=' + (e.live == null ? '' : Math.round(e.live)), 'since=' + (e.sinceInput == null ? '' : Math.round(e.sinceInput))].join(' '); }}).join('\n'); }})()");
+    let js = format!("(function(){{ var t = window.__viewportTrace || []; return t.slice(-{n}).map(function (e) {{ return [e.seq, e.cause, 'lo=' + e.lo, 'hi=' + e.hi, 'p0=' + (e.p0 == null ? '' : e.p0), 'placed=' + (e.placed == null ? '' : e.placed), 'top=' + Math.round(e.top || 0), 'sums=' + Math.round(e.sums || 0), 'pads=' + (e.pads || []).map(Math.round).join('/'), 'est=' + (e.estimate == null ? '' : Math.round(e.estimate)), 'live=' + (e.live == null ? '' : Math.round(e.live)), 'since=' + (e.sinceInput == null ? '' : Math.round(e.sinceInput))].join(' '); }}).join('\\n'); }})()");
     harness::eval(tab, &js).as_str().unwrap_or("").to_string()
 }
 
