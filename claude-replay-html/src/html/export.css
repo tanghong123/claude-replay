@@ -1118,6 +1118,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #btn-tools .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (hover:none) {
+  /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and
+     sends no click, so a tap on a prompt beside the open side list shut nothing (#s957). */
+  .rawbtn { opacity: 1; }
   #btn-turns:hover { background: transparent; }
   #btn-turns[aria-expanded="true"]:hover { background: var(--hover); }
 }
