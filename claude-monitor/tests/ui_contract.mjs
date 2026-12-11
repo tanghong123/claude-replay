@@ -3091,7 +3091,11 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
   // edge would otherwise trim and the glide mount again a moment later; the edge behind still trims.
   assert.match(src, /keepLeadingEdge\(range\) \{\n\s*if \(!this\.absorbCorrections\(\)\) \{ this\.glideEdge = null; return range; \}/, "…only while a touch glide lasts");
-  assert.match(src, /return heading < 0 \? \{ lo: Math\.min\(range\.lo, this\.lo\), hi: range\.hi \} : \{ lo: range\.lo, hi: Math\.max\(range\.hi, this\.hi\) \};/, "…keeping the first unit on the way up and the last on the way down, never both");
+  assert.match(src, /return heading < 0 \? \{ lo: Math\.min\(range\.lo, this\.lo\), hi: range\.hi \} : \{ lo: range\.lo, hi: Math\.min\(this\.count, Math\.max\(range\.hi, this\.hi\)\) \};/, "…keeping the first unit on the way up and the last on the way down, never both");
+  // #s978: the heading is the glide's own, from where it began and the furthest it went, and a step
+  // back smaller than a turn does not turn it.
+  assert.match(src, /else if \(edge\.heading \? Math\.abs\(top - edge\.far\) >= GLIDE_TURN_PX : top !== edge\.far\) \{ edge\.heading = Math\.sign\(top - edge\.far\); edge\.far = top; \}/, "…turning only when the offset comes back a turn's length from the furthest it reached");
+  assert.match(src, /if \(!this\.glideEdge && before != null && this\.absorbCorrections\(\)\) this\.glideEdge = \{ far: before, heading: 0 \};/, "…and the glide's first move notes where it began");
   assert.match(src, /settleDebt\(\) \{\n\s*this\.glideEdge = null;/, "…and the heading is forgotten when the glide ends");
   assert.match(src, /if \(position\.source === "model"\) return this\.documentTopOf\(position\.index\) \+ position\.offset;/, "#191: the model form is the record the offset named plus how far into it — the sums' own position, not a replay");
   assert.match(src, /const fallback = this\.modelAnchor\(\);\n\s*const anchor = \{ source: "anchor", [^\n]*, fallback \};/, "…captured alongside every anchor, before any rewrite moves the sums (framework I12)");

@@ -74,7 +74,11 @@ the momentum is. `harness::touch_drag_on` runs a pan that way on either page, an
 lasts a scroll update keeps the window's edge the reader heads toward (`keepLeadingEdge`, #s961):
 units mounted at the edge at the estimate and measured taller used to be trimmed by the next update
 and mounted again by the glide, the window's first unit stepping back by one or two in an upward
-drag. The classic page
+drag. Its heading is the glide's own (#s978): from where the glide began, then from the furthest it
+went, turning only past `GLIDE_TURN_PX`; taken from the last move, a 3px read against a downward
+fling let the last unit go (`classic_page_a_downward_glide_keeps_its_last_unit` and its app-shell
+twin in `scenarios.rs`, which drive the glide by hand through `window.__s978`). The glide's end
+mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
 has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), where
 the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the

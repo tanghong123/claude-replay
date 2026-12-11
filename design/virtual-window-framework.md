@@ -534,8 +534,15 @@ the tail waited for good, #s431), and while it lasts:
   does not trim the first unit on the way up or the last on the way down. Units just mounted at an
   edge at the estimate and measured taller fill the overscan with fewer of them, and the next update
   gave the extra ones back, only for the glide to mount and measure them again a moment later (2 of
-  60 slow classic drags at a phone's transcript width, #s957). The edge behind trims as ever, so the
-  window stays bounded, and the first update after the glide trims to the overscan;
+  60 slow classic drags at a phone's transcript width, #s957). The heading is the glide's own
+  (#s978): from where it began (the offset before its first move) and then from the furthest it went,
+  turning only when the offset comes back `GLIDE_TURN_PX` (24) from there. Taken from the offset's
+  last move, a 3px read against a downward fling (a Simulator walk, as a live record arrived) kept
+  the first unit for one update and let the last go
+  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`). The edge behind trims as
+  ever, so the window stays bounded. The glide's end mounts nothing (`settle` places, it chooses no
+  range), so the window stays as the glide left it until the next transaction that chooses one: the
+  estimates or the tail that waited for the glide, else the next scroll update;
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
   waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
