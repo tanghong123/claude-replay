@@ -1972,13 +1972,35 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // Measured 2026-11-24 on denali: ONE record, a withdrawn-reply note in a sub-agent
             // (2.1.331); the #s500 note on hong-devserver (2.1.325) had none.
             // Unread: the notes are read by their text and their own keys (`Block::Withdrawn`,
-            // `Block::SafetyStop`), and this changes nothing a reader needs. `ownNoteText` is left
-            // out of this census, so it reports as its own row. REVISIT: (1) the key on a record
-            // that is not `isMeta`, or on another record type; (2) `ownNoteText`: whether the note
-            // should draw that text rather than the placeholder is a RENDER question for the
-            // owner, queued with counts and client version, never decided here; (3) the key on a
-            // note the adapter does not recognise (a new kind of client note).
+            // `Block::SafetyStop`), and this changes nothing a reader needs. Its sibling
+            // `ownNoteText` is listed below since #s992, which measured it on a note without this
+            // key. REVISIT: (1) the key on a record that is not `isMeta`, or on another record
+            // type; (2) `ownNoteText` beside it: whether the note should draw that text rather than
+            // the placeholder is the owner's question on #s998; (3) the key on a note the adapter
+            // does not recognise (a new kind of client note).
             "ownNote",
+            // #s992 (client 2.1.345): a string on the client's nudge after a background task's
+            // update (`isMeta`, `turnCompanion`, NO `ownNote`), the text the model is SENT in place
+            // of the record's `content`. Measured 2026-12-11 on diablo: 258 nudges in 5 main
+            // sessions, all 2.1.345, each `content` the same 642 characters ("About the update
+            // above only: …") and each `ownNoteText` the same 848, the same nudge with one more
+            // sentence before its last ("They may read only your last message, so if you do write,
+            // end by asking again, in full and with its reasons, for any decision that you asked
+            // them for and still need, but do not repeat offers of extra work."). The sessions'
+            // `api-request-blob` records, each one message as sent: 294 hold the nudge, every one
+            // the longer text, none the shorter; the 55 of a 2.1.339 to 2.1.341 session hold the
+            // shorter, as those clients wrote no `ownNoteText`. The 2.1.345 and 2.1.346 binaries
+            // carry the extra sentence as a constant of its own (2.1.341's does not), so the
+            // client assembles the longer text. Read-back (a resume) is not measured.
+            // Unread: the note folds to a result line holding `content`, one sentence short of
+            // what the agent read, under the default fold. Whether it should draw the text the
+            // model was sent is the owner's question on #s998 (the work, #s997, prefers
+            // `ownNoteText` for the drawn text only; recognising a note stays on `content`).
+            // REVISIT: (1) a value that is not the nudge plus that sentence, or that varies between
+            // notes; (2) the key on a note other than this nudge, or beside `ownNote` (the
+            // PermissionDenied note #s685 read it on); (3) a transcript read back whose next
+            // request carries the shorter text.
+            "ownNoteText",
             // #s374 (clients 2.1.308 to 2.1.318): three parallel lists on a task notification the
             // client hands a SUB-AGENT (`isMeta`, `origin.kind: "task-notification"`, its text a
             // `<task-notification>` element): per notice joined into the record, its length, whether
