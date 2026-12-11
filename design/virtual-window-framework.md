@@ -185,7 +185,8 @@ Kept in pixels, a wider column put a reader 163px into a record that became 123p
 and the next record took the top. A code-size step rescales the same way (#s982, `sizeStepped`:
 the page says so with `rescale`), since a pane's lines take height in proportion to the size; held
 by its line, a pane whose foot alone was in view kept its top 3000px above the view and the reply
-below it went out of sight. A remeasure at the same width (wrapping, a text size) does not
+below it went out of sight. It is a fresh layout too (`relaid`), so a clamp near the end, which no
+input of the reader's made, is not added to the placement. A remeasure at the same width (wrapping, a text size) does not
 reflow a record in proportion and keeps the row's line as before. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
