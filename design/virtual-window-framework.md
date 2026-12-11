@@ -166,7 +166,9 @@ one, the browser moved the offset (a clamp as the page got shorter). Across a ch
 column's width the record the reader is inside reflows too, so the pixels of it above the view name
 other text: a `P` read from the page records its row's height (and its item's), and the transaction
 places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
-begins above the view, and never a command's landing or a model position, which record no height).
+begins above the view, and never a model position, which records no height). A command's landing
+takes its item's height once placed (`readLanding`, #s979), so a landing held by its item is scaled
+too; its row takes none, so a landing held by a row keeps the row's line.
 Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
 and the next record took the top. A remeasure at the same width (wrapping, a text size) does not
 reflow a record in proportion and keeps the row's line as before. One that
@@ -184,6 +186,13 @@ view. Collapse-all closing the record the reader is inside does both; held at it
 426px to 396px above the view, and the reader was left among the records after it. A record
 showing a sliver that a smaller code size shrinks by less than lay above the view keeps its top: the
 reader was reading the record after it.
+A landing is judged the same way (#s979). Once placed, a held landing is read at the layout its
+placement left (`readLanding`): its item's height, and for one held by a row, the item's own top above
+that row. Without them a session reopened inside an open record, then collapse-all, left the
+record's head wholly above the view on both pages. A landing the placement folded is held from there
+by its head on the line, its row dropped: judged again at its folded height, the check would want it
+at its old top and the next transaction would put it back there. The app shell's collapse-all is
+pressed outside the transcript, so a landing is still held when the fold is placed.
 
 ### 1.8 The tail
 
@@ -279,7 +288,8 @@ both surfaces unless named otherwise):
 - I7 — `scenario_growth_above_is_corrected_before_paint`, `scenario_a_growth_in_a_nested_record_holds_the_reader`
   (#176), `scenario_a_growth_in_a_visible_records_head_holds_it` (#178), `scenario_a_growth_around_the_run_displaces_the_reader`
   (#140 step 4), `scenario_a_landing_holds_through_a_growth_above_it`,
-  `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader).
+  `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader),
+  `scenario_collapse_all_after_reopening_inside_a_nested_record` (#s979: a landing folded under the reader, held on the line).
 - I9 — `scenario_holds_when_unpinned`, `scenario_unpinned_inside_an_open_turn_holds_to_the_pixel`,
   `scenario_growth_above_the_reader_in_the_same_turn_holds`, `scenario_learning_heights_only_grows_the_page` (#184).
 - I10 — `scenario_a_long_jump_lands_on_content` (#191), `scenario_deep_jump_then_page_and_step`, `scenario_step_and_page`.
