@@ -4330,6 +4330,64 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   console.log("#132 anchor-is-the-position cases passed");
 }
 
+// #s989: a spread at the end does not take the reader who is not following to the end. Measured on an
+// iPhone 17 Pro (iOS 27, the classic page, #s987's walk): a search step held on the session's last hit,
+// the offset at the box's end (`scrollHeight - clientHeight`, 58327 of 59041, the box 714), not
+// following. A spread to 1.79 moved the offset to 58446, 119 past the box's end, while the document
+// still scrolled by `innerHeight` (396) to 58645, and the visual viewport sat 80px above the
+// document's end. Read against the box's end that was a pull past the end with the finger on the
+// glass, the page acquired the end, and three turns later the hit was at the top edge (three runs of
+// five; a spread to 3.69, `innerHeight` 192, the offset at 58523, the same). A non-follower's acquire is
+// judged against the end the offset can reach. A follower's end stays the box's: the tail writes it.
+{
+  const sh = 59041, box = 714;
+  const zoomed = (inner, fields = {}) => {
+    const top = { at: sh - box };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: sh - box,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const finger = at => { top.at = at; vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    return { vw, finger };
+  };
+  for (const [inner, at, what] of [[396, 58446, "a spread to 1.79"], [192, 58523, "a spread to 3.69"]]) {
+    const { vw, finger } = zoomed(inner);
+    finger(at);
+    assert.equal(vw.following, false, `${what} at the end, past the box's end and short of the document's, does not follow (#s989)`);
+    finger(sh - inner);
+    assert.equal(vw.following, true, `…and the finger taking the zoomed view on to the document's end does (${what})`);
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box + 40);
+    assert.equal(vw.following, true, "unzoomed, a finger's pull past the end acquires it, as before (#s989)");
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box);
+    assert.equal(vw.following, true, "…and so does a finger's scroll to the end");
+  }
+  {
+    const { vw } = zoomed(396, { lastInputStamp: performance.now() - 5000 });
+    vw.frame.scrollTop = () => sh - 396;
+    vw.onScroll({ timeStamp: performance.now() });
+    assert.equal(vw.following, false, "…and a scroll with no input behind it acquires nothing, zoomed or not");
+  }
+  {
+    // Zoomed in, a follower's finger moving down to 40px short of the box's end: 358 short of the
+    // furthest, past the hold, so a follower that read that end would let go.
+    const { vw, finger } = zoomed(396, { following: true, wrote: sh - box - 60, recentWrites: [{ top: sh - box - 60, at: performance.now() - 3000 }] });
+    finger(sh - box - 40);
+    assert.equal(vw.following, true, "a follower's move down within the hold of the box's end keeps following, zoomed in: its end is still the box's (#s989)");
+  }
+  console.log("#s989 a spread at the end acquires nothing cases passed");
+}
+
 // #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit
 // asks for a landing line below the end; iOS took the instant write past the end as a rubber band,
 // whose scroll events were read as the reader's and let go of the step's hold. A frame that records
@@ -4465,62 +4523,6 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     globalThis.window = savedWindow;
   }
   console.log("#s767 a write never goes past the end cases passed");
-}
-
-// #s989: a spread at the end does not take the reader who is not following to the end. Measured on an
-// iPhone 17 Pro (iOS 27, the classic page, #s987's walk): a search step held on the session's last hit,
-// the offset at the box's end (`scrollHeight - clientHeight`, 58327 of 59041, the box 714), not
-// following. A spread to 1.79 moved the offset to 58446, 119 past the box's end, while the document
-// still scrolled by `innerHeight` (396) to 58645, and the visual viewport sat 80px above the
-// document's end. Read against the box's end that was a pull past the end with the finger on the
-// glass, the page acquired the end, and three turns later the hit was at the top edge (three runs of
-// five; a spread to 3.69, `innerHeight` 192, the offset at 58523, the same). A non-follower's acquire is
-// judged against the end the offset can reach. A follower's end stays the box's: the tail writes it.
-{
-  const sh = 59041, box = 714;
-  const zoomed = (inner, fields = {}) => {
-    const top = { at: sh - box };
-    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
-      laidOut: () => true,
-      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner },
-      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
-      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
-      wrote: null, recentWrites: [], topSeen: sh - box,
-      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
-      viewportMounted: () => true,
-    }, fields);
-    const finger = at => { top.at = at; vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
-    return { vw, finger };
-  };
-  for (const [inner, at, what] of [[396, 58446, "a spread to 1.79"], [192, 58523, "a spread to 3.69"]]) {
-    const { vw, finger } = zoomed(inner);
-    finger(at);
-    assert.equal(vw.following, false, `${what} at the end, past the box's end and short of the document's, does not follow (#s989)`);
-    finger(sh - inner);
-    assert.equal(vw.following, true, `…and the finger taking the zoomed view on to the document's end does (${what})`);
-  }
-  {
-    const { vw, finger } = zoomed(box);
-    finger(sh - box + 40);
-    assert.equal(vw.following, true, "unzoomed, a finger's pull past the end acquires it, as before (#s989)");
-  }
-  {
-    const { vw, finger } = zoomed(box);
-    finger(sh - box);
-    assert.equal(vw.following, true, "…and so does a finger's scroll to the end");
-  }
-  {
-    const { vw } = zoomed(396, { lastInputStamp: performance.now() - 5000 });
-    vw.frame.scrollTop = () => sh - 396;
-    vw.onScroll({ timeStamp: performance.now() });
-    assert.equal(vw.following, false, "…and a scroll with no input behind it acquires nothing, zoomed or not");
-  }
-  {
-    const { vw, finger } = zoomed(396, { following: true, wrote: sh - box, recentWrites: [{ top: sh - box, at: performance.now() - 3000 }] });
-    finger(58446);
-    assert.equal(vw.following, true, "a follower's spread past the box's end keeps following: its end is still the box's (#s989)");
-  }
-  console.log("#s989 a spread at the end acquires nothing cases passed");
 }
 
 // #132 steps 3-4: the reader owns the position while they are moving it, and a width change
