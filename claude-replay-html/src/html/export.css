@@ -1149,6 +1149,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   .rawbtn { opacity: 1; }
   #btn-turns:hover { background: transparent; }
   #btn-turns[aria-expanded="true"]:hover { background: var(--hover); }
+  /* ⤒ is no toggle: iOS kept the tap's hover on it, and it read as switched on (#s967). */
+  #btn-top:hover { background: transparent; }
 }
 
 /* syntect token classes (mapped from the shared Claude-Code palette) */
