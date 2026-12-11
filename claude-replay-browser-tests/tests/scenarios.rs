@@ -6846,6 +6846,22 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
         Duration::from_secs(30),
         landed,
     );
+    // #s988: the row lands where the page lands a record, below the bars over the view's top, and
+    // its head is what the screen shows there: the classic page's `GOTO_Y`, the app shell's
+    // `landing` (below a process's own head where the row sits inside one, `groupLanding`). The app
+    // shell landed it at a fixed 18px, under its turn bar, and held it there.
+    let head = match surface {
+        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit) }; })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(parseFloat(getComputedStyle(s).scrollPaddingTop) || 18), seen: !!hit && t.contains(hit) }; })()",
+    };
+    settle();
+    settle();
+    let at = probe(tab, head);
+    eprintln!("{surface:?} #s988: the deep-linked row's head {at}");
+    assert!(
+        at["top"].as_f64().unwrap_or(f64::NAN) >= at["line"].as_f64().unwrap_or(f64::NAN) - 2.0 && at["seen"] == true,
+        "{surface:?}: the deep-linked row lands at or below the page's landing line, its head in sight: {at}"
+    );
 }
 
 #[test]
