@@ -256,11 +256,13 @@ where a reader looks for which session this is, the way it was before #127 moved
 theme button is its glyph, the second row's menus drop their " ▾" and
 Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a chosen filter's name
 gives way first but keeps a few letters, and the scope menu opens to the right of its button. That
-name was drawn 0px wide in the land13 walk, the button only "‹ › ✕" (#s976): the bar's sides are
-10px, the second row's gaps 4px and its buttons' sides 6px, which leaves the name about 50px at
-402px (Bash's 31 with room to spare, Activity whole), and while a filter is chosen its
-button keeps 100px (`filtering` on `#filternav`), about three letters and an ellipsis beside its
-steps; past that the menus' labels give way, on a 375-point phone too. The first row's gaps are 3px, so a
+name was drawn 0px wide in the land13 walk, the button only "‹ › ✕" (#s976). The bar's sides are
+10px, the second row's gaps 4px and its buttons' sides 6px, and the menus' counts drop their
+parentheses ("Agents 1": `menuLabel` puts them in `.tf-paren` spans). With ☰ and ⤒ (#s967) in the
+row as well, a chosen Bash and the three menus are then drawn whole at 402px, with about 8px of the
+row to spare: a fit to the pixel in Chrome would be a cut in a font a little wider. While a filter
+is chosen its button keeps 100px (`filtering` on `#filternav`), about three letters and an ellipsis
+beside its steps; past that the menus' labels give way, on a 375-point phone too. The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
 at 13px Safari zoomed the page into it as it took focus, and the bar stood above the screen after
 the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme

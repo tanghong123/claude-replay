@@ -1118,10 +1118,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .tbrow:first-child { gap: 3px; }
   /* #s976: upright with Agents, Artifacts and Tasks shown, a chosen filter's name was drawn 0px
      wide, its button only "‹ › ✕" (walked on an iPhone 17 Pro). The bar's sides are 10px, the
-     second row's gaps 4px and its buttons' sides 6px, which leaves the name about 50px at 402px:
-     Bash (31px) with room to spare, Activity whole. */
+     second row's gaps 4px and its buttons' sides 6px, and the menus' counts drop their parentheses
+     ("Agents 1": `.tf-paren`, `menuLabel`): with ☰ and ⤒ beside them, a chosen Bash and the
+     menus are drawn whole at 402px with about 8px of the row to spare. */
   #topbar { padding: 0 10px; }
   #topbar .tbrow + .tbrow .tbtn { padding-left: 6px; padding-right: 6px; }
+  .tbrow .tf-paren { display: none; }
   .searchbox { gap: 3px; padding: 0 5px; }
   .qscope { padding: 2px; }
   /* Safari zooms the page into a field drawn under 16px as it takes focus, and the bar was left
@@ -1134,9 +1136,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #btn-theme { min-width: 0; padding: 5px 9px; }
   #qscopemenu { right: auto; left: 0; }
   /* The filter gives way first; while one is chosen (`filtering`, export.js) its button keeps 100px,
-     about three letters and an ellipsis beside its steps, and then the menus' labels give way. */
+     about three letters and an ellipsis beside its steps, and then the menus' labels give way. Its
+     shrink is that large because a share of a pixel cut from a menu draws its ellipsis: at 100,
+     TaskCreate's name left Artifacts 55px of 56 at 402px. */
   #topbar .toolfilter { flex: 0 1 auto; min-width: 0; }
-  #topbar #filternav { flex-shrink: 100; }
+  #topbar #filternav { flex-shrink: 10000; }
   #topbar #filternav.filtering { min-width: 100px; }
   #topbar .toolfilter > .tbtn { display: inline-flex; align-items: center; max-width: 100%; }
   #topbar .toolfilter .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
