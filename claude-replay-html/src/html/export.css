@@ -1159,17 +1159,19 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
   /* #s976: the jump to the bottom is a control at the bottom right, what arrived counted on its
      corner: the 140px pill at the foot's centre covered a prompt's title as the reader scrolled up.
-     It takes a finger's 44 points, but draws a 32px disc at the right of that box, through a box
+     It takes a finger's 44 points, but draws a 28px disc at the right of that box, through a box
      nobody sees, as the top bar's controls do (#s987): on an iPhone a full line of the prose column
-     reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc, and the disc
-     starts at 364 and 712. Only the blocks' edges, their #, a prompt's time and {} and a wide code
-     line's last letters pass under it. Its words give way; its name keeps them (aria-label,
-     export.js). `body` outranks the pill's own rule, which comes later in this file. */
-  body #newbadge { left: auto; right: 6px; bottom: 28px; transform: none; width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 18px; }
-  #newbadge::after { content: ""; position: absolute; top: -6px; bottom: -6px; left: -12px; right: 0; }
+     reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. A line that
+     fills the column reaches its content edge, 34px in from the screen's (main's 24px and a block's
+     10px), so the disc, 4px in and 28px wide, starts 2px past it at any width. Only the blocks'
+     edges, their #, a prompt's time and {} and a wide code line's last letters pass under it. Its
+     words give way; its name keeps them (aria-label, export.js). `body` outranks the pill's own
+     rule, which comes later in this file. */
+  body #newbadge { left: auto; right: 4px; bottom: 28px; transform: none; width: 28px; height: 28px; padding: 0; justify-content: center; font-size: 16px; }
+  #newbadge::after { content: ""; position: absolute; top: -8px; bottom: -8px; left: -16px; right: 0; }
   #newbadge .nb-w { display: none; }
   #newbadge .nb-n {
-    position: absolute; top: -6px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+    position: absolute; top: -6px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
     border: 1px solid var(--fg); border-radius: 9px; background: var(--bg); color: var(--fg); font: 600 11px/16px var(--sans); text-align: center;
   }
   /* The following-live chip shares the corner, but the control is on only while the page does not

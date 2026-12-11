@@ -312,11 +312,13 @@ its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of 
 land13 walk. On a phone it is a control at the bottom right, the count of what arrived on its
 corner, beside the prose column, so only the blocks' edges, their `#`, a prompt's time and `{}` and a
 wide code line's last letters pass under it, as the app shell's jump is a 44px control on a phone
-too. Its box takes a finger's 44 points and draws a 32px disc at its right, through a box nobody
+too. Its box takes a finger's 44 points and draws a 28px disc at its right, through a box nobody
 sees, as the top bar's controls do (#s987): in the land14 walk a full line of the prose column in
-wide capitals reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. The
-disc starts past the column's edge (364 and 712); a tap on the line ends under the box's hidden
-part goes to the jump, which costs nothing, since a tap on prose does nothing on a phone. The
+wide capitals reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. A
+line that fills the column reaches its content edge, 34px in from the screen's (`main`'s 24px and a
+block's 10px), so the disc, 4px in and 28px wide, starts 2px past it at any width; the count moves
+in to stay on the screen. A tap on a line's end under the box's hidden 16px goes to the jump, a link
+there included. The
 control came back once a tap on it reached the end with Safari's bars collapsed (#s987, the engine's
 `endTop`; land14 had taken it out). Its words give way and its `aria-label`
 keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a

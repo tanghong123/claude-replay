@@ -27023,8 +27023,10 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             &format!("## Question {turn}: where should the gauge be read when the needle sits between two marks on the dial\\n\\nRead the gauge and tell me what it says, then log it."),
             &harness::rfc3339_secs_ago(ago),
         );
+        // A word too long for a line breaks where the line ends (`overflow-wrap`), so its first line
+        // runs to the column's content edge, as a full line of prose does (#s987).
         t += &harness::assistant_at(
-            "The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in. The previous reading was eleven, so it rose by one since the last check.",
+            &format!("The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in. The previous reading was eleven, so it rose by one since the last check.\\n\\n{}", "i".repeat(400)),
             &harness::rfc3339_secs_ago(ago - 20),
         );
     }
@@ -27075,7 +27077,7 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
         var b = document.getElementById('newbadge'), boxes = [b.getBoundingClientRect()];
         var n = b.querySelector('.nb-n'), nr = n ? n.getBoundingClientRect() : null;
         if (nr && nr.width) boxes.push(nr);
-        var hits = [];
+        var hits = [], reach = 0;
         document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (root) {
             var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), t;
             while ((t = w.nextNode())) {
@@ -27083,6 +27085,7 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
                 var rg = document.createRange(); rg.selectNodeContents(t);
                 [...rg.getClientRects()].forEach(function (r) {
                     if (!r.width) return;
+                    reach = Math.max(reach, r.right);
                     boxes.forEach(function (q) {
                         if (r.right > q.left + 0.5 && r.left < q.right - 0.5 && r.bottom > q.top + 0.5 && r.top < q.bottom - 0.5) hits.push(t.textContent.trim().slice(0, 30) + ' @' + Math.round(r.left) + '-' + Math.round(r.right));
                     });
@@ -27091,19 +27094,19 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
         });
         var r = b.getBoundingClientRect(), chip = document.getElementById('livechip');
         // #s987: the prose column's right content edge, which no line of a prompt or an answer
-        // passes; and a finger's 44 points ending at the drawn control's right, 6px above and below
-        // it, every point of which is the control's.
+        // passes, and how far the lines mounted now really reach; and a finger's 44 points ending at
+        // the drawn control's right and centred on it, every point of which is the control's.
         var edge = 0;
         document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (e) {
             var q = e.getBoundingClientRect(), cs = getComputedStyle(e);
             if (q.width) edge = Math.max(edge, q.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth));
         });
-        var miss = 0, tried = 0;
-        for (var px = r.right - 43.5; px < r.right; px += 3.5) for (var py = r.top - 5.5; py < r.bottom + 6; py += 3.5) {
+        var miss = 0, tried = 0, cy = r.top + r.height / 2;
+        for (var px = r.right - 43.5; px < r.right; px += 3.5) for (var py = cy - 21.5; py < cy + 22; py += 3.5) {
             tried++; var at = document.elementFromPoint(px, py); if (!at || !b.contains(at)) miss++;
         }
-        return { on: b.classList.contains('on'), w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: r.top + r.height / 2,
-            edge: Math.round(edge * 10) / 10, tapTried: tried, tapMiss: miss, spare: r.left - 8,
+        return { on: b.classList.contains('on'), w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: cy,
+            edge: Math.round(edge * 10) / 10, reach: Math.round(reach * 10) / 10, tapTried: tried, tapMiss: miss, spare: r.left - 8,
             text: b.textContent, words: b.innerText, count: n ? n.textContent : null, countDrawn: !!(nr && nr.width > 0 && nr.right <= innerWidth && nr.top >= 0),
             chip: parseFloat(getComputedStyle(chip).opacity), covers: hits.slice(0, 6), sy: Math.round(scrollY), vw: innerWidth, mid: document.documentElement.clientWidth / 2 };
     })()"#;
@@ -27163,8 +27166,10 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             );
             assert!(
                 m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
-                    && m["edge"].as_f64().unwrap_or(0.0) > 300.0,
-                "what it draws starts past the prose column's edge, which a full line reaches (#s987): {at}"
+                    && m["edge"].as_f64().unwrap_or(0.0) > 300.0
+                    && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0,
+                "what it draws starts past the prose column's edge, which a line mounted now reaches \
+                 to within a letter (#s987): {at}"
             );
             assert!(
                 m["covers"].as_array().is_some_and(|c| c.is_empty()),
@@ -27182,18 +27187,32 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             );
         }
         // Held sideways too: the walk's full line reached 711 of 874 there (#s987).
+        // Laid out again at each turn of the phone before it is read: the window at its new width,
+        // the control at its right.
+        let laid_out = |tab: &headless_chrome::Tab, w: u32| {
+            harness::until(
+                tab,
+                &format!("innerWidth === {w} && document.documentElement.clientWidth === {w} && document.getElementById('newbadge').getBoundingClientRect().right > {w} - 40"),
+                "the page laid out at the phone's new width",
+                Duration::from_secs(10),
+                "innerWidth + ' ' + document.documentElement.clientWidth + ' ' + document.getElementById('newbadge').getBoundingClientRect().right",
+            );
+            std::thread::sleep(Duration::from_millis(300));
+        };
         harness::phone(&tab, 874, 402);
-        std::thread::sleep(Duration::from_millis(600));
+        laid_out(&tab, 874);
         let m = harness::probe(&tab, measure);
         assert!(
             m["on"] == true
                 && m["tapMiss"] == 0
                 && m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
-                && m["edge"].as_f64().unwrap_or(0.0) > 600.0,
-            "held sideways, it takes a finger's 44 points and draws nothing over the prose column: {m}"
+                && m["edge"].as_f64().unwrap_or(0.0) > 600.0
+                && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0,
+            "held sideways, it takes a finger's 44 points and draws nothing over the prose column, \
+             which a line mounted now reaches to within a letter: {m}"
         );
         harness::phone(&tab, 402, 874);
-        std::thread::sleep(Duration::from_millis(600));
+        laid_out(&tab, 402);
         // A finger on the part of its box nobody sees, left of what it draws.
         let m = harness::probe(&tab, measure);
         assert!(m["on"] == true, "back upright, the pill is still on: {m}");
