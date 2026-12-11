@@ -551,7 +551,11 @@ the tail waited for good, #s431), and while it lasts:
   `a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail`), and one anywhere
   else pans the document and glides, the side list's head and usage lines included where the list is
   a column, which are no scroll box
-  (`a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone`). Both
+  (`a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone`). The
+  same test, put once to each finger where it lands, decides which fingers the glide counts (#s960):
+  a finger resting on the turn list held a glide another finger had begun on the transcript until it
+  lifted too, long after the view was still
+  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`). Both
   glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides

@@ -91,7 +91,12 @@ and starts no glide: the turn list, the task panel's list or a menu, the image v
 the side list's open layer (#s957), which scrolls as a whole while its turn list inside does not
 (`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail`,
 `a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail`). Where unsure it
-glides: a glide the document did not need only makes the tail wait for the lift. The drag helper's
+glides: a glide the document did not need only makes the tail wait for the lift. The glide counts
+only the fingers that test lets pan, each judged once where it lands (#s960): it used to count every
+finger on the glass, so one resting on the turn list held a glide another finger had begun on the
+transcript until it lifted too
+(`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`, whose drag carries the
+resting finger in every event's `touches` through `window.__heldTouches`). The drag helper's
 finger lands on the unit it measures, since the window's middle can fall on the side list (it did
 upright on a phone, before #s957). Both
 glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a

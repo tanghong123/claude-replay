@@ -607,22 +607,39 @@ class VirtualWindow {
    *  glides on after the lift, so a write in either is lost: on the classic page, the harness's pan
    *  model moved the page by a whole measure in 6 of 60 slow drags (#s946). A tap is no glide (#s25:
    *  the glide begins at `touchmove`). A wheel or a key is the desktop's own input, whose momentum
-   *  honours a write: it ends the glide. Every finger on the glass is counted (`touching`), and every
-   *  touch's end is heard at the window and on the element it began on, since one the page redraws
-   *  under the finger is out of the page and its `touchend` reaches neither (#s431). Listeners go
-   *  through the frame, so on the classic page they are the window's, and a finger moving a box
-   *  that takes the pan for itself (its turn list, a menu, the image view) would start a glide too:
-   *  the corrections would go into the pad while the document stood, and the tail and the estimates
-   *  would wait for the lift. So a move starts a glide only where the page's test of its target says
-   *  the pan moves what the frame scrolls (`glidesFrom`, #s955). */
+   *  honours a write: it ends the glide. Every touch's end is heard at the window and on the element
+   *  it began on, since one the page redraws under the finger is out of the page and its `touchend`
+   *  reaches neither (#s431). Listeners go through the frame, so on the classic page they are the
+   *  window's, and a finger moving a box that takes the pan for itself (its turn list, a menu, the
+   *  image view) would start a glide too: the corrections would go into the pad while the document
+   *  stood, and the tail and the estimates would wait for the lift. So a move starts a glide only
+   *  where the page's test of its target says the pan moves what the frame scrolls (`glidesFrom`,
+   *  #s955), and only such fingers are counted (`touching`, #s960): a finger resting on the turn
+   *  list held a glide another finger had begun on the transcript until it lifted too, long after
+   *  the view was still. Each finger is judged once, by where it landed (`pans`, by its
+   *  `identifier`): a target the page has since taken out of it can no longer say. */
   listenForGlides() {
     this.lastScrollAt = -1e9;
     this.touching = 0;
     this.stillWaiters = [];
     this.stillTimer = 0;
     this.touchGlide = false;
-    const touchEnded = event => { this.touching = event.touches.length; this.lastScrollAt = performance.now(); };
+    let pans = new Map();
+    const touchEnded = event => {
+      const now = new Map();
+      for (let i = 0; i < event.touches.length; i++) {
+        const touch = event.touches[i];
+        now.set(touch.identifier, pans.has(touch.identifier) ? pans.get(touch.identifier) : this.glidesFrom(touch.target));
+      }
+      pans = now;
+      this.touching = 0;
+      for (const pan of pans.values()) if (pan) this.touching++;
+      this.lastScrollAt = performance.now();
+    };
     this.frame.on("touchstart", event => {
+      // A finger that lands is judged where it lands, though a touch whose end went unheard left
+      // its identifier behind.
+      for (let i = 0; i < event.changedTouches.length; i++) pans.delete(event.changedTouches[i].identifier);
       touchEnded(event);
       const target = event.target;
       if (target && target !== globalThis && target.addEventListener) {
