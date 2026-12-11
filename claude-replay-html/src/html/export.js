@@ -116,11 +116,20 @@
   function menuLabel(label, head, more, tail) {
     if (!label) return;
     if (label.textContent === head + (more || "") + (tail || "") + " ▾" && label.querySelector(".tf-chev") &&
-        (!more || label.querySelector(".tf-more"))) return;
-    label.textContent = head;
+        (!more || label.querySelector(".tf-more")) && (head.indexOf("(") < 0 || label.querySelector(".tf-paren"))) return;
+    label.textContent = "";
+    menuText(label, head);
     if (more) label.appendChild(el("span", "tf-more", more));
-    if (tail) label.appendChild(document.createTextNode(tail));
+    if (tail) menuText(label, tail);
     label.appendChild(el("span", "tf-chev", " ▾"));
+  }
+  // A count's parentheses are spans of their own, so a phone can drop them and leave "Agents 1"
+  // while the label's text reads as before (#s976).
+  function menuText(label, s) {
+    s.split(/([()])/).forEach(function (part) {
+      if (part === "(" || part === ")") label.appendChild(el("span", "tf-paren", part));
+      else if (part) label.appendChild(document.createTextNode(part));
+    });
   }
   var stored = lsGet(THEME_KEY);
   applyTheme(stored === "dark" || stored === "light" ? stored : "light");
