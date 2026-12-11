@@ -25654,8 +25654,10 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 ///
 /// #s976, seen on an iPhone 17 Pro in the land13 walk: upright, with Agents, Artifacts and Tasks
 /// shown, a chosen filter's name was drawn 0px wide (31px of text for Bash), the button only
-/// "‹ › ✕". A short name is drawn whole at 402px, a longer one keeps a few letters and an ellipsis,
-/// with the menus whole there, and on a 375-point phone the name still keeps its few letters, the
+/// "‹ › ✕". A short name is drawn whole at 402px with room to spare (Activity, 14px wider than Bash,
+/// whole too, since a fit to the pixel in Chrome is a cut in Safari), a longer one (TaskCreate)
+/// keeps a few letters and an ellipsis, with the menus whole there, and on a 375-point phone the
+/// name still keeps its few letters, the
 /// menus giving way after it, every control of the row on the screen.
 #[test]
 #[ignore = "needs a local Chrome"]
@@ -25824,10 +25826,27 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
                 })
         })
     };
+    let name_whole = |n: &serde_json::Value| {
+        let w = n["w"].as_f64().unwrap_or(0.0);
+        w > 0.0 && w + 0.5 >= n["text"].as_f64().unwrap_or(999.0)
+    };
     // About three letters (24px of 12.5px text) and an ellipsis, at the least.
     let name_keeps_its_floor = |n: &serde_json::Value| {
         let w = n["w"].as_f64().unwrap_or(0.0);
         w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["cut"] == "ellipsis")
+    };
+    let clear_filter = |tab: &headless_chrome::Tab| {
+        harness::eval(
+            tab,
+            "document.querySelector('#btn-tools .tf-x').click(); 'ok'",
+        );
+        harness::until(
+            tab,
+            "!document.getElementById('btn-tools').classList.contains('active')",
+            "the filter cleared",
+            Duration::from_secs(5),
+            "document.getElementById('btn-tools').className",
+        );
     };
     let load = |tab: &headless_chrome::Tab| {
         tab.navigate_to(&url).unwrap();
@@ -25970,8 +25989,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         // #s976: the walk's filter, Bash, is drawn whole beside its steps, and the menus whole.
         let n = name_drawn(&tab);
         assert!(
-            n["w"].as_f64().unwrap_or(0.0) > 0.0
-                && n["w"].as_f64().unwrap_or(0.0) + 0.5 >= n["text"].as_f64().unwrap_or(999.0),
+            name_whole(&n),
             "on a phone a chosen filter's short name is drawn whole: 402×874: {n}"
         );
         assert!(
@@ -26005,30 +26023,29 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             Duration::from_secs(5),
             "document.getElementById('btn-tools').className + ' | ' + document.getElementById('toolmenu').className",
         );
-        // #s976: a longer name gives way first, to a few letters and an ellipsis, never to nothing,
-        // and the menus stay whole.
+        // #s976: Bash's room is not an exact fit: Activity, 14px wider, is drawn whole too.
         choose(&tab, "Activity");
+        check_phone(&read(&tab), "402×874, a wider filter name");
+        let n = name_drawn(&tab);
+        assert!(
+            name_whole(&n) && menus_whole(&n),
+            "on a phone a short name has room to spare: Activity is drawn whole too, the menus whole: 402×874: {n}"
+        );
+        clear_filter(&tab);
+        // A longer name gives way first, to a few letters and an ellipsis, never to nothing, and the
+        // menus stay whole.
+        choose(&tab, "TaskCreate");
         check_phone(&read(&tab), "402×874, a longer filter name");
         let n = name_drawn(&tab);
         assert!(
-            name_keeps_its_floor(&n),
+            name_keeps_its_floor(&n) && !name_whole(&n) && n["cut"] == "ellipsis",
             "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
         );
         assert!(
             menus_whole(&n),
             "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
         );
-        harness::eval(
-            &tab,
-            "document.querySelector('#btn-tools .tf-x').click(); 'ok'",
-        );
-        harness::until(
-            &tab,
-            "!document.getElementById('btn-tools').classList.contains('active')",
-            "the filter cleared",
-            Duration::from_secs(5),
-            "document.getElementById('btn-tools').className",
-        );
+        clear_filter(&tab);
         // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
         let s = read_bits(&tab);
         check_bits_off_bar(&s, "402×874");
@@ -26540,31 +26557,22 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
         );
         std::thread::sleep(Duration::from_millis(600));
     };
-    // The reader scrolls to the top, and a turn arrives: the pill counts it.
+    // The reader scrolls to the top, and a turn arrives in one write: the pill counts its three
+    // records.
     let arrive = |tab: &headless_chrome::Tab, n: u32| {
         harness::wheel_scroll(tab, "window", "window.scrollTo(0, 0)");
         std::thread::sleep(Duration::from_millis(500));
-        harness::append(
-            &src,
-            &harness::user_at(
-                &format!("## Question {n}: and now?"),
-                &harness::rfc3339_secs_ago(6),
-            ),
-        );
-        harness::append(
-            &src,
-            &harness::assistant_at(
-                "One more reading: still twelve.",
-                &harness::rfc3339_secs_ago(5),
-            ),
-        );
-        harness::append(
-            &src,
-            &harness::assistant_at("And again: twelve.", &harness::rfc3339_secs_ago(4)),
-        );
+        let turn = harness::user_at(
+            &format!("## Question {n}: and now?"),
+            &harness::rfc3339_secs_ago(6),
+        ) + &harness::assistant_at(
+            "One more reading: still twelve.",
+            &harness::rfc3339_secs_ago(5),
+        ) + &harness::assistant_at("And again: twelve.", &harness::rfc3339_secs_ago(4));
+        harness::append(&src, &turn);
         harness::until(
             tab,
-            "document.getElementById('newbadge').classList.contains('on') && /new message/.test(document.getElementById('newbadge').textContent)",
+            "document.getElementById('newbadge').classList.contains('on') && document.getElementById('newbadge').textContent === '↓ 3 new messages'",
             "the pill to count what arrived",
             Duration::from_secs(20),
             "document.getElementById('newbadge').textContent + ' | ' + document.body.className",
