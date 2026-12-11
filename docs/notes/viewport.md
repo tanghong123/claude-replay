@@ -101,6 +101,22 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
+**The engine's design as a framework** — the model, its fourteen numbered invariants with what
+holds each today (construction, a timer, or only a case), the seams a page implements, and the
+#196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
+`design/virtual-window.md` and `design/one-engine-two-pages.md`.
+**A renderer stall is not an engine bug (#204).** On 2026-09-12, with the machine in distress
+(dozens of stranded Chromes), the walk probe saw the classic page stop delivering animation
+frames and scroll events mid-walk while `scrollTop` kept advancing and rects kept moving: the
+main thread answered layout, nothing was painted or dispatched, and the engine was never told
+about the scroll. It did not reproduce in 24 walk runs on a quiet machine (the current and the
+stage-5 engine, a second Chrome, held memory pressure to 27 % free, eight idle Chromes). What
+did show, at small scale: a fresh headless tab on a healthy static page ticks lazily — most
+300 ms samples read 1 frame and 0 scroll events even as `scrollTop` was written, one in ten
+read 24 and 21 (`harness::renderer_activity`) — so headless frame production is lazy per tab
+and the stall is that laziness at the scale of a walk. No page-side watchdog exists for it;
+`until` ends a timed-out wait with `harness::renderer_verdict`, two samples verbatim, so the
+renderer is read before the engine. The owner asked that it not be chased further.
 **A code-size step keeps what the reader reads in place** (#s982). `P` holds the record that
 straddles the scroller's top by the line it sat at, which a change of height elsewhere in the
 record must not move. A code size changes the height of the record's own lines, though: parked with
@@ -120,19 +136,3 @@ at the new size were not measured. `classic_page_a_code_size_step_keeps_the_read
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.
-**The engine's design as a framework** — the model, its fourteen numbered invariants with what
-holds each today (construction, a timer, or only a case), the seams a page implements, and the
-#196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
-`design/virtual-window.md` and `design/one-engine-two-pages.md`.
-**A renderer stall is not an engine bug (#204).** On 2026-09-12, with the machine in distress
-(dozens of stranded Chromes), the walk probe saw the classic page stop delivering animation
-frames and scroll events mid-walk while `scrollTop` kept advancing and rects kept moving: the
-main thread answered layout, nothing was painted or dispatched, and the engine was never told
-about the scroll. It did not reproduce in 24 walk runs on a quiet machine (the current and the
-stage-5 engine, a second Chrome, held memory pressure to 27 % free, eight idle Chromes). What
-did show, at small scale: a fresh headless tab on a healthy static page ticks lazily — most
-300 ms samples read 1 frame and 0 scroll events even as `scrollTop` was written, one in ten
-read 24 and 21 (`harness::renderer_activity`) — so headless frame production is lazy per tab
-and the stall is that laziness at the scale of a walk. No page-side watchdog exists for it;
-`until` ends a timed-out wait with `harness::renderer_verdict`, two samples verbatim, so the
-renderer is read before the engine. The owner asked that it not be chased further.
