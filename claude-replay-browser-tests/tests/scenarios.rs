@@ -1023,6 +1023,22 @@ fn scenario_a_scroll_to_the_top_with_no_input_is_healed(
         settle();
         std::thread::sleep(Duration::from_millis(1200));
         let rest = offset_of(tab, surface);
+        // The scroll happened (#s974): an event read the offset more than the heal slack (80px)
+        // above where it started, so a scroll that never moved the page cannot pass as healed.
+        let away = eval(
+            tab,
+            "(function(){ var e = window.__s967 || []; return e.length ? Math.min.apply(null, e) : null; })()",
+        )
+        .as_f64();
+        if !away.is_some_and(|top| top < from - 80.0) {
+            missed.push(format!(
+                "a {behavior} scroll to the top with no input was never seen away from the end (from \
+                 {from}, the least offset an event read {away:?}; scroll events at {})",
+                eval(tab, "JSON.stringify(window.__s967.slice(0, 40))")
+                    .as_str()
+                    .unwrap_or("")
+            ));
+        }
         if !(at_tail(tab, surface) && is_following(tab, surface)) {
             missed.push(format!(
                 "a {behavior} scroll to the top with no input while following was not put back at \
