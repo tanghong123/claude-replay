@@ -150,6 +150,14 @@ the Dynamic Island sits, delivered nothing, following or not, from the Safari dr
 SpringBoard-targeted one (`TEST_RUNNER_APP=com.apple.springboard`); a tap on the clock at (70, 22)
 from the SpringBoard driver is a status-bar tap (the Safari driver was not tried there). walk957's
 "after a drag the status-bar tap reached the top" was its third try, a script's scroll.
+**Zoomed in on iOS, a spread at the end does not follow (#s989).** The document's offset passes the
+box's end by the visual viewport's `offsetTop` (119 at 1.79, 196 at 3.69 on an iPhone 17 Pro), so a
+non-follower's acquire reads the furthest end (framework §1.6). Headless Chrome cannot show it:
+`Input.synthesizePinchGesture` on a phone-emulated classic page left the scale at 1 and fired no
+visual viewport event (upright and sideways, 2 and 3), so the node contract holds it with the
+iPhone's numbers and the Simulator walk accepts it. In the same walk the page held the hit's mark
+to a pixel while a read of the visual viewport (`offsetTop`, `height`) said it had left it, and the
+screenshots showed it where it was: read the shots before taking that read as the reader's view.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is

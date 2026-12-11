@@ -131,6 +131,12 @@ Three things are the reader's, and only the reader's:
   #s502) keeps the pin only where it lands at the true end, as a jump to the end would take it. A
   step back from the end of a session whose last turns are short lands within the hold slack, and a
   pin kept there let the tail's converge take the reader straight back to the end.
+  The true end a reader not following acquires is the furthest the offset can go (`furthestTop`), not
+  the box's end (#s989): zoomed in on iOS the document scrolls past the box's end, and a spread at the
+  end of a session moved the offset 119px past it while the visual viewport stayed 80px short of the
+  document's end (iPhone 17 Pro, 1.79). Read against the box's end, the finger that spread acquired
+  the end and the next turn carried a search hit held there off the top. A follower's gaps still read
+  the box's end, which the tail writes.
 
 ### 1.7 The position
 
