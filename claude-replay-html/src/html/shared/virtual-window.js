@@ -877,9 +877,10 @@ class VirtualWindow {
    *
    *  A record that showed only a sliver and lost less than lay above the view keeps its top. A
    *  smaller code size can do that, and the reader was reading the record after it. Only a position
-   *  read with its item's height qualifies: a command's landing records none. The scroll since `P`
-   *  was read is not weighed: a transaction reads `P` afresh when the offset has moved since, so a
-   *  fold's reshape starts with no drift (0 in the walk's dump and in every run of its case). */
+   *  read with its item's height qualifies: a command's landing records none, so a landing above the
+   *  view still folds out of sight (#s979). The scroll since `P` was read is not weighed. A fold's
+   *  reshape starts with none (0 in the walk's dump and in every run of its case); a transaction
+   *  that places a `P` it kept with a drift lands a folded head that much off the line. */
   held(item, position) {
     const row = this.heldRow(item, position);
     if (row) return { element: row, sat: position.blockTop };

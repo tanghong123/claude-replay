@@ -4921,7 +4921,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // the record after it, and its head must not be pulled 1,980px down onto them.
     assert.deepEqual(pick(item(1900, null, -1980), { ...onItem, top: -1980, height: 2000 }), ["item", -1980], "a sliver that lost less than lay above the view keeps its top (#s977)");
     assert.deepEqual(pick(item(30, null), { ...onItem, top: 12, height: undefined }), ["item", 12], "a landing on screen is kept whatever the item's height (#s977)");
-    assert.deepEqual(pick(item(30, null), { ...onItem, top: -50, height: undefined }), ["item", -50], "…and a landing read with no height (a reveal's) is never judged folded (#s977)");
+    assert.deepEqual(pick(item(30, null), { ...onItem, top: -50, height: undefined }), ["item", -50], "…and a landing read with no height (a reveal's) is not judged folded: a known gap, #s979 (#s977)");
     const lined = Object.create(VirtualWindow.prototype);
     lined.headLine = () => 120;
     assert.deepEqual(pick(item(30, hidden), inRow, lined), ["item", 120], "a page with a bar over its top lands the folded head on its own line (#s977)");
