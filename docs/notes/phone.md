@@ -40,7 +40,9 @@ stacked in a 48px row would each be half a finger — opening the session's menu
 the Turns pane. The menu's first row is "Go to the top" (#s967, the owner's decision s969): iOS's
 status-bar tap does nothing while the transcript follows (the follow rule heals it, viewport.md),
 and a tap at the top of the screen, on the title, then the row, is the page's own way there. A
-glyph of its own in the bar would have taken the title's room upright. **The tools float at the foot in
+glyph of its own in the bar would have taken the title's room upright. The menu stops above the
+dock and scrolls the rest, as Info does: with that row, held sideways, its last row sat under the
+dock, where no tap reached it (the Simulator walk). **The tools float at the foot in
 a DOCK** (#s37, the owner's idea, iOS 26's own pattern): Turns, Tasks, Agents and Aa in a glass pill
 above the home indicator, search beside it as a circle — the SAME reading and search clusters,
 moved between the top bar and the dock across the breakpoint (`placeToolbar`). The pill's glass is
