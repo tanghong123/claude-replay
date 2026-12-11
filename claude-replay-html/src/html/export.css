@@ -1153,10 +1153,20 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
      moves. The funnel (17px) and the query's steps (15px) gain the most. */
   #topbar .tbtn, #topbar .qscope, #topbar .qnav.on { position: relative; }
   #topbar .tbtn::after, #topbar .qscope::after, #topbar .qnav.on::after { content: ""; position: absolute; }
-  /* Measured from the padding edge, so a button's 1px border is inside these: 6 and 3px past it. */
-  #topbar .tbtn::after { top: -7px; bottom: -7px; left: -4px; right: -4px; }
-  #topbar .qscope::after { top: -11px; bottom: -11px; left: -3px; right: -6px; }
-  #topbar .qnav.on::after { top: -12px; bottom: -12px; left: -3px; right: -3px; }
+  /* Up and down each box spans its row's 38px (`.tbrow`) about the control's middle, which is its
+     row's, and no more (#s983): 6px past a 28px button took a pixel of the other row, and on an
+     iPhone a tap just below a first-row control landed on Agents, Artifacts or Tasks under it. A
+     finger aims at the row it sees, and below the bar is the page. Across, they are measured from
+     the padding edge, so a button's 1px border is inside these: 3px past it. */
+  #topbar .tbtn::after, #topbar .qscope::after, #topbar .qnav.on::after { top: calc(50% - 19px); bottom: calc(50% - 19px); }
+  #topbar .tbtn::after { left: -4px; right: -4px; }
+  #topbar .qscope::after { left: -3px; right: -6px; }
+  #topbar .qnav.on::after { left: -3px; right: -3px; }
+  /* Chrome's hit test gives a box a tap up to 0.75px above its top edge, so the second row's took
+     the first row's last pixel even fitted to its row (on whole pixels too). The first row lies
+     above the second, and its own box covers its band: the line between them is exact. Its menu
+     keeps its place (`.qscopewrap` holds it) and still opens over the second row. */
+  #topbar .tbrow:first-child { position: relative; z-index: 1; }
   /* The Filter button's ‹ › ✕ act on their own (export.js), so they lie above its box. */
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
 }

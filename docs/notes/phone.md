@@ -300,10 +300,18 @@ list opened at 760 is shut at 1280).
 A finger's 44 points do not fit that bar (#s964): upright the first row holds the field and seven
 controls, nine with a query's steps, on 402px, and its 78px stay. The controls are drawn 15 to 28px
 tall in rows of 38 (the funnel 17px, the steps 15px), so on a phone each one takes a tap across its
-row's height and the gaps beside it, through an empty `::after` a few pixels larger than its face;
-nothing drawn moves. The same case holds it: at each control's centre, 2px inside its row's top and
-bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
-4px), a tap hits one of them.
+row's height and the gaps beside it, through an empty `::after` a few pixels wider than its face and
+as tall as its row; nothing drawn moves. The box spans its row's 38px about the control's middle,
+which is the row's, and stops at its lines (#s983): at 6px above and below the face, a 28px button's
+box took a pixel of the other row, and in the land14 walk on an iPhone a tap just below a view button
+landed on Artifacts or Tasks, whose boxes reached 2px into the first row. A finger aims at the row it
+sees, and below the bar is the page. Chrome's hit test gives a box a tap up to 0.75px above its top
+edge, so fitted to its row the second row's box still took the first row's last pixel, with the rows
+on half pixels (0.5, 38.5 and 76.5) or whole; the first row lies above the second (`z-index: 1`), its
+own box covering its band, and the line is exact. The same case holds it: at each control's centre,
+half a pixel inside its row's top and bottom, and at every pixel of a gap of 6px or less to the next
+control (the rows' gaps are 3 and 4px), a tap hits one of them; each box as laid out spans its row
+exactly; and a tap at a control's centre hits it no further than half a pixel past its row's lines.
 
 Two nits from the land13 walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
 a monospace line scrolls sideways and iOS draws no scroll bar, so it reads as cut mid-word; that is
