@@ -17631,6 +17631,128 @@ mod tests {
         }
     }
 
+    /// #s997 (Hong's choice on #s998, "Show the text the agent was sent"): Claude Code 2.1.345's
+    /// nudge after a background task's update (`isMeta`, `turnCompanion`) carries `ownNoteText`,
+    /// the text the model is SENT in place of `content`, one sentence longer. Its result line
+    /// draws that text; the same nudge without the key draws `content` as before. Recognising a
+    /// note stays on `content`: a withdrawn-reply note carrying the key is still its mark (#s500),
+    /// which now holds the text sent, and the quiet closer after the nudge is still the client's
+    /// note (#s922). Both parse paths agree throughout. Fixtures by hand, the client's wording only.
+    #[test]
+    fn a_note_draws_the_text_the_agent_was_sent() {
+        const CONTENT: &str = "<system-reminder>\nAbout the update above only: other background work is still running.\n</system-reminder>";
+        const SENT: &str = "<system-reminder>\nAbout the update above only: other background work is still running. They may read only your last message, so if you do write, end by asking again, in full and with its reasons, for any decision that you asked them for and still need, but do not repeat offers of extra work.\n</system-reminder>";
+        const NO_REPLY: &str = "No response requested.";
+        let at = |s: u32| format!("2026-12-11T10:00:{s:02}.000Z");
+        let sid = "s-s997";
+        let prompt = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u1","timestamp":at(0),"promptSource":"typed","turnOrigin":"human","origin":{"kind":"human"},"message":{"role":"user","content":"count the tern nests"}}).to_string();
+        let answer = serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"a1","madeBy":"model","timestamp":at(5),"message":{"id":"msg_a1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Counting."}]}}).to_string();
+        let notice = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u2","timestamp":at(30),"promptSource":"system","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b997</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}).to_string();
+        let nudge = |sent: Option<&str>| {
+            let mut n = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u3","timestamp":at(31),"isMeta":true,"turnCompanion":true,"message":{"role":"user","content":CONTENT}});
+            if let Some(t) = sent {
+                n["ownNoteText"] = t.into();
+            }
+            n.to_string()
+        };
+        let closer = serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"a2","madeBy":"model","closesQuietTurn":true,"timestamp":at(32),"message":{"id":"msg_a2","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":NO_REPLY}]}}).to_string();
+        let note = |blocks: &[Block], want: &str| {
+            blocks
+                .iter()
+                .filter(|b| matches!(b, Block::ToolResult(t) if t == want))
+                .count()
+        };
+        let trimmed = |s: &str| s.trim().to_string();
+
+        // (a) and (b): the nudge with the key draws the text sent; without it, `content`.
+        for (shape, sent, drawn, other) in [
+            ("with ownNoteText", Some(SENT), SENT, CONTENT),
+            ("without ownNoteText", None, CONTENT, SENT),
+        ] {
+            let jsonl = [
+                prompt.clone(),
+                answer.clone(),
+                notice.clone(),
+                nudge(sent),
+                closer.clone(),
+            ]
+            .join("\n");
+            let messages = tokenize(jsonl.lines());
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m, Message::SystemNote { text, kind: NoteKind::Plain } if *text == trimmed(drawn)))
+                    .count(),
+                1,
+                "{shape}: the nudge's note holds the text drawn: {messages:#?}"
+            );
+            let blocks = parse(&jsonl);
+            assert_eq!(
+                note(&blocks, &trimmed(drawn)),
+                1,
+                "{shape}: drawn as its result line: {blocks:#?}"
+            );
+            assert_eq!(
+                note(&blocks, &trimmed(other)),
+                0,
+                "{shape}: and never the other text: {blocks:#?}"
+            );
+            // (c): the reply that closes the quiet turn after it is still the client's note.
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m, Message::SystemNote { text, kind: NoteKind::QuietReply } if text == NO_REPLY))
+                    .count(),
+                1,
+                "{shape}: one quiet closer: {messages:#?}"
+            );
+            assert_eq!(
+                note(&blocks, NO_REPLY),
+                1,
+                "{shape}: the closer drawn as a note: {blocks:#?}"
+            );
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "{shape}: both parse paths agree"
+            );
+        }
+
+        // (d): a withdrawn-reply note that carries the key is still its mark, holding the text sent.
+        const RETRY: &str =
+            "The previous response failed to produce a valid tool call. Please retry the tool call now.";
+        const RETRY_SENT: &str = "The previous response failed to produce a valid tool call, so it was withdrawn. Please retry the tool call now.";
+        let withdrawn = [
+            prompt.clone(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"w1","timestamp":at(1),"message":{"id":"msg_w1","role":"assistant","model":"claude-opus-5-5","stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":410},"content":[{"type":"thinking","thinking":"The nest log sits in tern-notes.md.","signature":"x"}]}}).to_string(),
+            serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"n1","timestamp":at(2),"isMeta":true,"turnCompanion":true,"ownNote":true,"ownNoteText":RETRY_SENT,"retractedMessageUuids":["w1"],"message":{"role":"user","content":RETRY}}).to_string(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"e1","timestamp":at(3),"message":{"id":"msg_e1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Forty nests."}]}}).to_string(),
+        ]
+        .join("\n");
+        let messages = tokenize(withdrawn.lines());
+        assert!(
+            messages.iter().any(
+                |m| matches!(m, Message::RetryNote { ids, text } if ids == &["w1"] && text == RETRY_SENT)
+            ),
+            "the retry note is recognised by its content and holds the text sent: {messages:#?}"
+        );
+        let blocks = parse(&withdrawn);
+        let marks: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Withdrawn { .. }))
+            .collect();
+        assert_eq!(marks.len(), 1, "one withdrawn mark: {blocks:#?}");
+        assert!(
+            matches!(marks[0], Block::Withdrawn { note, reply } if note == RETRY_SENT && reply.len() == 1),
+            "the mark holds the text sent, the reply under it: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(withdrawn.lines(), &mut Vec::new()),
+            "withdrawn: both parse paths agree"
+        );
+    }
+
     /// #s328: 2.1.314's typed kind on an API error record is known, not reported while the sweep
     /// asks, and the record still folds to ONE Failure note, never the assistant's prose. Removing
     /// the key from the assistant arm of the census turns this red.
