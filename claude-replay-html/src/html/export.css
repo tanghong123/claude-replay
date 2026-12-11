@@ -1138,9 +1138,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* The filter gives way first; while one is chosen (`filtering`, export.js) its button keeps 100px,
      about three letters and an ellipsis beside its steps, and then the menus' labels give way. Its
      shrink is that large because a share of a pixel cut from a menu draws its ellipsis: at 100,
-     TaskCreate's name left Artifacts 55px of 56 at 402px. */
+     TaskCreate's name left Artifacts 55px of 56 at 402px. With none chosen it keeps a few letters
+     too (#s983): on a sub-agent page at 375px, ↑ beside it and two-digit counts on all three menus,
+     the word was cut to 11px, one letter, and only the menus' counts stood between it and nothing. */
   #topbar .toolfilter { flex: 0 1 auto; min-width: 0; }
-  #topbar #filternav { flex-shrink: 10000; }
+  #topbar #filternav { flex-shrink: 10000; min-width: 38px; }
   #topbar #filternav.filtering { min-width: 100px; }
   #topbar .toolfilter > .tbtn { display: inline-flex; align-items: center; max-width: 100%; }
   #topbar .toolfilter .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
