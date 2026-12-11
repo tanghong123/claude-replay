@@ -6847,20 +6847,26 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
         landed,
     );
     // #s988: the row lands where the page lands a record, below the bars over the view's top, and
-    // its head is what the screen shows there: the classic page's `GOTO_Y`, the app shell's
-    // `landing` (below a process's own head where the row sits inside one, `groupLanding`). The app
-    // shell landed it at a fixed 18px, under its turn bar, and held it there.
+    // its head is what the screen shows there: the classic page's `GOTO_Y`; the app shell's
+    // `landing` (its scroll-padding-top), or below a process's own head where the row sits inside
+    // one (`groupLanding`: the head's height and 12px, which a phone's 12px landing is below). The
+    // app shell landed it at a fixed 18px, under its turn bar, and held it there.
     let head = match surface {
-        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit) }; })()",
-        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(parseFloat(getComputedStyle(s).scrollPaddingTop) || 18), seen: !!hit && t.contains(hit) }; })()",
+        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var d = document.scrollingElement || document.documentElement; return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit), atEnd: d.scrollTop >= d.scrollHeight - d.clientHeight - 2 }; })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2 }; })()",
     };
     settle();
     settle();
     let at = probe(tab, head);
     eprintln!("{surface:?} #s988: the deep-linked row's head {at}");
+    let (top, line) = (
+        at["top"].as_f64().unwrap_or(f64::NAN),
+        at["line"].as_f64().unwrap_or(f64::NAN),
+    );
+    // On the line, or below it where the session ends too soon after the row to bring it up there.
     assert!(
-        at["top"].as_f64().unwrap_or(f64::NAN) >= at["line"].as_f64().unwrap_or(f64::NAN) - 2.0 && at["seen"] == true,
-        "{surface:?}: the deep-linked row lands at or below the page's landing line, its head in sight: {at}"
+        (top >= line - 2.0 && (top <= line + 2.0 || at["atEnd"] == true)) && at["seen"] == true,
+        "{surface:?}: the deep-linked row lands on the page's landing line (or below it at the session's end), its head in sight: {at}"
     );
 }
 
@@ -6879,6 +6885,19 @@ fn app_shell_deep_links_to_a_tool_row() {
     let _serial = serial();
     let fx = view_state_fixture("scenario-deeplink-app");
     let page = open(Surface::AppShell, &fx, 2890);
+    scenario_deep_link_to_a_tool_row(&page.tab, Surface::AppShell, &fx);
+}
+
+/// #s988 on a phone, where the app shell's landing is 12px and the turn bar is hidden: a row inside
+/// a process lands below the process's own head, which sticks at the top (`groupLanding`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_phone_deep_links_to_a_tool_row() {
+    let _serial = serial();
+    let fx = view_state_fixture("scenario-deeplink-app-phone");
+    let page = open(Surface::AppShell, &fx, 3988);
+    harness::phone(&page.tab, 390, 844);
+    settle();
     scenario_deep_link_to_a_tool_row(&page.tab, Surface::AppShell, &fx);
 }
 
