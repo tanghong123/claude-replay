@@ -158,6 +158,17 @@ visual viewport event (upright and sideways, 2 and 3), so the node contract hold
 iPhone's numbers and the Simulator walk accepts it. In the same walk the page held the hit's mark
 to a pixel while a read of the visual viewport (`offsetTop`, `height`) said it had left it, and the
 screenshots showed it where it was: read the shots before taking that read as the reader's view.
+The Simulator walk of that rule (hd-replay, 2026-12-11, traces in `~/.local/state/claude-replay/walk989/`
+on hong-devserver) found where the furthest end does not suffice: a spread with the fingers at the
+foot of the screen keeps the zoomed view on the document's end, and its first scroll read 1px short
+of it (run fz3-p5: scale 1.0573, `innerHeight` 675, box 714, offset 56687, gap -38). So the engine
+tells a pinch by its fingers and a reader not following acquires nothing during one (`pinchAfter`,
+framework §1.6). The trace's `scroll` row says `pinch` and the `reach` it was judged by. Headless
+Chrome cannot zoom, but it delivers the fingers: `scenarios.rs`'s pinch cases scroll to the end
+inside the pinch's first two-finger `touchmove`, so the scroll is read against that input on any
+runner. Two walk lessons: a rig's spread can keep its first finger's stale `timeStamp`, so the page
+does not count it as the reader's (10 of 21 there); and rects are relative to the visual viewport,
+so a pinch's focal point can leave a hit off screen while the page holds it exactly.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
