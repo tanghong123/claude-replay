@@ -1117,9 +1117,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .tbrow { gap: 4px; }
   #topbar .tbrow:first-child { gap: 3px; }
   /* #s976: upright with Agents, Artifacts and Tasks shown, a chosen filter's name was drawn 0px
-     wide, its button only "‹ › ✕" (walked on an iPhone 17 Pro). The second row's gaps are 4px and
-     its buttons' sides 7px, which gives a short name its room at 402px (Bash whole). */
-  #topbar .tbrow + .tbrow .tbtn { padding-left: 7px; padding-right: 7px; }
+     wide, its button only "‹ › ✕" (walked on an iPhone 17 Pro). The bar's sides are 10px, the
+     second row's gaps 4px and its buttons' sides 6px, which leaves the name about 50px at 402px:
+     Bash (31px) with room to spare, Activity whole. */
+  #topbar { padding: 0 10px; }
+  #topbar .tbrow + .tbrow .tbtn { padding-left: 6px; padding-right: 6px; }
   .searchbox { gap: 3px; padding: 0 5px; }
   .qscope { padding: 2px; }
   /* Safari zooms the page into a field drawn under 16px as it takes focus, and the bar was left
