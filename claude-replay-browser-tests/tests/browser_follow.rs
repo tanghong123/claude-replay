@@ -25546,16 +25546,16 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         "Published /r/gauge-deck.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f5\\n\\nTo update: republish the same path.",
         &harness::rfc3339_secs_ago(80),
     );
+    // Each create's result record as the client writes it, its `toolUseResult` included (#s971).
     for (i, subject) in ["calibrate the gauge", "log the readings"]
         .iter()
         .enumerate()
     {
-        t += &call(
-            &format!("tc{i}"),
-            "TaskCreate",
-            &format!("{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}"),
-            &format!("Task #{} created successfully: {subject}", i + 1),
-            &harness::rfc3339_secs_ago(70 - i as u64),
+        let n = i + 1;
+        let ts = harness::rfc3339_secs_ago(70 - i as u64);
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc{i}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"{subject}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc{i}\",\"content\":\"Task #{n} created successfully: {subject}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
         );
     }
     t += &harness::assistant_at("Both tasks are queued.", &harness::rfc3339_secs_ago(60));
@@ -25822,12 +25822,12 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             d["chev"].as_u64().unwrap_or(0) >= 4
                 && d["chevDrawn"] == d["chev"]
                 && d["more"] == true
-                && d["tasks"].as_str().is_some_and(|t| t.contains(" open)") && t.ends_with('▾'))
+                && d["tasks"].as_str().is_some_and(|t| t.contains("(2 open)") && t.ends_with('▾'))
                 && d["tw"] == true
                 && d["theme"].as_str().is_some_and(|t| t.trim().chars().filter(|c| c.is_alphabetic()).count() >= 4)
                 && d["mag"] == true
                 && d["gap"] == "10px",
-            "a desktop's bar draws the menus' chevrons, Tasks' \" open\", the theme's word, the ⌕ and its 10px gaps: {d}"
+            "a desktop's bar draws the menus' chevrons, Tasks' \" open\" (two, each native create once, #s971), the theme's word, the ⌕ and its 10px gaps: {d}"
         );
         let s = read_bits(&tab);
         assert!(

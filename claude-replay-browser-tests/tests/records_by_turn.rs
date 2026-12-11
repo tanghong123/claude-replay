@@ -1948,8 +1948,14 @@ fn a_task_recorded_in_a_turn_never_read_is_found_on_the_server() {
     const SUBJECT: &str = "settle the drawer offsets";
     let _serial = serial();
     let mut lines: Vec<String> = session(120).lines().map(|l| format!("{l}\n")).collect();
-    // After turn `n`'s prompt, a call named `name` with `input` and its result.
-    let mut call_after = |n: u32, id: &str, name: &str, input: &str, result: &str| {
+    // After turn `n`'s prompt, a call named `name` with `input` and its result, whose record
+    // carries `tur` as its `toolUseResult` when there is one.
+    let mut call_after = |n: u32, id: &str, name: &str, input: &str, result: &str, tur: &str| {
+        let tur = if tur.is_empty() {
+            String::new()
+        } else {
+            format!("\"toolUseResult\":{tur},")
+        };
         let at = lines
             .iter()
             .position(|l| l.contains(&format!("question {}:", n - 1)))
@@ -1960,8 +1966,9 @@ fn a_task_recorded_in_a_turn_never_read_is_found_on_the_server() {
             .and_then(|t| t.split('"').next())
             .expect("its timestamp")
             .to_string();
-        lines.insert(at + 1, format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"));
+        lines.insert(at + 1, format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",{tur}\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"));
     };
+    // The create's record as the client writes it (#s971).
     call_after(
         3,
         "tc1",
@@ -1970,6 +1977,7 @@ fn a_task_recorded_in_a_turn_never_read_is_found_on_the_server() {
             "{{\"subject\":\"{SUBJECT}\",\"description\":\"so a drawer opens where it was\"}}"
         ),
         &format!("Task #1 created successfully: {SUBJECT}"),
+        &format!("{{\"task\":{{\"id\":\"1\",\"subject\":\"{SUBJECT}\"}}}}"),
     );
     call_after(
         10,
@@ -1977,6 +1985,7 @@ fn a_task_recorded_in_a_turn_never_read_is_found_on_the_server() {
         "TaskUpdate",
         "{\"taskId\":\"1\",\"status\":\"in_progress\"}",
         "Updated task #1 status",
+        "",
     );
     let (_m, _b, tab, _) = open_with_tasks(
         2783,

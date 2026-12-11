@@ -654,6 +654,56 @@ fn task_ops_fold_into_session_tasks() {
     assert!(tools >= 1, "task tools still render as blocks");
 }
 
+/// #s971: a native `TaskCreate` as the client records it, its result `Task #1 created
+/// successfully: <subject>` and its `toolUseResult` `{"task":{"id","subject"}}`, is ONE task. That
+/// line is also what `taskq create` prints first, and it was read as queue task `q1` as well, so
+/// the list held `1` and `q1` and the Tasks label counted two open. A `taskq create` whose record
+/// was piped away still stands its row from that line, from a Bash result (`{"stdout":…}`). Both
+/// the live fold and a replay of its meta stream agree.
+#[test]
+fn a_native_task_create_is_one_task_and_a_piped_taskq_create_still_stands() {
+    use claude_replay_engine::engine::meta_stream::MaterializedMeta;
+    let lines = [
+        r#"{"type":"user","timestamp":"2026-12-11T01:00:00Z","message":{"role":"user","content":"go"}}"#,
+        r#"{"type":"assistant","timestamp":"2026-12-11T01:00:05Z","message":{"content":[{"type":"tool_use","id":"tc1","name":"TaskCreate","input":{"subject":"calibrate the gauge","description":"so it reads true"}}]}}"#,
+        r#"{"type":"user","timestamp":"2026-12-11T01:00:06Z","toolUseResult":{"task":{"id":"1","subject":"calibrate the gauge"}},"message":{"content":[{"type":"tool_result","tool_use_id":"tc1","content":"Task #1 created successfully: calibrate the gauge"}]}}"#,
+        r#"{"type":"assistant","timestamp":"2026-12-11T01:00:10Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"taskq create --type task --subject 'log the readings' | head -1"}}]}}"#,
+        r#"{"type":"user","timestamp":"2026-12-11T01:00:11Z","toolUseResult":{"stdout":"Task #7 created successfully: log the readings","stderr":"","interrupted":false,"isImage":false},"message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"Task #7 created successfully: log the readings","is_error":false}]}}"#,
+        // The next prompt commits the turn, so its meta records are emitted.
+        r#"{"type":"user","timestamp":"2026-12-11T01:00:20Z","message":{"role":"user","content":"next"}}"#,
+    ];
+    let mut acc = SessionAccumulator::new(&ClaudeAdapter);
+    let mut mm = MaterializedMeta::default();
+    let mut off: claude_replay_engine::model::ByteOffset = 0;
+    for l in &lines {
+        acc.advance_at(off, l);
+        off += l.len() as u64 + 1;
+        for r in acc.drain_meta() {
+            mm.push(&r);
+        }
+    }
+    let rows = |items: &[claude_replay_engine::engine::tasks::TaskItem]| -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|t| (t.id.clone(), t.subject.clone()))
+            .collect()
+    };
+    let want = vec![
+        ("1".to_string(), "calibrate the gauge".to_string()),
+        ("q7".to_string(), "log the readings".to_string()),
+    ];
+    assert_eq!(
+        rows(&acc.snapshot().tasks.items),
+        want,
+        "the native task once, and the piped taskq task from its line"
+    );
+    assert_eq!(
+        rows(&mm.tasks.snapshot().items),
+        want,
+        "a replay of the meta stream holds the same list"
+    );
+}
+
 /// A truncation/rewrite resets the maintained committed meta (no stale carry-over).
 #[test]
 fn reset_clears_committed_meta() {

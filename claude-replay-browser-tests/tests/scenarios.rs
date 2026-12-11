@@ -21970,6 +21970,95 @@ fn scenario_a_refused_todo_write_leaves_the_tasks_list_as_it_was() {
     }
 }
 
+/// A Claude `TaskCreate` call and its result as the client writes them (#s971): the result's text
+/// `Task #<n> created successfully: <subject>` and its record's `toolUseResult`
+/// `{"task":{"id":"<n>","subject":"<subject>"}}`.
+fn native_task_create_at(id: &str, n: u32, subject: &str, ts: &str) -> String {
+    let call = serde_json::json!({
+        "type": "assistant",
+        "timestamp": ts,
+        "message": {"role": "assistant", "content": [{
+            "type": "tool_use", "id": id, "name": "TaskCreate",
+            "input": {"subject": subject, "description": subject, "activeForm": subject}}]},
+    });
+    let result = serde_json::json!({
+        "type": "user",
+        "timestamp": ts,
+        "toolUseResult": {"task": {"id": n.to_string(), "subject": subject}},
+        "message": {"role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": id,
+            "content": format!("Task #{n} created successfully: {subject}")}]},
+    });
+    format!("{call}\n{result}\n")
+}
+
+/// #s971 — one native `TaskCreate` is one open task on both pages. Its result's line is word for
+/// word the one `taskq create` prints first, and it was read as queue task `q1` as well: the Tasks
+/// list held the task twice and the classic page's Tasks said "2 open" (di-replay met it writing
+/// the #s966 cases; all 21 such results in hong-devserver's store open with that line).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn scenario_a_native_task_create_is_one_open_task() {
+    const SUBJECT: &str = "calibrate the gauge";
+    let _serial = serial();
+    for surface in [Surface::Classic, Surface::AppShell] {
+        let base = base(match surface {
+            Surface::Classic => "native-task-create-classic",
+            Surface::AppShell => "native-task-create-app",
+        });
+        let stores = Stores::new(&base);
+        let mut t = long_session(12, Shape::default());
+        t += &user_at("question 13: plan the calibration", &now_minus(200));
+        t += &native_task_create_at("tc1", 1, SUBJECT, &now_minus(198));
+        t += &assistant_at("The task is queued.", &now_minus(196));
+        let path = stores.claude_session(SID, &t);
+        let fx = Fixture {
+            base,
+            path,
+            turns: 13,
+        };
+        let port = if surface == Surface::Classic { 0 } else { 3971 };
+        let page = open(surface, &fx, port);
+        harness::show_every_pane_row(&page.tab);
+        let shown = match surface {
+            Surface::Classic => "(function(){ var box = document.getElementById('taskbox'); var b = document.getElementById('btn-tasks'); if (b && !(box && box.offsetParent)) b.click(); return JSON.stringify({ rows: [...document.querySelectorAll('#taskbox .task-subj')].map(function(e){ return e.textContent; }), label: (document.querySelector('#btn-tasks .tf-label') || {}).innerText || '' }); })()",
+            Surface::AppShell => "(function(){ var c = document.querySelector('[data-nav-card=\"tasks\"]'); if (c && !c.classList.contains('open')) { var h = c.querySelector('[data-nav-card-toggle]'); if (h) h.click(); } return JSON.stringify({ rows: [...document.querySelectorAll('#navigatorWork .work-task strong')].map(function(e){ return e.textContent; }), label: (document.getElementById('navigatorWorkCount') || {}).textContent || '' }); })()",
+        };
+        let read = || -> serde_json::Value {
+            eval(&page.tab, shown)
+                .as_str()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default()
+        };
+        for _ in 0..40 {
+            if read()["rows"].as_array().is_some_and(|r| !r.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        settle();
+        let seen = read();
+        let rows: Vec<&str> = seen["rows"]
+            .as_array()
+            .map(|r| r.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            rows.iter().filter(|s| s.contains(SUBJECT)).count(),
+            1,
+            "{surface:?}: the native task is listed once: {seen}"
+        );
+        assert_eq!(rows.len(), 1, "{surface:?}: and nothing else: {seen}");
+        if surface == Surface::Classic {
+            assert!(
+                seen["label"]
+                    .as_str()
+                    .is_some_and(|l| l.contains("(1 open)")),
+                "{surface:?}: Tasks counts one open: {seen}"
+            );
+        }
+    }
+}
+
 // ── scenario: another session's message is its own turn; pasted text is a labelled box (#s79)
 
 /// Claude Code records a message from another session with a structured `origin` and wraps its
