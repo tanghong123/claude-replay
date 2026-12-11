@@ -26611,11 +26611,13 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
         harness::phone(&tab, 402, 874);
         load(&tab);
         // #s983: the control is on only while the page does not follow, so the following-live chip
-        // in the same corner never needs hiding under it. Every frame, and every change of either
-        // class, through tall turns arriving while the page follows.
-        harness::eval(&tab, "(function(){ var b = document.getElementById('newbadge'); var s = window.__bothOn = { frames: 0, both: [] }; \
+        // in the same corner never needs hiding under it. Read at every scroll the following page
+        // makes, at every change of either class, and at the end, through tall turns arriving while
+        // the page follows. Scroll events, not frames: headless frames are lazy (#204), and the
+        // crate's frame audit counts every frame callback.
+        harness::eval(&tab, "(function(){ var b = document.getElementById('newbadge'); var s = window.__bothOn = { scrolls: 0, both: [] }; \
             var check = function (kind) { if (document.body.classList.contains('following') && b.classList.contains('on') && s.both.length < 4) s.both.push({ kind: kind, sy: Math.round(scrollY), text: b.textContent }); }; \
-            (function tick(){ s.frames++; check('frame'); requestAnimationFrame(tick); })(); \
+            addEventListener('scroll', function () { s.scrolls++; check('scroll'); }, { passive: true }); \
             var mo = new MutationObserver(function () { check('class'); }); mo.observe(document.body, { attributes: true, attributeFilter: ['class'] }); mo.observe(b, { attributes: true, attributeFilter: ['class'] }); return 'ok'; })()");
         let long =
             "The gauge reads twelve again, and the needle has not moved past the next mark. "
@@ -26633,10 +26635,11 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             );
             std::thread::sleep(Duration::from_millis(1200));
         }
-        let seen = harness::probe(&tab, "(function(){ return { seen: window.__bothOn, following: document.body.classList.contains('following') }; })()");
+        let seen = harness::probe(&tab, "(function(){ return { seen: window.__bothOn, following: document.body.classList.contains('following'), on: document.getElementById('newbadge').classList.contains('on') }; })()");
         assert!(
             seen["following"] == true
-                && seen["seen"]["frames"].as_u64().unwrap_or(0) > 20
+                && seen["on"] == false
+                && seen["seen"]["scrolls"].as_u64().unwrap_or(0) > 0
                 && seen["seen"]["both"]
                     .as_array()
                     .is_some_and(|b| b.is_empty()),
