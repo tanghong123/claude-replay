@@ -43,7 +43,16 @@ and a tap at the top of the screen, on the title, then the row, is the page's ow
 glyph of its own in the bar would have taken the title's room upright. On a touch screen the menu
 stops above the dock and scrolls the rest, as Info does: with that row, held sideways, its last row
 sat under the dock, where no tap reached it (the Simulator walk). Only on touch: a scroller clips the
-menu's `:before`, the bridge a mouse crosses from the title to the menu. **The tools float at the foot in
+menu's `:before`, the bridge a mouse crosses from the title to the menu
+(`app_shell_a_mouse_crosses_from_the_title_to_its_menu_in_a_narrow_window`: with the cap on a mouse
+too, a mouse resting in the gap found the turn's subtitle there and the menu closed). So with a mouse
+the menu is not capped, and in a window shorter than about 300px its last row can sit under the dock
+(#s974, measured: the menu ends 256px down, and at 400×280 the dock took the click at the last row's
+middle). That was left: the menu's z-index counts only inside the workspace (`isolation:isolate`),
+so lifting it over the dock means reordering the view's layers, and Tab still reaches the row. From
+the keyboard, Enter on the title focuses the menu's first row, Go to the top, as a menu button's first
+item and as the rows are drawn (#s974); Tab moves on to Session ID, and the transcript's own Home goes
+to the top without the menu. **The tools float at the foot in
 a DOCK** (#s37, the owner's idea, iOS 26's own pattern): Turns, Tasks, Agents and Aa in a glass pill
 above the home indicator, search beside it as a circle — the SAME reading and search clusters,
 moved between the top bar and the dock across the breakpoint (`placeToolbar`). The pill's glass is
