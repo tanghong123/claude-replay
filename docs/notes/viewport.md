@@ -101,11 +101,13 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
-**A follower's scroll to the top with no input is healed, iOS's status-bar tap included; each page
-has a control to the top instead** (#s967; the owner kept the heal and asked for the control,
-decision s969). The follow rule (framework §1.6, #103 as #s542 amends it) heals a scroll with no
-input behind it that leaves the tail, and a tap on the status bar is one: measured on the iPhone 17
-Pro Simulator in Safari (walk967's `probe967b.py`), the page hears no touch, pointer or key, only
+**A follower's scroll to the top with no input is healed, iOS's status-bar tap on the classic page
+included; each page has a control to the top instead** (#s967; the owner kept the heal and asked
+for the control, decision s969). The follow rule (framework §1.6, #103 as #s542 amends it) heals a
+scroll with no input behind it that leaves the tail, and a tap on the status bar is one: measured on
+the classic page on the iPhone 17 Pro Simulator in Safari (walk967's `probe967b.py`, again in
+`walk967w.py`'s `statusbar2`: following, one scroll 3,900px up, `scroll` verdict `heal`, `place`,
+`converge`, back at the end), the page hears no touch, pointer or key, only
 scroll events, the first already 2,000 to 3,100px up, then an ease-out run of some 55 to the top
 over 1.2s and a `scrollend`. Not following, the page rests at the top. Following, the first event
 reads `user: false`, `classifyScroll` answers `heal` and `convergeBottom` writes the end, which ends
@@ -124,7 +126,12 @@ first unit's placeholder, which keeps its top while it fills, and reads that tur
 stage-1 loading card it is held until the head lands. The classic page never opens tail-first.
 `…_the_control_to_the_top_reaches_the_first_record_on_a_{desktop,phone}` (following and not, upright
 and sideways), `the_control_to_the_top_lands_on_the_first_record_while_the_head_is_out` and
-`app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_record` hold it. On the rig's iPhone 17 Pro a tap at (201, 15), the middle of the screen's top edge where
+`app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_record` hold it.
+On the app shell the status-bar tap never reaches the transcript, following or not: its scroller is
+an element (`.transcript`), and iOS's tap scrolls only the document's. The same walk measured no
+scroll event and no trace row there, the page left where it was. So on the app shell the control is
+the only way to the top on iOS, not only while following.
+On the rig's iPhone 17 Pro a tap at (201, 15), the middle of the screen's top edge where
 the Dynamic Island sits, delivered nothing, following or not, from the Safari driver and from a
 SpringBoard-targeted one (`TEST_RUNNER_APP=com.apple.springboard`); a tap on the clock at (70, 22)
 from the SpringBoard driver is a status-bar tap (the Safari driver was not tried there). walk957's
