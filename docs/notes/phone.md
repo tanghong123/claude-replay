@@ -254,14 +254,19 @@ over the ☰ list's head: the list opens scrolled to the current turn, so its he
 off as the masthead's, and it would add a second thing for the reader to open; the masthead is
 where a reader looks for which session this is, the way it was before #127 moved them up. The
 theme button is its glyph, the second row's menus drop their " ▾" and
-Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a long filter name gives
-way first, and the scope menu opens to the right of its button. The first row's gaps are 3px, so a
+Tasks its " open" (`menuLabel`: spans, so a label's text reads as before), a chosen filter's name
+gives way first but keeps a few letters, and the scope menu opens to the right of its button. That
+name was drawn 0px wide in the land13 walk, the button only "‹ › ✕" (#s976): the second row's gaps
+are 4px and its buttons' sides 7px, which draws Bash whole at 402px, and while a filter is chosen its
+button keeps 100px (`filtering` on `#filternav`), about three letters and an ellipsis beside its
+steps; past that the menus' labels give way, on a 375-point phone too. The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
 at 13px Safari zoomed the page into it as it took focus, and the bar stood above the screen after
 the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme
 button 26px off the screen, put Tasks over the search's scope button and left the field no width.
 Held by `a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen` (upright with and
-without a query and with a tool filter, sideways, the scope menu opened on the screen, the session
+without a query and with a short and a longer tool filter's name, a 375-point phone with a filter
+chosen, sideways, the scope menu opened on the screen, the session
 id in the masthead taking a tap that copies, a 760px desktop window, and a desktop's bar unchanged:
 its bits, chevrons, Tasks' " open", the theme's word, the ⌕ and its gaps). `menuLabel` compares
 before it writes, since the live tail calls it on every update. Since #s967 the second row's ☰ has
@@ -289,7 +294,8 @@ controls, nine with a query's steps, on 402px, and its 78px stay. The controls a
 tall in rows of 38 (the funnel 17px, the steps 15px), so on a phone each one takes a tap across its
 row's height and the gaps beside it, through an empty `::after` a few pixels larger than its face;
 nothing drawn moves. The same case holds it: at each control's centre, 2px inside its row's top and
-bottom, and at every pixel of a gap of 6px or less to the next control, a tap hits one of them.
+bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
+4px), a tap hits one of them.
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one

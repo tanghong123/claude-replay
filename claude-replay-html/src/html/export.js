@@ -2093,6 +2093,8 @@
     });
     // The button becomes "<label> ✕": the label opens the menu, the ✕ clears.
     $("btn-tools").classList.toggle("active", !!filter);
+    // On a phone a chosen filter's button keeps room for a few letters of its name (#s976).
+    $("filternav").classList.toggle("filtering", !!filter);
     var toolsLabel = document.querySelector("#btn-tools .tf-label");
     if (filter) toolsLabel.textContent = label;
     else menuLabel(toolsLabel, "Filter");
