@@ -25651,6 +25651,12 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 /// across its row's height, 2px inside its top and bottom, and across the 3 or 6px gaps to the
 /// next control in its row, with nothing drawn moved. Before it a tap 5 to 11px above or below a
 /// control's face, still in the bar, hit nothing.
+///
+/// #s976, seen on an iPhone 17 Pro in the land13 walk: upright, with Agents, Artifacts and Tasks
+/// shown, a chosen filter's name was drawn 0px wide (31px of text for Bash), the button only
+/// "‹ › ✕". A short name is drawn whole at 402px, a longer one keeps a few letters and an ellipsis,
+/// with the menus whole there, and on a 375-point phone the name still keeps its few letters, the
+/// menus giving way after it, every control of the row on the screen.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
@@ -25790,6 +25796,39 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             m["short"]
         );
     };
+    // #s976: a tool filter chosen from the Filter menu by its name.
+    let choose = |tab: &headless_chrome::Tab, name: &str| {
+        harness::eval(tab, &format!("(function(){{ var it = [...document.querySelectorAll('#toolitems .tool-item')].find(function (e) {{ return e.textContent.trim().indexOf({name:?}) === 0; }}); it.click(); return 'ok'; }})()"));
+        harness::until(
+            tab,
+            &format!("document.getElementById('btn-tools').classList.contains('active') && document.querySelector('#btn-tools .tf-label').textContent === {name:?}"),
+            "a tool filter on",
+            Duration::from_secs(5),
+            "document.getElementById('btn-tools').textContent",
+        );
+        std::thread::sleep(Duration::from_millis(400));
+    };
+    // The chosen name as drawn: its box's width against its text's, and whether a cut shows an
+    // ellipsis; and the same for each menu's label. `innerText` reads the whole name under an
+    // ellipsis, so the widths are what is measured.
+    let name_drawn = |tab: &headless_chrome::Tab| -> serde_json::Value {
+        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, cut: getComputedStyle(l).textOverflow, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
+    };
+    let menus_whole = |n: &serde_json::Value| {
+        n["menus"].as_array().is_some_and(|m| {
+            m.len() == 3
+                && m.iter().all(|x| {
+                    x["w"].as_f64().unwrap_or(0.0) > 0.0
+                        && x["w"].as_f64().unwrap_or(0.0) + 0.5
+                            >= x["text"].as_f64().unwrap_or(999.0)
+                })
+        })
+    };
+    // About three letters (24px of 12.5px text) and an ellipsis, at the least.
+    let name_keeps_its_floor = |n: &serde_json::Value| {
+        let w = n["w"].as_f64().unwrap_or(0.0);
+        w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["cut"] == "ellipsis")
+    };
     let load = |tab: &headless_chrome::Tab| {
         tab.navigate_to(&url).unwrap();
         tab.wait_until_navigated().unwrap();
@@ -25926,16 +25965,19 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         harness::eval(&tab, "(function(){ var q = document.getElementById('q'); q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
         // A tool filter on: the Filter button carries the tool's name and its steps.
-        harness::eval(&tab, "(function(){ var it = document.querySelector('#toolitems .tool-item'); if (it) it.click(); return 'ok'; })()");
-        harness::until(
-            &tab,
-            "document.getElementById('btn-tools').classList.contains('active')",
-            "a tool filter on",
-            Duration::from_secs(5),
-            "document.getElementById('btn-tools').textContent",
-        );
-        std::thread::sleep(Duration::from_millis(400));
+        choose(&tab, "Bash");
         check_phone(&read(&tab), "402×874, a tool filter on");
+        // #s976: the walk's filter, Bash, is drawn whole beside its steps, and the menus whole.
+        let n = name_drawn(&tab);
+        assert!(
+            n["w"].as_f64().unwrap_or(0.0) > 0.0
+                && n["w"].as_f64().unwrap_or(0.0) + 0.5 >= n["text"].as_f64().unwrap_or(999.0),
+            "on a phone a chosen filter's short name is drawn whole: 402×874: {n}"
+        );
+        assert!(
+            menus_whole(&n),
+            "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
+        );
         // #s964: the Filter button's ‹ › ✕ act on their own, so the button's larger tap box does
         // not cover them: each is what a tap at its centre hits, and a finger on ✕ clears the
         // filter and opens no menu.
@@ -25962,6 +26004,30 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             "a finger on ✕ to clear the filter and open no menu",
             Duration::from_secs(5),
             "document.getElementById('btn-tools').className + ' | ' + document.getElementById('toolmenu').className",
+        );
+        // #s976: a longer name gives way first, to a few letters and an ellipsis, never to nothing,
+        // and the menus stay whole.
+        choose(&tab, "Activity");
+        check_phone(&read(&tab), "402×874, a longer filter name");
+        let n = name_drawn(&tab);
+        assert!(
+            name_keeps_its_floor(&n),
+            "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
+        );
+        assert!(
+            menus_whole(&n),
+            "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
+        );
+        harness::eval(
+            &tab,
+            "document.querySelector('#btn-tools .tf-x').click(); 'ok'",
+        );
+        harness::until(
+            &tab,
+            "!document.getElementById('btn-tools').classList.contains('active')",
+            "the filter cleared",
+            Duration::from_secs(5),
+            "document.getElementById('btn-tools').className",
         );
         // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
         let s = read_bits(&tab);
@@ -26004,6 +26070,36 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         scope_menu(&tab, "874×402");
         check_bits_off_bar(&read_bits(&tab), "874×402 sideways");
+    }
+    {
+        // #s976: a fuller row, the narrowest phone iOS 26 runs on (375 points wide): the chosen
+        // name still keeps a few letters, the menus' labels give way after it, and every control of
+        // the second row is on the screen and what a tap at its centre hits.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 375, 667);
+        load(&tab);
+        choose(&tab, "Activity");
+        let n = name_drawn(&tab);
+        assert!(
+            name_keeps_its_floor(&n),
+            "on a phone a chosen filter's name keeps a few letters and an ellipsis: 375×667: {n}"
+        );
+        let m = read(&tab);
+        let second: Vec<&serde_json::Value> = m["ctrls"]
+            .as_array()
+            .map(|c| {
+                c.iter()
+                    .filter(|x| x["t"].as_i64().unwrap_or(0) >= 36)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            second.len() >= 5
+                && second
+                    .iter()
+                    .all(|x| x["inside"] == true && x["hit"] == true),
+            "every control of the second row is on the screen and what a tap at its centre hits: 375×667: {m}"
+        );
     }
     {
         // A desktop window as narrow as PHONE_QUERY's 760px.
