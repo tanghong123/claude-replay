@@ -12278,12 +12278,12 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
 // ── scenario: a record under the bar over the view's top (#s986) ─────────────────────────────
 
 /// How far down from the view's top a bar laid over it covers, as page script, read from the page's
-/// own chrome: the classic page's fixed `#topbar` to its bottom, or the turn bar's (`#stickybar`)
-/// where that is stuck under it; on the app shell the band the turn bar declares as the
+/// own chrome: the classic page's fixed `#topbar` to its bottom, and the turn bar (`#stickybar`) to
+/// the bottom it has where it sticks, at any scroll; on the app shell the band the turn bar declares as the
 /// transcript's `scroll-padding-top` while the bar is drawn (a phone hides it).
 fn covered_band_js(surface: Surface) -> &'static str {
     match surface {
-        Surface::Classic => "(function(){ var b = document.getElementById('topbar'), s = document.getElementById('stickybar'); var e = b ? Math.max(0, b.getBoundingClientRect().bottom) : 0; var r = s && s.getBoundingClientRect(); return Math.round(r && r.height > 0 && r.top <= e + 1 ? Math.max(e, r.bottom) : e); })()",
+        Surface::Classic => "(function(){ var b = document.getElementById('topbar'), s = document.getElementById('stickybar'); var e = b ? Math.max(0, b.getBoundingClientRect().bottom) : 0; var r = s && s.getBoundingClientRect(); return Math.round(r && r.height > 0 ? Math.max(e, (parseFloat(getComputedStyle(s).top) || 0) + r.height) : e); })()",
         Surface::AppShell => "(function(){ var t = document.querySelector('.transcript'); var b = document.getElementById('turnStickyBar'); return t && b && b.getBoundingClientRect().height > 0 ? Math.round(parseFloat(getComputedStyle(t).scrollPaddingTop) || 0) : 0; })()",
     }
 }

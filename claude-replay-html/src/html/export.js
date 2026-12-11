@@ -2313,13 +2313,16 @@
     // it (`#stickybar`, sticky at the top bar's height) down to its own: what lies under them is out
     // of the reader's sight, so no anchor is there, and a record folded to end there lands at
     // `headLine`. Read from their boxes, never from whether the turn bar is lit: it lights from the
-    // turn the reader is in, and a band that followed it would move the anchor that lights it. In
-    // its place below the session's header, not yet stuck, the turn bar covers nothing.
+    // turn the reader is in, and a band that followed it would move the anchor that lights it. The
+    // turn bar counts to the bottom it has where it sticks, wherever it is: in its place above the
+    // stream it lies above every record and hides none, and a band that counted it only while stuck
+    // changed with the scroll, so a fold judged before a head landing and after it could get two
+    // answers (the review of 4f087f90).
     coveredBand() {
       var bar = $("topbar"), turn = $("stickybar");
       var edge = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
       var r = turn ? turn.getBoundingClientRect() : null;
-      return r && r.height > 0 && r.top <= edge + 1 ? Math.max(edge, r.bottom) : edge;
+      return r && r.height > 0 ? Math.max(edge, (parseFloat(getComputedStyle(turn).top) || 0) + r.height) : edge;
     }
   })({
     frame: shared.documentFrame(),
