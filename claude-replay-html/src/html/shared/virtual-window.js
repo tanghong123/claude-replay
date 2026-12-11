@@ -290,8 +290,9 @@ const ECHO_MS = 120;
 const GLIDE_STILL_MS = 200;
 const GLIDE_STILL_READ_MS = 50;
 
-/** #s978: how far a touch glide's offset must come back from the furthest it reached before the
- *  window takes the glide as heading the other way (`keepLeadingEdge`). A reversal the reader makes
+/** #s978: how far a touch glide's offset must go from where it began before the window takes a
+ *  heading, and come back from the furthest it reached before the window takes the glide as heading
+ *  the other way (`keepLeadingEdge`). A reversal the reader makes
  *  travels hundreds of pixels; the offset a glide reads also moves by a few against it for reasons
  *  of the engine's own (a Simulator walk read 3px up at a downward fling's second update as a live
  *  record arrived), and a heading taken from that let the window's last unit go. */
@@ -2541,29 +2542,34 @@ class VirtualWindow {
    *  else the next scroll update); the settle itself mounts nothing. A window away from the mounted
    *  one (a jump) is taken as it is.
    *
-   *  The heading is the glide's own (#s978), never the offset's last move: from where the glide
-   *  began (`onScroll` notes the offset before its first move), then from the furthest the offset
-   *  has gone that way, and it turns only when the offset comes back `GLIDE_TURN_PX` from there. A
-   *  Simulator walk's downward fling read 3px up at its second update as a live record arrived, and
-   *  a heading taken from that last move kept the first unit and let the last one go. Each scroll
-   *  update samples the offset; other transactions only apply the heading (`leadingEdge`). It is
-   *  forgotten when the glide ends (`settleDebt`). */
+   *  The heading is the glide's own (#s978), never the offset's last move: it is taken once the
+   *  offset has gone `GLIDE_TURN_PX` one way from where the glide began (`onScroll` notes the offset
+   *  before its first move), measured from then on from the furthest it has gone that way, and it
+   *  turns only when the offset comes back `GLIDE_TURN_PX` from there. Until the glide has a
+   *  heading the window trims neither edge, which it can grow by no more than that distance asks.
+   *  A Simulator walk's downward fling read 3px up at its second update as a live record arrived,
+   *  and a heading taken from that last move kept the first unit and let the last one go; so did a
+   *  heading taken from a first move of 3px up. Each scroll update samples the offset; other
+   *  transactions only apply the heading (`leadingEdge`). It is forgotten when the glide ends
+   *  (`settleDebt`). */
   keepLeadingEdge(range) {
     if (!this.absorbCorrections()) { this.glideEdge = null; return range; }
     const top = this.frame.scrollTop(), edge = this.glideEdge;
     if (!edge) this.glideEdge = { far: top, heading: 0 };
     else if (edge.heading && Math.sign(top - edge.far) === edge.heading) edge.far = top;
-    else if (edge.heading ? Math.abs(top - edge.far) >= GLIDE_TURN_PX : top !== edge.far) { edge.heading = Math.sign(top - edge.far); edge.far = top; }
+    else if (Math.abs(top - edge.far) >= GLIDE_TURN_PX) { edge.heading = Math.sign(top - edge.far); edge.far = top; }
     return this.leadingEdge(range);
   }
 
   /** #s961: `range` with the edge the glide heads toward kept from the mounted window, while a touch
-   *  glide lasts and its heading is known (`keepLeadingEdge` samples it). Clamped to the count, which
-   *  a records change may have moved under the mounted window. */
+   *  glide lasts; both edges while it has no heading yet (`keepLeadingEdge` samples it). Clamped to
+   *  the count, which a records change may have moved under the mounted window. */
   leadingEdge(range) {
-    const heading = this.glideEdge ? this.glideEdge.heading : 0;
-    if (!heading || !this.absorbCorrections() || range.lo >= this.hi || range.hi <= this.lo) return range;
-    return heading < 0 ? { lo: Math.min(range.lo, this.lo), hi: range.hi } : { lo: range.lo, hi: Math.min(this.count, Math.max(range.hi, this.hi)) };
+    const edge = this.glideEdge;
+    if (!edge || !this.absorbCorrections() || range.lo >= this.hi || range.hi <= this.lo) return range;
+    const lo = edge.heading > 0 ? range.lo : Math.min(range.lo, this.lo);
+    const hi = edge.heading < 0 ? range.hi : Math.min(this.count, Math.max(range.hi, this.hi));
+    return { lo, hi };
   }
 
   /** The reader changed what is ON the page — opened a fold, expanded a cap, asked for the whole

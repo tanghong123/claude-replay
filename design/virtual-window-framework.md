@@ -535,11 +535,13 @@ the tail waited for good, #s431), and while it lasts:
   edge at the estimate and measured taller fill the overscan with fewer of them, and the next update
   gave the extra ones back, only for the glide to mount and measure them again a moment later (2 of
   60 slow classic drags at a phone's transcript width, #s957). The heading is the glide's own
-  (#s978): from where it began (the offset before its first move) and then from the furthest it went,
-  turning only when the offset comes back `GLIDE_TURN_PX` (24) from there. Taken from the offset's
-  last move, a 3px read against a downward fling (a Simulator walk, as a live record arrived) kept
-  the first unit for one update and let the last go
-  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`). A records change during the
+  (#s978): taken once the offset has gone `GLIDE_TURN_PX` (24) one way from where the glide began
+  (the offset before its first move), then measured from the furthest it went, and turned only when
+  the offset comes back that far from there; until it has one the window trims neither edge. Taken
+  from the offset's last move, a 3px read against a downward fling (a Simulator walk, as a live
+  record arrived) kept the first unit for one update and let the last go
+  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`), and so did a glide whose
+  first move was that read (`…_a_glide_s_first_step_back_keeps_its_last_unit`). A records change during the
   glide keeps the edge too (#s978, `leadingEdge`, applying the heading the updates sampled): with the
   plain window it gave the kept units back at each record that arrived, for the glide to mount them
   again (`…_a_record_in_a_downward_glide_keeps_its_last_unit`). Only for an append or a run rewritten

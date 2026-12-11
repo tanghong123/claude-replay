@@ -74,10 +74,12 @@ the momentum is. `harness::touch_drag_on` runs a pan that way on either page, an
 lasts a scroll update keeps the window's edge the reader heads toward (`keepLeadingEdge`, #s961):
 units mounted at the edge at the estimate and measured taller used to be trimmed by the next update
 and mounted again by the glide, the window's first unit stepping back by one or two in an upward
-drag. Its heading is the glide's own (#s978): from where the glide began, then from the furthest it
-went, turning only past `GLIDE_TURN_PX`; taken from the last move, a 3px read against a downward
-fling let the last unit go (`classic_page_a_downward_glide_keeps_its_last_unit` and its app-shell
-twin in `scenarios.rs`, which drive the glide by hand through `window.__s978`). A records change
+drag. Its heading is the glide's own (#s978): taken once the glide has gone `GLIDE_TURN_PX` from where
+it began, then measured from the furthest it went and turned only past that distance, and until it
+has one neither edge is trimmed; taken from the last move, a 3px read against a downward fling let
+the last unit go (`classic_page_a_downward_glide_keeps_its_last_unit`,
+`…_a_glide_s_first_step_back_keeps_its_last_unit` and their app-shell twins in `scenarios.rs`,
+which drive the glide by hand through `window.__s978`). A records change
 during the glide keeps the edge as well, for an append or a run rewritten in place
 (`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
 command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
