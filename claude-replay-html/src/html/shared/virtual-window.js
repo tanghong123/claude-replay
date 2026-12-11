@@ -857,8 +857,9 @@ class VirtualWindow {
   offsetOf(position) {
     // The tail is the furthest the offset can go, not `scrollHeight`: written as `scrollHeight`
     // the browser clamps it and every placement reads as a full-viewport correction that was
-    // never made (the trace showed twelve in a row at the bottom of a quiet page).
-    if (position.source === "tail") return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+    // never made (the trace showed twelve in a row at the bottom of a quiet page). The same end the
+    // gaps read (`endTop`, #s987).
+    if (position.source === "tail") return Math.max(0, this.endTop());
     if (position.source === "model") return this.documentTopOf(position.index) + position.offset;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) {
@@ -2627,7 +2628,18 @@ class VirtualWindow {
   }
 
   gapToBottom() {
-    return this.frame.scrollHeight() - this.frame.clientHeight() - this.frame.scrollTop();
+    return this.endTop() - this.frame.scrollTop();
+  }
+
+  /** The end the gaps, the tail and the follow verdicts read (#s987): the box's,
+   *  `scrollHeight - clientHeight`, or the frame's furthest offset where that comes first. On iOS
+   *  with Safari's bars collapsed the document scrolls by the taller window (754 against the box's
+   *  714 upright, 402 against 292 sideways), so the box's end is one no scroll reaches: read against
+   *  it, the true end showed a gap of the bars' height, the page stopped following there and offered
+   *  the jump again, which went to the same place. Where the frame's end lies past the box's (iOS
+   *  zoomed in, or the keyboard up, #s767) the box's still decides, as it did. */
+  endTop() {
+    return Math.min(this.frame.scrollHeight() - this.frame.clientHeight(), this.furthestTop());
   }
 
   /** The furthest the offset can go, the bound of every write (#s767): the frame's own answer, which
@@ -2797,7 +2809,7 @@ class VirtualWindow {
           return;
         }
         const top = this.inFlight() ? this.wrote.to : this.readTop();
-        const gap = this.frame.scrollHeight() - this.frame.clientHeight() - top;
+        const gap = this.endTop() - top;
         // A turn step (`pin: "acquire"`, #s487, the owner's #s502) keeps the pin only where a jump
         // to the end would take it, at the true end: a step back from the end can land within the
         // hold slack, and a pin kept there let the tail's converge take the reader back to the end.
@@ -2991,12 +3003,15 @@ function documentFrame() {
     // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight` (measured on
     // iOS 27 at every hold: zoomed out below 1, 723 where the box is 714, so a write at the box's end
     // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
-    // 223, each letting the offset go further). A desktop's `innerHeight` also holds a horizontal
-    // scrollbar, which the box does not, so the box's height bounds it there, as does the visual
-    // viewport's where the page is zoomed out below 1 (more than a pixel over the box).
+    // 223, each letting the offset go further), and with Safari's bars collapsed, 754 where the box is
+    // 714 upright and 402 where it is 292 sideways (#s987). A desktop's `innerHeight` also holds a
+    // horizontal scrollbar, which the box does not, so the box's height bounds it there. The visual
+    // viewport's does not hold one (measured in Chrome: box 742, visual viewport 742, `innerHeight`
+    // 757), so where that is taller than the box by more than a pixel it is the window's own height:
+    // iOS's bars collapsed, or the page zoomed out below 1.
     maxTop: () => {
       const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
-      const seen = vv && vv.scale < 1 && vv.height > box + 1 ? Math.ceil(vv.height) : box;
+      const seen = vv && vv.height > box + 1 ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
     viewportTop: () => 0,
