@@ -285,7 +285,12 @@ whenever the session's usage moves, and `renderMeta` used to empty the bits and 
 each time, so on a live session the id, a tap target in the masthead on a phone, was a new node
 every few seconds, and a touch that began on one ended on none. Now the id keeps its node (and its
 "copied" note keeps its words until it goes), and the title, the directory, the counts and the
-duration line are each compared before a write. Held by
+duration line are each compared before a write, a changed duration written into the span it has.
+On a served page that line was always empty until #s972: the stream's and the pull's meta records
+carry the duration inside `usage` (`usage_json(m, true)`), and `renderMeta` read only the top-level
+key the offline bundle writes (`render_snapshot`). It reads either now, the wire unchanged, held by
+`a_served_classic_page_shows_the_session_duration_and_follows_it` (19m, then 20m after a record
+stamped later, written once). Held by
 `a_tail_record_that_changes_no_classic_session_bit_writes_none` (upright: a tail record that moves
 only the usage writes nothing to the bits, the title, the duration line or a menu's label, and
 the id is the node it was) and, for the moves across the width,

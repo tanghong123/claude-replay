@@ -1179,9 +1179,14 @@
       if (counts.textContent !== countsText) counts.textContent = countsText;
     } else if (counts) counts.remove();
 
+    // #s972: the offline bundle puts the session's duration at the record's top level, the served
+    // page's stream and pull inside `usage` (`usage_json(m, true)`); either is the session's span.
     var meta = $("meta");
-    var d = fmtDur(m.duration_secs), dur = meta.firstElementChild;
-    if (meta.childNodes.length !== (d ? 1 : 0) || (d && (!dur || dur.textContent !== d))) {
+    var secs = m.duration_secs != null ? m.duration_secs : (m.usage || {}).duration_secs;
+    var d = fmtDur(secs), dur = meta.firstElementChild;
+    if (d && dur && meta.childNodes.length === 1) {
+      if (dur.textContent !== d) dur.textContent = d;
+    } else if (d || meta.firstChild) {
       meta.textContent = "";
       if (d) meta.appendChild(el("span", null, d));
     }

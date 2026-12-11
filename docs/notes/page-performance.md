@@ -67,3 +67,10 @@ task card is for the task the row's key names now (`data-task-key`; a task gone 
 the row drawn for it, else beside the list, never at the corner a node out of the page measures at,
 and focus goes back to that row as it closes (#s756,
 `a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
+
+**The classic page's meta record** (`renderMeta` in `export.js`) comes whenever the session's usage
+moves, every few seconds on a live session, so what it draws is compared before it is written. The
+title, the session's bits and the duration line since #s966 (`phone.md` has the detail and its
+cases); the duration is read from the top level, where the offline bundle puts it, or else from
+`usage`, where the served page's stream and pull carry it (#s972), and a changed one is written
+into the span it has.
