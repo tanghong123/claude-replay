@@ -3949,20 +3949,27 @@
     return !(t instanceof Element && t.closest("#sidebar, #taskpanel, #toolmenu, #agentmenu, #taskmenu, #artifactmenu, .lb-stage"));
   }
   // Does a finger dragging from `t` pan the document, and so need the engine's touch glide (#s955)?
-  // Not `onTranscript`: the side list and the task panel are columns of the page, not scroll boxes,
-  // so a drag on the side list's head, its usage lines or its legend pans the document as one on
-  // the transcript does (the review of 214be0be: 8 of 60 slow drags from the usage line hopped
-  // without the glide). Only their lists scroll, as do the top bar's menus, each with
-  // `overscroll-behavior: contain`, so each takes the pan while it has more to show than its
-  // height; one that fits hands it to the document. The image view's stage takes every touch
-  // (`touch-action: none`). Unsure, it glides: a glide the document did not need only makes the
-  // tail and the estimates wait for the lift, where a pan without one lets a correction move the
-  // page under the finger (#s947).
+  // Not `onTranscript`: where the side list and the task panel are columns of the page they are no
+  // scroll boxes, so a drag on the side list's head, its usage lines or its legend pans the
+  // document as one on the transcript does (the review of 214be0be: 8 of 60 slow drags from the
+  // usage line hopped without the glide). Only their lists scroll, as do the top bar's menus, each
+  // with `overscroll-behavior: contain`, so each takes the pan while it has more to show than its
+  // height; one that fits hands it to the document. On a phone the side list is no column but a
+  // fixed layer (#s957, export.css) that scrolls as a whole, its turn list inside scrolling not at
+  // all: so the test walks out from the finger to the first of these boxes that really scrolls
+  // (`overflow-y` auto or scroll, with more to show), which counts the open layer and never the
+  // column. The image view's stage takes every touch (`touch-action: none`). Unsure, it glides: a
+  // glide the document did not need only makes the tail and the estimates wait for the lift, where
+  // a pan without one lets a correction move the page under the finger (#s947).
+  var PAN_BOXES = "#turnlist, #sidebar, #taskpanel .tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu";
   function pansDocument(t) {
     if (!(t instanceof Element)) return true;
     if (t.closest(".lb-stage")) return false;
-    var box = t.closest("#turnlist, #taskpanel .tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu");
-    return !box || box.scrollHeight <= box.clientHeight;
+    for (var box = t.closest(PAN_BOXES); box; box = box.parentElement && box.parentElement.closest(PAN_BOXES)) {
+      var o = getComputedStyle(box).overflowY;
+      if ((o === "auto" || o === "scroll") && box.scrollHeight > box.clientHeight) return false;
+    }
+    return true;
   }
   // As the image view takes them: no ⌘, Ctrl or ⌥ (a modified arrow scrolls the page under it).
   function pansImage(e) {

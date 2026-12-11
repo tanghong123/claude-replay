@@ -5236,9 +5236,9 @@ pub fn touch_glide(tab: &headless_chrome::Tab, distance: i64) -> (Vec<i64>, i64)
 /// document scrolls: the screen is the window's box, the units are `#stream`'s, the touch lands on
 /// the element under the finger and bubbles to `window`, where the engine hears it and its `scroll`
 /// (`documentFrame`), and the engine's writes are to the scrolling element or `window.scrollTo`.
-/// The finger lands on the measured unit's middle, not the window's (#s955): on an upright phone
-/// the window's middle is in the side list (#s957), a finger there moves the side list and not the
-/// transcript, and the page's glide starts only for a finger on the transcript.
+/// The finger lands on the measured unit's middle, not the window's (#s955): the window's middle
+/// can fall on the side list (it did upright on a phone, while the list was a 240px column there,
+/// before #s957 made it a layer), and a finger the side list takes moves no document.
 pub fn touch_drag_on(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -5249,8 +5249,9 @@ pub fn touch_drag_on(
 }
 
 /// `touch_drag_on`, with the finger landing on the middle of the first element `from` selects on
-/// the classic page (#s955, the review of 214be0be): the side list's head, usage line and legend
-/// are no scroll boxes, so a finger dragging there pans the document as one on the transcript does.
+/// the classic page (#s955, the review of 214be0be): where the side list is a column, its head,
+/// usage line and legend are no scroll boxes, so a finger dragging there pans the document as one
+/// on the transcript does.
 /// The drag is measured on the same unit, mid-screen.
 pub fn touch_drag_from(
     tab: &headless_chrome::Tab,

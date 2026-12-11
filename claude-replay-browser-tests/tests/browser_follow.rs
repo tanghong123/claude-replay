@@ -24972,11 +24972,12 @@ struct ClassicDrags {
 }
 
 /// #s946's world on the classic page (`agent-replay --html`, the offline viewer): answers above the
-/// open in narrow and in wide letters, so a measure moves the sums both ways, opened on a phone
-/// (402×874) at its end and landed halfway up, then 60 slow upward drags as iOS runs them
-/// (`harness::touch_drag_on`). The finger lands on the transcript, or with `from` on that element
-/// (`harness::touch_drag_from`, #s955). The classic slow-drag cases read what this returns.
-fn classic_slow_drags(name: &str, from: Option<&str>) -> ClassicDrags {
+/// open in narrow and in wide letters, so a measure moves the sums both ways, opened on a touch
+/// screen of `screen` (a phone, 402×874, but for a finger that needs the side list's column) at its
+/// end and landed halfway up, then 60 slow upward drags as iOS runs them (`harness::touch_drag_on`).
+/// The finger lands on the transcript, or with `from` on that element (`harness::touch_drag_from`,
+/// #s955). The classic slow-drag cases read what this returns.
+fn classic_slow_drags(name: &str, screen: (u32, u32), from: Option<&str>) -> ClassicDrags {
     let base = harness::base(name);
     let src = base.join("39460000-0000-4000-8000-000000000946.jsonl");
     let prose = |word: &str, n: usize| {
@@ -25005,7 +25006,7 @@ fn classic_slow_drags(name: &str, from: Option<&str>) -> ClassicDrags {
     let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
     let url = server.url_for_root(0).expect("hosted");
     let (_browser, tab) = harness::chrome_tab();
-    harness::phone(&tab, 402, 874);
+    harness::phone(&tab, screen.0, screen.1);
     tab.navigate_to(&url).unwrap();
     tab.wait_until_navigated().unwrap();
     let doc = harness::Surface::Classic.scroller();
@@ -25125,7 +25126,7 @@ fn classic_slow_drags(name: &str, from: Option<&str>) -> ClassicDrags {
 #[ignore = "needs a local Chrome"]
 fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone() {
     let _serial = serial();
-    let d = classic_slow_drags("slow-drag-estimates-classic", None);
+    let d = classic_slow_drags("slow-drag-estimates-classic", (402, 874), None);
     let (taller, shorter, writes, walk) = (d.taller, d.shorter, d.writes, &d.walk);
     assert!(
         d.last["debt"].as_f64() == Some(0.0),
@@ -25158,12 +25159,17 @@ fn a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_a
 /// glided for no touch inside `#sidebar`, the reviewer's run of the classic slow drags with the
 /// finger on `.usage` hopped in 8 of 60, the engine writing 8 times under the finger (the #s947
 /// failure). The same drags as `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`,
-/// from the usage line, and the same claim.
+/// from the usage line, and the same claim. Since #s957 a phone draws the side list as a layer
+/// that scrolls itself, so the column is a wider touch screen's: an iPad upright, 820×1180.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone() {
     let _serial = serial();
-    let d = classic_slow_drags("slow-drag-estimates-classic-side", Some("#sidebar .usage"));
+    let d = classic_slow_drags(
+        "slow-drag-estimates-classic-side",
+        (820, 1180),
+        Some("#sidebar .usage"),
+    );
     let (taller, shorter, writes, walk) = (d.taller, d.shorter, d.writes, &d.walk);
     assert!(
         d.last["debt"].as_f64() == Some(0.0),
@@ -25208,7 +25214,7 @@ fn a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_f
 #[ignore = "needs a local Chrome"]
 fn a_phone_slow_drag_keeps_the_classic_page_first_unit() {
     let _serial = serial();
-    let d = classic_slow_drags("slow-drag-first-unit-classic", None);
+    let d = classic_slow_drags("slow-drag-first-unit-classic", (402, 874), None);
     let (taller, shorter, walk) = (d.taller, d.shorter, &d.walk);
     assert!(
         taller > 0 && shorter > 0,
@@ -25887,16 +25893,38 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
 /// #s955, from the review of #s947: the classic page's engine hears touches at the window, so a
 /// finger moving the side list started the transcript's touch glide. The document stood while the
 /// glide held its corrections in the pad, and the tail and the estimates waited for the lift, where
-/// before #s947 they waited only the intent window after the last touch. Upright at 402 wide the
-/// side list is a 240px column (#s957), so a thumb lands there easily. A finger that moved the side
-/// list's turn list (one with more turns than it shows, which takes the pan itself and hands none to
-/// the document) and stays down past that window keeps nothing waiting: growth that lands meanwhile
-/// is followed with the finger still on the glass.
+/// before #s947 they waited only the intent window after the last touch. Where the side list is a
+/// column, on a touch screen wider than a phone (an iPad upright, 820×1180; on a phone it is a layer
+/// since #s957, [`a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail`]), a
+/// finger that moved the side list's turn list (one with more turns than it shows, which takes the
+/// pan itself and hands none to the document) and stays down past that window keeps nothing
+/// waiting: growth that lands meanwhile is followed with the finger still on the glass.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
     let _serial = serial();
-    let base = harness::base("side-list-finger-classic");
+    side_list_finger_follows_the_tail("side-list-finger-classic", 820, 1180, false);
+}
+
+/// #s955 under #s957's layer: on a phone the side list opens from the top bar's ☰ as a fixed layer
+/// over the transcript, and the layer itself is what scrolls (`overflow-y: auto`,
+/// `overscroll-behavior: contain`); its turn list inside is no scroll box of its own. A finger
+/// moving the open layer's turns moves the layer alone, so it starts no glide either: held down past
+/// the intent window it keeps nothing waiting, and growth that lands meanwhile is followed. Red
+/// while `pansDocument` asked only the turn list, which never overflows in the layer.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail() {
+    let _serial = serial();
+    side_list_finger_follows_the_tail("side-list-layer-finger-classic", 402, 874, true);
+}
+
+/// The two side-list finger cases: a session open at its end, following, on a touch screen of
+/// `width`×`height`; with `layer`, the phone's side list opened from ☰ first. A finger lands on
+/// the side list's turns, moves them and stays down past the intent window; three turns are
+/// appended, and the page must follow them to the tail before the finger lifts.
+fn side_list_finger_follows_the_tail(name: &str, width: u32, height: u32, layer: bool) {
+    let base = harness::base(name);
     let src = base.join("39550000-0000-4000-8000-000000000955.jsonl");
     let mut t = String::new();
     for turn in 0..30u32 {
@@ -25915,13 +25943,13 @@ fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
     let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
     let url = server.url_for_root(0).expect("hosted");
     let (_browser, tab) = harness::chrome_tab();
-    harness::phone(&tab, 402, 874);
+    harness::phone(&tab, width, height);
     tab.navigate_to(&url).unwrap();
     tab.wait_until_navigated().unwrap();
     let doc = harness::Surface::Classic.scroller();
     // At its tail, give or take the few pixels a following page rests short of the very bottom
-    // while its column of about 114px settles (7 were seen). A tail held for the finger's lift
-    // leaves the reader the growth's height above it, hundreds of pixels.
+    // while it settles (7 were seen with a 114px transcript, before #s957). A tail held for the
+    // finger's lift leaves the reader the growth's height above it, hundreds of pixels.
     let at_tail = format!("({doc}.scrollHeight - {doc}.clientHeight - {doc}.scrollTop <= 24)");
     let state = format!(
         "JSON.stringify({{ top: {doc}.scrollTop, height: {doc}.scrollHeight, client: {doc}.clientHeight, following: document.body.classList.contains('following'), live: (document.getElementById('stream').textContent.match(/live answer/g) || []).length }})"
@@ -25934,20 +25962,39 @@ fn a_finger_held_on_the_classic_side_list_does_not_hold_the_tail() {
         &state,
     );
     std::thread::sleep(Duration::from_millis(1500));
-    // The finger: it lands on the side list's turn list, moves it, and stays down.
+    if layer {
+        // On a phone the side list is drawn only once ☰ opens it (#s957); opening it never moves
+        // the transcript.
+        harness::eval(&tab, "document.getElementById('btn-turns').click()");
+        harness::until(
+            &tab,
+            &format!("document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().width > 0 && {at_tail}"),
+            "the side list's layer open over the transcript, still at the tail",
+            Duration::from_secs(5),
+            &state,
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    // The finger: it lands on the side list's turns, moves them, and stays down.
     let held = harness::eval(
         &tab,
         r#"(function(){
-        var list = document.getElementById('turnlist');
-        if (!list) return 'no side list';
-        var r = list.getBoundingClientRect();
-        if (r.width < 40 || r.height < 120) return 'the side list is not on the screen: ' + JSON.stringify(r);
-        // A list with nothing to scroll hands the finger's pan to the document, which then needs
-        // the glide: this finger must be one the list itself takes.
-        if (list.scrollHeight - list.clientHeight < 60) return 'the side list has nothing to scroll: ' + list.scrollHeight + ' in ' + list.clientHeight;
-        var x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 300);
+        var list = document.getElementById('turnlist'), side = document.getElementById('sidebar');
+        if (!list || !side) return 'no side list';
+        // What the finger moves: the turn list where the side list is a column, the whole layer on
+        // a phone (#s957), whichever is a box that scrolls.
+        var scrolls = function (e) { var o = getComputedStyle(e).overflowY; return o === 'auto' || o === 'scroll'; };
+        var box = scrolls(list) ? list : scrolls(side) ? side : null;
+        if (!box) return 'neither the turn list nor the side list scrolls';
+        // A box with nothing to scroll hands the finger's pan to the document, which then needs
+        // the glide: this finger must be one the box itself takes.
+        if (box.scrollHeight - box.clientHeight < 60) return 'the side list has nothing to scroll: ' + box.id + ' ' + box.scrollHeight + ' in ' + box.clientHeight;
+        var r = list.getBoundingClientRect(), s = side.getBoundingClientRect();
+        var top = Math.max(r.top, s.top), bottom = Math.min(r.bottom, s.bottom, window.innerHeight);
+        if (r.width < 40 || bottom - top < 120) return 'the side list is not on the screen: ' + JSON.stringify(r);
+        var x = r.left + r.width / 2, y = top + Math.min((bottom - top) / 2, 300);
         var target = document.elementFromPoint(x, y);
-        if (!target || !target.closest('#sidebar')) return 'the finger is not on the side list';
+        if (!target || !target.closest('#turnlist')) return 'the finger is not on the side list';
         var touch = function (cy) { return new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }); };
         var t0 = touch(y);
         target.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }));
