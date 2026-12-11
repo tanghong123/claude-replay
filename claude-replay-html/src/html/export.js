@@ -2333,15 +2333,7 @@
       badge.classList.remove("on");
       return;
     }
-    // One line, its count and words in spans of their own, so its text reads as before and a
-    // desktop draws it as before; on a phone the words give way and the count sits on the
-    // control's corner (#s976), and its name keeps the words.
-    var line = el("span", "nb-t", "↓ ");
-    if (newCount) line.appendChild(el("span", "nb-n", String(newCount)));
-    line.appendChild(el("span", "nb-w", newCount ? " new message" + (newCount === 1 ? "" : "s") : "Jump to bottom"));
-    badge.textContent = "";
-    badge.appendChild(line);
-    badge.setAttribute("aria-label", want.slice(2));
+    badge.textContent = want;
     badge.classList.add("on");
   }
   function showNew(n) {

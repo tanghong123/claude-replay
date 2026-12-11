@@ -301,24 +301,15 @@ nothing drawn moves. The same case holds it: at each control's centre, 2px insid
 bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
 4px), a tap hits one of them.
 
-**The classic page's jump to the bottom on a phone** (#s976): scrolled up while messages arrived,
-its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of a prompt's title in the
-land13 walk. On a phone it is a 44px control at the bottom right, the count of what arrived on its
-corner, beside the prose column (whose text ends about 351px into a 402px screen), so only the
-blocks' edges, their `#`, a prompt's time and `{}` and a wide code line's last letters pass under it,
-as the app shell's jump is a 44px control on a phone too. Its words give way and its `aria-label`
-keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
-desktop draws the pill as it was (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
-The following-live chip, in the same corner, is hidden while the control is on
-(`#newbadge.on ~ #livechip`), but the control is on only while the page does not follow, when the
-chip draws nothing anyway, so no case can see that rule.
-
-Two more nits from that walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
+Two nits from the land13 walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
 a monospace line scrolls sideways and iOS draws no scroll bar, so it reads as cut mid-word; that is
 the mode's design, and an ellipsis would hide text that scrolls. Wrapping is on by default, where
 nothing is cut at 402px; only the `w` key turns it off (no touch switch), and the choice is stored,
 so a walk that pressed `w` once carries it into later steps. Sideways with the keyboard up, Safari's
-own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured.
+own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured. The
+"↓ N new messages" pill, which covered part of a prompt's title in that walk, keeps its place for
+now: a 44px control at the bottom right was tried, and on an iPhone a tap on it stopped short of the end as
+Safari's bars collapsed under it (#s987).
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one

@@ -1157,19 +1157,6 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .qnav.on::after { top: -12px; bottom: -12px; left: -3px; right: -3px; }
   /* The Filter button's ‹ › ✕ act on their own (export.js), so they lie above its box. */
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
-  /* #s976: the jump to the bottom is a 44px control at the bottom right, what arrived counted on its
-     corner: the 140px pill at the foot's centre covered a prompt's title as the reader scrolled up.
-     Beside the prose column (its text ends about 351px into a 402px screen) only the blocks' edges,
-     their #, a prompt's time and {} and a wide code line's last letters pass under it. Its words
-     give way; its name keeps them (aria-label, export.js). `body` outranks the pill's own rule, which
-     comes later in this file. */
-  body #newbadge { left: auto; right: 6px; transform: none; width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 18px; }
-  #newbadge .nb-w { display: none; }
-  #newbadge .nb-n {
-    position: absolute; top: -6px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
-    border: 1px solid var(--fg); border-radius: 9px; background: var(--bg); color: var(--fg); font: 600 11px/16px var(--sans); text-align: center;
-  }
-  #newbadge.on ~ #livechip { opacity: 0; }
 }
 @media (hover:none) {
   /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and
