@@ -25796,6 +25796,33 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         std::thread::sleep(Duration::from_millis(400));
         check_phone(&read(&tab), "402×874, a tool filter on");
+        // #s964: the Filter button's ‹ › ✕ act on their own, so the button's larger tap box does
+        // not cover them: each is what a tap at its centre hits, and a finger on ✕ clears the
+        // filter and opens no menu.
+        let steps: serde_json::Value = serde_json::from_str(harness::eval(&tab, "(function(){ return JSON.stringify([...document.querySelectorAll('#btn-tools .tf-prev, #btn-tools .tf-next, #btn-tools .tf-x')].filter(function (e) { return !e.classList.contains('disabled') && e.getBoundingClientRect().width > 0; }).map(function (e) { var r = e.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { c: e.className, x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!h && e.contains(h), by: h ? h.tagName + (h.id ? '#' + h.id : '') + (typeof h.className === 'string' && h.className ? '.' + h.className.split(' ')[0] : '') : null }; })); })()").as_str().unwrap_or("[]")).unwrap();
+        assert!(
+            steps.as_array().is_some_and(
+                |s| s.iter().any(|x| x["c"] == "tf-x") && s.iter().all(|x| x["hit"] == true)
+            ),
+            "on a phone the Filter button's ‹ › ✕ are what a tap at their centre hits: {steps}"
+        );
+        let clear = steps
+            .as_array()
+            .and_then(|s| s.iter().find(|x| x["c"] == "tf-x"))
+            .cloned()
+            .unwrap_or_default();
+        harness::finger_tap(
+            &tab,
+            clear["x"].as_f64().unwrap_or(0.0),
+            clear["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            &tab,
+            "!document.getElementById('btn-tools').classList.contains('active') && !document.getElementById('toolmenu').classList.contains('on')",
+            "a finger on ✕ to clear the filter and open no menu",
+            Duration::from_secs(5),
+            "document.getElementById('btn-tools').className + ' | ' + document.getElementById('toolmenu').className",
+        );
         // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
         let s = read_bits(&tab);
         check_bits_off_bar(&s, "402×874");
