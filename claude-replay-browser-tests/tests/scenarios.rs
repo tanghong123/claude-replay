@@ -27015,3 +27015,63 @@ fn answer_speed_queue_dequeue_replaces_stale_card() {
         );
     }
 }
+
+// ── scenario: the document's end where scrollbars take room (#s987) ───────────────────────────
+
+/// The classic page's end as the engine reads it and as the browser lets the document go: the gap by
+/// the box, the window's and the visual viewport's heights, whether the page follows and whether the
+/// jump to the end is offered.
+const CLASSIC_END: &str = "(function(){ var s = document.scrollingElement || document.documentElement, b = document.getElementById('newbadge'); return { gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), box: s.clientHeight, inner: innerHeight, seen: visualViewport ? Math.round(visualViewport.height) : null, top: Math.round(s.scrollTop), following: document.body.classList.contains('following'), offered: !!b && b.classList.contains('on') }; })()";
+
+/// #s987's guard where scrollbars take room. The document frame reads a visual viewport taller than
+/// the box as the window's own height (iOS with Safari's bars collapsed scrolls the document by it),
+/// which holds only because the visual viewport holds no scrollbar where `innerHeight` does. With a
+/// horizontal scrollbar on the document the jump to the end must reach the box's end, the true one
+/// here, and the page follow: were the visual viewport to hold the bar, the engine's end would sit
+/// the bar's height short of the true one and the jump would stop there.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
+    let _serial = serial();
+    let fx = fixture("scenario-document-end-scrollbar", 30);
+    let page = open(Surface::Classic, &fx, 0);
+    let tab = &page.tab;
+    harness::eval(tab, "(function(){ var d = document.createElement('div'); d.style.cssText = 'width:4000px;height:1px'; document.body.appendChild(d); return 1; })()");
+    settle();
+    let wide = probe(tab, CLASSIC_END);
+    assert!(
+        wide["inner"].as_f64().unwrap_or(0.0) > wide["box"].as_f64().unwrap_or(f64::NAN) + 4.0
+            && wide["seen"] == wide["box"],
+        "the premise: the document's horizontal scrollbar takes room the window's height holds and the box's and the visual viewport's do not: {wide}"
+    );
+    scroll_by(tab, Surface::Classic, -2400);
+    settle();
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.offered && !e.following && e.gap > 600; }})()"),
+        "the reader up the session, the jump to the end offered",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    let at = probe(tab, "(function(){ var r = document.getElementById('newbadge').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+    tab.click_point(headless_chrome::browser::tab::point::Point {
+        x: at["x"].as_f64().unwrap_or(0.0),
+        y: at["y"].as_f64().unwrap_or(0.0),
+    })
+    .expect("a press on the jump to the end");
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.gap <= 1 && e.following && !e.offered; }})()"),
+        "the jump at the true end, the page following",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    settle();
+    let end = probe(tab, CLASSIC_END);
+    assert!(
+        end["gap"].as_f64().unwrap_or(f64::NAN) <= 1.0
+            && end["following"] == true
+            && end["offered"] == false,
+        "the page stays at the true end, following: {end}"
+    );
+}
