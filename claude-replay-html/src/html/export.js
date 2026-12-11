@@ -3026,7 +3026,13 @@
     var r = el.getBoundingClientRect();
     var bar = $("topbar");
     var top = (bar ? bar.getBoundingClientRect().bottom : 0) + 8;
-    return r.top >= top && r.bottom <= window.innerHeight - 8;
+    // The bottom is the foot of what the reader can see (#s1000). With a phone's keyboard up, iOS
+    // keeps `innerHeight` at the whole window, while the part above the keyboard is the visual
+    // viewport's height and rects are measured from its top. Judged against `innerHeight`, a hit
+    // under the keyboard counted as in view, and a search step left it there.
+    var vv = window.visualViewport;
+    var foot = vv && vv.height < window.innerHeight ? vv.height : window.innerHeight;
+    return r.top >= top && r.bottom <= foot - 8;
   }
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
   /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487); "drop"
