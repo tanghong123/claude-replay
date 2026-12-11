@@ -12030,6 +12030,11 @@ fn scenario_collapse_all_after_reopening_inside_a_nested_record(
         !at_tail(tab, surface),
         "{surface:?}: reopened off the tail, so the landing holds the reader, not the follow"
     );
+    let held = landing_held(tab);
+    assert!(
+        held["command"] == "jump" && held["inputs"].as_array().map(|a| a.is_empty()) == Some(true) && held["position"] == format!("anchor:{}", left["key"].as_str().unwrap_or("")),
+        "{surface:?}: the engine's position is the reopen's landing on that item, with no input of the reader's since: {held}"
+    );
     let before = violations(tab).len();
     press_collapse_all(tab, surface);
     let (hidden, landed) = folded_record(tab, surface, &scope, &kids);
@@ -12062,6 +12067,145 @@ fn scenario_collapse_all_after_reopening_inside_a_nested_record(
         on_the_line(&hidden_after, &again),
         "{surface:?}: …and keeps it there when the record below grows: {again} (just after the press: {landed})"
     );
+}
+
+/// The engine's last command (a jump or a reveal) from its history, the reader's input after it,
+/// and the position its last transaction held: a landing still stands where that position is the
+/// command's item and no input came since.
+fn landing_held(tab: &headless_chrome::Tab) -> serde_json::Value {
+    harness::probe(
+        tab,
+        "(function(){ var h = window.__viewportHistory; if (!h) return { err: 'no history' }; var a = h.actions, at = -1; \
+         for (var i = a.length - 1; i >= 0; i--) if (a[i].kind === 'jump' || a[i].kind === 'reveal') { at = i; break; } \
+         var inputs = a.slice(at + 1).filter(function (e) { return e.until != null; }).map(function (e) { return e.kind; }); var s = h.states[h.states.length - 1]; \
+         return { command: at < 0 ? null : a[at].kind, key: at < 0 ? null : a[at].key, inputs: inputs, position: s ? s.position : null }; })()",
+    )
+}
+
+// ── scenario: collapse-all after a deep link into a nested record (the review of #s979) ───────
+
+/// The review of #s979. A landing held by a ROW on the page's line (a deep link to a nested tool
+/// call, #116: the record lands with its chain open and the call on the line) keeps that row's
+/// line as the top its record lands at once the row is gone. Collapse-all then hides the row and
+/// folds the record, which still reaches into the view: the record's head lands on the row's line,
+/// in sight, as before #s979. Moved to the record's own top instead (86f7bdfe), the head went
+/// above the line by the call's offset inside the record, under the classic page's bar.
+fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (scope, kids, _parked) = park_inside_a_nested_record(tab, surface);
+    let view_top = view_top_js(surface);
+    // The first call's own link (#116), copied as the reader copies it.
+    stub_clipboard(tab);
+    let spot = match surface {
+        Surface::Classic => ":scope > .fold-h a.alink",
+        Surface::AppShell => ":scope > .renderer > .renderer-spot",
+    };
+    let copied = eval(
+        tab,
+        &format!("(function(){{ var k = document.querySelectorAll('{kids}'); var a = k[0] && k[0].querySelector('{spot}'); if (!a) return 'none'; a.click(); return 'clicked'; }})()"),
+    );
+    assert_eq!(
+        copied, "clicked",
+        "{surface:?}: the first call offers a link to itself"
+    );
+    settle();
+    let link = copied_text(tab);
+    assert!(
+        link.contains('#'),
+        "{surface:?}: the link carries the call's id: {link:?}"
+    );
+    // Left at the tail, so the page remembers no place of the reader's to reopen at: the link is
+    // the only landing the load makes.
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the tail before leaving");
+    settle();
+    // A real load at the link, as #116's case opens one.
+    tab.navigate_to("about:blank").unwrap();
+    tab.wait_until_navigated().unwrap();
+    tab.navigate_to(&link).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let where_js = format!(
+        "(function(){{ var v = {view_top}; var rec = document.querySelector('{scope}'); var item = rec && rec.closest('[data-unit-key]'); var k = document.querySelectorAll('{kids}'); if (!item || !k.length) return {{ err: 'gone' }}; \
+         var r = k[0].getBoundingClientRect(); return {{ key: item.dataset.unitKey, item: Math.round(item.getBoundingClientRect().top - v), row: Math.round(r.top - v), rowH: Math.round(r.height) }}; }})()"
+    );
+    until(
+        tab,
+        &format!("(function(){{ var x = {where_js}; return !x.err && x.rowH > 0 && x.row > 0 && x.row < innerHeight / 2; }})()"),
+        "the deep link to land the first call on the page's line",
+        Duration::from_secs(30),
+        &where_js,
+    );
+    settle();
+    settle();
+    let landed_at = harness::probe(tab, &where_js);
+    let row_line = landed_at["row"].as_f64().unwrap_or(f64::NAN);
+    let item_top = landed_at["item"].as_f64().unwrap_or(f64::NAN);
+    // The call sits inside the record, below its head, and the record folded to its head will still
+    // reach into the view: the head belongs on the row's line, not folded to the page's own.
+    assert!(
+        item_top < row_line - 10.0 && item_top > -20.0,
+        "{surface:?}: the deep link lands the call on the line, its record's head above it and near the view's top: {landed_at}"
+    );
+    let held = landing_held(tab);
+    assert!(
+        held["inputs"].as_array().map(|a| a.is_empty()) == Some(true) && held["position"] == format!("anchor:{}", landed_at["key"].as_str().unwrap_or("")),
+        "{surface:?}: the engine's position is the deep link's landing on the record, with no input of the reader's since: {held}"
+    );
+    let before = violations(tab).len();
+    press_collapse_all(tab, surface);
+    let (hidden, landed) = folded_record(tab, surface, &scope, &kids);
+    let grown = eval(
+        tab,
+        &format!("(function(){{ var rec = document.querySelector('{scope}'); var item = rec && rec.closest('[data-unit-key]'); var next = item && item.nextElementSibling; if (!next || !next.dataset.unitKey) return 'none'; next.style.paddingBottom = '120px'; return 'grown'; }})()"),
+    );
+    settle();
+    settle();
+    let (hidden_after, again) = folded_record(tab, surface, &scope, &kids);
+    let after = violations(tab);
+    let new: Vec<_> = after.iter().skip(before).collect();
+    eprintln!("{surface:?} #s979 deep link: landed {landed_at} ({held}); after collapse-all: tool calls {hidden}, the record {landed}; after the next record grew ({grown}): {again}; new violations {new:?}");
+    assert!(
+        new.iter().all(|v| v["rule"] != "I7"),
+        "{surface:?}: collapse-all after the deep link reports no I7: {new:?}"
+    );
+    let on_row_line = |hidden: &serde_json::Value, at: &serde_json::Value| {
+        hidden["laid"].as_i64() == Some(0)
+            && (at["top"].as_f64().unwrap_or(f64::NAN) - row_line).abs() <= 2.0
+            && at["seen"] == true
+    };
+    assert!(
+        on_row_line(&hidden, &landed),
+        "{surface:?}: the record folded by collapse-all shows its head on the line the deep link put its call on ({row_line}), in sight: {landed} (its calls after: {hidden})"
+    );
+    assert_eq!(
+        grown.as_str(),
+        Some("grown"),
+        "{surface:?}: a record after the folded one to grow"
+    );
+    assert!(
+        on_row_line(&hidden_after, &again),
+        "{surface:?}: …and keeps it there when the record below grows: {again} (just after the press: {landed})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_collapse_all_after_a_deep_link_into_a_nested_record() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-deeplink-collapse-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_collapse_all_after_a_deep_link_into_a_nested_record(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-deeplink-collapse-app");
+    let page = open(Surface::AppShell, &fx, 3980);
+    scenario_collapse_all_after_a_deep_link_into_a_nested_record(&page.tab, Surface::AppShell);
 }
 
 #[test]
