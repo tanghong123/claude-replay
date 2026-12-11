@@ -182,7 +182,10 @@ other text: a `P` read from the page records its row's height (and its item's), 
 places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
 begins above the view, and never a command's landing or a model position, which record no height).
 Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
-and the next record took the top. A remeasure at the same width (wrapping, a text size) does not
+and the next record took the top. A code-size step rescales the same way (#s982, `sizeStepped`:
+the page says so with `rescale`), since a pane's lines take height in proportion to the size; held
+by its line, a pane whose foot alone was in view kept its top 3000px above the view and the reply
+below it went out of sight. A remeasure at the same width (wrapping, a text size) does not
 reflow a record in proportion and keeps the row's line as before. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
@@ -485,7 +488,7 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
-  if width changed since P0: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913)
+  if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191

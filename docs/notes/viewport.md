@@ -169,6 +169,19 @@ inside the pinch's first two-finger `touchmove`, so the scroll is read against t
 runner. Two walk lessons: a rig's spread can keep its first finger's stale `timeStamp`, so the page
 does not count it as the reader's (10 of 21 there); and rects are relative to the visual viewport,
 so a pinch's focal point can leave a hit off screen while the page holds it exactly.
+**A code-size step keeps what the reader reads in place** (#s982). `P` holds the record that
+straddles the scroller's top by the line it sat at, which a change of height elsewhere in the
+record must not move. A code size changes the height of the record's own lines, though: parked with
+a 3000px pane's foot alone in view, the minus key shrank the pane by 120px, its top kept its line
+3000px above the view, and the reply below it went from 40px to −81px, out of sight. After the
+reader's step (the keys, `setMono`, or a block's own A− A+, `stepBlockSize`), the classic page calls
+the engine's `sizeStepped`, which measures at once with `rescale`: the share of the record above the
+view is kept at its new height, as for a width change (`rescaled`, #s913), since a pane's lines take
+height in proportion to the size. Wrapping and a text size keep the line as before, as they do not
+reflow a record in proportion. The app shell's code lines keep their pitch across a size step
+(3549px at 12px and at 11.5px), so nothing moves there. `classic_page_a_code_size_step_keeps_the_reader_in_place`
+and its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
+reader halfway down, and the reply's line across the pane's own minus.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
