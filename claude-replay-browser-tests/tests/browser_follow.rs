@@ -26512,6 +26512,84 @@ fn a_classic_page_narrowed_to_a_phone_s_width_and_back_moves_its_search_and_sess
     drop(server);
 }
 
+/// #s972, from the review of #s966: a served classic page's duration line was always empty. The
+/// stream's and the pull's meta records carry the session's duration inside `usage`
+/// (`usage_json(m, true)`), and `renderMeta` read it only at the top level, where the offline
+/// bundle (`render_snapshot`) puts it. A served session whose records span 19 minutes says so under
+/// its title; a record appended now makes it 20, and the line says that, written once.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_served_classic_page_shows_the_session_duration_and_follows_it() {
+    let _serial = serial();
+    // The world's first record is 20 minutes ago and its last one 60 seconds ago: 19 minutes. The
+    // record appended later is stamped now, as of here, so the span reads 20 minutes however long
+    // the browser takes to start.
+    let last = harness::rfc3339_secs_ago(60);
+    let end = harness::rfc3339_secs_ago(0);
+    let src = classic_meta_world(
+        "classic-duration",
+        "39720000-0000-4000-8000-000000000972",
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::resize(&tab, 1280.0, 900.0);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "!!document.getElementById('sid') && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the session drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    let line = "JSON.stringify({ meta: document.getElementById('meta').textContent, spans: document.querySelectorAll('#meta > span').length, usage: document.getElementById('usage').textContent })";
+    harness::until(
+        &tab,
+        "document.getElementById('meta').textContent === '19m'",
+        "the duration line under the title reads 19m, the span of the session's records",
+        Duration::from_secs(10),
+        line,
+    );
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var w = window.__s972 = { writes: 0 };
+        window.__s972obs = new MutationObserver(function (ms) { w.writes += ms.length; });
+        window.__s972obs.observe(document.getElementById('meta'), { subtree: true, childList: true, characterData: true, attributes: true });
+        return 'ok';
+    })()"#,
+    );
+    harness::append(
+        &src,
+        &harness::assistant_at("A last reading, just now.", &end),
+    );
+    harness::until(
+        &tab,
+        "document.getElementById('meta').textContent === '20m'",
+        "the duration line follows the live session to 20m",
+        Duration::from_secs(15),
+        line,
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = harness::eval(
+        &tab,
+        "(function(){ window.__s972.writes += window.__s972obs.takeRecords().length; return JSON.stringify({ writes: window.__s972.writes, meta: document.getElementById('meta').textContent, spans: document.querySelectorAll('#meta > span').length }); })()",
+    );
+    let r: serde_json::Value = serde_json::from_str(r.as_str().unwrap_or("{}")).unwrap();
+    assert!(
+        r["meta"] == "20m" && r["spans"] == 1 && r["writes"].as_u64().is_some_and(|n| n <= 2),
+        "the duration line is one span reading 20m, written once for the change (a replaced span is \
+         a removal and an addition, which one batch may report as one record or two): {r}"
+    );
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
