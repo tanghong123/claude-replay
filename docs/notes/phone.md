@@ -38,7 +38,7 @@ the top bar would sit under the drawer. **The top bar is ONE row and never hides
 `harness::sticky_turn` reads), Info, right pane. The title and its subtitle are ONE target — two
 stacked in a 48px row would each be half a finger — opening the session's menu; turns are chosen in
 the Turns pane. The menu's first row is "Go to the top" (#s967, the owner's decision s969): iOS's
-status-bar tap does nothing while the transcript follows (the follow rule heals it, viewport.md),
+status-bar tap never reaches the transcript, an element's scroller and not the document's (viewport.md),
 and a tap at the top of the screen, on the title, then the row, is the page's own way there. A
 glyph of its own in the bar would have taken the title's room upright. On a touch screen the menu
 stops above the dock and scrolls the rest, as Info does: with that row, held sideways, its last row
