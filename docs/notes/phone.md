@@ -40,9 +40,10 @@ stacked in a 48px row would each be half a finger — opening the session's menu
 the Turns pane. The menu's first row is "Go to the top" (#s967, the owner's decision s969): iOS's
 status-bar tap does nothing while the transcript follows (the follow rule heals it, viewport.md),
 and a tap at the top of the screen, on the title, then the row, is the page's own way there. A
-glyph of its own in the bar would have taken the title's room upright. The menu stops above the
-dock and scrolls the rest, as Info does: with that row, held sideways, its last row sat under the
-dock, where no tap reached it (the Simulator walk). **The tools float at the foot in
+glyph of its own in the bar would have taken the title's room upright. On a touch screen the menu
+stops above the dock and scrolls the rest, as Info does: with that row, held sideways, its last row
+sat under the dock, where no tap reached it (the Simulator walk). Only on touch: a scroller clips the
+menu's `:before`, the bridge a mouse crosses from the title to the menu. **The tools float at the foot in
 a DOCK** (#s37, the owner's idea, iOS 26's own pattern): Turns, Tasks, Agents and Aa in a glass pill
 above the home indicator, search beside it as a circle — the SAME reading and search clusters,
 moved between the top bar and the dock across the breakpoint (`placeToolbar`). The pill's glass is
@@ -266,7 +267,9 @@ its bits, chevrons, Tasks' " open", the theme's word, the ⌕ and its gaps). `me
 before it writes, since the live tail calls it on every update. Since #s967 the second row's ☰ has
 ⤒ beside it (`#btn-top`, the session's first record at the page's top: viewport.md), drawn off a
 phone too, first in that row where ☰ is not; a phone's bar has no title or brand a tap could take
-instead, and iOS's status-bar tap does nothing while the page follows.
+instead, and iOS's status-bar tap does nothing while the page follows. On a touch screen its hover
+draws nothing (`#btn-top:hover` under `(hover:none)`, as `#btn-turns`'s): iOS kept the tap's hover on
+it, and it read as a toggle switched on.
 
 The bits and the masthead are written only where they differ (#s966). The server sends a meta record
 whenever the session's usage moves, and `renderMeta` used to empty the bits and draw them again
