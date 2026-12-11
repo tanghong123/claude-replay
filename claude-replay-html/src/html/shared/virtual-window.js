@@ -810,11 +810,10 @@ class VirtualWindow {
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) return position;
     const scale = (sat, then, now) => sat < 0 && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? sat * now / then : sat;
-    const row = position.block != null ? item.querySelector(`[data-block-index="${position.block}"]`) : null;
-    const rowNow = row ? row.getBoundingClientRect().height : 0;
-    // `offsetOf` holds the row where it resolves with a height, else the item.
-    if (rowNow > 0) {
-      const blockTop = scale(position.blockTop, position.blockHeight, rowNow);
+    // `offsetOf` holds the row where it resolves with a height, else the item (`held`).
+    const row = this.heldRow(item, position);
+    if (row) {
+      const blockTop = scale(position.blockTop, position.blockHeight, row.getBoundingClientRect().height);
       return blockTop === position.blockTop ? position : { ...position, blockTop };
     }
     const top = scale(position.top, position.height, item.getBoundingClientRect().height);
@@ -845,20 +844,38 @@ class VirtualWindow {
       const moved = position.index != null && this.indexOfIdentity(position.key) !== position.index;
       return moved && position.fallback ? this.offsetOf(position.fallback) : null;
     }
-    let within = 0, sat = position.top;
-    if (position.block != null) {
-      const row = item.querySelector(`[data-block-index="${position.block}"]`);
-      if (row && row.getBoundingClientRect().height > 0) {
-        // The row's place inside its item is relative geometry — the pads do not move it.
-        within = row.getBoundingClientRect().top - item.getBoundingClientRect().top;
-        sat = position.blockTop;
-      }
-    }
+    const { element, sat } = this.held(item, position);
+    // The row's place inside its item is relative geometry — the pads do not move it.
+    const within = element === item ? 0 : element.getBoundingClientRect().top - item.getBoundingClientRect().top;
     // Where the item IS, in the scroller's coordinate. Measured, not summed: the sums are the
     // model's, and above a mounted item they are exact only when every height in between has
     // been measured — during a tail rewrite they are estimates again.
     const itemTop = item.getBoundingClientRect().top - this.frame.viewportTop() + this.frame.scrollTop();
     return itemTop + within - sat;
+  }
+
+  /** The row inside `item` that `position` is held by: its `[data-block-index]` row where that
+   *  resolves with a height, else null. A row the page hid has no geometry, its rect all zeros:
+   *  the classic page keeps a closed fold's nested records in the DOM, hidden (#s977). */
+  heldRow(item, position) {
+    if (position.block == null) return null;
+    const row = item.querySelector(`[data-block-index="${position.block}"]`);
+    return row && row.getBoundingClientRect().height > 0 ? row : null;
+  }
+
+  /** What `position` holds inside its mounted `item`, and where on screen (#s977): the row at
+   *  `blockTop` where it resolves with a height, else the item at `top`. An item held that way
+   *  that would now end at or above the view's top, at the top it had, has folded under the reader
+   *  (collapse-all closed the record they were inside, taking the row they were in): held there,
+   *  all of it sits above the view and the reader is left among the records after it (measured:
+   *  426px to 396px above, as #s913's width change once left a reader past a whole record). Its
+   *  head is put at the view's top instead, the record they were reading in sight. The placement
+   *  (`offsetOf`) and the check (I7) read this one answer, so the check measures what was held. */
+  held(item, position) {
+    const row = this.heldRow(item, position);
+    if (row) return { element: row, sat: position.blockTop };
+    const folded = position.top < 0 && position.top + item.getBoundingClientRect().height <= 0;
+    return { element: item, sat: folded ? 0 : position.top };
   }
 
   /** The ONE write (framework I2): `P` in, `scrollTop` out, through the frame's `scrollTo`. Written,
@@ -2259,11 +2276,13 @@ class VirtualWindow {
     if (p0 && p0.source === "anchor" && placed === "placed" && !this.inFlight() && this.lastWrite && Math.abs(this.lastWrite.got - this.lastWrite.want) <= 1) {
       const item = [...this.mount.children].find(child => child.dataset.unitKey === p0.key);
       if (item) {
-        const row = p0.block != null ? item.querySelector(`[data-block-index="${p0.block}"]`) : null;
+        // What the placement held (`held`): a row with no geometry is not measured (#s977).
+        const { element, sat } = this.held(item, p0);
+        const row = element === item ? null : element;
         // In the layout at the write, while the browser echoes an earlier one (#s568): read as the
         // echo shows it, every transaction in the echo reported its distance as a displacement.
         const top = (row || item).getBoundingClientRect().top - this.frame.viewportTop() + this.frame.scrollTop() - this.readTop();
-        const want = (row ? p0.blockTop : p0.top) - drift;
+        const want = sat - drift;
         if (Math.abs(top - want) > 1.5) v("I7", { anchor: p0.key, block: row ? p0.block : null, top: Math.round(top), want: Math.round(want), drift: Math.round(drift) });
       }
     }
