@@ -12084,12 +12084,17 @@ fn landing_held(tab: &headless_chrome::Tab) -> serde_json::Value {
 
 // ── scenario: collapse-all after a deep link into a nested record (the review of #s979) ───────
 
-/// The review of #s979. A landing held by a ROW on the page's line (a deep link to a nested tool
-/// call, #116: the record lands with its chain open and the call on the line) keeps that row's
-/// line as the top its record lands at once the row is gone. Collapse-all then hides the row and
-/// folds the record, which still reaches into the view: the record's head lands on the row's line,
-/// in sight, as before #s979. Moved to the record's own top instead (86f7bdfe), the head went
-/// above the line by the call's offset inside the record, under the classic page's bar.
+/// The review of #s979. A landing held by a ROW (a deep link to a nested tool call, #116: the
+/// record lands with its chain open and the call on the line) keeps that row's line as the top its
+/// record lands at once the row is gone. Collapse-all then hides the row and folds the record.
+///
+/// · Where the folded record still reaches into the view at its own top (the classic page: the act
+///   record's head 33px above the call at 120), its head lands on the call's line, in sight, as
+///   before #s979. Moved to the record's own top instead (86f7bdfe), the head went above the line
+///   by the call's offset inside the record: at 87, under the classic page's bar.
+/// · Where it would end above the view (the app shell: the process unit's top 128px above the
+///   call, the call landed at 18), it has folded under the reader, and its head lands on the
+///   page's line, as #s977's rule puts one, in sight.
 fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -12142,11 +12147,10 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
     let landed_at = harness::probe(tab, &where_js);
     let row_line = landed_at["row"].as_f64().unwrap_or(f64::NAN);
     let item_top = landed_at["item"].as_f64().unwrap_or(f64::NAN);
-    // The call sits inside the record, below its head, and the record folded to its head will still
-    // reach into the view: the head belongs on the row's line, not folded to the page's own.
+    // The call sits inside the record, below its head: the row holds the landing, not the record.
     assert!(
-        item_top < row_line - 10.0 && item_top > -20.0,
-        "{surface:?}: the deep link lands the call on the line, its record's head above it and near the view's top: {landed_at}"
+        item_top < row_line - 10.0,
+        "{surface:?}: the deep link lands the call on the line, its record's head above it: {landed_at}"
     );
     let held = landing_held(tab);
     assert!(
@@ -12170,14 +12174,22 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
         new.iter().all(|v| v["rule"] != "I7"),
         "{surface:?}: collapse-all after the deep link reports no I7: {new:?}"
     );
-    let on_row_line = |hidden: &serde_json::Value, at: &serde_json::Value| {
+    // Folded at its own top, the record ends above the view or still reaches into it.
+    let folded_under = item_top + landed["h"].as_f64().unwrap_or(f64::NAN) <= 0.0;
+    let line = if folded_under {
+        landed["line"].as_f64().unwrap_or(f64::NAN)
+    } else {
+        row_line
+    };
+    let on_line = |hidden: &serde_json::Value, at: &serde_json::Value| {
         hidden["laid"].as_i64() == Some(0)
-            && (at["top"].as_f64().unwrap_or(f64::NAN) - row_line).abs() <= 2.0
+            && (at["top"].as_f64().unwrap_or(f64::NAN) - line).abs() <= 2.0
             && at["seen"] == true
     };
     assert!(
-        on_row_line(&hidden, &landed),
-        "{surface:?}: the record folded by collapse-all shows its head on the line the deep link put its call on ({row_line}), in sight: {landed} (its calls after: {hidden})"
+        on_line(&hidden, &landed),
+        "{surface:?}: the record folded by collapse-all shows its head on {} ({line}), in sight: {landed} (its calls after: {hidden}; landed {landed_at})",
+        if folded_under { "the page's line, having folded under the reader" } else { "the line the deep link put its call on" }
     );
     assert_eq!(
         grown.as_str(),
@@ -12185,7 +12197,7 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
         "{surface:?}: a record after the folded one to grow"
     );
     assert!(
-        on_row_line(&hidden_after, &again),
+        on_line(&hidden_after, &again),
         "{surface:?}: …and keeps it there when the record below grows: {again} (just after the press: {landed})"
     );
 }
