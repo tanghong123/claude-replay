@@ -74,7 +74,16 @@ the momentum is. `harness::touch_drag_on` runs a pan that way on either page, an
 lasts a scroll update keeps the window's edge the reader heads toward (`keepLeadingEdge`, #s961):
 units mounted at the edge at the estimate and measured taller used to be trimmed by the next update
 and mounted again by the glide, the window's first unit stepping back by one or two in an upward
-drag. The classic page
+drag. Its heading is the glide's own (#s978): taken once the glide has gone `GLIDE_TURN_PX` from where
+it began, then measured from the furthest it went and turned only past that distance, and until it
+has one neither edge is trimmed; taken from the last move, a 3px read against a downward fling let
+the last unit go (`classic_page_a_downward_glide_keeps_its_last_unit`,
+`…_a_glide_s_first_step_back_keeps_its_last_unit` and their app-shell twins in `scenarios.rs`,
+which drive the glide by hand through `window.__s978`). A records change
+during the glide keeps the edge as well, for an append or a run rewritten in place
+(`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
+command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
+mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
 has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), where
 the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the
@@ -91,7 +100,12 @@ and starts no glide: the turn list, the task panel's list or a menu, the image v
 the side list's open layer (#s957), which scrolls as a whole while its turn list inside does not
 (`a_finger_held_on_the_classic_side_list_does_not_hold_the_tail`,
 `a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail`). Where unsure it
-glides: a glide the document did not need only makes the tail wait for the lift. The drag helper's
+glides: a glide the document did not need only makes the tail wait for the lift. The glide counts
+only the fingers that test lets pan, each judged once where it lands (#s960): it used to count every
+finger on the glass, so one resting on the turn list held a glide another finger had begun on the
+transcript until it lifted too
+(`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`, whose drag carries the
+resting finger in every event's `touches` through `window.__heldTouches`). The drag helper's
 finger lands on the unit it measures, since the window's middle can fall on the side list (it did
 upright on a phone, before #s957). Both
 glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a

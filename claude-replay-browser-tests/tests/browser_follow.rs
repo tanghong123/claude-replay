@@ -26189,6 +26189,140 @@ fn a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail()
     side_list_finger_follows_the_tail("side-list-layer-finger-classic", 402, 874, true);
 }
 
+/// #s960, from the review of #s955: the classic page's glide counted every finger on the glass
+/// (`touching` was `event.touches.length`), so a finger resting on the side list's turn list held a
+/// glide another finger had begun on the transcript. That finger lifted and the view stood still,
+/// but the glide went on until the first finger lifted too, and the tail, the estimates and the
+/// settle of its pad waited with it. On an iPad upright (820×1180), where the side list is a column
+/// and its turn list a box that scrolls, a finger lands on the turn list, moves it and stays down
+/// past the intent window; a second finger slow-drags the transcript and lifts. Once the view is
+/// still the glide is over with the first finger still down: a scroll update then runs with no
+/// glide and no debt.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide() {
+    let _serial = serial();
+    let base = harness::base("turn-list-finger-glide-classic");
+    let src = base.join("39600000-0000-4000-8000-000000000960.jsonl");
+    let mut t = String::new();
+    for turn in 0..60u32 {
+        let ago = u64::from(70 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        t += &harness::assistant_at(
+            &format!("answer {turn}: {}", "a line of plain prose. ".repeat(12)),
+            &harness::rfc3339_secs_ago(ago - 30),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 820, 1180);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let doc = harness::Surface::Classic.scroller();
+    harness::until(
+        &tab,
+        &format!("!!window.__viewportHistory && document.querySelectorAll('#stream [data-unit-key]').length > 0 && {doc}.scrollTop > 2000"),
+        "the session open at its end",
+        Duration::from_secs(30),
+        &format!("{doc}.scrollTop"),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // Halfway up, so the drag moves a reader who is not following.
+    let end = harness::eval(&tab, &format!("{doc}.scrollTop"))
+        .as_f64()
+        .unwrap_or(0.0);
+    harness::wheel_scroll(&tab, doc, &format!("s.scrollTop = {}", (end / 2.0).round()));
+    std::thread::sleep(Duration::from_millis(1500));
+    // The first finger: on the turn list, which has more turns than it shows and so takes the pan
+    // itself; it moves the list and stays down.
+    let held = harness::eval(
+        &tab,
+        r#"(function(){
+        var list = document.getElementById('turnlist');
+        if (!list) return 'no turn list';
+        var o = getComputedStyle(list).overflowY;
+        if (!(o === 'auto' || o === 'scroll') || list.scrollHeight - list.clientHeight < 60) return 'the turn list does not scroll: ' + o + ' ' + list.scrollHeight + ' in ' + list.clientHeight;
+        var r = list.getBoundingClientRect(), x = r.left + r.width / 2, y = Math.max(r.top, 0) + Math.min((Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)) / 2, 300);
+        var target = document.elementFromPoint(x, y);
+        if (!target || !target.closest('#turnlist')) return 'the finger is not on the turn list';
+        var touch = function (cy) { return new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }); };
+        var t0 = touch(y);
+        target.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }));
+        var tk = t0;
+        for (var k = 1; k <= 3; k++) {
+            tk = touch(y - 12 * k);
+            target.dispatchEvent(new TouchEvent('touchmove', { touches: [tk], targetTouches: [tk], changedTouches: [tk], bubbles: true }));
+        }
+        window.__heldTouches = [tk];
+        return 'ok';
+    })()"#,
+    );
+    assert_eq!(
+        held.as_str(),
+        Some("ok"),
+        "the first finger held on the turn list"
+    );
+    // Past the intent window its moves opened, with the first finger still down.
+    std::thread::sleep(Duration::from_millis(800));
+    // The second finger drags the transcript and lifts; the drag waits 1.2s after the lift, past
+    // the glide's still test.
+    let d = harness::touch_drag_on(&tab, harness::Surface::Classic, 100, 18);
+    assert!(!d.is_null(), "the drag recorded nothing");
+    let glided = harness::eval(
+        &tab,
+        &format!(
+            "(window.__viewportHistory.states || []).some(function (s) {{ return s.t >= {} && s.t <= {} && s.glide; }})",
+            d["t0"], d["t1"]
+        ),
+    );
+    assert_eq!(
+        glided,
+        serde_json::Value::Bool(true),
+        "the transcript drag glided (a transaction under the finger said so), or this case tests \
+         nothing: {d}"
+    );
+    // A scroll update now: the view has been still for a second, the first finger is down.
+    harness::eval(
+        &tab,
+        "window.__s960t = performance.now(); window.dispatchEvent(new Event('scroll')); true",
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let last: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            &tab,
+            "(function(){ var s = (window.__viewportHistory.states || []).filter(function (s) { return s.t >= window.__s960t; }); var l = s[s.length - 1] || {}; return JSON.stringify({ states: s.length, cause: l.cause || null, glide: !!l.glide, debt: l.debt == null ? 0 : l.debt, pending: l.pending || null }); })()",
+        )
+        .as_str()
+        .unwrap_or("null"),
+    )
+    .unwrap_or(serde_json::Value::Null);
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var t = window.__heldTouches[0];
+        window.__heldTouches = [];
+        t.target.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t], bubbles: true }));
+        return true;
+    })()"#,
+    );
+    assert!(
+        last["states"].as_i64().unwrap_or(0) > 0,
+        "the scroll ran a transaction: {last}"
+    );
+    assert!(
+        last["glide"] == false && last["debt"].as_f64() == Some(0.0),
+        "with the transcript's finger lifted and the view still, the glide is over and its pad \
+         settled while a finger rests on the turn list: {last}"
+    );
+    drop(server);
+}
+
 /// The two side-list finger cases: a session open at its end, following, on a touch screen of
 /// `width`×`height`; with `layer`, the phone's side list opened from ☰ first. A finger lands on
 /// the side list's turns, moves them and stays down past the intent window; three turns are
@@ -26315,7 +26449,9 @@ fn side_list_finger_follows_the_tail(name: &str, width: u32, height: u32, layer:
 }
 
 /// A short classic session for the #s966 cases: four questions and answers, then a task (so the
-/// bar's Tasks menu is shown and `menuLabel` writes its label), its last records at `last`.
+/// bar's Tasks menu is shown and `menuLabel` writes its label), its last records at `last`. The
+/// task's result carries the client's `task` object, as a real one does, so it is not also read as
+/// taskq's `#q1` (#s971).
 fn classic_meta_world(name: &str, sid: &str, last: &str) -> std::path::PathBuf {
     let base = harness::base(name);
     let src = base.join(format!("{sid}.jsonl"));
@@ -26333,7 +26469,7 @@ fn classic_meta_world(name: &str, sid: &str, last: &str) -> std::path::PathBuf {
     }
     t += &format!(
         "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc0\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"calibrate the gauge\",\"description\":\"calibrate the gauge\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
-         {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc0\",\"content\":\"Task #1 created successfully: calibrate the gauge\"}}]}},\"timestamp\":\"{last}\"}}\n"
+         {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"1\",\"subject\":\"calibrate the gauge\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc0\",\"content\":\"Task #1 created successfully: calibrate the gauge\"}}]}},\"timestamp\":\"{last}\"}}\n"
     );
     t += &harness::assistant_at("The task is queued.", last);
     std::fs::write(&src, t).unwrap();
@@ -26508,6 +26644,358 @@ fn a_classic_page_narrowed_to_a_phone_s_width_and_back_moves_its_search_and_sess
         "1280 again: the search box and the bits back in the bar where they were, the ☰ list shut",
         Duration::from_secs(5),
         &facts,
+    );
+    drop(server);
+}
+
+/// #s972, from the review of #s966: a served classic page's duration line was always empty. The
+/// stream's and the pull's meta records carry the session's duration inside `usage`
+/// (`usage_json(m, true)`), and `renderMeta` read it only at the top level, where the offline
+/// bundle (`render_snapshot`) puts it. A served session whose records span 19 minutes says so under
+/// its title; a record appended now makes it 20, and the line says that, written once.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_served_classic_page_shows_the_session_duration_and_follows_it() {
+    let _serial = serial();
+    // The world's first record is 20 minutes ago and its last one 60 seconds ago: 19 minutes. The
+    // record appended later is stamped now, as of here, so the span reads 20 minutes however long
+    // the browser takes to start.
+    let last = harness::rfc3339_secs_ago(60);
+    let end = harness::rfc3339_secs_ago(0);
+    let src = classic_meta_world(
+        "classic-duration",
+        "39720000-0000-4000-8000-000000000972",
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::resize(&tab, 1280.0, 900.0);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        &tab,
+        "!!document.getElementById('sid') && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the session drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 300)",
+    );
+    let line = "JSON.stringify({ meta: document.getElementById('meta').textContent, spans: document.querySelectorAll('#meta > span').length, usage: document.getElementById('usage').textContent })";
+    harness::until(
+        &tab,
+        "document.getElementById('meta').textContent === '19m'",
+        "the duration line under the title reads 19m, the span of the session's records",
+        Duration::from_secs(10),
+        line,
+    );
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var w = window.__s972 = { writes: 0 };
+        window.__s972obs = new MutationObserver(function (ms) { w.writes += ms.length; });
+        window.__s972obs.observe(document.getElementById('meta'), { subtree: true, childList: true, characterData: true, attributes: true });
+        return 'ok';
+    })()"#,
+    );
+    harness::append(
+        &src,
+        &harness::assistant_at("A last reading, just now.", &end),
+    );
+    harness::until(
+        &tab,
+        "document.getElementById('meta').textContent === '20m'",
+        "the duration line follows the live session to 20m",
+        Duration::from_secs(15),
+        line,
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = harness::eval(
+        &tab,
+        "(function(){ window.__s972.writes += window.__s972obs.takeRecords().length; return JSON.stringify({ writes: window.__s972.writes, meta: document.getElementById('meta').textContent, spans: document.querySelectorAll('#meta > span').length }); })()",
+    );
+    let r: serde_json::Value = serde_json::from_str(r.as_str().unwrap_or("{}")).unwrap();
+    assert!(
+        r["meta"] == "20m" && r["spans"] == 1 && r["writes"].as_u64().is_some_and(|n| n <= 2),
+        "the duration line is one span reading 20m, its words written in place once for the change \
+         (the span's text replaced, one record; the bound allows two, as for a span drawn again): \
+         {r}"
+    );
+    drop(server);
+}
+
+/// A sub-agent for the #s973 cases, opened on the classic page by its own id so its crumbs show the
+/// way back to its parent: a question, an answer from a client that names its version (the runtime
+/// box's `client` row), three tasks created (their results carrying the client's `task` object, so
+/// none is read as a taskq row too, #s971), then an answer at `last`. Returns the parent's
+/// transcript (the root the server hosts) and the child's.
+fn classic_child_world(
+    name: &str,
+    sid: &str,
+    aid: &str,
+    last: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let src = classic_meta_world(name, sid, last);
+    let dir = src.with_extension("").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let child = dir.join(format!("agent-{aid}.jsonl"));
+    let mut t = harness::user_at(
+        "calibrate the gauges, one task each",
+        &harness::rfc3339_secs_ago(600),
+    );
+    t += &format!(
+        "{{\"type\":\"assistant\",\"version\":\"2.1.234\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"Three gauges to calibrate.\"}}],\"usage\":{{\"input_tokens\":10,\"output_tokens\":20}}}},\"timestamp\":\"{}\"}}\n",
+        harness::rfc3339_secs_ago(590)
+    );
+    for n in 1..=3u32 {
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc{n}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"calibrate gauge {n}\",\"description\":\"calibrate gauge {n}\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
+             {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"calibrate gauge {n}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc{n}\",\"content\":\"Task #{n} created successfully: calibrate gauge {n}\"}}]}},\"timestamp\":\"{last}\"}}\n"
+        );
+    }
+    t += &harness::assistant_at("The tasks are queued.", last);
+    std::fs::write(&child, t).unwrap();
+    (src, child)
+}
+
+/// The #s973 cases' page: the child of [`classic_child_world`] on the classic page, upright on a
+/// phone, drawn with its crumbs, its runtime box and its three tasks, the Tasks panel open and task
+/// #1's details open in it.
+fn open_classic_child(tab: &headless_chrome::Tab, url: &str) {
+    harness::phone(tab, 402, 874);
+    tab.navigate_to(url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        tab,
+        "!!document.querySelector('#crumbs .crumb-up') && getComputedStyle(document.getElementById('crumbs')).display !== 'none' && [...document.querySelectorAll('#runtime .urow')].some(function (r) { return r.textContent === 'client2.1.234'; }) && document.querySelectorAll('#taskbox .task-item').length === 3 && getComputedStyle(document.getElementById('tasknav')).display !== 'none' && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the child drawn with its crumbs, its runtime box (client 2.1.234) and its three tasks",
+        Duration::from_secs(30),
+        "JSON.stringify({ crumbs: (document.getElementById('crumbs') || {}).outerHTML, runtime: document.getElementById('runtime').textContent, tasks: document.getElementById('taskbox').textContent, body: document.body.innerText.slice(0, 200) })",
+    );
+    harness::eval(tab, "document.getElementById('btn-tasks').click(); 'ok'");
+    harness::until(
+        tab,
+        "document.getElementById('taskpanel').classList.contains('on')",
+        "the Tasks panel open",
+        Duration::from_secs(5),
+        "document.getElementById('taskpanel').className",
+    );
+    harness::eval(
+        tab,
+        "document.querySelector('#taskbox .task-item[data-tid=\"1\"] .task-row').click(); 'ok'",
+    );
+    harness::until(
+        tab,
+        "document.querySelector('#taskbox .task-item[data-tid=\"1\"]').classList.contains('open')",
+        "task #1's details open",
+        Duration::from_secs(5),
+        "document.getElementById('taskbox').innerHTML.slice(0, 300)",
+    );
+    std::thread::sleep(Duration::from_millis(800));
+}
+
+/// Install the #s973 watch: every write from here on to the task panel (its list, its title and
+/// the Tasks menu's wrapper), the runtime box, the crumbs and the toolbar's ↑, named by its target as
+/// #s966's case names them; and the nodes the cases ask about, held to compare after.
+fn watch_classic_panels(tab: &headless_chrome::Tab) {
+    harness::eval(
+        tab,
+        r#"(function(){
+        var q = function (s) { return document.querySelector(s); };
+        var w = window.__s973 = { writes: [], usage: document.getElementById('usage').textContent,
+            task1: q('#taskbox .task-item[data-tid="1"]'), task2: q('#taskbox .task-item[data-tid="2"]'), task3: q('#taskbox .task-item[data-tid="3"]'),
+            rhead: q('#runtime .side-head'), rclient: [...document.querySelectorAll('#runtime .urow')].filter(function (r) { return r.textContent.indexOf('client') === 0; })[0],
+            crumb: q('#crumbs .crumb-up'), crumbCur: q('#crumbs .crumb-cur'),
+            before: { tasks: q('#taskbox').innerHTML, title: q('#tp-title').textContent, runtime: q('#runtime').innerHTML, crumbs: q('#crumbs').outerHTML, up: q('#btn-up').outerHTML },
+            moved: [] };
+        // Each write by its target, and each held node a write took out or put in (moved).
+        w.note = function (m) {
+            var t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+            w.writes.push(m.type + ' ' + (t ? (t.id ? '#' + t.id : t.className || t.tagName) : '?') + (m.attributeName ? ' @' + m.attributeName : ''));
+            ['task1', 'task2', 'task3', 'rhead', 'rclient', 'crumb', 'crumbCur'].forEach(function (k) {
+                var n = w[k];
+                if (n && ([...m.addedNodes].indexOf(n) >= 0 || [...m.removedNodes].indexOf(n) >= 0) && w.moved.indexOf(k) < 0) w.moved.push(k);
+            });
+        };
+        var obs = window.__s973obs = new MutationObserver(function (ms) { ms.forEach(w.note); });
+        var opts = { subtree: true, childList: true, characterData: true, attributes: true };
+        ['taskbox', 'tp-title', 'tasknav', 'runtime', 'crumbs', 'btn-up'].forEach(function (id) { obs.observe(document.getElementById(id), opts); });
+        return 'ok';
+    })()"#,
+    );
+}
+
+/// What the #s973 watch saw: the writes, whether each held node is the one there now, and the
+/// panels' markup now.
+fn classic_panels_seen(tab: &headless_chrome::Tab) -> serde_json::Value {
+    serde_json::from_str(
+        harness::eval(
+            tab,
+            r#"(function(){
+            var w = window.__s973, q = function (s) { return document.querySelector(s); };
+            window.__s973obs.takeRecords().forEach(w.note);
+            var same = function (n, s) { return !!n && n.isConnected && n === q(s); };
+            return JSON.stringify({ writes: w.writes, moved: w.moved,
+                task1: same(w.task1, '#taskbox .task-item[data-tid="1"]'), task2: same(w.task2, '#taskbox .task-item[data-tid="2"]'), task3: same(w.task3, '#taskbox .task-item[data-tid="3"]'),
+                task1Open: !!q('#taskbox .task-item[data-tid="1"].open'),
+                rhead: same(w.rhead, '#runtime .side-head'), rclient: !!w.rclient && w.rclient.isConnected,
+                crumb: same(w.crumb, '#crumbs .crumb-up'), crumbCur: same(w.crumbCur, '#crumbs .crumb-cur'),
+                before: w.before,
+                now: { tasks: q('#taskbox').innerHTML, title: q('#tp-title').textContent, runtime: q('#runtime').innerHTML, crumbs: q('#crumbs').outerHTML, up: q('#btn-up').outerHTML },
+                sections: [...document.querySelectorAll('#taskbox > *')].map(function (e) { return e.dataset.tid ? '#' + e.dataset.tid : e.textContent; }),
+                active: [...document.querySelectorAll('#taskbox .task-row.active')].map(function (r) { return r.parentElement.dataset.tid; }),
+                runtimeText: q('#runtime').textContent, label: q('#btn-tasks .tf-label').textContent });
+        })()"#,
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap()
+}
+
+/// #s973, after #s966: the server sends the classic page a meta record whenever the session's usage
+/// moves, and `renderMeta` still emptied the task panel and drew it again each time (its list and its
+/// title), and the runtime box and the crumbs with it. A task card is a tap target in the Tasks panel
+/// on a phone, and on iOS even a write that changes nothing costs a tap its click
+/// (`page-performance.md`). Upright on a phone, on a sub-agent's page (so its crumbs are drawn) with
+/// the Tasks panel open and a task's details open in it, a tail record that moves the usage and
+/// nothing else writes nothing to the task panel, the runtime box, the crumbs or the toolbar's ↑,
+/// and every task card, the runtime rows and the crumbs are the nodes they were, the open one still
+/// open.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_classic_meta_record_that_changes_no_task_runtime_or_crumb_writes_none_there() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let aid = "a973quiet";
+    let (src, child) = classic_child_world(
+        "classic-panels-quiet",
+        "39730000-0000-4000-8000-000000000973",
+        aid,
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let (_browser, tab) = harness::chrome_tab();
+    open_classic_child(&tab, &server.url_for(aid));
+    watch_classic_panels(&tab);
+    harness::append(
+        &child,
+        &harness::assistant_at("One more reading: still level.", &last),
+    );
+    harness::until(
+        &tab,
+        "document.getElementById('usage').textContent !== window.__s973.usage",
+        "the tail record's usage counted, from its meta record",
+        Duration::from_secs(15),
+        "document.getElementById('usage').textContent",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = classic_panels_seen(&tab);
+    assert!(
+        r["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "nothing is written to the task panel, the runtime box, the crumbs or the ↑ by a record that \
+         changes none of them: {r}"
+    );
+    assert!(
+        ["task1", "task2", "task3", "rhead", "crumb", "crumbCur"]
+            .iter()
+            .all(|k| r[k] == true)
+            && r["rclient"] == true
+            && r["task1Open"] == true,
+        "every task card, the runtime rows and the crumbs are the nodes they were, task #1 still \
+         open: {r}"
+    );
+    assert!(
+        r["before"] == r["now"],
+        "the task panel, the runtime box, the crumbs and the ↑ read as before: {r}"
+    );
+    drop(server);
+}
+
+/// #s973: what a meta record does change still reaches the page, and only that. On the same page, a
+/// tail record that finishes task #1, starts #2 and comes from a newer client: the panel reads
+/// Finished #1, Running #2, Pending #3 under "2 open" (it was 3), the runtime box's client row says 2.1.235,
+/// and task #3's card, the runtime box's head and the crumbs keep their nodes. (The ancestry in the
+/// crumbs cannot change under a live page, since the server derives it once; the current crumb shows
+/// the page's title and is replaced only when that changes.)
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let aid = "a973moves";
+    let (src, child) = classic_child_world(
+        "classic-panels-moves",
+        "39730000-0000-4000-8000-000000009731",
+        aid,
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let (_browser, tab) = harness::chrome_tab();
+    open_classic_child(&tab, &server.url_for(aid));
+    watch_classic_panels(&tab);
+    let mut t = String::new();
+    for (n, status) in [(1u32, "completed"), (2, "in_progress")] {
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tu{n}\",\"name\":\"TaskUpdate\",\"input\":{{\"taskId\":\"{n}\",\"status\":\"{status}\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tu{n}\",\"content\":\"Updated task #{n} status\"}}]}},\"timestamp\":\"{last}\"}}\n"
+        );
+    }
+    t += &format!(
+        "{{\"type\":\"assistant\",\"version\":\"2.1.235\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"Gauge one is done; on to two.\"}}],\"usage\":{{\"input_tokens\":10,\"output_tokens\":20}}}},\"timestamp\":\"{last}\"}}\n"
+    );
+    harness::append(&child, &t);
+    harness::until(
+        &tab,
+        "[...document.querySelectorAll('#runtime .urow')].some(function (r) { return r.textContent === 'client2.1.235'; }) && !!document.querySelector('#taskbox .task-item[data-tid=\"2\"] .task-row.active') && document.getElementById('tp-title').textContent === 'Session tasks — 2 open'",
+        "the record's tasks and client drawn: #2 running, 2 open, client 2.1.235",
+        Duration::from_secs(15),
+        "JSON.stringify({ runtime: document.getElementById('runtime').textContent, tasks: document.getElementById('taskbox').textContent, title: document.getElementById('tp-title').textContent })",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = classic_panels_seen(&tab);
+    assert!(
+        r["sections"] == serde_json::json!(["Finished", "#1", "Running", "#2", "Pending", "#3"])
+            && r["active"] == serde_json::json!(["2"])
+            && r["label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("Tasks (2"))
+            && r["runtimeText"]
+                .as_str()
+                .is_some_and(|t| t.contains("client2.1.235") && !t.contains("2.1.234")),
+        "the panel reads Finished #1, Running #2, Pending #3 under 2 open, and the client row \
+         2.1.235: {r}"
+    );
+    assert!(
+        r["task3"] == true && r["rhead"] == true && r["crumb"] == true && r["crumbCur"] == true,
+        "task #3's card, the runtime box's head and the crumbs, which the record did not change, \
+         are the nodes they were: {r}"
+    );
+    assert!(
+        r["moved"].as_array().is_some_and(|m| m
+            .iter()
+            .all(|k| k == "task1" || k == "task2" || k == "rclient")),
+        "only the cards and the row the record changed are taken out; task #3's card, the runtime \
+         box's head and the crumbs are not even moved: {r}"
+    );
+    assert!(
+        r["task1Open"] == true,
+        "task #1's details stay open as it moves to Finished: {r}"
+    );
+    assert!(
+        r["now"]["crumbs"] == r["before"]["crumbs"] && r["now"]["up"] == r["before"]["up"],
+        "the crumbs and the ↑ read as before: {r}"
     );
     drop(server);
 }

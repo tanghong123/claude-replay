@@ -540,8 +540,26 @@ the tail waited for good, #s431), and while it lasts:
   does not trim the first unit on the way up or the last on the way down. Units just mounted at an
   edge at the estimate and measured taller fill the overscan with fewer of them, and the next update
   gave the extra ones back, only for the glide to mount and measure them again a moment later (2 of
-  60 slow classic drags at a phone's transcript width, #s957). The edge behind trims as ever, so the
-  window stays bounded, and the first update after the glide trims to the overscan;
+  60 slow classic drags at a phone's transcript width, #s957). The heading is the glide's own
+  (#s978): taken once the offset has gone `GLIDE_TURN_PX` (24) one way from where the glide began
+  (the offset before its first move), then measured from the furthest it went, and turned only when
+  the offset comes back that far from there; until it has one the window trims neither edge. Taken
+  from the offset's last move, a 3px read against a downward fling (a Simulator walk, as a live
+  record arrived) kept the first unit for one update and let the last go
+  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`), and so did a glide whose
+  first move was that read (`…_a_glide_s_first_step_back_keeps_its_last_unit`). A records change during the
+  glide keeps the edge too (#s978, `leadingEdge`, applying the heading the updates sampled): with the
+  plain window it gave the kept units back at each record that arrived, for the glide to mount them
+  again (`…_a_record_in_a_downward_glide_keeps_its_last_unit`). Only for an append or a run rewritten
+  in place, which leave every mounted index naming what it did; a prepend (`{from, shift}`) and a
+  rewrite from inside the window take the plain window. A command's landing takes its own window,
+  the destination's: the reader asked for that place, the glide's heading says nothing about it, and
+  a jump far off would not overlap the mounted window anyway. A remeasure takes the plain window
+  too: it rebuilds and measures every mounted unit at the new width, so a kept edge saves no measure
+  and would be one sized for the old width. The edge behind trims as ever, so the window stays
+  bounded. The glide's end mounts nothing (`settle` places, it chooses no
+  range), so the window stays as the glide left it until the next transaction that chooses one: the
+  estimates or the tail that waited for the glide, else the next scroll update;
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
   waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
@@ -557,7 +575,11 @@ the tail waited for good, #s431), and while it lasts:
   `a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail`), and one anywhere
   else pans the document and glides, the side list's head and usage lines included where the list is
   a column, which are no scroll box
-  (`a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone`). Both
+  (`a_document_pan_from_the_classic_side_lists_usage_line_moves_the_page_by_the_finger_alone`). The
+  same test, put once to each finger where it lands, decides which fingers the glide counts (#s960):
+  a finger resting on the turn list held a glide another finger had begun on the transcript until it
+  lifted too, long after the view was still
+  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`). Both
   glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides

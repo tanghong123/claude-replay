@@ -67,3 +67,27 @@ task card is for the task the row's key names now (`data-task-key`; a task gone 
 the row drawn for it, else beside the list, never at the corner a node out of the page measures at,
 and focus goes back to that row as it closes (#s756,
 `a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
+
+**The classic page's meta record** (`renderMeta` in `export.js`) comes whenever the session's usage
+moves, every few seconds on a live session, so what it draws is compared before it is written. The
+title, the session's bits and the duration line since #s966 (`phone.md` has the detail and its
+cases); the duration is read from the top level, where the offline bundle puts it, or else from
+`usage`, where the served page's stream and pull carry it (#s972), and a changed one is written
+into the span it has. The task panel, the runtime box and the crumbs since #s973: each is drawn
+aside and made the box's children by `syncKids`, which keeps every child that reads exactly as the
+one wanted under the same key (`isEqualNode`; a card by its task, a section head, a runtime row or
+a crumb by its class and first words) and writes only the others. What it does not keep it takes
+out first, so a kept node stays where it is, never moved to close the gap a changed one leaves: a
+card a finger is on in the Tasks panel keeps its node and its place, and an open card stays open. The panel's title, the Tasks menu's
+wrapper and the ↑ button compare first too (`setDisplay` for a display: Chrome queues no mutation
+for a same-value write, so a case cannot see one, and the compare is what holds it), and the panel
+centres its running tasks only when its list changed. Held by
+`a_classic_meta_record_that_changes_no_task_runtime_or_crumb_writes_none_there` (upright, on a
+sub-agent's page with the panel open and a card open: a record that moves only the usage writes
+nothing to the list, its title, the runtime box, the crumbs or the ↑, and every node is the one it
+was) and `a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those` (a record
+that finishes one task, starts another and names a newer client redraws those two cards and the
+client row, and keeps the third card, the runtime box's head and the crumbs, none of them moved). The
+ancestry in the crumbs cannot change under a live page, since the server derives it once, as it first
+serves the session; the current crumb shows the page's title, which a meta record's title can change,
+and its key carries that text, so a new title replaces that one crumb.

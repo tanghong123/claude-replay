@@ -290,6 +290,14 @@ const ECHO_MS = 120;
 const GLIDE_STILL_MS = 200;
 const GLIDE_STILL_READ_MS = 50;
 
+/** #s978: how far a touch glide's offset must go from where it began before the window takes a
+ *  heading, and come back from the furthest it reached before the window takes the glide as heading
+ *  the other way (`keepLeadingEdge`). A reversal the reader makes
+ *  travels hundreds of pixels; the offset a glide reads also moves by a few against it for reasons
+ *  of the engine's own (a Simulator walk read 3px up at a downward fling's second update as a live
+ *  record arrived), and a heading taken from that let the window's last unit go. */
+const GLIDE_TURN_PX = 24;
+
 /** Rule 7, the #103 hysteresis as the owner's #s542 amends it: what a scroll means. A scroll with
  *  the reader's input behind it DECIDES following. Acquiring the pin needs the true end
  *  (`acquire`), and so does keeping it through a move UP the reader made (`up`: "A scroll up I make
@@ -607,22 +615,39 @@ class VirtualWindow {
    *  glides on after the lift, so a write in either is lost: on the classic page, the harness's pan
    *  model moved the page by a whole measure in 6 of 60 slow drags (#s946). A tap is no glide (#s25:
    *  the glide begins at `touchmove`). A wheel or a key is the desktop's own input, whose momentum
-   *  honours a write: it ends the glide. Every finger on the glass is counted (`touching`), and every
-   *  touch's end is heard at the window and on the element it began on, since one the page redraws
-   *  under the finger is out of the page and its `touchend` reaches neither (#s431). Listeners go
-   *  through the frame, so on the classic page they are the window's, and a finger moving a box
-   *  that takes the pan for itself (its turn list, a menu, the image view) would start a glide too:
-   *  the corrections would go into the pad while the document stood, and the tail and the estimates
-   *  would wait for the lift. So a move starts a glide only where the page's test of its target says
-   *  the pan moves what the frame scrolls (`glidesFrom`, #s955). */
+   *  honours a write: it ends the glide. Every touch's end is heard at the window and on the element
+   *  it began on, since one the page redraws under the finger is out of the page and its `touchend`
+   *  reaches neither (#s431). Listeners go through the frame, so on the classic page they are the
+   *  window's, and a finger moving a box that takes the pan for itself (its turn list, a menu, the
+   *  image view) would start a glide too: the corrections would go into the pad while the document
+   *  stood, and the tail and the estimates would wait for the lift. So a move starts a glide only
+   *  where the page's test of its target says the pan moves what the frame scrolls (`glidesFrom`,
+   *  #s955), and only such fingers are counted (`touching`, #s960): a finger resting on the turn
+   *  list held a glide another finger had begun on the transcript until it lifted too, long after
+   *  the view was still. Each finger is judged once, by where it landed (`pans`, by its
+   *  `identifier`): a target the page has since taken out of it can no longer say. */
   listenForGlides() {
     this.lastScrollAt = -1e9;
     this.touching = 0;
     this.stillWaiters = [];
     this.stillTimer = 0;
     this.touchGlide = false;
-    const touchEnded = event => { this.touching = event.touches.length; this.lastScrollAt = performance.now(); };
+    let pans = new Map();
+    const touchEnded = event => {
+      const now = new Map();
+      for (let i = 0; i < event.touches.length; i++) {
+        const touch = event.touches[i];
+        now.set(touch.identifier, pans.has(touch.identifier) ? pans.get(touch.identifier) : this.glidesFrom(touch.target));
+      }
+      pans = now;
+      this.touching = 0;
+      for (const pan of pans.values()) if (pan) this.touching++;
+      this.lastScrollAt = performance.now();
+    };
     this.frame.on("touchstart", event => {
+      // A finger that lands is judged where it lands, though a touch whose end went unheard left
+      // its identifier behind.
+      for (let i = 0; i < event.changedTouches.length; i++) pans.delete(event.changedTouches[i].identifier);
       touchEnded(event);
       const target = event.target;
       if (target && target !== globalThis && target.addEventListener) {
@@ -1777,6 +1802,7 @@ class VirtualWindow {
     // `[from, to)` is redrawn, and nothing moves in the index space.
     let moved = null;
     let bounded = null;
+    let rewrote = Infinity;
     return this.transact("records", {
       mutate: () => {
         // The delta's shape for the history (design/viewport-history.md §2.3): the count and the
@@ -1788,6 +1814,7 @@ class VirtualWindow {
         const shaped = result != null && typeof result === "object";
         const from = shaped ? result.from : result;
         const first = from == null ? Infinity : from;
+        rewrote = first;
         if (shaped && result.shift) moved = { from: first, shift: result.shift, renamed: result.renamed || null };
         if (shaped && result.to != null && !result.shift) bounded = { from: first, to: Math.max(first, result.to) };
         this.pendingDelta = { count0, count1: this.count, from: Math.min(first, count0), tail0 };
@@ -1797,7 +1824,16 @@ class VirtualWindow {
       },
       translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : p0),
       dirtyFrom: from => bounded || from,
-      range: p0 => this.count ? this.rangeFor(p0) : { lo: 0, hi: 0 },
+      // #s978: during a touch glide the edge it heads toward is kept here as in a scroll update
+      // (`leadingEdge`): a records change mid-glide that trimmed it had the glide mount it again at
+      // its next move. Only where every mounted index still names what it did: an append, or a run
+      // rewritten in place. A prepend renumbers the window, and a rewrite from inside it may have
+      // replaced what it held, so those take the plain window.
+      range: p0 => {
+        if (!this.count) return { lo: 0, hi: 0 };
+        const range = this.rangeFor(p0);
+        return moved || (!bounded && rewrote < this.hi) ? range : this.leadingEdge(range);
+      },
       // The records it brings in count at the bottom before the mount takes them in (#s755).
       holdGrowth: true,
       after,
@@ -2500,17 +2536,40 @@ class VirtualWindow {
    *  transcript width (#s957), where a 540px unit at its edge was estimated at 138. The glide needs
    *  them again a moment later, and each one mounted again is measured again under the finger. So
    *  while the glide lasts the edge ahead is not trimmed: up, the first unit stays where it is; down,
-   *  the last one. The edge behind is trimmed as ever, so the window stays bounded, and the first
-   *  update after the glide trims to the overscan again. A window away from the mounted one (a jump)
-   *  is taken as it is. The heading is the offset's last move between two updates, kept while it
-   *  stands still, and forgotten when the glide ends (`settleDebt`). */
+   *  the last one. The edge behind is trimmed as ever, so the window stays bounded. Once the glide
+   *  is over the window stays as it left it, a few units past the overscan at most, until the next
+   *  transaction that chooses a range trims it (the estimates or the tail that waited for the glide,
+   *  else the next scroll update); the settle itself mounts nothing. A window away from the mounted
+   *  one (a jump) is taken as it is.
+   *
+   *  The heading is the glide's own (#s978), never the offset's last move: it is taken once the
+   *  offset has gone `GLIDE_TURN_PX` one way from where the glide began (`onScroll` notes the offset
+   *  before its first move), measured from then on from the furthest it has gone that way, and it
+   *  turns only when the offset comes back `GLIDE_TURN_PX` from there. Until the glide has a
+   *  heading the window trims neither edge, which it can grow by no more than that distance asks.
+   *  A Simulator walk's downward fling read 3px up at its second update as a live record arrived,
+   *  and a heading taken from that last move kept the first unit and let the last one go; so did a
+   *  heading taken from a first move of 3px up. Each scroll update samples the offset; other
+   *  transactions only apply the heading (`leadingEdge`). It is forgotten when the glide ends
+   *  (`settleDebt`). */
   keepLeadingEdge(range) {
     if (!this.absorbCorrections()) { this.glideEdge = null; return range; }
     const top = this.frame.scrollTop(), edge = this.glideEdge;
-    const heading = edge && top !== edge.top ? Math.sign(top - edge.top) : edge ? edge.heading : 0;
-    this.glideEdge = { top, heading };
-    if (!heading || range.lo >= this.hi || range.hi <= this.lo) return range;
-    return heading < 0 ? { lo: Math.min(range.lo, this.lo), hi: range.hi } : { lo: range.lo, hi: Math.max(range.hi, this.hi) };
+    if (!edge) this.glideEdge = { far: top, heading: 0 };
+    else if (edge.heading && Math.sign(top - edge.far) === edge.heading) edge.far = top;
+    else if (Math.abs(top - edge.far) >= GLIDE_TURN_PX) { edge.heading = Math.sign(top - edge.far); edge.far = top; }
+    return this.leadingEdge(range);
+  }
+
+  /** #s961: `range` with the edge the glide heads toward kept from the mounted window, while a touch
+   *  glide lasts; both edges while it has no heading yet (`keepLeadingEdge` samples it). Clamped to
+   *  the count, which a records change may have moved under the mounted window. */
+  leadingEdge(range) {
+    const edge = this.glideEdge;
+    if (!edge || !this.absorbCorrections() || range.lo >= this.hi || range.hi <= this.lo) return range;
+    const lo = edge.heading > 0 ? range.lo : Math.min(range.lo, this.lo);
+    const hi = edge.heading < 0 ? range.hi : Math.min(this.count, Math.max(range.hi, this.hi));
+    return { lo, hi };
   }
 
   /** The reader changed what is ON the page — opened a fold, expanded a cap, asked for the whole
@@ -2638,6 +2697,9 @@ class VirtualWindow {
     this.releaseHold();
     const at = event && event.timeStamp ? event.timeStamp : performance.now();
     const user = this.dragging || at - this.lastInputStamp < this.userIntentMs;
+    // #s978: a touch glide's first move. Where the offset stood before it is where the glide began,
+    // so its first update knows which way it heads (`keepLeadingEdge`).
+    if (!this.glideEdge && before != null && this.absorbCorrections()) this.glideEdge = { far: before, heading: 0 };
     const gap = this.gapToBottom();
     // Past the end, the lowest end of this stretch (a turn landing under the finger raises the end, and
     // the band springs back to the one it knew) and the furthest the band reached; above that end, or
