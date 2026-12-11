@@ -4947,21 +4947,35 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(pick(item(30, null), restored), ["item", 0], "…so collapse-all folding its record under the reader lands the head on the page's line (#s979)");
     // A hit revealed at -60 in row "1", the row 366px into the record.
     const revealed = read(item(1000, shown), landing({ block: "1", blockTop: -60, top: -60 }));
-    assert.deepEqual([revealed.top, revealed.blockTop, revealed.height], [-426, -60, 1000], "a landing held by its row takes its item's own top above the row and keeps the row's line (#s979)");
-    assert.deepEqual(pick(item(30, hidden), revealed), ["item", 0], "…so a fold that hides the row lands the item's head on the line, not a sliver of it at the row's (#s979)");
+    assert.deepEqual([revealed.top, revealed.itemTop, revealed.blockTop, revealed.height], [-60, -426, -60, 1000], "a landing held by its row keeps the row's line, and takes its item's own top above the row and the item's height (#s979)");
+    assert.deepEqual(pick(item(30, hidden), revealed), ["item", 0], "…so a fold that hides the row and folds the item lands its head on the line, not a sliver of it at the row's (#s979)");
+    // The review of #s979: a row jumped to ON the line, `within` px into a 500px record. Collapse-all
+    // hides the row and folds the record to 30px, which still reaches into the view: its head lands
+    // on the row's line, as before #s979, not `within` above it (under the classic bar at 120, or
+    // past the view's top at the shell's 18).
+    for (const [line, within] of [[120, 40], [120, 100], [18, 28]]) {
+      const row = { getBoundingClientRect: box(line, 60) };
+      const jumped = read(item(500, row, line - within), landing({ block: "1", blockTop: line, top: line }));
+      assert.deepEqual([jumped.top, jumped.itemTop], [line, line - within], `a row landed on the line keeps it, its item's own top read apart (${line}, ${within}, #s979)`);
+      assert.deepEqual(pick(item(30, hidden, line - within), jumped), ["item", line], `…so a fold that hides the row and still reaches into the view puts the head on the row's line (${line}, ${within}, #s979)`);
+      const after = read(item(30, hidden, line), jumped);
+      assert.deepEqual([after.top, after.itemTop, after.height], [line, null, 30], `…held there by the item from then, its own top now that line (${line}, ${within}, #s979)`);
+      assert.deepEqual(pick(item(30, hidden, line), after), ["item", line], `…and judged there again (${line}, ${within}, #s979)`);
+    }
     // The placement folded it: the check after it and every later placement must keep the head there.
     const folded = read(item(30, null, 0), landing({ height: 1000 }));
     assert.deepEqual([folded.top, folded.block, folded.height], [0, null, 30], "a landing the placement folded is held from there by its head on the line (#s979)");
     assert.deepEqual(pick(item(30, null, 0), folded), ["item", 0], "…and is judged there again, not put back at -426 with its new height (#s979)");
-    const foldedRow = read(item(30, hidden, 120), landing({ block: "1", blockTop: -60, top: -426, height: 1000 }), lined);
-    assert.deepEqual([foldedRow.top, foldedRow.block, foldedRow.blockTop], [120, null, 0], "…on the page's own line, and the hidden row it held is dropped (#s979)");
+    const foldedRow = read(item(30, hidden, 120), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000, fallback: { source: "model", index: 5, offset: 60, at: null } }), lined);
+    assert.deepEqual([foldedRow.top, foldedRow.itemTop, foldedRow.block, foldedRow.blockTop, foldedRow.fallback.offset], [120, null, null, 0, -120], "…on the page's own line: the hidden row it held is dropped, and the model form it falls back on names that line (#s979)");
     const sliver = read(item(1900, null, -1980), landing({ top: -1980, height: 2000 }));
     assert.deepEqual([sliver.top, sliver.height], [-1980, 1900], "a landing that lost less than lay above the view keeps its top and takes its new height (#s979)");
     // The width rescale (#s913) reads that height: a placed landing's share above the view is scaled;
     // a row takes no height, so a landing held by one keeps its line.
     const narrowed = (it, position) => Object.assign(Object.create(VirtualWindow.prototype), { mount: { children: [it] } }).rescaled(position);
     assert.equal(narrowed(item(500, null), landing({ height: 1000 })).top, -213, "a placed landing's share above the view is scaled at a width change, as any anchor's is (#s979)");
-    assert.equal(narrowed(item(500, shown), landing({ block: "1", blockTop: -60, top: -426, height: 1000 })).blockTop, -60, "…and one held by its row keeps the row's line (#s979)");
+    assert.equal(narrowed(item(500, shown), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).blockTop, -60, "…and one held by its row keeps the row's line (#s979)");
+    assert.equal(narrowed(item(500, null), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).top, -60, "…as does its item once the row is gone: that `top` is the row's line, not a share of the item (#s979)");
     assert.equal(narrowed(item(500, null), landing()).top, -426, "…and one not yet placed is returned as it is (#s979)");
   }
   assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");

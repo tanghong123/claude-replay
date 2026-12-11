@@ -188,8 +188,10 @@ showing a sliver that a smaller code size shrinks by less than lay above the vie
 reader was reading the record after it.
 A landing is judged the same way (#s979). Once placed, a held landing is read at the layout its
 placement left (`readLanding`): its item's height, and for one held by a row, the item's own top above
-that row. Without them a session reopened inside an open record, then collapse-all, left the
-record's head wholly above the view on both pages. A landing the placement folded is held from there
+that row (`itemTop`), which only the fold test reads. Its `top` stays the row's line, where the item's
+head lands when the row goes and the item did not fold: a nested record jumped to on the line, then
+collapse-all, shows its record's head on that line, as before. Without the height, a session reopened
+inside an open record, then collapse-all, left the record's head wholly above the view on both pages. A landing the placement folded is held from there
 by its head on the line, its row dropped: judged again at its folded height, the check would want it
 at its old top and the next transaction would put it back there. The app shell's collapse-all is
 pressed outside the transcript, so a landing is still held when the fold is placed.
