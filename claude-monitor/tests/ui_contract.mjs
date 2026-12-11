@@ -4958,7 +4958,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /goToId\(id, "acquire"\);/, "…on the classic page too");
   // A search's or a filter's step keeps the pin nowhere (#s762): kept at the end of a live session,
   // the next turn carried the hit the reader asked for off the top.
-  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762)");
+  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \|\| reveal === "top" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762), and so does the control to the top (#s967)");
+  // The control to the top (#s967, the owner's decision s969) is a commanded jump to the first record
+  // at the very top, the follow pin dropped, never a scroll the follow rule would heal.
+  assert.match(viewSrc, /function goToTop\(\) \{\n\s*if \(recordState\.units\.length\) jumpOrFetch\(recordState\.units\[0\]\.from, "top"\);\n\}/, "the session menu's row to the top goes through jumpOrFetch, held behind a head still loading (#s967)");
+  assert.match(shell, /if \(reveal === "top"\) return this\.jumpTo\(\{ index, top: this\.contentTop\(\) \}, \{ intent: true, pin \}\);/, "…which lands the first record at the content's top (#s967)");
+  assert.match(classic, /vw\.jumpTo\(\{ index: 0, top: vw\.contentTop\(\) \}, \{ intent: true, pin: "drop" \}\)/, "…and the classic page's ⤒ does the same (#s967)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: [^\n]*, pin: "drop" \}\);/, "…and so does the landing on its mark, which would acquire it at the true end");
   assert.match(classic, /goTo\(m, true, !!had, "drop"\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop"\);/, "…on the classic page too");
   assert.match(classic, /setFollowing\(false\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed");
