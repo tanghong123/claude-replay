@@ -2062,6 +2062,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView:has(.phone-dock .header-searchbox:is(.phone-open,.has-query)) .jump-to-bottom{display:none!important}
   /* A sheet hanging from the bar stops above the dock, which is drawn over it. */
   #sessionView .info-popover{max-height:calc(100dvh - var(--phone-top,100px) - var(--phone-bottom,var(--phone-dock-h)) - 12px)}
+  /* …and so does the session's menu (#s967): its row to the top made it a row taller, and held
+     sideways its last row, the transcript's path, sat under the dock, where no tap reached it. It
+     hangs up to 12px below the bar, so it stops 24px short and scrolls the rest. */
+  #sessionView .session-copy-menu{max-height:calc(100dvh - var(--phone-top,100px) - var(--phone-bottom,var(--phone-dock-h)) - 24px);overflow-y:auto;overscroll-behavior:contain}
   /* Touch polish (#s41): a long press on a control is not a text selection — iOS selected a button's
      glyph ("Aa", a count) and showed its loupe — and the toast and the preview's close clear the dock
      and take a finger. */
