@@ -27,7 +27,7 @@ import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveK
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
 import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
-import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
+import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
 import { SCANNING_TEXT, scanCountText, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
@@ -4473,11 +4473,23 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const src = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
   const vpSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
   assert.match(src, /inputOwnsPosition\(\) \{\s*\n\s*return this\.dragging \|\| performance\.now\(\) - this\.lastUserInput < this\.userIntentMs;/, "a held thumb and a travelling fling own the position");
-  // #s947: so does a touch glide, on a page that asked the engine for one; the app shell keeps its
-  // own (`Viewport`), and the glide's still test asks the input half alone, or it would wait on itself.
+  // #s947: so does a touch glide, on a page that asked the engine for one, as both pages do since
+  // #s984; the glide's still test asks the input half alone, or it would wait on itself.
   assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| \(this\.glides && this\.touchGlide\);/, "…and a touch glide where the page asked for it");
   assert.match(src, /readerMoving\(\) \{\n    return this\.touching > 0 \|\| this\.inputOwnsPosition\(\) \|\|/, "…while the glide's own still test asks only the input");
-  assert.doesNotMatch(vpSrc, /touchGlide:/, "the app shell keeps its own glide and does not ask the engine for one");
+  // #s984: the app shell asks the engine for its glide, a finger counting only where it landed in
+  // the transcript: its own copy counted every finger on the glass, so a thumb resting on the
+  // session list held a glide the transcript's finger had begun. It keeps no copy of its own.
+  assert.match(vpSrc, /\n        touchGlide: target => target instanceof Node && scroller\.contains\(target\),\n/, "the app shell asks the engine for its glide, a finger counting where it landed in the transcript");
+  assert.doesNotMatch(vpSrc, /touches\.length|addEventListener\("touch|readerMoving\(\) \{|whenStill\(fn\) \{|checkStill\(\) \{|absorbCorrections\(\) \{/, "…and keeps no copy of the glide of its own");
+  {
+    // A session gone mid-glide takes its heading with it (`glideEdge`, #s961), which only the
+    // glide's own end forgets (`settleDebt`): kept, the next session's first glide measured its first
+    // heading from the old session's offset (#s984, from the review of #s978).
+    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
+    Viewport.prototype.cancelStill.call(gone);
+    assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.padDebt, gone.glideEdge], [0, false, 0, null], "a session gone mid-glide leaves no waiter, no glide, no debt and no heading behind");
+  }
   // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
   // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
   // finger that pans the document starts a glide.
@@ -4490,8 +4502,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Under #s957 a phone's side list is a fixed layer that scrolls as a whole, its turn list inside
   // not at all, so the test walks out to the first box that really scrolls, the layer included.
   assert.match(exportSrc, /var PAN_BOXES = "#turnlist, #sidebar, #taskpanel \.tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu";\n\s*function pansDocument\(t\) \{\n\s*if \(!\(t instanceof Element\)\) return true;\n\s*if \(t\.closest\("\.lb-stage"\)\) return false;\n\s*for \(var box = t\.closest\(PAN_BOXES\); box; box = box\.parentElement && box\.parentElement\.closest\(PAN_BOXES\)\) \{\n\s*var o = getComputedStyle\(box\)\.overflowY;\n\s*if \(\(o === "auto" \|\| o === "scroll"\) && box\.scrollHeight > box\.clientHeight\) return false;\n\s*\}\n\s*return true;\n\s*\}/, "…left out only for the boxes that scroll, while they have more to show, and the image view");
-  // #s955: one pair of still timings for both pages' glides.
-  assert.match(vpSrc, /\nconst STILL_MS = GLIDE_STILL_MS;\nconst STILL_READ_MS = GLIDE_STILL_READ_MS;\n/, "the app shell's still timings are the engine's");
+  // #s955: one pair of still timings for both pages' glides, the engine's, since #s984 read by the
+  // engine's glide alone.
+  assert.doesNotMatch(vpSrc, /STILL_MS|STILL_READ_MS/, "the app shell keeps no still timings of its own");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\); this\.trace\("tail:deferred", \{\}\); return "deferred"; \}/, "…so a placement on the TAIL waits for them to rest (#165), and for the event of a move a transaction met unheard (#s481) — an anchor or a model position is written at once, since #196 stage 2: the correction it carries is the engine's own displacement, computed where the reader is now, and withholding it IS the displacement (#180)");
   assert.match(src, /rest\(\) \{\n    if \(this\.dragging\) return;[^\n]*\n    if \(this\.readerOwnsPosition\(\)\) \{ this\.armRest\(\); return; \}/, "…and the one timer re-arms while they are still moving");
   assert.match(src, /this\.dragging = false;\n(?:\s*\/\/.*\n)*\s*this\.updateWindow\(\);/, "a drag ends in the model's own reset — the offset names a record, not the position from before the drag");

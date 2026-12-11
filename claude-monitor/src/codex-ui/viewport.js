@@ -2,7 +2,7 @@ import { clampPrompts, renderUnit } from "./components.js";
 // The window's arithmetic — the sums, the search, the ranges, the pads, the anchor correction,
 // the follow rule — is the shared module's (#107, html/shared/virtual-window.js): one set of
 // scroll rules for both pages. What reads layout and what writes the DOM stays here.
-import { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, VirtualWindow, elementFrame, mountEverythingRequested } from "./shared/virtual-window.js";
+import { VirtualWindow, elementFrame, mountEverythingRequested } from "./shared/virtual-window.js";
 import { renderMermaid } from "./shared/mermaid.js";
 import { placeholderUnit } from "./view-model.js";
 import { backend } from "./backend.js";
@@ -58,13 +58,6 @@ const OVERSCAN = 1500;
 const HOLD_SLACK = 80;
 const ACQUIRE_SLACK = 2;
 const USER_INTENT_MS = 320;
-// #340: how long the view must go without a scroll event before it may be still, and how far apart
-// the two reads that confirm it are: the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`, one
-// pair for both pages' glides (#s955). A fling on iOS goes on for seconds after the finger lifts
-// with no input behind it, only scroll events, and the main thread can go 100ms without delivering
-// one while the glide carries on in the compositor, so quiet alone is not enough: two reads must agree.
-const STILL_MS = GLIDE_STILL_MS;
-const STILL_READ_MS = GLIDE_STILL_READ_MS;
 // #s759: how far below the stuck head of its process group a jump lands a record: as far as a phone
 // lands any record below the transcript's top (its `scroll-padding-top`).
 const GROUP_HEAD_GAP = 12;
@@ -117,6 +110,14 @@ export class Viewport extends VirtualWindow {
         defaultKind: "process",
         page: "app",
         version: backend().version,
+        // The touch glide (#372, #s25, #s943) is the engine's (`listenForGlides`, #s947), as on the
+        // classic page. Its listeners are the scroller's, but a touch's `touches` lists every finger
+        // on the glass, so a finger counts only where it landed in the transcript (#s984): a thumb
+        // resting on the session list, the outline, a sheet or a menu held a glide a finger had
+        // begun on the transcript until it lifted too, as the classic page's turn list did (#s960).
+        // Its lift is still heard at the window (the review of 500ae62b, #s431), which is what keeps
+        // the count of the transcript's own fingers true.
+        touchGlide: target => target instanceof Node && scroller.contains(target),
       });
     } finally { if (own) globalThis.addEventListener = add; else delete globalThis.addEventListener; }
     this.scroller = scroller;
@@ -136,51 +137,6 @@ export class Viewport extends VirtualWindow {
     this.windowListeners = bound;
     this.life = new AbortController();
     addEventListener("pagehide", () => this.remember(), { signal: this.life.signal });
-    // #340: whether the view is still moving, by ANY means — a scroll event of any kind, or a
-    // finger on the glass — for `whenStill`. This page keeps its own copy of the glide: the
-    // engine's (`touchGlide`, #s947) serves the classic page. The two still timings are the
-    // engine's, imported (#s955).
-    this.lastScrollAt = -1e9;
-    this.touching = 0;
-    this.stillWaiters = [];
-    this.stillTimer = 0;
-    // `touching` counts every finger on the glass (`touches`), so every touch's end is heard: at the
-    // window, wherever it began (a thumb resting on the session list that lifts last, the review of
-    // 500ae62b), and on the element it began on too. A touch's events go to that element wherever it
-    // is by then, and one the page redraws under the finger (the live turn, growing) is out of the
-    // page, so its touchend reaches neither the scroller nor the window: `touching` stayed 1, the
-    // tail waited for good and the view went blank (#s431, the iOS Simulator walk). A touch heard
-    // twice sets the same count. The same listener is never added to an element twice, so each keeps
-    // two at most, and they go with it: no signal, which would hold every element touched until the
-    // view is unmounted.
-    const touchEnded = event => { this.touching = event.touches.length; this.lastScrollAt = performance.now(); };
-    scroller.addEventListener("touchstart", event => {
-      touchEnded(event);
-      const target = event.target;
-      if (target && target !== scroller && target.addEventListener) {
-        for (const type of ["touchend", "touchcancel"]) target.addEventListener(type, touchEnded, { passive: true });
-      }
-    }, { passive: true, capture: true });
-    for (const type of ["touchend", "touchcancel"]) addEventListener(type, touchEnded, { passive: true, capture: true, signal: this.life.signal });
-    // #372: a TOUCH glide — from the finger moving until the view is still again. While it lasts
-    // the engine absorbs its corrections into the top pad instead of writing the offset (a write
-    // into an iOS glide does not stick); once still, the debt is settled with one write. A wheel or
-    // a key is the desktop's own input, whose momentum honours a write: it ends the touch glide.
-    this.touchGlide = false;
-    // #s25: the glide begins when the finger MOVES, never at the touch: a TAP is not a glide. It
-    // used to begin at `touchstart`, so a tap on a file reference opened this window, and the
-    // layout change of the pane it opened was absorbed or yielded inside it — the reader re-taken
-    // around an offset that meant nothing, several turns back once the pane closed (the owner's
-    // export: turn 40's anchor became turn 33's). A fling always moves the finger first.
-    scroller.addEventListener("touchmove", () => {
-      if (this.touchGlide) return;
-      this.touchGlide = true;
-      // Still: the absorbed corrections are written back (one write, which sticks now), then
-      // whatever waited for the reader to rest runs — the estimates first (#194).
-      this.whenStill(() => { this.touchGlide = false; this.settleDebt(); this.rest(); });
-    }, { passive: true, capture: true });
-    scroller.addEventListener("wheel", () => { this.touchGlide = false; }, { passive: true, capture: true });
-    addEventListener("keydown", () => { this.touchGlide = false; }, { capture: true, signal: this.life.signal });
   }
 
   /** The view is unmounted (#s429 stage 7): everything the engine and this page started outside the
@@ -202,85 +158,17 @@ export class Viewport extends VirtualWindow {
     for (const name of ["updateWindow", "rest", "remember", "measureNow", "displaced", "transact", "checkStill", "scheduleRemember"]) this[name] = () => {};
   }
 
-  /** #372: the engine asks before a correction whether a write would stick; during a touch glide
-   *  it would not, and the glide begins at the finger's first move (#s943). Under a moving finger
-   *  iOS's pan sets the offset from where the drag began at its next move, so a write there was
-   *  lost too: on the #s911 walk 21 of 60 slow drags moved the page by exactly what a unit mounted
-   *  above changed the sums, and the engine took the moved offset as the reader's. The debt is
-   *  settled once the view is still, after the lift. (I14, where the engine does not place at all,
-   *  is the held scrollbar thumb, not a finger on the content.) */
-  absorbCorrections() {
-    return this.touchGlide;
-  }
-
-  /** #372: a touch glide is the reader moving the view, though no input stands behind it — so what
-   *  waits for them to rest waits for it too: the sums taking a moved estimate (#194), which on the
-   *  owner's export shifted the page by tens of thousands of pixels in one transaction mid-glide.
-   *  The engine's own clock sees only input; the glide's end is `whenStill`'s, which runs `rest`. */
-  readerOwnsPosition() {
-    return super.readerOwnsPosition() || this.touchGlide;
-  }
-
-  /** #s886: so a move of the offset across a relayout made while a glide carries on is the reader's,
-   *  though their last touch came before `P` was read. */
-  movedByReader(position) {
-    return super.movedByReader(position) || this.touchGlide;
-  }
-
-  /** The rest timer re-arms from the last input, which a glide has none of: during a touch glide
-   *  it would spin. `whenStill` runs `rest` when the glide ends instead. */
-  armRest() {
-    if (this.touchGlide) return;
-    super.armRest();
-  }
-
-  /** #340: every scroll event, of any kind, is the view moving — noted on the way through to the
-   *  engine's own handler (the one scroll listener, the engine's). */
-  onScroll(event) {
-    this.lastScrollAt = performance.now();
-    super.onScroll(event);
-  }
-
-  /** #340: is the view moving under the reader — a finger down, their input within the intent
-   *  window, or a scroll event within `STILL_MS`? The last is what the engine's own rest clock
-   *  cannot see: on iOS a fling glides on for seconds after the finger lifts, and a scroll offset
-   *  written into it does not stick — the glide carries on from its own position, and the write can
-   *  surface later, out of order. The owner's export (2026-09-30) shows a head landing written into
-   *  such a glide, read back 8ms later as the reader at turn 4, and a bounce to turn 82. */
-  readerMoving() {
-    // The ENGINE's clock, not this page's `readerOwnsPosition`: that one includes the touch glide,
-    // whose end is decided here — asking it would wait on itself.
-    return this.touching > 0 || super.readerOwnsPosition() || performance.now() - this.lastScrollAt < STILL_MS;
-  }
-
-  /** #340: run `fn` once the view is still — `readerMoving` false, and two reads of the offset
-   *  `STILL_READ_MS` apart agreeing with no scroll event between them. */
-  whenStill(fn) {
-    this.stillWaiters.push(fn);
-    this.checkStill();
-  }
-
-  checkStill() {
-    clearTimeout(this.stillTimer);
-    if (!this.stillWaiters.length) return;
-    if (this.readerMoving()) { this.stillTimer = setTimeout(() => this.checkStill(), STILL_MS / 2); return; }
-    const top = this.scroller.scrollTop, seen = this.lastScrollAt;
-    this.stillTimer = setTimeout(() => {
-      if (this.scroller.scrollTop !== top || this.lastScrollAt !== seen || this.readerMoving()) { this.checkStill(); return; }
-      const waiters = this.stillWaiters;
-      this.stillWaiters = [];
-      for (const waiter of waiters) waiter();
-    }, STILL_READ_MS);
-  }
-
   /** Drop whatever waits for stillness — the session it was for is gone. */
   cancelStill() {
     clearTimeout(this.stillTimer);
     this.stillWaiters = [];
     // #372: the session the glide's debt belonged to is gone too; the next records change lays the
-    // pads out afresh.
+    // pads out afresh. So is the heading it kept an edge for (#s961), which only the glide's own end
+    // forgets (`settleDebt`): kept, the next session's first glide took it as its own and measured
+    // its first heading from the old session's offset (#s984, from the review of #s978).
     this.touchGlide = false;
     this.padDebt = 0;
+    this.glideEdge = null;
   }
 
   // ── what a unit is, for the engine ──────────────────────────────────────

@@ -84,8 +84,9 @@ during the glide keeps the edge as well, for an append or a run rewritten in pla
 (`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
 command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
 mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
-has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), where
-the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
+has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), and the
+app shell has asked the engine for it too since #s984, in place of its own copy in `Viewport`:
+`a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the
 window's first unit never comes back down during an upward drag, is held apart on the same drags by
 `a_phone_slow_drag_keeps_the_classic_page_first_unit` (#s961): with the transcript a phone's
@@ -105,7 +106,12 @@ only the fingers that test lets pan, each judged once where it lands (#s960): it
 finger on the glass, so one resting on the turn list held a glide another finger had begun on the
 transcript until it lifted too
 (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`, whose drag carries the
-resting finger in every event's `touches` through `window.__heldTouches`). The drag helper's
+resting finger in every event's `touches` through `window.__heldTouches`). The app shell's frame is
+the transcript, so its test is only whether a finger landed in it (#s984): its own copy of the glide
+counted every finger, and a thumb resting on the session list held a glide the transcript's finger
+had begun (`a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_glide`, on an
+iPad sideways, where the list is a column). That thumb's lift is still heard at the window (#s431),
+though it no longer counts. The drag helper's
 finger lands on the unit it measures, since the window's middle can fall on the side list (it did
 upright on a phone, before #s957). Both
 glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a

@@ -598,11 +598,11 @@ class VirtualWindow {
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
     for (const type of ["pointerup", "pointercancel", "mouseup"]) addEventListener(type, () => this.endDrag(), { passive: true, capture: true });
     addEventListener("blur", () => this.endDrag());
-    // #s947: the touch glide, for a page that asks for it (`touchGlide`). The app shell keeps its own
-    // copy in its `Viewport` (#372, #s943) and does not ask, so every method below that reads the
-    // glide reads it only where `glides` is set, and means for that page what it always did.
-    // `touchGlide` may be a test of a touch's target (#s955): only a finger moving what the frame
-    // scrolls starts a glide, where the frame's listeners hear more than that.
+    // #s947: the touch glide, for a page that asks for it (`touchGlide`). Both pages ask (the app
+    // shell since #s984, in place of its own copy in its `Viewport`, #372, #s943); every method below
+    // that reads the glide still reads it only where `glides` is set. `touchGlide` may be a test of a
+    // touch's target (#s955): only a finger moving what the frame scrolls starts a glide, and only
+    // such fingers are counted, where a touch's `touches` lists every finger on the glass.
     this.glides = !!touchGlide;
     this.glidesFrom = typeof touchGlide === "function" ? touchGlide : () => true;
     if (this.glides) this.listenForGlides();
