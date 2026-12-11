@@ -1691,6 +1691,114 @@ fn classic_page_a_phone_search_step_moves_a_hit_from_under_the_keyboard() {
     );
 }
 
+/// The keyboard fixture with a third hit at the very foot of the session: the last record is a
+/// long answer ending in "needle omega", so at the page's end its mark sits in the last few lines,
+/// under a keyboard that leaves 376px, and nothing can scroll it higher. The answer is taller than
+/// the phone, so a page opening at its tail has every hit record starting above the view and the
+/// first step enters at the first hit.
+fn keyboard_search_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 61u64;
+    let mut pair = |ask: &str, answer: &str| {
+        transcript += &user_at(ask, &now_minus(at));
+        transcript += &assistant_at(answer, &now_minus(at - 1));
+        at -= 2;
+    };
+    pair("the first one", "needle alpha is here.");
+    pair(
+        "the second one",
+        &format!("{}needle bravo is here.", "plain words. ".repeat(40)),
+    );
+    for k in 0..12 {
+        pair(
+            &format!("filler {k}"),
+            &"plain words after the hits. ".repeat(6),
+        );
+    }
+    pair(
+        "the last one",
+        &format!("{}needle omega", "plain words at the end. ".repeat(120)),
+    );
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 27,
+    }
+}
+
+/// On a phone with the keyboard up, a search step onto a hit that stays under the keyboard at the
+/// page's end puts the keyboard down (#s996, the owner's choice on #s999). The page cannot scroll
+/// past its end, and iOS keeps `innerHeight` at the whole window until the reader drags, so no
+/// landing can lift a hit in the session's last lines above a keyboard that leaves 376px: the step
+/// blurs the search field instead, and the hit shows. Mid-page the landing lifts the hit (#s1000),
+/// so there the keyboard stays: the first two steps hold that, the second onto a hit mounted under
+/// the keyboard before its step, where a check read before the landing would blur wrongly.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end() {
+    let _serial = serial();
+    let fx = keyboard_search_end_fixture("scenario-search-keyboard-end-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    let kb = 376;
+    eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return {kb}; }} }}); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; }})()"));
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        3,
+        "the query counts its three hits"
+    );
+    // The current mark, the page's distance from its end (the engine's own bound: the document's
+    // height less the smaller of `innerHeight` and the box), and whether the field holds focus.
+    let current = "(function(){ var m = document.querySelector('#stream mark.hl.cur'); if (!m) return 'none'; var r = m.getBoundingClientRect(), s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q'), inner: innerHeight, visible: visualViewport.height }); })()";
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, current).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    let num = |v: &serde_json::Value, k: &str| v[k].as_i64().unwrap_or(-1);
+    for want in ["needle alpha", "needle bravo"] {
+        harness::search_next(tab, Surface::Classic);
+        settle();
+        let landed = read();
+        assert_eq!(landed["text"], want, "the step lands {want}: {landed}");
+        let (top, bottom) = (num(&landed, "top"), num(&landed, "bottom"));
+        assert!(
+            top >= 0 && bottom <= kb,
+            "mid-page the step lifts {want} above the keyboard: its mark at {top}..{bottom}, the \
+             visible part 0..{kb} ({landed})"
+        );
+        assert_eq!(
+            landed["focused"], true,
+            "mid-page the step keeps the keyboard up: the search field lost focus landing {want} \
+             ({landed})"
+        );
+    }
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = read();
+    assert_eq!(
+        landed["text"], "needle omega",
+        "the third step lands the last hit: {landed}"
+    );
+    let (bottom, gap) = (num(&landed, "bottom"), num(&landed, "gap"));
+    assert!(
+        (0..=1).contains(&gap),
+        "setup: the page sits at its end on the last hit, got {gap}px short of it ({landed})"
+    );
+    assert!(
+        bottom > kb,
+        "setup: at the page's end \"needle omega\" stays under the {kb}px visible part, got its \
+         mark's bottom at {bottom} ({landed})"
+    );
+    assert_eq!(
+        landed["focused"], false,
+        "the step left the keyboard up over \"needle omega\", hidden under it at the page's end: \
+         the search field kept focus ({landed})"
+    );
+}
+
 /// A fixture whose tail holds a slash command whose output carries terminal styling — the dim
 /// pair Claude Code really writes around `/compact`'s line (#130).
 fn fixture_styled_command(name: &str) -> Fixture {
