@@ -110,10 +110,16 @@ reader's step (the keys, `setMono`, or a block's own A− A+, `stepBlockSize`), 
 the engine's `sizeStepped`, which measures at once with `rescale`: the share of the record above the
 view is kept at its new height, as for a width change (`rescaled`, #s913), since a pane's lines take
 height in proportion to the size. Wrapping and a text size keep the line as before, as they do not
-reflow a record in proportion. The app shell's code lines keep their pitch across a size step
-(3549px at 12px and at 11.5px), so nothing moves there. `classic_page_a_code_size_step_keeps_the_reader_in_place`
-and its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
-reader halfway down, and the reply's line across the pane's own minus.
+reflow a record in proportion. The scaling is exact when the pane is the whole row; with other text
+in the row it is off by at most what the step changed. The step is also a fresh layout (`relaid`):
+near a session's end the browser pulls the offset back as the page loses height, and a size key is
+no move of the reader's, so that pull is not added to the placement (added, it carried the reply
+90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
+across a size step (3549px at 12px and at 11.5px), so nothing moves there; long lines that wrap anew
+at the new size were not measured. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
+its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
+reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
+the reply after a Read's output.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is

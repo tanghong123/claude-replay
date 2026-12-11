@@ -1689,10 +1689,13 @@ class VirtualWindow {
    *  with the reader's share of the record they are inside kept at its new height (`rescaled`, as
    *  for a width change): a pane's lines take height in proportion to the size. Held by its top as
    *  before, a pane whose foot alone was on screen kept a line 3000px above the view, and the
-   *  minus key carried the reply below it 160px up and out of sight. */
+   *  minus key carried the reply below it 160px up and out of sight. The page was laid out anew
+   *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
+   *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
+   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
   sizeStepped() {
     if (!this.laidOut()) { this.wasHidden = true; return; }
-    this.transact("measure", { spontaneous: true, measure: true, rescale: true });
+    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true });
   }
 
   /** Whether the scroller has a box (#s464). A host can hide the view, and a hidden scroller lays
