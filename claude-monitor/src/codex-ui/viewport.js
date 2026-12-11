@@ -493,6 +493,10 @@ export class Viewport extends VirtualWindow {
     // the turn fills under the landing; a record inside one needs its row and the folds around it,
     // which only the real unit has.
     if (index < 0 || this.units[index].type === "pending") return false;
+    // The top (#s967, `goToTop`): the unit at the run's start, at the scroller's very top
+    // (`contentTop`, where the run starts at offset 0), whatever kind it is. Nothing is opened and
+    // no row is needed, so a placeholder is a place to land too: it keeps its top while it fills.
+    if (reveal === "top") return this.jumpTo({ index, top: this.contentTop() }, { intent: true, pin });
     if (this.placeholderAt(index) && !(reveal === "turn" && this.units[index].type === "user")) return false;
     // Outline navigation reveals one deliberate level of context. A turn opens its following
     // process list (including progressive items), while a task/agent/search hit additionally
