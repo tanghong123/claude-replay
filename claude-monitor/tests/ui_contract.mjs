@@ -4385,6 +4385,35 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     finger(sh - box - 40);
     assert.equal(vw.following, true, "a follower's move down within the hold of the box's end keeps following, zoomed in: its end is still the box's (#s989)");
   }
+  {
+    // The Simulator walk of the furthest-end rule (run fz3-p5): fingers spread at the foot of the
+    // screen. On the pinch's first scroll event the visual viewport's bottom stayed on the document's
+    // end: scale 1.0573, `innerHeight` 675 (714 / 1.0573), the offset at 56687 with the box 714 and
+    // `scrollHeight` 57363 (gap -38), so the offset could go 1px further, within the 2px acquire. Where
+    // the fingers are decides that reach (15 to 44 high on the screen, 5 mid, 1 at the foot), so only
+    // the fingers tell a pinch from a scroll to the end.
+    const shp = 57363, inner = 675;
+    const at = { top: 56687 };
+    const make = fields => Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => at.top, scrollHeight: () => shp, clientHeight: () => box, maxTop: () => shp - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: 56600,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const scroll = vw => { vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    const pinch = make({ pinching: true });
+    scroll(pinch);
+    assert.equal(pinch.following, false, "a pinch at the foot of the screen, its first scroll 1px short of the furthest end, acquires nothing (#s989, fz3-p5)");
+    const finger = make({ pinching: false });
+    scroll(finger);
+    assert.equal(finger.following, true, "…where one finger's scroll to the same offset does: the reach cannot tell them apart");
+    const follower = make({ pinching: true, following: true, wrote: 56640, recentWrites: [{ top: 56640, at: performance.now() - 3000 }] });
+    scroll(follower);
+    assert.equal(follower.following, true, "…and a follower's pinch within the hold keeps following: the pinch takes away only the acquire");
+  }
   console.log("#s989 a spread at the end acquires nothing cases passed");
 }
 
