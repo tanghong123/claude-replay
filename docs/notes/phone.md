@@ -313,9 +313,12 @@ blocks' edges, their `#`, a prompt's time and `{}` and a wide code line's last l
 as the app shell's jump is a 44px control on a phone too. Its words give way and its `aria-label`
 keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
 desktop draws the pill as it was (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
-The following-live chip, in the same corner, is hidden while the control is on
-(`#newbadge.on ~ #livechip`), but the control is on only while the page does not follow, when the
-chip draws nothing anyway, so no case can see that rule.
+The following-live chip shares the corner, but the control is on only while the page does not
+follow, when the chip draws nothing, so no rule hides it (#s983). The rule that did
+(`#newbadge.on ~ #livechip`) could never be seen: across tall turns arriving while the page
+followed, and scrolls to the top with no input that the follow rule healed, the two were never on
+together, in 656 frames or at any change of either class. The same case holds that: while the page
+follows its tall arrivals, the control is never on.
 
 Two more nits from that walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
 a monospace line scrolls sideways and iOS draws no scroll bar, so it reads as cut mid-word; that is
