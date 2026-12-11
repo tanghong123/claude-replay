@@ -25957,12 +25957,14 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         std::thread::sleep(Duration::from_millis(400));
     };
-    // The chosen name as drawn: its box's width against its text's, and whether a cut shows an
+    // The chosen name as drawn: its box's width against its text's, and whether a cut draws an
     // ellipsis; and the same for each menu's label. `innerText` reads the whole name under an
-    // ellipsis, so the widths are what is measured. `free` is the row's width its shown controls
-    // and the gaps between them leave over.
+    // ellipsis, so the widths are what is measured. A cut draws one only where the text is clipped
+    // on one line by a box of its own (#s983): `text-overflow` alone reads `ellipsis` on any phone,
+    // drawn or not. `free` is the row's width its shown controls and the gaps between them leave
+    // over.
     let name_drawn = |tab: &headless_chrome::Tab| -> serde_json::Value {
-        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); var used = shown.reduce(function (s, e) { return s + e.getBoundingClientRect().width; }, 0) + (shown.length - 1) * parseFloat(getComputedStyle(row).columnGap); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, cut: getComputedStyle(l).textOverflow, free: Math.round((row.clientWidth - used) * 10) / 10, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
+        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); var used = shown.reduce(function (s, e) { return s + e.getBoundingClientRect().width; }, 0) + (shown.length - 1) * parseFloat(getComputedStyle(row).columnGap); var cs = getComputedStyle(l); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, ellipsis: cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && /nowrap|pre/.test(cs.whiteSpace) && cs.display !== 'inline', free: Math.round((row.clientWidth - used) * 10) / 10, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
     };
     let menus_whole = |n: &serde_json::Value| {
         n["menus"].as_array().is_some_and(|m| {
@@ -25981,7 +25983,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
     // About three letters (24px of 12.5px text) and an ellipsis, at the least.
     let name_keeps_its_floor = |n: &serde_json::Value| {
         let w = n["w"].as_f64().unwrap_or(0.0);
-        w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["cut"] == "ellipsis")
+        w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["ellipsis"] == true)
     };
     let clear_filter = |tab: &headless_chrome::Tab| {
         harness::eval(
@@ -26184,7 +26186,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             check_phone(&read(&tab), &format!("402×874, {name} chosen"));
             let n = name_drawn(&tab);
             assert!(
-                name_keeps_its_floor(&n) && (name_whole(&n) || n["cut"] == "ellipsis"),
+                name_keeps_its_floor(&n),
                 "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
             );
             assert!(
@@ -38459,4 +38461,159 @@ fn the_window_around_an_anchor_holds_still_with_a_peer_card_at_its_edge() {
         seen["flips"], 0,
         "the window around X keeps its first unit while the reader wheels a few pixels (knife edge {knife}): {seen}"
     );
+}
+
+/// #s983, from the review of #s976: with no filter chosen, the Filter button had no floor and the
+/// largest shrink weight on the row, so on the narrowest upright phone (375 points) a sub-agent
+/// page, its ↑ beside the button and two-digit counts on Agents, Artifacts and Tasks, cut the word
+/// first and the menus' counts stood between it and nothing. It keeps a few letters and an ellipsis,
+/// as a chosen name does, and every control of the row stays on the screen; at 402 it is whole.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_sub_agent_page_keeps_a_few_letters_of_the_word_filter() {
+    let _serial = serial();
+    const SID: &str = "39830000-0000-4000-8000-000000000983";
+    let base = harness::base("classic-phone-subagent-filter");
+    let src = base.join(format!("{SID}.jsonl"));
+    let call = |id: &str, name: &str, input: &str, result: &str, ts: &str| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        )
+    };
+    let crowded = |p: &str, agent: &str| -> String {
+        let mut t = String::new();
+        for turn in 0..10u32 {
+            let ago = u64::from(40 - turn) * 60;
+            t += &harness::user_at(
+                &format!("## Question {turn}: where should the gauge be read when the needle sits between two marks on the dial\\n\\nRead the gauge and tell me what it says, then log it."),
+                &harness::rfc3339_secs_ago(ago),
+            );
+            t += &call(
+                &format!("{p}b{turn}"),
+                "Bash",
+                "{\"command\":\"cat gauge.log\"}",
+                "gauge 12",
+                &harness::rfc3339_secs_ago(ago - 10),
+            );
+            t += &harness::assistant_at(
+                "The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in.",
+                &harness::rfc3339_secs_ago(ago - 20),
+            );
+        }
+        let ts = harness::rfc3339_secs_ago(90);
+        for g in 0..10u32 {
+            let ag = if g == 0 {
+                agent.to_string()
+            } else {
+                format!("{agent}x{g}")
+            };
+            t += &harness::agent_spawn_at(&format!("{p}ag{g}"), "Explore", &ts);
+            t += &format!("{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"{ag}\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{p}ag{g}\",\"content\":\"done\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+            t += &call(
+                &format!("{p}ar{g}"),
+                "Artifact",
+                &format!("{{\"file_path\":\"/r/gauge-deck-{g}.html\",\"description\":\"The gauge deck.\",\"favicon\":\"🧭\"}}"),
+                &format!("Published /r/gauge-deck-{g}.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f{g}\\n\\nTo update: republish the same path."),
+                &harness::rfc3339_secs_ago(80),
+            );
+        }
+        let subjects: Vec<String> = (0..12).map(|k| format!("log reading {k}")).collect();
+        for (i, subject) in subjects.iter().enumerate() {
+            let n = i + 1;
+            let ts = harness::rfc3339_secs_ago(70 - i as u64);
+            t += &format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{p}tc{i}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n\
+                 {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"{subject}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{p}tc{i}\",\"content\":\"Task #{n} created successfully: {subject}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+            );
+        }
+        t += &harness::assistant_at("The tasks are queued.", &harness::rfc3339_secs_ago(60));
+        t
+    };
+    // The parent and its sub-agent each spawn ten agents, publish ten artifacts and create twelve
+    // tasks: two-digit counts on all three menus.
+    std::fs::write(&src, crowded("p", "a983")).unwrap();
+    let child_dir = base.join(SID).join("subagents");
+    std::fs::create_dir_all(&child_dir).unwrap();
+    std::fs::write(child_dir.join("agent-a983.jsonl"), crowded("c", "a984")).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // The second row as drawn: whether ↑ is in it, the word Filter's box against its text, whether
+    // a cut draws an ellipsis (as `name_drawn` reads it), each menu's label, and the shown controls
+    // any part of which lies off the screen.
+    let row = "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'), cs = getComputedStyle(l), up = document.getElementById('btn-up'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); \
+        return { up: getComputedStyle(up).display !== 'none' && up.closest('.tbrow') === row, w: l.clientWidth, text: l.scrollWidth, ellipsis: cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && /nowrap|pre/.test(cs.whiteSpace) && cs.display !== 'inline', \
+        off: shown.filter(function (e) { var r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(function (e) { return e.id || e.className; }), \
+        ctrls: shown.map(function (e) { return (e.id || e.className) + ':' + Math.round(e.getBoundingClientRect().width * 10) / 10; }), \
+        menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return b ? b.textContent + ':' + b.clientWidth + '/' + b.scrollWidth : id + ':none'; }) }; })()";
+    for (w, h) in [(375u32, 667u32), (402, 874)] {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, w, h);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('agentnav')).display !== 'none'",
+            "the parent drawn with its Agents menu",
+            Duration::from_secs(30),
+            "document.body.className",
+        );
+        // The menu's items are written as it opens.
+        harness::eval(&tab, "document.getElementById('btn-agents').click(); 'ok'");
+        harness::until(
+            &tab,
+            "!!document.querySelector('a.agent-item')",
+            "the parent's sub-agents listed",
+            Duration::from_secs(10),
+            "document.getElementById('agentitems').innerHTML.slice(0, 200)",
+        );
+        let href = harness::eval(
+            &tab,
+            "document.querySelector('a.agent-item').getAttribute('href')",
+        );
+        assert!(
+            href.as_str().is_some_and(|h| h.starts_with("?session=")),
+            "the parent links its sub-agent's page: {href}"
+        );
+        harness::eval(&tab, &format!("location.assign({href}); 'ok'"));
+        harness::until(
+            &tab,
+            "location.search.indexOf('session=') >= 0 && getComputedStyle(document.getElementById('btn-up')).display !== 'none' && document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('tasknav')).display !== 'none'",
+            "the sub-agent page with its way up and its menus",
+            Duration::from_secs(30),
+            "location.search + ' | ' + document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        let n = harness::probe(&tab, row);
+        let at = format!("{w}×{h}, a sub-agent page: {n}");
+        assert!(
+            n["up"] == true
+                && n["menus"].as_array().is_some_and(|m| m.len() == 3
+                    && m.iter().all(|x| {
+                        x.as_str()
+                            .is_some_and(|s| s.chars().filter(char::is_ascii_digit).count() >= 2)
+                    })),
+            "the row holds ↑ and two-digit counts on all three menus, or this proves nothing: {at}"
+        );
+        let lw = n["w"].as_f64().unwrap_or(0.0);
+        let whole = lw > 0.0 && lw + 0.5 >= n["text"].as_f64().unwrap_or(999.0);
+        if w == 375 {
+            assert!(
+                lw >= 24.0 && (whole || n["ellipsis"] == true),
+                "on a phone the word Filter keeps a few letters and an ellipsis, chosen or not: {at}"
+            );
+        } else {
+            assert!(whole, "with room, the word Filter is whole: {at}");
+        }
+        assert!(
+            n["off"].as_array().is_some_and(|o| o.is_empty()),
+            "every control of the row is on the screen: {at}"
+        );
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&base);
 }
