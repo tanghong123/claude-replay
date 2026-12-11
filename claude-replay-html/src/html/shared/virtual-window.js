@@ -1801,6 +1801,7 @@ class VirtualWindow {
     // `[from, to)` is redrawn, and nothing moves in the index space.
     let moved = null;
     let bounded = null;
+    let rewrote = Infinity;
     return this.transact("records", {
       mutate: () => {
         // The delta's shape for the history (design/viewport-history.md §2.3): the count and the
@@ -1812,6 +1813,7 @@ class VirtualWindow {
         const shaped = result != null && typeof result === "object";
         const from = shaped ? result.from : result;
         const first = from == null ? Infinity : from;
+        rewrote = first;
         if (shaped && result.shift) moved = { from: first, shift: result.shift, renamed: result.renamed || null };
         if (shaped && result.to != null && !result.shift) bounded = { from: first, to: Math.max(first, result.to) };
         this.pendingDelta = { count0, count1: this.count, from: Math.min(first, count0), tail0 };
@@ -1821,7 +1823,16 @@ class VirtualWindow {
       },
       translate: p0 => (moved ? this.shiftPosition(p0, moved.from, moved.shift, moved.renamed) : p0),
       dirtyFrom: from => bounded || from,
-      range: p0 => this.count ? this.rangeFor(p0) : { lo: 0, hi: 0 },
+      // #s978: during a touch glide the edge it heads toward is kept here as in a scroll update
+      // (`leadingEdge`): a records change mid-glide that trimmed it had the glide mount it again at
+      // its next move. Only where every mounted index still names what it did: an append, or a run
+      // rewritten in place. A prepend renumbers the window, and a rewrite from inside it may have
+      // replaced what it held, so those take the plain window.
+      range: p0 => {
+        if (!this.count) return { lo: 0, hi: 0 };
+        const range = this.rangeFor(p0);
+        return moved || (!bounded && rewrote < this.hi) ? range : this.leadingEdge(range);
+      },
       // The records it brings in count at the bottom before the mount takes them in (#s755).
       holdGrowth: true,
       after,

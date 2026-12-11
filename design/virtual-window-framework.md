@@ -539,8 +539,17 @@ the tail waited for good, #s431), and while it lasts:
   turning only when the offset comes back `GLIDE_TURN_PX` (24) from there. Taken from the offset's
   last move, a 3px read against a downward fling (a Simulator walk, as a live record arrived) kept
   the first unit for one update and let the last go
-  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`). The edge behind trims as
-  ever, so the window stays bounded. The glide's end mounts nothing (`settle` places, it chooses no
+  (`classic_page_a_downward_glide_keeps_its_last_unit`, `app_shell_…`). A records change during the
+  glide keeps the edge too (#s978, `leadingEdge`, applying the heading the updates sampled): with the
+  plain window it gave the kept units back at each record that arrived, for the glide to mount them
+  again (`…_a_record_in_a_downward_glide_keeps_its_last_unit`). Only for an append or a run rewritten
+  in place, which leave every mounted index naming what it did; a prepend (`{from, shift}`) and a
+  rewrite from inside the window take the plain window. A command's landing takes its own window,
+  the destination's: the reader asked for that place, the glide's heading says nothing about it, and
+  a jump far off would not overlap the mounted window anyway. A remeasure takes the plain window
+  too: it rebuilds and measures every mounted unit at the new width, so a kept edge saves no measure
+  and would be one sized for the old width. The edge behind trims as ever, so the window stays
+  bounded. The glide's end mounts nothing (`settle` places, it chooses no
   range), so the window stays as the glide left it until the next transaction that chooses one: the
   estimates or the tail that waited for the glide, else the next scroll update;
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
