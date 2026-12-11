@@ -11505,6 +11505,52 @@ fn fixture_nested_records(name: &str) -> Fixture {
     }
 }
 
+/// `fixture_nested_records` with nothing before its act record: the session opens with the three
+/// tool calls, so the act record is the document's first, right under the classic page's turn bar
+/// in its place, and a tail of turns follows it, tall enough to scroll as there.
+fn fixture_nested_records_first(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = String::new();
+    for i in 1..=3 {
+        transcript += &tool_open_at(&format!("nt{i}"), &now_minus(236 - i * 2));
+        transcript += &tool_result_lines(&format!("nt{i}"), 40, &now_minus(235 - i * 2));
+    }
+    transcript += &assistant_at("answer 0: all three done", &now_minus(220));
+    for i in 1..=24 {
+        transcript += &user_at(
+            &format!("question {i}: keep going with more prose to push the tail well clear"),
+            &now_minus(216 - (i as u64 - 1) * 8),
+        );
+        transcript += &assistant_at(
+            &format!(
+                "answer {i}: {}",
+                "more text to make the tail tall. ".repeat(24)
+            ),
+            &now_minus(214 - (i as u64 - 1) * 8),
+        );
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 24,
+    }
+}
+
+/// Where collapse-all is pressed to fold the act record to end: under the band's top half (on the
+/// classic page the fixed top bar), or between the top bar's bottom and the band's, under the
+/// classic page's stuck turn bar alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FoldEnd {
+    UnderTheBand,
+    UnderTheTurnBar,
+}
+
+/// The classic page's bars as the reader sees them: the fixed top bar's bottom, and the turn bar's
+/// top and bottom, which it is stuck under while its top is at the top bar's bottom.
+const CLASSIC_BARS_JS: &str = "(function(){ var b = document.getElementById('topbar').getBoundingClientRect(), s = document.getElementById('stickybar').getBoundingClientRect(); return { edge: Math.round(b.bottom), top: Math.round(s.top), bottom: Math.round(s.bottom), height: Math.round(s.height), stuck: s.height > 0 && s.top <= b.bottom + 1 }; })()";
+
 /// #176. The engine's anchor has TWO levels — the mounted item, then the first
 /// `[data-block-index]` inside it — and it holds the reader by that inner element's screen
 /// position. A mounted item is one record on the classic page and a whole unit on the app shell,
@@ -12381,6 +12427,7 @@ fn app_shell_expand_all_keeps_the_record_below_one_under_the_bar() {
 fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
     tab: &headless_chrome::Tab,
     surface: Surface,
+    end: FoldEnd,
 ) {
     let (scope, kids, _parked) = park_inside_a_nested_record(tab, surface);
     press_collapse_all(tab, surface);
@@ -12393,7 +12440,20 @@ fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
         "{surface:?}: a bar covers the view's top, and the act record folds to its head: {folded}"
     );
     press_expand_all(tab, surface);
-    let want = (band / 2.0 - h).round();
+    // What the bars cover with the turn bar stuck, and where the folded record is to end. On the
+    // classic page under the turn bar both come from the bars themselves: the band read where the
+    // turn bar is in its place (as after the first collapse-all here) is what that case is about.
+    let (cover, end_y) = match (surface, end) {
+        (_, FoldEnd::UnderTheBand) => (band, band / 2.0),
+        (Surface::Classic, FoldEnd::UnderTheTurnBar) => {
+            let bars = harness::probe(tab, CLASSIC_BARS_JS);
+            let edge = bars["edge"].as_f64().unwrap_or(f64::NAN);
+            let height = bars["height"].as_f64().unwrap_or(0.0);
+            (edge + height, edge + height * 0.6)
+        }
+        (_, FoldEnd::UnderTheTurnBar) => (band, band - 12.0),
+    };
+    let want = (end_y - h).round();
     let at = scroll_until(
         tab,
         surface,
@@ -12406,7 +12466,7 @@ fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
     // Folded at this top it ends under the bar, below the scroller's top, and it lost more than lay
     // above the band's edge: it folded under the reader.
     assert!(
-        (top - want).abs() <= 2.0 && top + h > 2.0 && top + h <= band - 2.0 && open_h - h >= band - top,
+        (top - want).abs() <= 2.0 && top + h > 2.0 && top + h <= cover - 2.0 && open_h - h >= cover - top,
         "{surface:?}: the reader inside the open act record, its top where the folded record will end under the bar ({want} + {h}): {at}"
     );
     let held = landing_held(tab);
@@ -12414,11 +12474,25 @@ fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
         held["inputs"].as_array().map(|a| !a.is_empty()) == Some(true),
         "{surface:?}: the reader's own wheel brought it there, so no landing holds the view: {held}"
     );
+    // Under the classic page's turn bar alone, the fold's end lies below the top bar's bottom while
+    // the turn bar is stuck under it: there a band read from whether the bar is stuck says one
+    // thing before the landing and another after it, once the head landing below the bar has put the
+    // session's first record, and the bar above it, back in place.
+    let classic_turn_bar = surface == Surface::Classic && end == FoldEnd::UnderTheTurnBar;
+    if classic_turn_bar {
+        let bars = harness::probe(tab, CLASSIC_BARS_JS);
+        let edge = bars["edge"].as_f64().unwrap_or(f64::NAN);
+        assert!(
+            bars["stuck"] == true && top + h > edge + 2.0 && top + h <= cover - 2.0,
+            "{surface:?}: the folded record will end under the stuck turn bar, below the top bar ({top} + {h}): {bars} {at}"
+        );
+    }
     let before = violations(tab).len();
     press_collapse_all(tab, surface);
     let (hidden, landed) = folded_record(tab, surface, &scope, &kids);
     let new: Vec<_> = violations(tab).into_iter().skip(before).collect();
-    eprintln!("{surface:?} #s986 fold under the bar: before {at} ({held}); after collapse-all: tool calls {hidden}, the record {landed}; new violations {new:?}");
+    let bars_after = classic_turn_bar.then(|| harness::probe(tab, CLASSIC_BARS_JS));
+    eprintln!("{surface:?} {end:?} #s986 fold under the bar: before {at} ({held}); after collapse-all: tool calls {hidden}, the record {landed}, the bars {bars_after:?}; new violations {new:?}");
     assert!(
         new.iter().all(|v| v["rule"] != "I7"),
         "{surface:?}: collapse-all reports no I7: {new:?}"
@@ -12427,6 +12501,13 @@ fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
         on_the_line(&hidden, &landed),
         "{surface:?}: the record folded to end under the bar shows its head on the page's line, in sight: {landed} (its calls after: {hidden}; before {at})"
     );
+    if let Some(bars) = bars_after {
+        assert!(
+            bars["stuck"] == false,
+            "{surface:?}: the landing put the turn bar back in its place above the session's first \
+             record, or this case tests nothing: {bars} {landed}"
+        );
+    }
 }
 
 #[test]
@@ -12435,7 +12516,11 @@ fn classic_page_collapse_all_folds_a_record_to_end_under_the_bar() {
     let _serial = serial();
     let fx = fixture_nested_records("scenario-under-bar-fold-classic");
     let page = open(Surface::Classic, &fx, 0);
-    scenario_collapse_all_folds_a_record_to_end_under_the_bar(&page.tab, Surface::Classic);
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(
+        &page.tab,
+        Surface::Classic,
+        FoldEnd::UnderTheBand,
+    );
 }
 
 #[test]
@@ -12444,7 +12529,49 @@ fn app_shell_collapse_all_folds_a_record_to_end_under_the_bar() {
     let _serial = serial();
     let fx = fixture_nested_records("scenario-under-bar-fold-app");
     let page = open(Surface::AppShell, &fx, 3982);
-    scenario_collapse_all_folds_a_record_to_end_under_the_bar(&page.tab, Surface::AppShell);
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(
+        &page.tab,
+        Surface::AppShell,
+        FoldEnd::UnderTheBand,
+    );
+}
+
+/// The review of 4f087f90: the classic page counted its turn bar only while it was stuck, so with
+/// the session's first record folded under the reader the band was the bar's bottom before the
+/// write and the top bar's after it, once the head landing below the bar put the bar back in its
+/// place: two answers about one fold, an I7, and a landing that kept the head where the bar hides it.
+/// Today `#stream`'s 16px margin keeps the bar stuck over a first record landed at `GOTO_Y`
+/// (78 + 33 + 16 > 120), so the case takes the margin away: it stands for any layout whose landing
+/// line is below the bar's own place, where the band must not change with the scroll.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_collapse_all_folds_the_first_record_to_end_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records_first("scenario-under-bar-fold-first-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    harness::eval(
+        &page.tab,
+        "document.getElementById('stream').style.marginTop = '0px'; true",
+    );
+    settle();
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(
+        &page.tab,
+        Surface::Classic,
+        FoldEnd::UnderTheTurnBar,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_collapse_all_folds_the_first_record_to_end_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records_first("scenario-under-bar-fold-first-app");
+    let page = open(Surface::AppShell, &fx, 3983);
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(
+        &page.tab,
+        Surface::AppShell,
+        FoldEnd::UnderTheTurnBar,
+    );
 }
 
 #[test]
