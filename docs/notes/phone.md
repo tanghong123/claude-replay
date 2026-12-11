@@ -297,6 +297,16 @@ nothing drawn moves. The same case holds it: at each control's centre, 2px insid
 bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
 4px), a tap hits one of them.
 
+**The classic page's jump to the bottom on a phone** (#s976): scrolled up while messages arrived,
+its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of a prompt's title in the
+land13 walk. On a phone it is a 44px control at the bottom right, the count of what arrived on its
+corner, beside the prose column (whose text ends about 351px into a 402px screen), so only the
+blocks' edges, their `#`, a prompt's time and `{}` and a wide code line's last letters pass under it,
+as the app shell's jump is a 44px control on a phone too. Its words give way and its `aria-label`
+keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
+desktop draws the pill as it was. The following-live chip, in the same corner, is not drawn while it
+is on (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
+
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one
 row (a Write inside a turn's process surface at 402px, about 311px of foot), the bar wraps to a row
