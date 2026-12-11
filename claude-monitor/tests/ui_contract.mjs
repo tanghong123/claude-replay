@@ -4925,7 +4925,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // the record after it, and its head must not be pulled 1,980px down onto them.
     assert.deepEqual(pick(item(1900, null, -1980), { ...onItem, top: -1980, height: 2000 }), ["item", -1980], "a sliver that lost less than lay above the view keeps its top (#s977)");
     assert.deepEqual(pick(item(30, null), { ...onItem, top: 12, height: undefined }), ["item", 12], "a landing on screen is kept whatever the item's height (#s977)");
-    assert.deepEqual(pick(item(30, null), { ...onItem, top: -50, height: undefined }), ["item", -50], "…and a landing read with no height (a reveal's) is not judged folded: a known gap, #s979 (#s977)");
+    assert.deepEqual(pick(item(30, null), { ...onItem, top: -50, height: undefined }), ["item", -50], "…and a landing not yet placed, which has no height, is not judged folded; once placed it has one (`readLanding`, below, #s979)");
     const lined = Object.create(VirtualWindow.prototype);
     lined.headLine = () => 120;
     assert.deepEqual(pick(item(30, hidden), inRow, lined), ["item", 120], "a page with a bar over its top lands the folded head on its own line (#s977)");
@@ -4936,6 +4936,33 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(placing(item(1000, hidden)), 1000, "…over a hidden row in an item that did not fold, the item's own top holds the reader (#s977)");
     assert.equal(placing(item(30, hidden)), 574, "…and over a folded item it puts the item's head at the view's top, not 426px above it (#s977)");
     assert.equal(placing(item(30, hidden), lined), 454, "…or at the page's line (#s977)");
+    // #s979: a held landing is read at the layout its placement left (`readLanding`), as any anchor
+    // is: its item's height, and when a row holds it, the item's own top above that row. A session
+    // reopened 426px into a 1000px record, then collapse-all, left the record's head wholly above
+    // the view, as #s977 did for an anchor the reader scrolled to.
+    const landing = over => ({ source: "anchor", key: "u5", index: 5, block: null, blockTop: 0, top: -426, at: null, commanded: true, ...over });
+    const read = (it, position, w = Object.create(VirtualWindow.prototype)) => { w.mount = { children: [it] }; w.readLanding(position); return position; };
+    const restored = read(item(1000, null), landing());
+    assert.deepEqual([restored.top, restored.height], [-426, 1000], "a landing held by its item keeps its top and takes the item's height once placed (#s979)");
+    assert.deepEqual(pick(item(30, null), restored), ["item", 0], "…so collapse-all folding its record under the reader lands the head on the page's line (#s979)");
+    // A hit revealed at -60 in row "1", the row 366px into the record.
+    const revealed = read(item(1000, shown), landing({ block: "1", blockTop: -60, top: -60 }));
+    assert.deepEqual([revealed.top, revealed.blockTop, revealed.height], [-426, -60, 1000], "a landing held by its row takes its item's own top above the row and keeps the row's line (#s979)");
+    assert.deepEqual(pick(item(30, hidden), revealed), ["item", 0], "…so a fold that hides the row lands the item's head on the line, not a sliver of it at the row's (#s979)");
+    // The placement folded it: the check after it and every later placement must keep the head there.
+    const folded = read(item(30, null, 0), landing({ height: 1000 }));
+    assert.deepEqual([folded.top, folded.block, folded.height], [0, null, 30], "a landing the placement folded is held from there by its head on the line (#s979)");
+    assert.deepEqual(pick(item(30, null, 0), folded), ["item", 0], "…and is judged there again, not put back at -426 with its new height (#s979)");
+    const foldedRow = read(item(30, hidden, 120), landing({ block: "1", blockTop: -60, top: -426, height: 1000 }), lined);
+    assert.deepEqual([foldedRow.top, foldedRow.block, foldedRow.blockTop], [120, null, 0], "…on the page's own line, and the hidden row it held is dropped (#s979)");
+    const sliver = read(item(1900, null, -1980), landing({ top: -1980, height: 2000 }));
+    assert.deepEqual([sliver.top, sliver.height], [-1980, 1900], "a landing that lost less than lay above the view keeps its top and takes its new height (#s979)");
+    // The width rescale (#s913) reads that height: a placed landing's share above the view is scaled;
+    // a row takes no height, so a landing held by one keeps its line.
+    const narrowed = (it, position) => Object.assign(Object.create(VirtualWindow.prototype), { mount: { children: [it] } }).rescaled(position);
+    assert.equal(narrowed(item(500, null), landing({ height: 1000 })).top, -213, "a placed landing's share above the view is scaled at a width change, as any anchor's is (#s979)");
+    assert.equal(narrowed(item(500, shown), landing({ block: "1", blockTop: -60, top: -426, height: 1000 })).blockTop, -60, "…and one held by its row keeps the row's line (#s979)");
+    assert.equal(narrowed(item(500, null), landing()).top, -426, "…and one not yet placed is returned as it is (#s979)");
   }
   assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
@@ -4943,7 +4970,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");
   assert.match(engine, /const smooth = !!options\.smooth \|\| this\.inFlight\(\);/, "…and a placement then is issued smooth again, toward the recomputed destination");
   // The commanded hold: kept while the anchor resolves at its index, released on the reader's signal.
-  assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); held\.width = this\.mount\.getBoundingClientRect\(\)\.width; held\.seen = performance\.now\(\); return; \}/, "a landing the reader asked for is held through every later transaction, read at its width and time as any `P` is (#s886)");
+  assert.match(engine, /if \(held && this\.anchorResolves\(held\)\) \{ this\.readLanding\(held\); held\.at = this\.inFlight\(\) \? this\.wrote\.to : this\.readTop\(\); held\.width = this\.mount\.getBoundingClientRect\(\)\.width; held\.seen = performance\.now\(\); return; \}/, "a landing the reader asked for is held through every later transaction, read at its width and time as any `P` is (#s886), and at its item's height (#s979)");
   assert.match(engine, /anchorResolves\(position\) \{\n\s*if \(position\.source !== "anchor"\) return false;/, "…never through the fallback (a held model form across measures is #191 again)");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*\/\/[^\n]*\n\s*this\.releaseHold\(\);\n\s*const at = event/, "…released by the reader's own scroll");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*this\.releaseHold\(\);\n\s*\}/, "…and by any input");
