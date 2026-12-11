@@ -136,7 +136,15 @@ Three things are the reader's, and only the reader's:
   end of a session moved the offset 119px past it while the visual viewport stayed 80px short of the
   document's end (iPhone 17 Pro, 1.79). Read against the box's end, the finger that spread acquired
   the end and the next turn carried a search hit held there off the top. A follower's gaps still read
-  the box's end, which the tail writes.
+  the box's end, which the tail writes, and so do the commanded moves above (a turn step, a jump).
+  Nor does a PINCH acquire the end, wherever it leaves the offset (`pinching`, `pinchAfter`, #s989):
+  with the fingers at the foot of the screen the zoomed view stays on the document's end, and the
+  Simulator walk's spread there read 1px short of the furthest end on its first scroll (scale 1.057).
+  Where the fingers are decides that reach (15 to 44px for a spread high on the screen, 1 at the
+  foot), so only the fingers tell a pinch from a scroll to the end. Two fingers make the gesture a
+  pinch (a touch event with two touches, or iOS's `gesturestart`); a first finger down, a key or a
+  wheel starts another gesture, and the next one-finger scroll to the end acquires it. A follower's
+  pinch is judged as any other move of theirs.
 
 ### 1.7 The position
 
