@@ -26315,7 +26315,9 @@ fn side_list_finger_follows_the_tail(name: &str, width: u32, height: u32, layer:
 }
 
 /// A short classic session for the #s966 cases: four questions and answers, then a task (so the
-/// bar's Tasks menu is shown and `menuLabel` writes its label), its last records at `last`.
+/// bar's Tasks menu is shown and `menuLabel` writes its label), its last records at `last`. The
+/// task's result carries the client's `task` object, as a real one does, so it is not also read as
+/// taskq's `#q1` (#s971).
 fn classic_meta_world(name: &str, sid: &str, last: &str) -> std::path::PathBuf {
     let base = harness::base(name);
     let src = base.join(format!("{sid}.jsonl"));
@@ -26333,7 +26335,7 @@ fn classic_meta_world(name: &str, sid: &str, last: &str) -> std::path::PathBuf {
     }
     t += &format!(
         "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc0\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"calibrate the gauge\",\"description\":\"calibrate the gauge\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
-         {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc0\",\"content\":\"Task #1 created successfully: calibrate the gauge\"}}]}},\"timestamp\":\"{last}\"}}\n"
+         {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"1\",\"subject\":\"calibrate the gauge\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc0\",\"content\":\"Task #1 created successfully: calibrate the gauge\"}}]}},\"timestamp\":\"{last}\"}}\n"
     );
     t += &harness::assistant_at("The task is queued.", last);
     std::fs::write(&src, t).unwrap();

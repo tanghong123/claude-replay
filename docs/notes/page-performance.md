@@ -76,9 +76,9 @@ cases); the duration is read from the top level, where the offline bundle puts i
 into the span it has. The task panel, the runtime box and the crumbs since #s973: each is drawn
 aside and made the box's children by `syncKids`, which keeps every child that reads exactly as the
 one wanted under the same key (`isEqualNode`; a card by its task, a section head, a runtime row or
-a crumb by its class and first words) and writes only the others, taking out what it does not keep first so a kept node is not even
-moved to close the gap (a first version moved the third card), so a card a finger is on in the
-Tasks panel keeps its node, and an open card stays open. The panel's title, the Tasks menu's
+a crumb by its class and first words) and writes only the others. What it does not keep it takes
+out first, so a kept node stays where it is, never moved to close the gap a changed one leaves: a
+card a finger is on in the Tasks panel keeps its node and its place, and an open card stays open. The panel's title, the Tasks menu's
 wrapper and the ↑ button compare first too (`setDisplay` for a display: Chrome queues no mutation
 for a same-value write, so a case cannot see one, and the compare is what holds it), and the panel
 centres its running tasks only when its list changed. Held by
