@@ -658,8 +658,9 @@ fn task_ops_fold_into_session_tasks() {
 /// successfully: <subject>` and its `toolUseResult` `{"task":{"id","subject"}}`, is ONE task. That
 /// line is also what `taskq create` prints first, and it was read as queue task `q1` as well, so
 /// the list held `1` and `q1` and the Tasks label counted two open. A `taskq create` whose record
-/// was piped away still stands its row from that line, from a Bash result (`{"stdout":…}`). Both
-/// the live fold and a replay of its meta stream agree.
+/// was piped away still stands its row from that line, from a Bash result (`{"stdout":…}`), and so
+/// does one read back in a result whose `task` object is not the client's task. Both the live fold
+/// and a replay of its meta stream agree.
 #[test]
 fn a_native_task_create_is_one_task_and_a_piped_taskq_create_still_stands() {
     use claude_replay_engine::engine::meta_stream::MaterializedMeta;
@@ -669,6 +670,11 @@ fn a_native_task_create_is_one_task_and_a_piped_taskq_create_still_stands() {
         r#"{"type":"user","timestamp":"2026-12-11T01:00:06Z","toolUseResult":{"task":{"id":"1","subject":"calibrate the gauge"}},"message":{"content":[{"type":"tool_result","tool_use_id":"tc1","content":"Task #1 created successfully: calibrate the gauge"}]}}"#,
         r#"{"type":"assistant","timestamp":"2026-12-11T01:00:10Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"taskq create --type task --subject 'log the readings' | head -1"}}]}}"#,
         r#"{"type":"user","timestamp":"2026-12-11T01:00:11Z","toolUseResult":{"stdout":"Task #7 created successfully: log the readings","stderr":"","interrupted":false,"isImage":false},"message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"Task #7 created successfully: log the readings","is_error":false}]}}"#,
+        // A result whose `task` object names no `id` and `subject` (the census knows
+        // `retrieval_status`, `task_id` and `task_type` beside `task`) is still read for taskq's
+        // output, so a create read back that way still stands its row.
+        r#"{"type":"assistant","timestamp":"2026-12-11T01:00:14Z","message":{"content":[{"type":"tool_use","id":"o1","name":"TaskOutput","input":{"task_id":"bg1"}}]}}"#,
+        r#"{"type":"user","timestamp":"2026-12-11T01:00:15Z","toolUseResult":{"retrieval_status":"success","task":{"task_id":"bg1","task_type":"local_bash","status":"completed","output":"Task #8 created successfully: file the report"}},"message":{"content":[{"type":"tool_result","tool_use_id":"o1","content":"Task #8 created successfully: file the report"}]}}"#,
         // The next prompt commits the turn, so its meta records are emitted.
         r#"{"type":"user","timestamp":"2026-12-11T01:00:20Z","message":{"role":"user","content":"next"}}"#,
     ];
@@ -691,11 +697,12 @@ fn a_native_task_create_is_one_task_and_a_piped_taskq_create_still_stands() {
     let want = vec![
         ("1".to_string(), "calibrate the gauge".to_string()),
         ("q7".to_string(), "log the readings".to_string()),
+        ("q8".to_string(), "file the report".to_string()),
     ];
     assert_eq!(
         rows(&acc.snapshot().tasks.items),
         want,
-        "the native task once, and the piped taskq task from its line"
+        "the native task once, and the taskq tasks from their lines"
     );
     assert_eq!(
         rows(&mm.tasks.snapshot().items),

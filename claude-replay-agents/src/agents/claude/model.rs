@@ -618,9 +618,12 @@ fn task_op(name: &str, id: &str, input: &Value) -> Option<claude_replay_engine::
 /// with the line below). Its text is the client's own `Task #<n> created successfully: <subject>`, which is
 /// also what `taskq create` prints first, so `taskq_ops` read it as queue task `q<n>` and every
 /// native task stood in the Tasks list twice, as `<n>` and `q<n>`. The client's own words are
-/// never taskq output, so such a result is not read for it. Bash's result, which carries taskq's
-/// output, is `{"stdout":…}`, and a result with no `toolUseResult` is still read, as before: 14 of
-/// the 17 such results there that open with that line carry a taskq record.
+/// never taskq output, so such a result is not read for it. The check reads the shape, not the
+/// tool: a `TaskGet` result carrying the same `task` object is skipped too, and its text, a task as
+/// the agent wrote it, is no taskq output either. A `task` object without `id` and `subject` is
+/// still read. Bash's result, which carries taskq's output, is `{"stdout":…}`, and a result with
+/// no `toolUseResult` is still read, as before: 14 of the 17 such results there that open with
+/// that line carry a taskq record.
 fn native_task_result(tur: &Value) -> bool {
     tur.get("task").is_some_and(|t| {
         t.get("id").is_some_and(Value::is_string) && t.get("subject").is_some_and(Value::is_string)
