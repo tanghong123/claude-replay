@@ -26584,8 +26584,9 @@ fn a_served_classic_page_shows_the_session_duration_and_follows_it() {
     let r: serde_json::Value = serde_json::from_str(r.as_str().unwrap_or("{}")).unwrap();
     assert!(
         r["meta"] == "20m" && r["spans"] == 1 && r["writes"].as_u64().is_some_and(|n| n <= 2),
-        "the duration line is one span reading 20m, written once for the change (a replaced span is \
-         a removal and an addition, which one batch may report as one record or two): {r}"
+        "the duration line is one span reading 20m, its words written in place once for the change \
+         (the span's text replaced, one record; the bound allows two, as for a span drawn again): \
+         {r}"
     );
     drop(server);
 }
