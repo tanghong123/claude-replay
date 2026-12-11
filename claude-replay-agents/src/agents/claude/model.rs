@@ -1565,11 +1565,45 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// aries-black, with this content every time: a self-closing marker the client tells the MODEL,
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
-/// attachment arm claims a record only when its content is exactly this marker, and any other
-/// content under the type still reaches the unknown sweep. REVISIT (a RENDER question for the
-/// owner): a content other than this marker, or the record in a main transcript with something a
-/// reader would want named.
+/// attachment arm claims a record only when its content is exactly this marker, or the time-gap
+/// sentence below (`is_time_gap_reminder`), and any other content under the type still reaches the
+/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these two, or
+/// the record in a main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
+
+/// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
+/// one fixed client sentence, "N minutes passed between your tool call and these results. The
+/// current time is N minutes later than when you made the call." The record is
+/// `{type, onlyAsSystemMessage: true, content}` (`onlyAsSystemMessage` is new on this attachment;
+/// the marker's records have no such key), with `rendered` and `renderedRole: system` as for the
+/// marker. Measured on diablo, 2026-12-11, by structure only: 25 records in 6 transcripts, main
+/// sessions and sub-agents, N from 5 to 16 and the two numbers always equal. Every one follows the
+/// user record holding one `tool_result` (at times after `queued_command` attachments), at the
+/// same timestamp, always of a Bash call, and the time between the call's record and its result's
+/// record was N to N+1.5 minutes: the client telling the MODEL a call took that long. Claimed as
+/// known and drawn nothing, for now: whether a card shows the wait is the owner's question (#s994;
+/// #s993 draws it once he chooses), and the timestamps of the call and its result give the same
+/// time for every call. Keyed on the whole sentence, any whole numbers, `minute` or `minutes`, so
+/// any other wording under the type still reaches the sweep.
+fn is_time_gap_reminder(content: &str) -> bool {
+    // "<n> minute <rest>" or "<n> minutes <rest>", n one or more ASCII digits; either unit is taken
+    // with any number.
+    fn minutes(s: &str) -> Option<&str> {
+        let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let rest = &s[digits..];
+        rest.strip_prefix(" minutes ")
+            .or_else(|| rest.strip_prefix(" minute "))
+    }
+    minutes(content)
+        .and_then(|s| {
+            s.strip_prefix("passed between your tool call and these results. The current time is ")
+        })
+        .and_then(minutes)
+        == Some("later than when you made the call.")
+}
 
 /// `attachment.type`s met in the corpus (census, 2026-09-20: 39). Most are bookkeeping —
 /// `total_tokens_reminder` alone occurs 1,515 times in one session — and the handful that
@@ -6931,10 +6965,12 @@ fn decode_record(
                 msgs.push(Message::Attachment(att));
             } else if a.and_then(|a| a.get("type")).and_then(Value::as_str)
                 == Some("critical_system_reminder")
-                && a.and_then(|a| a.get("content")).and_then(Value::as_str)
-                    == Some(CRITICAL_REMINDER_MARKER)
+                && a.and_then(|a| a.get("content"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c == CRITICAL_REMINDER_MARKER || is_time_gap_reminder(c))
             {
-                // #s452: the marker measured, addressed to the model. Nothing drawn, nothing
+                // #s452: the marker measured, addressed to the model; #s991: the client's note that
+                // a tool call's results came minutes after the call. Nothing drawn, nothing
                 // reported; another content under the type falls through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
@@ -15038,10 +15074,40 @@ mod tests {
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
     }
 
+    /// #s991: a session with one Bash call, its result, and, when given, a
+    /// `critical_system_reminder` carrying `note` after the result, as clients 2.1.340 on write it.
+    fn time_gap_session(id: &str, note: Option<&str>) -> String {
+        let mut lines = vec![
+            format!(
+                r#"{{"type":"user","version":"2.1.341","sessionId":"{id}","uuid":"u1","timestamp":"2026-12-11T01:00:00.000Z","message":{{"role":"user","content":"tally the plover counts"}}}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant","version":"2.1.341","sessionId":"{id}","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-11T01:00:05.000Z","message":{{"role":"assistant","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"toolu_g1","name":"Bash","input":{{"command":"sleep 600"}}}}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"user","version":"2.1.341","sessionId":"{id}","uuid":"r1","parentUuid":"a1","timestamp":"2026-12-11T01:10:40.000Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_g1","content":"done"}}]}}}}"#
+            ),
+        ];
+        if let Some(note) = note {
+            lines.push(format!(r#"{{"type":"attachment","version":"2.1.341","sessionId":"{id}","uuid":"m1","parentUuid":"r1","timestamp":"2026-12-11T01:10:40.000Z","attachment":{{"type":"critical_system_reminder","onlyAsSystemMessage":true,"content":"{note}"}},"rendered":[{{"content":"<system-reminder>{note}</system-reminder>"}}],"renderedRole":"system"}}"#));
+        }
+        let parent = if note.is_some() { "m1" } else { "r1" };
+        lines.push(format!(r#"{{"type":"assistant","version":"2.1.341","sessionId":"{id}","uuid":"a2","parentUuid":"{parent}","timestamp":"2026-12-11T01:10:45.000Z","message":{{"role":"assistant","content":[{{"type":"text","text":"The counts are in."}}]}}}}"#));
+        lines.join("\n")
+    }
+
     /// #s452: the 2.1.322 attachment `critical_system_reminder` carrying the marker measured
-    /// (`CRITICAL_REMINDER_MARKER`) is known: neither drawn nor reported. The type is keyed on that
-    /// content, so the same type carrying anything else is still reported as new. Removing the
-    /// arm turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN` turns the second.
+    /// (`CRITICAL_REMINDER_MARKER`) is known: neither drawn nor reported. #s991: so is the
+    /// time-gap sentence clients 2.1.340 on write after a tool call's result, for `minutes` and for
+    /// `minute`: the session draws exactly what it draws without the record. The type is keyed on
+    /// those contents, so the same type carrying anything else (another content, the sentence in
+    /// hours) is still reported as new. Removing the arm, or making `is_time_gap_reminder` answer
+    /// false, turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN`, or making
+    /// `is_time_gap_reminder` answer true for every content, turns the second.
+    ///
+    /// One case for the whole type: the unknown registry is process-wide and keeps the first
+    /// session that reported a name as its example, so a second case reporting
+    /// `critical_system_reminder` would race this one's example checks.
     #[test]
     fn a_critical_system_reminder_attachment_is_known() {
         let jsonl = r###"
@@ -15059,6 +15125,29 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s452"))
             .collect();
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
+
+        let reported = |id: &str| -> Vec<String> {
+            unknown_shapes()
+                .into_iter()
+                .filter(|s| s.example.as_deref() == Some(id))
+                .map(|s| s.name)
+                .collect()
+        };
+        let without = |id: &str| format!("{:?}", parse(&time_gap_session(id, None)));
+        for (id, note) in [
+            (
+                "s-s991-minutes",
+                "10 minutes passed between your tool call and these results. The current time is 10 minutes later than when you made the call.",
+            ),
+            (
+                "s-s991-minute",
+                "1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call.",
+            ),
+        ] {
+            let with = format!("{:?}", parse(&time_gap_session(id, Some(note))));
+            assert_eq!(with, without(id), "{id}: the time-gap note draws nothing");
+            assert!(reported(id).is_empty(), "{id}: and is not reported as new");
+        }
 
         let other = r###"
 {"type":"user","version":"2.1.322","sessionId":"s-s452-other","uuid":"u1","timestamp":"2026-11-10T01:00:00.000Z","message":{"role":"user","content":"sort the heron sightings"}}
@@ -15080,6 +15169,47 @@ mod tests {
             vec!["critical_system_reminder".to_string()],
             "but it is reported as new, so the sweep sees it"
         );
+
+        // The sentence in another unit is reported too. The example is already the other
+        // content's, so the count says it: this case is the only one reporting the name.
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "critical_system_reminder")
+                .map_or(0, |s| s.count)
+        };
+        let before = count();
+        let hours = "2 hours passed between your tool call and these results. The current time is 2 hours later than when you made the call.";
+        let with = format!(
+            "{:?}",
+            parse(&time_gap_session("s-s991-hours", Some(hours)))
+        );
+        assert_eq!(
+            with,
+            without("s-s991-hours"),
+            "the sentence in hours draws nothing either"
+        );
+        assert_eq!(count(), before + 1, "but it is reported as new");
+    }
+
+    #[test]
+    fn the_time_gap_sentence_is_matched_whole() {
+        let ok = |s: &str| is_time_gap_reminder(s);
+        assert!(ok("5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call."));
+        assert!(ok("16 minutes passed between your tool call and these results. The current time is 16 minutes later than when you made the call."));
+        assert!(ok("1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call."));
+        for not in [
+            "",
+            "minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call. And more.",
+            "5 minutes passed between your tool call and these results.",
+            "-5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 seconds passed between your tool call and these results. The current time is 5 seconds later than when you made the call.",
+            "2 hours passed between your tool call and these results. The current time is 2 hours later than when you made the call.",
+            CRITICAL_REMINDER_MARKER,
+        ] {
+            assert!(!ok(not), "not the sentence: {not:?}");
+        }
     }
 
     /// #s2: the 2.1.288 attachment `skill_mention` is known — neither reported as unknown nor
