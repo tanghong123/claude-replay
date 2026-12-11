@@ -1110,11 +1110,16 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
      to the masthead after the title and its duration line (`placeBits`), wrapping there; the theme
      button is its glyph; the second row's labels drop their " ▾" and Tasks' " open"
      (`menuLabel`). Upright the second row's Agents, Artifacts and Tasks had left the box an 18px ⌕
-     with no field and pushed Tasks off the screen, and the theme ran 26px off the first. A long
-     filter's name gives way before anything else does. The first row's gaps and the box's own are
-     narrow, so a held query keeps a field to read beside its count and steps (9px at 6px gaps). */
-  #topbar .tbrow { gap: 6px; }
+     with no field and pushed Tasks off the screen, and the theme ran 26px off the first. A chosen
+     filter's name gives way first, down to a few letters (#s976, below), and the menus' labels after
+     it. The first row's gaps and the box's own are narrow, so a held query keeps a field to read
+     beside its count and steps (9px at 6px gaps). */
+  #topbar .tbrow { gap: 4px; }
   #topbar .tbrow:first-child { gap: 3px; }
+  /* #s976: upright with Agents, Artifacts and Tasks shown, a chosen filter's name was drawn 0px
+     wide, its button only "‹ › ✕" (walked on an iPhone 17 Pro). The second row's gaps are 4px and
+     its buttons' sides 7px, which gives a short name its room at 402px (Bash whole). */
+  #topbar .tbrow + .tbrow .tbtn { padding-left: 7px; padding-right: 7px; }
   .searchbox { gap: 3px; padding: 0 5px; }
   .qscope { padding: 2px; }
   /* Safari zooms the page into a field drawn under 16px as it takes focus, and the bar was left
@@ -1126,12 +1131,16 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .brand, .searchbox .mag, .tbrow .tf-chev, .tbrow .tf-more, #btn-theme .tw { display: none; }
   #btn-theme { min-width: 0; padding: 5px 9px; }
   #qscopemenu { right: auto; left: 0; }
-  #filternav { flex: 0 1 auto; min-width: 0; }
-  #btn-tools { max-width: 100%; }
-  #btn-tools .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The filter gives way first; while one is chosen (`filtering`, export.js) its button keeps 100px,
+     about three letters and an ellipsis beside its steps, and then the menus' labels give way. */
+  #topbar .toolfilter { flex: 0 1 auto; min-width: 0; }
+  #topbar #filternav { flex-shrink: 100; }
+  #topbar #filternav.filtering { min-width: 100px; }
+  #topbar .toolfilter > .tbtn { display: inline-flex; align-items: center; max-width: 100%; }
+  #topbar .toolfilter .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* #s964: a finger's 44 points do not fit here: upright the first row holds the field and seven
      controls (nine with a query's steps) on a 402px screen, and the bar's height stays 78px. The
-     controls are drawn 15 to 28px tall in rows of 38, 3 and 6px apart, so each one takes a tap
+     controls are drawn 15 to 28px tall in rows of 38, 3 and 4px apart, so each one takes a tap
      across its row's height and the gaps beside it, through a box nobody sees; nothing drawn
      moves. The funnel (17px) and the query's steps (15px) gain the most. */
   #topbar .tbtn, #topbar .qscope, #topbar .qnav.on { position: relative; }
