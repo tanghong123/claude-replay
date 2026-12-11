@@ -1396,6 +1396,195 @@ fn app_shell_the_control_to_the_top_reaches_the_first_record_on_a_phone() {
     scenario_the_control_to_the_top_on_a_phone(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a pinch at the end is not a scroll to it (#s989) ──────────────────────────────
+
+/// One touch event of a finger sequence: the fingers on the glass, `(x, y, id)`. Chrome's emulation
+/// presses, moves and lifts each finger that changed since the sequence's last event, so a second
+/// `TouchStart` naming two fingers is the second finger landing. A lift is preceded by a one-shot
+/// `touchend` listener that prevents its default, so no tap's click lands on what is under the finger
+/// (`harness::finger_tap_late_click`: macOS's emulation clicks after a lift).
+fn touch_event(
+    tab: &headless_chrome::Tab,
+    kind: headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption,
+    fingers: &[(f64, f64, f64)],
+) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchTouchEvent, DispatchTouchEventTypeOption as Kind, TouchPoint,
+    };
+    if matches!(kind, Kind::TouchEnd) {
+        eval(tab, "(function(){ addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); return 1; })()");
+    }
+    let touch_points = fingers
+        .iter()
+        .map(|&(x, y, id)| TouchPoint {
+            x,
+            y,
+            radius_x: None,
+            radius_y: None,
+            rotation_angle: None,
+            force: None,
+            tangential_pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            twist: None,
+            id: Some(id),
+        })
+        .collect();
+    tab.call_method(DispatchTouchEvent {
+        Type: kind,
+        touch_points,
+        modifiers: None,
+        timestamp: None,
+    })
+    .expect("a touch event");
+}
+
+/// Scroll the page to `to` (a JS expression over `s`, the scroller) in the handler of the next
+/// `kind` touch event that carries `fingers` touches. The scroll is made inside the input's own
+/// dispatch, so no round trip to the browser sits between the reader's input and the scroll its
+/// gesture makes, and a slow runner cannot push the scroll out of the intent window (300ms on the
+/// classic page): the case is read the same on every machine.
+fn scroll_on_next_touch(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    kind: &str,
+    fingers: u32,
+    to: &str,
+) {
+    let s = surface.scroller();
+    eval(
+        tab,
+        &format!("(function(){{ var s = {s}; addEventListener('{kind}', function h(e) {{ if (e.touches.length !== {fingers}) return; removeEventListener('{kind}', h, true); s.scrollTo({{ top: {to}, behavior: 'instant' }}); }}, true); return 'ok'; }})()"),
+    );
+}
+
+/// The viewport trace's `scroll` rows after `from` (a `seq`), each `[pinch, user, verdict, reach]`.
+fn scroll_rows_since(tab: &headless_chrome::Tab, from: i64) -> Vec<serde_json::Value> {
+    let js = format!("JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from} && e.event === 'scroll'; }}).map(function (e) {{ return [e.pinch, e.user, e.verdict, e.reach]; }}))");
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default()
+}
+
+/// The viewport trace's last `seq`, 0 before the first row.
+fn trace_seq(tab: &headless_chrome::Tab) -> i64 {
+    eval(
+        tab,
+        "(function(){ var t = window.__viewportTrace || []; return t.length ? t[t.length - 1].seq : 0; })()",
+    )
+    .as_i64()
+    .unwrap_or(0)
+}
+
+/// #s989: zoomed in on iOS, a spread whose fingers are at the foot of the screen keeps the view on the
+/// document's end, and its first scroll read 1px short of the furthest end (the Simulator walk, run
+/// fz3-p5), so a reader not following acquired the end and the next turns carried their search hit
+/// off the screen. The engine tells a pinch by its fingers (`pinchAfter`): a reader not following
+/// acquires nothing while two fingers make the gesture, and the next one-finger gesture to the end
+/// does. Headless Chrome does not zoom, but it delivers the fingers' touch events, and a scroll the
+/// gesture makes is read against them, so on a phone: one finger's scroll up leaves the end; a pinch
+/// (one finger, then a second, then both spreading) whose first move scrolls to the end does not
+/// follow, its trace row the reader's (`user`), at the end (`reach` within the 2px acquire) and a
+/// pinch; and a new one-finger gesture, up and then to the end, follows.
+fn scenario_a_pinch_at_the_end_does_not_follow(tab: &headless_chrome::Tab, surface: Surface) {
+    use headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption as Kind;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    let (cx, cy) = (195.0, 420.0);
+    let lift = |tab: &headless_chrome::Tab| {
+        touch_event(tab, Kind::TouchEnd, &[]);
+        settle();
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    // One finger's scroll up leaves the end.
+    scroll_on_next_touch(
+        tab,
+        surface,
+        "touchstart",
+        1,
+        "s.scrollHeight - s.clientHeight - 400",
+    );
+    touch_event(tab, Kind::TouchStart, &[(cx, cy, 0.0)]);
+    lift(tab);
+    assert!(
+        !is_following(tab, surface),
+        "{surface:?}: one finger's scroll up leaves the end: {}",
+        scroll_trace(tab, 8)
+    );
+    // A pinch whose first move scrolls to the end.
+    let from = trace_seq(tab);
+    scroll_on_next_touch(tab, surface, "touchmove", 2, "s.scrollHeight");
+    touch_event(tab, Kind::TouchStart, &[(cx, cy + 40.0, 0.0)]);
+    touch_event(
+        tab,
+        Kind::TouchStart,
+        &[(cx, cy + 40.0, 0.0), (cx, cy - 40.0, 1.0)],
+    );
+    for d in [50.0, 60.0, 70.0, 80.0] {
+        touch_event(
+            tab,
+            Kind::TouchMove,
+            &[(cx, cy + d, 0.0), (cx, cy - d, 1.0)],
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    lift(tab);
+    let rows = scroll_rows_since(tab, from);
+    let pinched_at_end = rows.iter().any(|r| {
+        r[0] == true && r[1] == true && r[2] == "none" && r[3].as_i64().is_some_and(|x| x <= 2)
+    });
+    assert!(
+        pinched_at_end && !is_following(tab, surface),
+        "{surface:?}: a pinch's scroll to the end, the reader's and at the furthest end, acquires \
+         nothing (rows [pinch, user, verdict, reach] {rows:?}; following {}): {}",
+        is_following(tab, surface),
+        scroll_trace(tab, 8)
+    );
+    // A new gesture with one finger: up a little, then to the end, follows.
+    let from = trace_seq(tab);
+    scroll_on_next_touch(
+        tab,
+        surface,
+        "touchstart",
+        1,
+        "s.scrollHeight - s.clientHeight - 100",
+    );
+    touch_event(tab, Kind::TouchStart, &[(cx, cy, 0.0)]);
+    lift(tab);
+    scroll_on_next_touch(tab, surface, "touchstart", 1, "s.scrollHeight");
+    touch_event(tab, Kind::TouchStart, &[(cx, cy, 0.0)]);
+    lift(tab);
+    let rows = scroll_rows_since(tab, from);
+    assert!(
+        is_following(tab, surface)
+            && rows
+                .iter()
+                .any(|r| r[0] == false && r[1] == true && r[2] == "follow"),
+        "{surface:?}: a new one-finger gesture to the end follows (rows [pinch, user, verdict, \
+         reach] {rows:?}; following {}): {}",
+        is_following(tab, surface),
+        scroll_trace(tab, 8)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_pinch_at_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-pinch-end-classic", 12);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_pinch_at_the_end_does_not_follow(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_pinch_at_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-pinch-end-app", 12);
+    let page = open_phone(Surface::AppShell, &fx, 3989, "trace=viewport");
+    scenario_a_pinch_at_the_end_does_not_follow(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────
 
 /// Forty turns, a hit seven exchanges from the end and the last one in the session's last answer.
