@@ -2234,6 +2234,10 @@
     // how much had been read — on `pagehide` and `visibilitychange` instead (#170). So the
     // engine's own debounce has nothing to pay.
     remember() {}
+    // #s977: a record folded under the reader (collapse-all) lands where a jump lands one, below
+    // the fixed top bar: at 0 its head sat under the bar. `GOTO_Y` is assigned further down this
+    // file, so a call before then reads the view's top.
+    headLine() { return GOTO_Y || 0; }
   })({
     frame: shared.documentFrame(),
     // The viewport trace's stored switch (#192), read here so the shared engine touches no store.

@@ -4904,21 +4904,36 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   {
     const box = (top, height) => () => ({ top, bottom: top + height, height });
     const shown = { getBoundingClientRect: box(-60, 300) }, hidden = { getBoundingClientRect: box(0, 0) };
-    const item = (height, row) => ({ getBoundingClientRect: box(-426, height), querySelector: sel => (sel === '[data-block-index="1"]' ? row : null) });
+    const item = (height, row, top = -426) => ({ dataset: { unitKey: "u5", unitIndex: "5" }, getBoundingClientRect: box(top, height), querySelector: sel => (sel === '[data-block-index="1"]' ? row : null) });
     const vw = Object.create(VirtualWindow.prototype);
-    const inRow = { block: "1", blockTop: -60, top: -426 }, onItem = { block: null, blockTop: 0, top: -426 };
-    const pick = (it, position) => { const h = vw.held(it, position); return [h.element === it ? "item" : h.element === shown ? "row" : "other", h.sat]; };
+    // Read where the reader sat 426px into a 1000px record, inside its row "1" at -60.
+    const inRow = { source: "anchor", key: "u5", index: 5, block: "1", blockTop: -60, top: -426, height: 1000 };
+    const onItem = { ...inRow, block: null, blockTop: 0 };
+    const pick = (it, position, w = vw) => { const h = w.held(it, position); return [h.element === it ? "item" : h.element === shown ? "row" : "other", h.sat]; };
     assert.deepEqual(pick(item(1000, shown), inRow), ["row", -60], "a row laid out holds the reader at its blockTop (#s977)");
     assert.deepEqual(pick(item(1000, hidden), inRow), ["item", -426], "a hidden row is not held: the item is, at its own top (#s977)");
     assert.deepEqual(pick(item(1000, null), inRow), ["item", -426], "…nor a row that is gone (#s977)");
-    assert.deepEqual(pick(item(30, hidden), inRow), ["item", 0], "an item folded around the row, which would end above the view at its old top, shows its head at the top (#s977)");
+    assert.deepEqual(pick(item(30, hidden), inRow), ["item", 0], "an item folded around the row, which would end above the view at its old top, shows its head at the page's line (#s977)");
     assert.deepEqual(pick(item(426, hidden), inRow), ["item", 0], "…ending exactly at the view's top counts as above it (#s977)");
     assert.deepEqual(pick(item(30, null), onItem), ["item", 0], "…and so does an item held by itself that folded under the reader (#s977)");
-    assert.deepEqual(pick(item(30, null), { block: null, blockTop: 0, top: 12 }), ["item", 12], "a top on screen (a landing) is kept whatever the item's height (#s977)");
+    // The review of #s977: a record showing a 20px sliver loses 100px to a smaller code size. It ends
+    // above the view at its old top, but it lost less than lay above the view; the reader was reading
+    // the record after it, and its head must not be pulled 1,980px down onto them.
+    assert.deepEqual(pick(item(1900, null, -1980), { ...onItem, top: -1980, height: 2000 }), ["item", -1980], "a sliver that lost less than lay above the view keeps its top (#s977)");
+    assert.deepEqual(pick(item(30, null), { ...onItem, top: 12, height: undefined }), ["item", 12], "a landing on screen is kept whatever the item's height (#s977)");
+    assert.deepEqual(pick(item(30, null), { ...onItem, top: -50, height: undefined }), ["item", -50], "…and a landing read with no height (a reveal's) is never judged folded (#s977)");
+    const lined = Object.create(VirtualWindow.prototype);
+    lined.headLine = () => 120;
+    assert.deepEqual(pick(item(30, hidden), inRow, lined), ["item", 120], "a page with a bar over its top lands the folded head on its own line (#s977)");
     assert.equal(vw.heldRow(item(1000, hidden), inRow), null, "heldRow answers no row for a hidden one (#s977)");
+    // The placement, driven: a document scrolled to 1000 with the record at -426 on screen.
+    const placing = (it, w = vw) => Object.assign(w, { frame: { scrollTop: () => 1000, viewportTop: () => 0 }, mount: { children: [it] } }).offsetOf(inRow);
+    assert.equal(placing(item(1000, shown)), 1000, "offsetOf over an unchanged row is the offset the reader is at (#s977)");
+    assert.equal(placing(item(1000, hidden)), 1000, "…over a hidden row in an item that did not fold, the item's own top holds the reader (#s977)");
+    assert.equal(placing(item(30, hidden)), 574, "…and over a folded item it puts the item's head at the view's top, not 426px above it (#s977)");
+    assert.equal(placing(item(30, hidden), lined), 454, "…or at the page's line (#s977)");
   }
-  assert.match(engine, /const \{ element, sat \} = this\.held\(item, position\);/, "offsetOf places what `held` answers (#s977)");
-  assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "…the width rescale scales the row `heldRow` answers (#s977)");
+  assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
   assert.match(engine, /const want = sat - drift;/, "…against where the placement held it (#s977)");
   assert.match(engine, /const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;/, "no drift while a smooth write travels");

@@ -174,6 +174,16 @@ reports a change that already moved the DOM never re-reads `P` either (the view 
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
 it is what keeps it both cheap and never stale when it is used.
+What `P` holds, and where, is one answer (`held`, #s977), read by the placement and by the check
+alike. The anchor's row is held only while it is laid out; a closed fold leaves its nested rows in
+the classic page's DOM with a rect of zeros, and the item holds the reader then. An item held by its
+top that has folded under the reader is put at the page's landing line (`headLine`: the classic
+page's `GOTO_Y`, below its fixed top bar; the app shell's `landing`). Folded means that at its old
+top it would end at or above the view's top, and that it lost at least as much as lay above the
+view. Collapse-all closing the record the reader is inside does both; held at its old top, it sat
+426px to 396px above the view, and the reader was left among the records after it. A record
+showing a sliver that a smaller code size shrinks by less than lay above the view keeps its top: the
+reader was reading the record after it.
 
 ### 1.8 The tail
 
@@ -268,7 +278,8 @@ both surfaces unless named otherwise):
 - I6 — `scenario_the_tail_is_a_wall` (#179), `scenario_a_clicked_control_at_the_tail_does_not_strand_the_reader`.
 - I7 — `scenario_growth_above_is_corrected_before_paint`, `scenario_a_growth_in_a_nested_record_holds_the_reader`
   (#176), `scenario_a_growth_in_a_visible_records_head_holds_it` (#178), `scenario_a_growth_around_the_run_displaces_the_reader`
-  (#140 step 4), `scenario_a_landing_holds_through_a_growth_above_it`.
+  (#140 step 4), `scenario_a_landing_holds_through_a_growth_above_it`,
+  `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader).
 - I9 — `scenario_holds_when_unpinned`, `scenario_unpinned_inside_an_open_turn_holds_to_the_pixel`,
   `scenario_growth_above_the_reader_in_the_same_turn_holds`, `scenario_learning_heights_only_grows_the_page` (#184).
 - I10 — `scenario_a_long_jump_lands_on_content` (#191), `scenario_deep_jump_then_page_and_step`, `scenario_step_and_page`.
@@ -1093,7 +1104,7 @@ has already laid out.
 
 | rule | checked as | when | cost |
 |---|---|---|---|
-| I7 / I9, *the reader is where `P` says* | for an anchor `P0` the transaction placed (`placed`): the anchor item's rect top (its row's, for a block anchor) minus the viewport top equals `P0.top` (`blockTop`) minus the drift, within 1px — unless the browser clamped the write (`place` records `want` and what it read back; a clamp is traced, not a violation) | a placed anchor | one rect |
+| I7 / I9, *the reader is where `P` says* | for an anchor `P0` the transaction placed (`placed`): the rect top of what the placement held (`held`: its row's for a block anchor whose row is laid out, else the item's; #s977, a row a closed fold hides has a rect of zeros) minus the viewport top equals where it was held (`blockTop`, `P0.top`, or the page's `headLine` for an item folded under the reader) minus the drift, within 1px — unless the browser clamped the write (`place` records `want` and what it read back; a clamp is traced, not a violation) | a placed anchor | one rect |
 | I11, *the record under `P` is mounted* | `P.index ∈ [lo, hi)` for an anchor or model `P`; `count − 1 < hi` for the tail — with a count | every transaction | O(1) |
 | I10, *a landing shows content* | after a transaction whose placement landed (`placed` or `tail`), `viewportMounted()` — the offset's first and last records lie inside the window (a tail placement covers by construction since `rangeAtEnd`: the window IS the end offset's) | placed or tail | O(1) reads of the sums |
 | I3, *the sums are the heights* | `prefix[hi] − prefix[lo]` equals the sum of `heightOf` over the mounted window; `prefix.length === count + 1`; both pads finite and non-negative | after a mount | O(window) |

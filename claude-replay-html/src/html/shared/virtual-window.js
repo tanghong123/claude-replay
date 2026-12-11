@@ -864,18 +864,35 @@ class VirtualWindow {
   }
 
   /** What `position` holds inside its mounted `item`, and where on screen (#s977): the row at
-   *  `blockTop` where it resolves with a height, else the item at `top`. An item held that way
-   *  that would now end at or above the view's top, at the top it had, has folded under the reader
-   *  (collapse-all closed the record they were inside, taking the row they were in): held there,
-   *  all of it sits above the view and the reader is left among the records after it (measured:
-   *  426px to 396px above, as #s913's width change once left a reader past a whole record). Its
-   *  head is put at the view's top instead, the record they were reading in sight. The placement
-   *  (`offsetOf`) and the check (I7) read this one answer, so the check measures what was held. */
+   *  `blockTop` where it resolves with a height, else the item at `top`. The placement (`offsetOf`)
+   *  and the check (I7) read this one answer, so the check measures what was held.
+   *
+   *  An item held by its top has FOLDED under the reader when two things hold. First, at that top it
+   *  would now end at or above the view's top. Second, it lost at least as much as lay above the view:
+   *  the change reached into what the reader saw. Collapse-all closing the record they were inside,
+   *  and taking the row they were in, does both. Held at its old top, all of it sits above the view
+   *  and the reader is left among the records after it (measured: 426px to 396px above, as #s913's
+   *  width change once left a reader past a whole record). Its head is put where the page lands a
+   *  record (`headLine`) instead, so the record they were reading is in sight.
+   *
+   *  A record that showed only a sliver and lost less than lay above the view keeps its top. A
+   *  smaller code size can do that, and the reader was reading the record after it. Only a position
+   *  read with its item's height qualifies: a command's landing records none. The scroll since `P`
+   *  was read is not weighed: a transaction reads `P` afresh when the offset has moved since, so a
+   *  fold's reshape starts with no drift (0 in the walk's dump and in every run of its case). */
   held(item, position) {
     const row = this.heldRow(item, position);
     if (row) return { element: row, sat: position.blockTop };
-    const folded = position.top < 0 && position.top + item.getBoundingClientRect().height <= 0;
-    return { element: item, sat: folded ? 0 : position.top };
+    const now = item.getBoundingClientRect().height;
+    const folded = position.top < 0 && position.height > 0 && position.top + now <= 0 && now <= position.top + position.height;
+    return { element: item, sat: folded ? this.headLine() : position.top };
+  }
+
+  /** How far below the view's top the page lands a record, so its head is seen: the top of the
+   *  view by default. A page with a bar over the top of its scroller says where its landings go
+   *  (the classic page's `GOTO_Y`, the app shell's `landing`). */
+  headLine() {
+    return 0;
   }
 
   /** The ONE write (framework I2): `P` in, `scrollTop` out, through the frame's `scrollTo`. Written,

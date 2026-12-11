@@ -464,6 +464,11 @@ export class Viewport extends VirtualWindow {
     return parseFloat(getComputedStyle(this.scroller).scrollPaddingTop) || 18;
   }
 
+  /** #s977: a unit folded under the reader (collapse-all) lands where a jump lands one. */
+  headLine() {
+    return this.landing;
+  }
+
   /** Where a jump lands record `recordIndex` of unit `index` (#s759): at `landing`, and inside a
    *  process group below the group's head, which sticks at the transcript's top whenever the group
    *  spans it, as it does once a record inside it is landed. At a phone's 12px the 40px head covered
