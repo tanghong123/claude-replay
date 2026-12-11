@@ -25648,7 +25648,7 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 ///
 /// #s964: on a phone the controls are drawn 15 to 28px tall in rows of 38 (the funnel 17px, the
 /// query's steps 15px), and a finger's 44 points do not fit the bar, so each control takes a tap
-/// across its row's height, 2px inside its top and bottom, and across the 3 or 6px gaps to the
+/// across its row's height, 2px inside its top and bottom, and across the 3 or 4px gaps to the
 /// next control in its row, with nothing drawn moved. Before it a tap 5 to 11px above or below a
 /// control's face, still in the bar, hit nothing.
 ///
