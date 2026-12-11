@@ -526,14 +526,17 @@ const sessionCopyMenu = document.createElement("div");
 sessionCopyMenu.className = "session-copy-menu";
 sessionCopyMenu.id = "sessionCopyMenu";
 sessionCopyMenu.setAttribute("role", "menu");
-sessionCopyMenu.setAttribute("aria-label", "Copy session details");
-sessionCopyMenu.innerHTML = `<div class="session-copy-about" id="sessionCopyAbout"></div><div class="session-copy-caption">Copy session details</div><button type="button" role="menuitem" data-copy-session="id">${svg("copy")}<span><strong>Session ID</strong><small data-session-copy-value="id">—</small></span></button><button type="button" role="menuitem" data-copy-session="path">${svg("copy")}<span><strong>Transcript path</strong><small data-session-copy-value="path">Loading…</small></span></button>`;
+sessionCopyMenu.setAttribute("aria-label", "Session");
+// #s967 (the owner's decision s969): the menu's first row takes the reader to the session's first
+// record (`goToTop`). The title already opens this menu, a tap at the top of the screen as iOS's
+// status-bar tap is, which does nothing while the transcript follows the session.
+sessionCopyMenu.innerHTML = `<div class="session-copy-about" id="sessionCopyAbout"></div><button type="button" role="menuitem" data-session-top>${svg("arrowUp")}<span><strong>Go to the top</strong><small>The session's first record</small></span></button><div class="session-copy-caption">Copy session details</div><button type="button" role="menuitem" data-copy-session="id">${svg("copy")}<span><strong>Session ID</strong><small data-session-copy-value="id">—</small></span></button><button type="button" role="menuitem" data-copy-session="path">${svg("copy")}<span><strong>Transcript path</strong><small data-session-copy-value="path">Loading…</small></span></button>`;
 sessionTitle.insertAdjacentElement("afterend", sessionCopyMenu);
 sessionTitle.tabIndex = 0;
 sessionTitle.setAttribute("role", "button");
 sessionTitle.setAttribute("aria-haspopup", "menu");
 sessionTitle.setAttribute("aria-expanded", "false");
-sessionTitle.title = "Copy the session id or the transcript path";
+sessionTitle.title = "Go to the top, or copy the session id or the transcript path";
 const infoCardLabel = viewRoot.$('[data-nav-card="session"] .outline-card-head strong');
 const infoRailButton = viewRoot.$('[data-nav-card-open="session"]');
 if (infoCardLabel) infoCardLabel.textContent = "Info";
@@ -602,6 +605,7 @@ async function copyText(text) {
   } catch (_) { return false; }
 }
 sessionCopyMenu.addEventListener("click", async event => {
+  if (event.target.closest("[data-session-top]")) { setSessionCopyMenu(false); goToTop(); return; }
   const button = event.target.closest("[data-copy-session]");
   if (!button || button.disabled) return;
   const row = selectedRow(), meta = recordState.session === row?.id ? (recordState.meta || {}) : {};
@@ -1537,6 +1541,16 @@ function jumpOrFetch(r, reveal) {
   if (unit?.owed > 0) recordStore.want(unit.from, unit.to + 1, 0);
   if (!landed && (unit?.owed > 0 || recordState.records[r]?.kind === "pending")) { heldTurnJump = { record: r, reveal, at: performance.now() }; toast("Still loading — the page goes there when it arrives"); }
   return landed;
+}
+/** #s967 (the owner's decision s969): the session's first record, with the transcript at its very
+ *  top, where iOS's status-bar tap takes a transcript that is not following. While it follows, that
+ *  tap does nothing: a scroll with no input behind it is healed (framework §1.6). The menu's row is
+ *  the reader's own press, a jump as a turn tap is (`reveal` "top", which drops the follow pin
+ *  wherever it lands), so what arrives after it does not pull them back. While a tail-first open's
+ *  head is out it lands on the first unit's placeholder at once and reads that turn first; behind
+ *  the loading card (stage 1) it is held until the head lands, unless the reader moves first. */
+function goToTop() {
+  if (recordState.units.length) jumpOrFetch(recordState.units[0].from, "top");
 }
 
 /** The kinds of record a task's status is read from on the server: a task, or a tool call (Claude
@@ -4903,10 +4917,11 @@ for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) document.ad
  *
  *  A search's or a filter's step drops the follow pin wherever it lands (#s762, `pin: "drop"`, as
  *  its refining landing does in `landOnCurrentMark`): the reader asked for that hit, and kept at
- *  the end of a live session the pin let the next turn carry it off the top. */
+ *  the end of a live session the pin let the next turn carry it off the top. So does the move to
+ *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" ? "drop" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }

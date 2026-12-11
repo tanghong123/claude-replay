@@ -3278,6 +3278,17 @@
     if (r.top < s.top || r.bottom > s.bottom) sidebarEl.scrollTop += r.top - s.top - (s.height - r.height) / 2;
   }
   if (turnsBtn) turnsBtn.addEventListener("click", function () { setSideOpen(!sideOpen()); });
+  // #s967 (the owner's decision s969): the top bar's ⤒ takes the reader to the session's first
+  // record with the page at its very top, the masthead above it, where iOS's status-bar tap takes a
+  // page that is not following. While the page follows, that tap does nothing: it is a scroll with
+  // no input behind it, which the follow rule heals (framework §1.6). This press is the reader's
+  // own, a commanded jump through the engine (as a turn chosen in the list is) that drops the
+  // follow pin wherever it lands, so what arrives after it does not pull them back.
+  var topBtn = $("btn-top");
+  if (topBtn) topBtn.addEventListener("click", function () {
+    stepLanded = null;
+    if (vw.jumpTo({ index: 0, top: vw.contentTop() }, { intent: true, pin: "drop" })) updateView();
+  });
   document.addEventListener("click", function (e) {
     if (!sideOpen()) return;
     var t = e.target;

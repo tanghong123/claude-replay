@@ -2772,6 +2772,7 @@ fn build_page(
        the panel it opens; it has no menu of its own to be covered. -->
   <div class="tbrow">
     <button id="btn-turns" class="tbtn ticon" aria-expanded="false" aria-controls="sidebar" aria-label="Turns" title="Turns">☰</button>
+    <button id="btn-top" class="tbtn ticon" aria-label="Go to the top" title="Go to the top: the session's first record">⤒</button>
     <div class="toolfilter" id="filternav">
       <button id="btn-tools" class="tbtn"><span class="tf-label">Filter<span class="tf-chev"> ▾</span></span><span class="tf-prev" title="Previous match (N)">‹</span><span class="tf-next" title="Next match (n)">›</span><span class="tf-x" title="Clear filter">✕</span></button>
       <div id="toolmenu">
