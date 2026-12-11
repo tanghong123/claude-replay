@@ -26591,6 +26591,278 @@ fn a_served_classic_page_shows_the_session_duration_and_follows_it() {
     drop(server);
 }
 
+/// A sub-agent for the #s973 cases, opened on the classic page by its own id so its crumbs show the
+/// way back to its parent: a question, an answer from a client that names its version (the runtime
+/// box's `client` row), three tasks created (their results carrying the client's `task` object, so
+/// none is read as a taskq row too, #s971), then an answer at `last`. Returns the parent's
+/// transcript (the root the server hosts) and the child's.
+fn classic_child_world(
+    name: &str,
+    sid: &str,
+    aid: &str,
+    last: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let src = classic_meta_world(name, sid, last);
+    let dir = src.with_extension("").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let child = dir.join(format!("agent-{aid}.jsonl"));
+    let mut t = harness::user_at(
+        "calibrate the gauges, one task each",
+        &harness::rfc3339_secs_ago(600),
+    );
+    t += &format!(
+        "{{\"type\":\"assistant\",\"version\":\"2.1.234\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"Three gauges to calibrate.\"}}],\"usage\":{{\"input_tokens\":10,\"output_tokens\":20}}}},\"timestamp\":\"{}\"}}\n",
+        harness::rfc3339_secs_ago(590)
+    );
+    for n in 1..=3u32 {
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc{n}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"calibrate gauge {n}\",\"description\":\"calibrate gauge {n}\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
+             {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"calibrate gauge {n}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc{n}\",\"content\":\"Task #{n} created successfully: calibrate gauge {n}\"}}]}},\"timestamp\":\"{last}\"}}\n"
+        );
+    }
+    t += &harness::assistant_at("The tasks are queued.", last);
+    std::fs::write(&child, t).unwrap();
+    (src, child)
+}
+
+/// The #s973 cases' page: the child of [`classic_child_world`] on the classic page, upright on a
+/// phone, drawn with its crumbs, its runtime box and its three tasks, the Tasks panel open and task
+/// #1's details open in it.
+fn open_classic_child(tab: &headless_chrome::Tab, url: &str) {
+    harness::phone(tab, 402, 874);
+    tab.navigate_to(url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    harness::until(
+        tab,
+        "!!document.querySelector('#crumbs .crumb-up') && getComputedStyle(document.getElementById('crumbs')).display !== 'none' && [...document.querySelectorAll('#runtime .urow')].some(function (r) { return r.textContent === 'client2.1.234'; }) && document.querySelectorAll('#taskbox .task-item').length === 3 && getComputedStyle(document.getElementById('tasknav')).display !== 'none' && document.querySelectorAll('#stream [data-unit-key]').length > 0",
+        "the child drawn with its crumbs, its runtime box (client 2.1.234) and its three tasks",
+        Duration::from_secs(30),
+        "JSON.stringify({ crumbs: (document.getElementById('crumbs') || {}).outerHTML, runtime: document.getElementById('runtime').textContent, tasks: document.getElementById('taskbox').textContent, body: document.body.innerText.slice(0, 200) })",
+    );
+    harness::eval(tab, "document.getElementById('btn-tasks').click(); 'ok'");
+    harness::until(
+        tab,
+        "document.getElementById('taskpanel').classList.contains('on')",
+        "the Tasks panel open",
+        Duration::from_secs(5),
+        "document.getElementById('taskpanel').className",
+    );
+    harness::eval(
+        tab,
+        "document.querySelector('#taskbox .task-item[data-tid=\"1\"] .task-row').click(); 'ok'",
+    );
+    harness::until(
+        tab,
+        "document.querySelector('#taskbox .task-item[data-tid=\"1\"]').classList.contains('open')",
+        "task #1's details open",
+        Duration::from_secs(5),
+        "document.getElementById('taskbox').innerHTML.slice(0, 300)",
+    );
+    std::thread::sleep(Duration::from_millis(800));
+}
+
+/// Install the #s973 watch: every write from here on to the task panel (its list, its title and
+/// the Tasks menu's wrapper), the runtime box, the crumbs and the toolbar's ↑, named by its target as
+/// #s966's case names them; and the nodes the cases ask about, held to compare after.
+fn watch_classic_panels(tab: &headless_chrome::Tab) {
+    harness::eval(
+        tab,
+        r#"(function(){
+        var q = function (s) { return document.querySelector(s); };
+        var w = window.__s973 = { writes: [], usage: document.getElementById('usage').textContent,
+            task1: q('#taskbox .task-item[data-tid="1"]'), task2: q('#taskbox .task-item[data-tid="2"]'), task3: q('#taskbox .task-item[data-tid="3"]'),
+            rhead: q('#runtime .side-head'), rclient: [...document.querySelectorAll('#runtime .urow')].filter(function (r) { return r.textContent.indexOf('client') === 0; })[0],
+            crumb: q('#crumbs .crumb-up'), crumbCur: q('#crumbs .crumb-cur'),
+            before: { tasks: q('#taskbox').innerHTML, title: q('#tp-title').textContent, runtime: q('#runtime').innerHTML, crumbs: q('#crumbs').outerHTML, up: q('#btn-up').outerHTML },
+            moved: [] };
+        // Each write by its target, and each held node a write took out or put in (moved).
+        w.note = function (m) {
+            var t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+            w.writes.push(m.type + ' ' + (t ? (t.id ? '#' + t.id : t.className || t.tagName) : '?') + (m.attributeName ? ' @' + m.attributeName : ''));
+            ['task1', 'task2', 'task3', 'rhead', 'rclient', 'crumb', 'crumbCur'].forEach(function (k) {
+                var n = w[k];
+                if (n && ([...m.addedNodes].indexOf(n) >= 0 || [...m.removedNodes].indexOf(n) >= 0) && w.moved.indexOf(k) < 0) w.moved.push(k);
+            });
+        };
+        var obs = window.__s973obs = new MutationObserver(function (ms) { ms.forEach(w.note); });
+        var opts = { subtree: true, childList: true, characterData: true, attributes: true };
+        ['taskbox', 'tp-title', 'tasknav', 'runtime', 'crumbs', 'btn-up'].forEach(function (id) { obs.observe(document.getElementById(id), opts); });
+        return 'ok';
+    })()"#,
+    );
+}
+
+/// What the #s973 watch saw: the writes, whether each held node is the one there now, and the
+/// panels' markup now.
+fn classic_panels_seen(tab: &headless_chrome::Tab) -> serde_json::Value {
+    serde_json::from_str(
+        harness::eval(
+            tab,
+            r#"(function(){
+            var w = window.__s973, q = function (s) { return document.querySelector(s); };
+            window.__s973obs.takeRecords().forEach(w.note);
+            var same = function (n, s) { return !!n && n.isConnected && n === q(s); };
+            return JSON.stringify({ writes: w.writes, moved: w.moved,
+                task1: same(w.task1, '#taskbox .task-item[data-tid="1"]'), task2: same(w.task2, '#taskbox .task-item[data-tid="2"]'), task3: same(w.task3, '#taskbox .task-item[data-tid="3"]'),
+                task1Open: !!q('#taskbox .task-item[data-tid="1"].open'),
+                rhead: same(w.rhead, '#runtime .side-head'), rclient: !!w.rclient && w.rclient.isConnected,
+                crumb: same(w.crumb, '#crumbs .crumb-up'), crumbCur: same(w.crumbCur, '#crumbs .crumb-cur'),
+                before: w.before,
+                now: { tasks: q('#taskbox').innerHTML, title: q('#tp-title').textContent, runtime: q('#runtime').innerHTML, crumbs: q('#crumbs').outerHTML, up: q('#btn-up').outerHTML },
+                sections: [...document.querySelectorAll('#taskbox > *')].map(function (e) { return e.dataset.tid ? '#' + e.dataset.tid : e.textContent; }),
+                active: [...document.querySelectorAll('#taskbox .task-row.active')].map(function (r) { return r.parentElement.dataset.tid; }),
+                runtimeText: q('#runtime').textContent, label: q('#btn-tasks .tf-label').textContent });
+        })()"#,
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap()
+}
+
+/// #s973, after #s966: the server sends the classic page a meta record whenever the session's usage
+/// moves, and `renderMeta` still emptied the task panel and drew it again each time (its list and its
+/// title), and the runtime box and the crumbs with it. A task card is a tap target in the Tasks panel
+/// on a phone, and on iOS even a write that changes nothing costs a tap its click
+/// (`page-performance.md`). Upright on a phone, on a sub-agent's page (so its crumbs are drawn) with
+/// the Tasks panel open and a task's details open in it, a tail record that moves the usage and
+/// nothing else writes nothing to the task panel, the runtime box, the crumbs or the toolbar's ↑,
+/// and every task card, the runtime rows and the crumbs are the nodes they were, the open one still
+/// open.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_classic_meta_record_that_changes_no_task_runtime_or_crumb_writes_none_there() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let aid = "a973quiet";
+    let (src, child) = classic_child_world(
+        "classic-panels-quiet",
+        "39730000-0000-4000-8000-000000000973",
+        aid,
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let (_browser, tab) = harness::chrome_tab();
+    open_classic_child(&tab, &server.url_for(aid));
+    watch_classic_panels(&tab);
+    harness::append(
+        &child,
+        &harness::assistant_at("One more reading: still level.", &last),
+    );
+    harness::until(
+        &tab,
+        "document.getElementById('usage').textContent !== window.__s973.usage",
+        "the tail record's usage counted, from its meta record",
+        Duration::from_secs(15),
+        "document.getElementById('usage').textContent",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = classic_panels_seen(&tab);
+    assert!(
+        r["writes"].as_array().is_some_and(|w| w.is_empty()),
+        "nothing is written to the task panel, the runtime box, the crumbs or the ↑ by a record that \
+         changes none of them: {r}"
+    );
+    assert!(
+        ["task1", "task2", "task3", "rhead", "crumb", "crumbCur"]
+            .iter()
+            .all(|k| r[k] == true)
+            && r["rclient"] == true
+            && r["task1Open"] == true,
+        "every task card, the runtime rows and the crumbs are the nodes they were, task #1 still \
+         open: {r}"
+    );
+    assert!(
+        r["before"] == r["now"],
+        "the task panel, the runtime box, the crumbs and the ↑ read as before: {r}"
+    );
+    drop(server);
+}
+
+/// #s973: what a meta record does change still reaches the page, and only that. On the same page, a
+/// tail record that finishes task #1, starts #2 and comes from a newer client: the panel reads
+/// Finished #1, Running #2, Pending #3 under "2 open" (it was 3), the runtime box's client row says 2.1.235,
+/// and task #3's card, the runtime box's head and the crumbs keep their nodes. (The crumbs cannot
+/// change under a live page: the server derives a session's ancestry once, as it first serves it.)
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() {
+    let _serial = serial();
+    let last = harness::rfc3339_secs_ago(60);
+    let aid = "a973moves";
+    let (src, child) = classic_child_world(
+        "classic-panels-moves",
+        "39730000-0000-4000-8000-000000009731",
+        aid,
+        &last,
+    );
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let (_browser, tab) = harness::chrome_tab();
+    open_classic_child(&tab, &server.url_for(aid));
+    watch_classic_panels(&tab);
+    let mut t = String::new();
+    for (n, status) in [(1u32, "completed"), (2, "in_progress")] {
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tu{n}\",\"name\":\"TaskUpdate\",\"input\":{{\"taskId\":\"{n}\",\"status\":\"{status}\"}}}}]}},\"timestamp\":\"{last}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tu{n}\",\"content\":\"Updated task #{n} status\"}}]}},\"timestamp\":\"{last}\"}}\n"
+        );
+    }
+    t += &format!(
+        "{{\"type\":\"assistant\",\"version\":\"2.1.235\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"Gauge one is done; on to two.\"}}],\"usage\":{{\"input_tokens\":10,\"output_tokens\":20}}}},\"timestamp\":\"{last}\"}}\n"
+    );
+    harness::append(&child, &t);
+    harness::until(
+        &tab,
+        "[...document.querySelectorAll('#runtime .urow')].some(function (r) { return r.textContent === 'client2.1.235'; }) && !!document.querySelector('#taskbox .task-item[data-tid=\"2\"] .task-row.active') && document.getElementById('tp-title').textContent === 'Session tasks — 2 open'",
+        "the record's tasks and client drawn: #2 running, 2 open, client 2.1.235",
+        Duration::from_secs(15),
+        "JSON.stringify({ runtime: document.getElementById('runtime').textContent, tasks: document.getElementById('taskbox').textContent, title: document.getElementById('tp-title').textContent })",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let r = classic_panels_seen(&tab);
+    assert!(
+        r["sections"] == serde_json::json!(["Finished", "#1", "Running", "#2", "Pending", "#3"])
+            && r["active"] == serde_json::json!(["2"])
+            && r["label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("Tasks (2"))
+            && r["runtimeText"]
+                .as_str()
+                .is_some_and(|t| t.contains("client2.1.235") && !t.contains("2.1.234")),
+        "the panel reads Finished #1, Running #2, Pending #3 under 2 open, and the client row \
+         2.1.235: {r}"
+    );
+    assert!(
+        r["task3"] == true && r["rhead"] == true && r["crumb"] == true && r["crumbCur"] == true,
+        "task #3's card, the runtime box's head and the crumbs, which the record did not change, \
+         are the nodes they were: {r}"
+    );
+    assert!(
+        r["moved"].as_array().is_some_and(|m| m
+            .iter()
+            .all(|k| k == "task1" || k == "task2" || k == "rclient")),
+        "only the cards and the row the record changed are taken out; task #3's card, the runtime \
+         box's head and the crumbs are not even moved: {r}"
+    );
+    assert!(
+        r["task1Open"] == true,
+        "task #1's details stay open as it moves to Finished: {r}"
+    );
+    assert!(
+        r["now"]["crumbs"] == r["before"]["crumbs"] && r["now"]["up"] == r["before"]["up"],
+        "the crumbs and the ↑ read as before: {r}"
+    );
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted
