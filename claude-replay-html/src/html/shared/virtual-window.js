@@ -2651,7 +2651,14 @@ class VirtualWindow {
     // gap, its tail placement waits for the touch, and the band is not the reader leaving.
     const spring = this.springsBack(top);
     const up = before != null && top < before - 0.5 && !spring;
-    const verdict = this.following && spring ? "none" : classifyScroll(this.following, user, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    // A reader not following acquires the end only where the offset can go no further (#s989). Zoomed
+    // in on iOS the document scrolls past the box's end (by `innerHeight`, `furthestTop`): a spread at
+    // the end moved the offset 119px past it, the visual viewport still 80px short of the document's
+    // end, and read against the box's end the finger that spread acquired it, so the next turn carried
+    // the reader's search hit off the top. A follower's end stays the box's, which the tail writes, and
+    // a frame with no end of its own (`maxTop`) ends at the box's.
+    const reach = this.following || !this.frame.maxTop ? gap : this.frame.maxTop() - top;
+    const verdict = this.following && spring ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, verdict, gap: Math.round(gap), lag: Math.round(at - this.lastInputStamp) });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
