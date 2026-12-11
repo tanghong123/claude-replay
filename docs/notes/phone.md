@@ -280,7 +280,11 @@ row as well, a chosen Bash and the three menus are then drawn whole at 402px, wi
 the row to spare (the case holds at least 6px): a fit to the pixel in Chrome would be a cut in a
 font a little wider. While a filter
 is chosen its button keeps 100px (`filtering` on `#filternav`), about three letters and an ellipsis
-beside its steps; past that the menus' labels give way, on a 375-point phone too. The first row's gaps are 3px, so a
+beside its steps; past that the menus' labels give way, on a 375-point phone too. With none chosen
+it keeps a few letters as well (38px, a 24px label; #s983): it had no floor, and on a sub-agent page
+at 375px, ↑ beside it and two-digit counts on all three menus, the word was cut to 11px, one letter,
+with only the menus' counts between it and nothing
+(`a_phone_s_sub_agent_page_keeps_a_few_letters_of_the_word_filter`). The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
 at 13px Safari zoomed the page into it as it took focus, and the bar stood above the screen after
 the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme
