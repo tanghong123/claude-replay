@@ -12133,7 +12133,8 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
     tab.wait_until_navigated().unwrap();
     let where_js = format!(
         "(function(){{ var v = {view_top}; var rec = document.querySelector('{scope}'); var item = rec && rec.closest('[data-unit-key]'); var k = document.querySelectorAll('{kids}'); if (!item || !k.length) return {{ err: 'gone' }}; \
-         var r = k[0].getBoundingClientRect(); return {{ key: item.dataset.unitKey, item: Math.round(item.getBoundingClientRect().top - v), row: Math.round(r.top - v), rowH: Math.round(r.height) }}; }})()"
+         var r = k[0].getBoundingClientRect(), i = item.getBoundingClientRect(); return {{ key: item.dataset.unitKey, item: Math.round(i.top - v), itemH: Math.round(i.height), row: Math.round(r.top - v), rowH: Math.round(r.height), band: {band} }}; }})()",
+        band = covered_band_js(surface)
     );
     until(
         tab,
@@ -12153,9 +12154,10 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
         "{surface:?}: the deep link lands the call on the line, its record's head above it: {landed_at}"
     );
     let held = landing_held(tab);
+    let key = landed_at["key"].as_str().unwrap_or("");
     assert!(
-        held["inputs"].as_array().map(|a| a.is_empty()) == Some(true) && held["position"] == format!("anchor:{}", landed_at["key"].as_str().unwrap_or("")),
-        "{surface:?}: the engine's position is the deep link's landing on the record, with no input of the reader's since: {held}"
+        held["command"] == "reveal" && held["key"] == key && held["inputs"].as_array().map(|a| a.is_empty()) == Some(true) && held["position"] == format!("anchor:{key}"),
+        "{surface:?}: the engine's position is the deep link's reveal of the record, with no input of the reader's since: {held}"
     );
     let before = violations(tab).len();
     press_collapse_all(tab, surface);
@@ -12174,8 +12176,15 @@ fn scenario_collapse_all_after_a_deep_link_into_a_nested_record(
         new.iter().all(|v| v["rule"] != "I7"),
         "{surface:?}: collapse-all after the deep link reports no I7: {new:?}"
     );
-    // Folded at its own top, the record ends above the view or still reaches into it.
-    let folded_under = item_top + landed["h"].as_f64().unwrap_or(f64::NAN) <= 0.0;
+    // The engine's rule (`held`): folded at its own top the record ends above what the reader can
+    // see (the band a bar covers, #s986), and it lost at least what lay above that. Else it still
+    // reaches into the view, and its head lands on the call's line.
+    let (h, was, band) = (
+        landed["h"].as_f64().unwrap_or(f64::NAN),
+        landed_at["itemH"].as_f64().unwrap_or(f64::NAN),
+        landed_at["band"].as_f64().unwrap_or(f64::NAN),
+    );
+    let folded_under = item_top < band && item_top + h <= band && h <= item_top + was - band;
     let line = if folded_under {
         landed["line"].as_f64().unwrap_or(f64::NAN)
     } else {
@@ -12218,6 +12227,224 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
     let fx = fixture_nested_records("scenario-deeplink-collapse-app");
     let page = open(Surface::AppShell, &fx, 3980);
     scenario_collapse_all_after_a_deep_link_into_a_nested_record(&page.tab, Surface::AppShell);
+}
+
+// ── scenario: a record under the bar over the view's top (#s986) ─────────────────────────────
+
+/// How far down from the view's top a bar laid over it covers, as page script, read from the page's
+/// own chrome: the classic page's fixed `#topbar` to its bottom, or the turn bar's (`#stickybar`)
+/// where that is stuck under it; on the app shell the band the turn bar declares as the
+/// transcript's `scroll-padding-top` while the bar is drawn (a phone hides it).
+fn covered_band_js(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Classic => "(function(){ var b = document.getElementById('topbar'), s = document.getElementById('stickybar'); var e = b ? Math.max(0, b.getBoundingClientRect().bottom) : 0; var r = s && s.getBoundingClientRect(); return Math.round(r && r.height > 0 && r.top <= e + 1 ? Math.max(e, r.bottom) : e); })()",
+        Surface::AppShell => "(function(){ var t = document.querySelector('.transcript'); var b = document.getElementById('turnStickyBar'); return t && b && b.getBoundingClientRect().height > 0 ? Math.round(parseFloat(getComputedStyle(t).scrollPaddingTop) || 0) : 0; })()",
+    }
+}
+
+/// Expand-all, pressed as the reader presses it: the classic page's own button; on the app shell the
+/// fold-all control, which opens every process when none is open.
+fn press_expand_all(tab: &headless_chrome::Tab, surface: Surface) {
+    let press = match surface {
+        Surface::Classic => "#btn-exp",
+        Surface::AppShell => "#sessionFoldAll",
+    };
+    harness::click_when_settled(tab, press, "expand-all to be pressable");
+    settle();
+    settle();
+}
+
+/// The act record's item (`fixture_nested_records`) and the item after it, where they are against
+/// the view's top, and the band a bar covers there.
+fn record_and_next_js(surface: Surface, scope: &str) -> String {
+    let view_top = view_top_js(surface);
+    let band = covered_band_js(surface);
+    format!(
+        "(function(){{ var v = {view_top}; var rec = document.querySelector('{scope}'); var item = rec && rec.closest('[data-unit-key]'); var next = item && item.nextElementSibling; \
+         if (!item || !next || !next.dataset.unitKey) return {{ err: 'gone' }}; var i = item.getBoundingClientRect(), n = next.getBoundingClientRect(); \
+         var hit = document.elementFromPoint(n.left + Math.min(40, n.width / 2), n.top + Math.min(16, n.height / 2)); \
+         return {{ key: item.dataset.unitKey, top: Math.round(i.top - v), bottom: Math.round(i.bottom - v), h: Math.round(i.height), next: next.dataset.unitKey, nextTop: Math.round(n.top - v), nextSeen: !!hit && next.contains(hit), band: {band} }}; }})()"
+    )
+}
+
+/// The reader's own scroll, repeated until `top_of(probe)` sits at `want` (2px), the probe returned.
+fn scroll_until(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    js: &str,
+    top_of: impl Fn(&serde_json::Value) -> f64,
+    want: f64,
+) -> serde_json::Value {
+    let mut at = harness::probe(tab, js);
+    for _ in 0..8 {
+        let now = top_of(&at);
+        if (now - want).abs() <= 2.0 {
+            break;
+        }
+        // Scrolling by dy moves a top by -dy.
+        scroll_by(tab, surface, ((now - want).round() as i64).clamp(-900, 900));
+        settle();
+        at = harness::probe(tab, js);
+    }
+    at
+}
+
+/// #s986 (1). A record ending under the bar laid over the view's top is out of sight, so it is not
+/// what holds the reader. Here the act record, folded by collapse-all, is scrolled by the reader's
+/// own wheel until it ends under the bar, the record after it begins just below, and expand-all
+/// opens the act record. The reader was looking at the record after it, and that is what stays
+/// put. Held by the act record's top instead (the engine took "in view" from the scroller's top),
+/// the act record grew down over the reader and carried the record after it with it: in hd-replay's
+/// #s977 walk (iPhone 17 Pro, classic page) a question card under the bar opened and the record
+/// below it went from 120 to 238.
+fn scenario_expand_all_keeps_the_record_below_one_under_the_bar(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (scope, _kids, _parked) = park_inside_a_nested_record(tab, surface);
+    press_collapse_all(tab, surface);
+    let js = record_and_next_js(surface, &scope);
+    let folded = harness::probe(tab, &js);
+    let band = folded["band"].as_f64().unwrap_or(0.0);
+    assert!(
+        band >= 20.0,
+        "{surface:?}: a bar covers the view's top, its band read from the page: {folded}"
+    );
+    // Its bottom 10px above the band's edge: under the bar, still below the scroller's top.
+    let at = scroll_until(
+        tab,
+        surface,
+        &js,
+        |v| v["bottom"].as_f64().unwrap_or(f64::NAN),
+        band - 10.0,
+    );
+    let bottom = at["bottom"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        bottom > 4.0 && bottom <= band - 4.0 && at["h"].as_f64().unwrap_or(0.0) < 120.0 && at["nextSeen"] == true,
+        "{surface:?}: the folded act record ends under the bar and the record after it is in sight below: {at}"
+    );
+    let held = landing_held(tab);
+    assert!(
+        held["inputs"].as_array().map(|a| !a.is_empty()) == Some(true),
+        "{surface:?}: the reader's own wheel brought it there, so no landing holds the view: {held}"
+    );
+    let before = violations(tab).len();
+    press_expand_all(tab, surface);
+    let after = harness::probe(tab, &js);
+    let new: Vec<_> = violations(tab).into_iter().skip(before).collect();
+    eprintln!(
+        "{surface:?} #s986 expand-all: before {at} ({held}); after {after}; new violations {new:?}"
+    );
+    assert!(
+        after["key"] == at["key"]
+            && after["h"].as_f64().unwrap_or(0.0) > at["h"].as_f64().unwrap_or(0.0) + 100.0,
+        "{surface:?}: expand-all opened the act record under the bar: {after} (before {at})"
+    );
+    assert!(
+        new.iter().all(|v| v["rule"] != "I7"),
+        "{surface:?}: expand-all reports no I7: {new:?}"
+    );
+    let moved =
+        after["nextTop"].as_f64().unwrap_or(f64::NAN) - at["nextTop"].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        moved.abs() <= 2.0 && after["next"] == at["next"] && after["nextSeen"] == true,
+        "{surface:?}: the record the reader was looking at keeps its line ({}) when the one under the bar above it opens; it moved {moved}px: {after}",
+        at["nextTop"]
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_expand_all_keeps_the_record_below_one_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-under-bar-expand-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_expand_all_keeps_the_record_below_one_under_the_bar(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_expand_all_keeps_the_record_below_one_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-under-bar-expand-app");
+    let page = open(Surface::AppShell, &fx, 3981);
+    scenario_expand_all_keeps_the_record_below_one_under_the_bar(&page.tab, Surface::AppShell);
+}
+
+/// #s986 (2). A record the reader was inside, folded by collapse-all to end under the bar, has
+/// folded under the reader as surely as one folded wholly above the view (#s977): its head lands on
+/// the page's line, in sight. Judged against the scroller's top it was still "in view", kept at its
+/// old top, and its head sat hidden under the bar.
+///
+/// The folded height is read first (collapse-all, then expand-all to open it again), so the reader
+/// can be put where the folded record will end halfway down the band: its top at `band / 2 - h`.
+fn scenario_collapse_all_folds_a_record_to_end_under_the_bar(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+) {
+    let (scope, kids, _parked) = park_inside_a_nested_record(tab, surface);
+    press_collapse_all(tab, surface);
+    let js = record_and_next_js(surface, &scope);
+    let folded = harness::probe(tab, &js);
+    let h = folded["h"].as_f64().unwrap_or(f64::NAN);
+    let band = folded["band"].as_f64().unwrap_or(0.0);
+    assert!(
+        band >= 20.0 && h > 0.0 && h < 120.0,
+        "{surface:?}: a bar covers the view's top, and the act record folds to its head: {folded}"
+    );
+    press_expand_all(tab, surface);
+    let want = (band / 2.0 - h).round();
+    let at = scroll_until(
+        tab,
+        surface,
+        &js,
+        |v| v["top"].as_f64().unwrap_or(f64::NAN),
+        want,
+    );
+    let top = at["top"].as_f64().unwrap_or(f64::NAN);
+    let open_h = at["h"].as_f64().unwrap_or(0.0);
+    // Folded at this top it ends under the bar, below the scroller's top, and it lost more than lay
+    // above the band's edge: it folded under the reader.
+    assert!(
+        (top - want).abs() <= 2.0 && top + h > 2.0 && top + h <= band - 2.0 && open_h - h >= band - top,
+        "{surface:?}: the reader inside the open act record, its top where the folded record will end under the bar ({want} + {h}): {at}"
+    );
+    let held = landing_held(tab);
+    assert!(
+        held["inputs"].as_array().map(|a| !a.is_empty()) == Some(true),
+        "{surface:?}: the reader's own wheel brought it there, so no landing holds the view: {held}"
+    );
+    let before = violations(tab).len();
+    press_collapse_all(tab, surface);
+    let (hidden, landed) = folded_record(tab, surface, &scope, &kids);
+    let new: Vec<_> = violations(tab).into_iter().skip(before).collect();
+    eprintln!("{surface:?} #s986 fold under the bar: before {at} ({held}); after collapse-all: tool calls {hidden}, the record {landed}; new violations {new:?}");
+    assert!(
+        new.iter().all(|v| v["rule"] != "I7"),
+        "{surface:?}: collapse-all reports no I7: {new:?}"
+    );
+    assert!(
+        on_the_line(&hidden, &landed),
+        "{surface:?}: the record folded to end under the bar shows its head on the page's line, in sight: {landed} (its calls after: {hidden}; before {at})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_collapse_all_folds_a_record_to_end_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-under-bar-fold-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_collapse_all_folds_a_record_to_end_under_the_bar() {
+    let _serial = serial();
+    let fx = fixture_nested_records("scenario-under-bar-fold-app");
+    let page = open(Surface::AppShell, &fx, 3982);
+    scenario_collapse_all_folds_a_record_to_end_under_the_bar(&page.tab, Surface::AppShell);
 }
 
 #[test]
