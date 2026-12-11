@@ -25731,16 +25731,32 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             return { c: nm(e), text: e.textContent.trim().slice(0, 24), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
                 inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5, hit: !!h && e.contains(h), hitBy: nm(h) };
         });
-        // #s964: where a tap lands short of a control drawn smaller than its row. At its centre, 2px
-        // inside its row's top and bottom; and across each gap of 6px or less to the next control
-        // in the same row, at every pixel.
-        var short = [];
+        // #s964: where a tap lands short of a control drawn smaller than its row. At its centre,
+        // half a pixel inside its row's top and bottom (#s983: at 2px the case missed the second
+        // row taking the first row's last pixel); and across each gap of 6px or less to the next
+        // control in the same row, at every pixel.
+        // #s983: and where a control's box reaches past its row's lines, into the other row or below
+        // the bar. Its box as laid out (its `::after`, from its style) spans its row exactly; and
+        // what a tap hits, at its centre, every half pixel from 12px above its row to 12px below,
+        // ends within half a pixel of its row's lines. Chrome's hit test gives a box a tap up to
+        // 0.75px above its top edge, the rows on half pixels (0.5, 38.5, 76.5) or whole.
+        var short = [], over = [], reach = [], bar = document.getElementById('topbar').getBoundingClientRect();
         els.forEach(function (e, i) {
             var r = e.getBoundingClientRect(), row = e.closest('.tbrow'), rr = row.getBoundingClientRect(), x = r.left + r.width / 2;
-            [rr.top + 2, rr.bottom - 2].forEach(function (y) {
+            [rr.top + 0.5, rr.bottom - 0.5].forEach(function (y) {
                 var h = document.elementFromPoint(x, y);
-                if (!h || !e.contains(h)) short.push({ c: nm(e), x: Math.round(x), y: Math.round(y), by: nm(h) });
+                if (!h || !e.contains(h)) short.push({ c: nm(e), x: Math.round(x), y: y, by: nm(h) });
             });
+            var cs = getComputedStyle(e), ca = getComputedStyle(e, '::after');
+            var box = [r.top + parseFloat(cs.borderTopWidth) + parseFloat(ca.top), r.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(ca.bottom)];
+            var lo = null, hi = null;
+            for (var y = Math.max(0.25, rr.top - 12); y <= Math.min(innerHeight - 0.25, rr.bottom + 12); y += 0.5) {
+                var t = document.elementFromPoint(x, y);
+                if (t && e.contains(t)) { if (lo === null) lo = y; hi = y; }
+            }
+            reach.push({ c: nm(e), row: [rr.top, rr.bottom], face: [r.top, r.bottom], box: box, tap: [lo, hi] });
+            if (!(Math.abs(box[0] - rr.top) < 0.05 && Math.abs(box[1] - rr.bottom) < 0.05) || lo === null || lo < rr.top - 0.5 || hi > rr.bottom + 0.5)
+                over.push({ c: nm(e), x: Math.round(x), row: [rr.top, rr.bottom], box: box, tap: [lo, hi] });
             var n = els.slice(i + 1).filter(function (o) { return o.closest('.tbrow') === row; })
                 .sort(function (a, b) { return a.getBoundingClientRect().left - b.getBoundingClientRect().left; })
                 .find(function (o) { return o.getBoundingClientRect().left >= r.right - 0.5; });
@@ -25755,7 +25771,8 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         var q = document.getElementById('q'), qr = q.getBoundingClientRect();
         var qh = qr.width > 0 ? document.elementFromPoint(qr.left + qr.width / 2, qr.top + qr.height / 2) : null;
         var rows = document.querySelectorAll('#topbar .tbrow');
-        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out, short: short,
+        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out, short: short, over: over, reach: reach,
+            bar: [bar.top, bar.bottom], rows: [...document.querySelectorAll('#topbar .tbrow')].map(function (w) { var b = w.getBoundingClientRect(); return [b.top, b.bottom]; }),
             q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q, fs: parseFloat(getComputedStyle(q).fontSize) },
             shown: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }),
             searchRow: [...rows].indexOf(document.querySelector('.searchbox').parentElement),
@@ -25794,8 +25811,20 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         assert!(
             m["short"].as_array().is_some_and(|s| s.is_empty()),
             "on a phone every control of the top bar takes a tap across its row's height and the \
-             gaps beside it, though drawn smaller (where a tap fell short): {state}: {}",
-            m["short"]
+             gaps beside it, though drawn smaller (where a tap fell short): {state}: {}; reach {}",
+            m["short"],
+            m["reach"]
+        );
+        // #s983, from the land14 walk: a tap 5px below a first-row control landed on Artifacts or
+        // Tasks below it, whose boxes reached 2px into the first row. A finger aims at the row it
+        // sees, so a box ends at its row's lines, and at the bar's foot: below it is the page.
+        assert!(
+            m["over"].as_array().is_some_and(|s| s.is_empty()),
+            "on a phone each control's box of the top bar spans its row exactly, and takes no tap \
+             more than half a pixel past its row's lines (rows {}, bar {}): {state}: {}",
+            m["rows"],
+            m["bar"],
+            m["over"]
         );
     };
     // #s976: a tool filter chosen from the Filter menu by its name.
