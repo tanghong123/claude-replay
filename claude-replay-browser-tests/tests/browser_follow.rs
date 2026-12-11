@@ -26189,6 +26189,140 @@ fn a_finger_scrolling_the_classic_phone_side_list_layer_does_not_hold_the_tail()
     side_list_finger_follows_the_tail("side-list-layer-finger-classic", 402, 874, true);
 }
 
+/// #s960, from the review of #s955: the classic page's glide counted every finger on the glass
+/// (`touching` was `event.touches.length`), so a finger resting on the side list's turn list held a
+/// glide another finger had begun on the transcript. That finger lifted and the view stood still,
+/// but the glide went on until the first finger lifted too, and the tail, the estimates and the
+/// settle of its pad waited with it. On an iPad upright (820×1180), where the side list is a column
+/// and its turn list a box that scrolls, a finger lands on the turn list, moves it and stays down
+/// past the intent window; a second finger slow-drags the transcript and lifts. Once the view is
+/// still the glide is over with the first finger still down: a scroll update then runs with no
+/// glide and no debt.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide() {
+    let _serial = serial();
+    let base = harness::base("turn-list-finger-glide-classic");
+    let src = base.join("39600000-0000-4000-8000-000000000960.jsonl");
+    let mut t = String::new();
+    for turn in 0..60u32 {
+        let ago = u64::from(70 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        t += &harness::assistant_at(
+            &format!("answer {turn}: {}", "a line of plain prose. ".repeat(12)),
+            &harness::rfc3339_secs_ago(ago - 30),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 820, 1180);
+    tab.navigate_to(&url).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let doc = harness::Surface::Classic.scroller();
+    harness::until(
+        &tab,
+        &format!("!!window.__viewportHistory && document.querySelectorAll('#stream [data-unit-key]').length > 0 && {doc}.scrollTop > 2000"),
+        "the session open at its end",
+        Duration::from_secs(30),
+        &format!("{doc}.scrollTop"),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // Halfway up, so the drag moves a reader who is not following.
+    let end = harness::eval(&tab, &format!("{doc}.scrollTop"))
+        .as_f64()
+        .unwrap_or(0.0);
+    harness::wheel_scroll(&tab, doc, &format!("s.scrollTop = {}", (end / 2.0).round()));
+    std::thread::sleep(Duration::from_millis(1500));
+    // The first finger: on the turn list, which has more turns than it shows and so takes the pan
+    // itself; it moves the list and stays down.
+    let held = harness::eval(
+        &tab,
+        r#"(function(){
+        var list = document.getElementById('turnlist');
+        if (!list) return 'no turn list';
+        var o = getComputedStyle(list).overflowY;
+        if (!(o === 'auto' || o === 'scroll') || list.scrollHeight - list.clientHeight < 60) return 'the turn list does not scroll: ' + o + ' ' + list.scrollHeight + ' in ' + list.clientHeight;
+        var r = list.getBoundingClientRect(), x = r.left + r.width / 2, y = Math.max(r.top, 0) + Math.min((Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)) / 2, 300);
+        var target = document.elementFromPoint(x, y);
+        if (!target || !target.closest('#turnlist')) return 'the finger is not on the turn list';
+        var touch = function (cy) { return new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }); };
+        var t0 = touch(y);
+        target.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }));
+        var tk = t0;
+        for (var k = 1; k <= 3; k++) {
+            tk = touch(y - 12 * k);
+            target.dispatchEvent(new TouchEvent('touchmove', { touches: [tk], targetTouches: [tk], changedTouches: [tk], bubbles: true }));
+        }
+        window.__heldTouches = [tk];
+        return 'ok';
+    })()"#,
+    );
+    assert_eq!(
+        held.as_str(),
+        Some("ok"),
+        "the first finger held on the turn list"
+    );
+    // Past the intent window its moves opened, with the first finger still down.
+    std::thread::sleep(Duration::from_millis(800));
+    // The second finger drags the transcript and lifts; the drag waits 1.2s after the lift, past
+    // the glide's still test.
+    let d = harness::touch_drag_on(&tab, harness::Surface::Classic, 100, 18);
+    assert!(!d.is_null(), "the drag recorded nothing");
+    let glided = harness::eval(
+        &tab,
+        &format!(
+            "(window.__viewportHistory.states || []).some(function (s) {{ return s.t >= {} && s.t <= {} && s.glide; }})",
+            d["t0"], d["t1"]
+        ),
+    );
+    assert_eq!(
+        glided,
+        serde_json::Value::Bool(true),
+        "the transcript drag glided (a transaction under the finger said so), or this case tests \
+         nothing: {d}"
+    );
+    // A scroll update now: the view has been still for a second, the first finger is down.
+    harness::eval(
+        &tab,
+        "window.__s960t = performance.now(); window.dispatchEvent(new Event('scroll')); true",
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let last: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            &tab,
+            "(function(){ var s = (window.__viewportHistory.states || []).filter(function (s) { return s.t >= window.__s960t; }); var l = s[s.length - 1] || {}; return JSON.stringify({ states: s.length, cause: l.cause || null, glide: !!l.glide, debt: l.debt == null ? 0 : l.debt, pending: l.pending || null }); })()",
+        )
+        .as_str()
+        .unwrap_or("null"),
+    )
+    .unwrap_or(serde_json::Value::Null);
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var t = window.__heldTouches[0];
+        window.__heldTouches = [];
+        t.target.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t], bubbles: true }));
+        return true;
+    })()"#,
+    );
+    assert!(
+        last["states"].as_i64().unwrap_or(0) > 0,
+        "the scroll ran a transaction: {last}"
+    );
+    assert!(
+        last["glide"] == false && last["debt"].as_f64() == Some(0.0),
+        "with the transcript's finger lifted and the view still, the glide is over and its pad \
+         settled while a finger rests on the turn list: {last}"
+    );
+    drop(server);
+}
+
 /// The two side-list finger cases: a session open at its end, following, on a touch screen of
 /// `width`×`height`; with `layer`, the phone's side list opened from ☰ first. A finger lands on
 /// the side list's turns, moves them and stays down past the intent window; three turns are

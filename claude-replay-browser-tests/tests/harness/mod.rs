@@ -5314,21 +5314,24 @@ pub fn touch_drag_from(
             if (classic && target.closest('#sidebar, #taskpanel')) return 'the finger is not on the transcript';
         }}
         var touch = function (cy) {{ return new Touch({{ identifier: 1, target: target, clientX: x, clientY: cy - y + fy }}); }};
+        // Fingers a case keeps on the glass elsewhere (`window.__heldTouches`, #s960) are on it for
+        // every event of this one, as a browser lists them in `touches`.
+        var held = window.__heldTouches || [], on = function (t) {{ return held.concat(t ? [t] : []); }};
         var t0 = touch(y - finger / 2);
-        target.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
+        target.dispatchEvent(new TouchEvent('touchstart', {{ touches: on(t0), targetTouches: [t0], changedTouches: [t0], bubbles: true }}));
         window.__fingerOn = true; window.__drag.t0 = performance.now();
         function move() {{
             var traveled = finger * k / steps, now = topOf();
             drifts.push(now == null ? null : now - (top0 + traveled));
             if (k === steps) {{
                 var up = touch(y - finger / 2 + traveled);
-                target.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [up], bubbles: true }}));
+                target.dispatchEvent(new TouchEvent('touchend', {{ touches: on(null), targetTouches: [], changedTouches: [up], bubbles: true }}));
                 window.__fingerOn = false; window.__drag.t1 = performance.now(); window.__dragDone = true;
                 return;
             }}
             k++;
             var at = finger * k / steps, t = touch(y - finger / 2 + at);
-            target.dispatchEvent(new TouchEvent('touchmove', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }}));
+            target.dispatchEvent(new TouchEvent('touchmove', {{ touches: on(t), targetTouches: [t], changedTouches: [t], bubbles: true }}));
             s.__own = true; s.scrollTop = start - at; s.__own = false;
             (classic ? window : s).dispatchEvent(new Event('scroll'));
             setTimeout(move, 16);
