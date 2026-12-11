@@ -73,4 +73,19 @@ moves, every few seconds on a live session, so what it draws is compared before 
 title, the session's bits and the duration line since #s966 (`phone.md` has the detail and its
 cases); the duration is read from the top level, where the offline bundle puts it, or else from
 `usage`, where the served page's stream and pull carry it (#s972), and a changed one is written
-into the span it has.
+into the span it has. The task panel, the runtime box and the crumbs since #s973: each is drawn
+aside and made the box's children by `syncKids`, which keeps every child that reads exactly as the
+one wanted under the same key (`isEqualNode`; a card by its task, a section head, a runtime row or
+a crumb by its class and first words) and writes only the others, taking out what it does not keep first so a kept node is not even
+moved to close the gap (a first version moved the third card), so a card a finger is on in the
+Tasks panel keeps its node, and an open card stays open. The panel's title, the Tasks menu's
+wrapper and the ↑ button compare first too (`setDisplay` for a display: Chrome queues no mutation
+for a same-value write, so a case cannot see one, and the compare is what holds it), and the panel
+centres its running tasks only when its list changed. Held by
+`a_classic_meta_record_that_changes_no_task_runtime_or_crumb_writes_none_there` (upright, on a
+sub-agent's page with the panel open and a card open: a record that moves only the usage writes
+nothing to the list, its title, the runtime box, the crumbs or the ↑, and every node is the one it
+was) and `a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those` (a record
+that finishes one task, starts another and names a newer client redraws those two cards and the
+client row, and keeps the third card, the runtime box's head and the crumbs, none of them moved). The crumbs cannot
+change under a live page: the server derives a session's ancestry once, as it first serves it.

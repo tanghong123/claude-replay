@@ -286,17 +286,18 @@ each time, so on a live session the id, a tap target in the masthead on a phone,
 every few seconds, and a touch that began on one ended on none. Now the id keeps its node (and its
 "copied" note keeps its words until it goes), and the title, the directory, the counts and the
 duration line are each compared before a write, a changed duration written into the span it has.
-On a served page that line was always empty until #s972: the stream's and the pull's meta records
-carry the duration inside `usage` (`usage_json(m, true)`), and `renderMeta` read only the top-level
-key the offline bundle writes (`render_snapshot`). It reads either now, the wire unchanged, held by
-`a_served_classic_page_shows_the_session_duration_and_follows_it` (19m, then 20m after a record
-stamped later, written once). Held by
-`a_tail_record_that_changes_no_classic_session_bit_writes_none` (upright: a tail record that moves
-only the usage writes nothing to the bits, the title, the duration line or a menu's label, and
-the id is the node it was) and, for the moves across the width,
+Held by `a_tail_record_that_changes_no_classic_session_bit_writes_none` (upright: a tail record that
+moves only the usage writes nothing to the bits, the title, the duration line or a menu's label,
+and the id is the node it was) and, for the moves across the width,
 `a_classic_page_narrowed_to_a_phone_s_width_and_back_moves_its_search_and_session_bits` (1280 to
 760 and back on a loaded page: the box and the bits go to their phone places and back, and the ☰
-list opened at 760 is shut at 1280).
+list opened at 760 is shut at 1280). On a served page the duration line was always empty until
+#s972: the stream's and the pull's meta records carry the duration inside `usage`
+(`usage_json(m, true)`), and `renderMeta` read only the top-level key the offline bundle writes
+(`render_snapshot`). It reads either now, the wire unchanged, held by
+`a_served_classic_page_shows_the_session_duration_and_follows_it` (19m, then 20m after a record
+stamped later, written once). The task panel, whose cards are tap targets on a phone, the runtime
+box and the crumbs are written the same way since #s973 (`page-performance.md`).
 
 A finger's 44 points do not fit that bar (#s964): upright the first row holds the field and seven
 controls, nine with a query's steps, on 402px, and its 78px stay. The controls are drawn 15 to 28px

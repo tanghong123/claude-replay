@@ -1278,17 +1278,17 @@
     // Latest persisted runtime snapshot. These facts come from transcript records (not the
     // viewer's current process), so a historical export can retain the context/settings/limits
     // that Codex showed while the session was running.
+    // #s973: drawn aside and written only where a row differs (`syncKids`), as the usage box is.
     var rt = u.runtime || null;
-    var rbox = $("runtime");
-    rbox.textContent = "";
+    var rbox = $("runtime"), rrows = [];
     if (rt) {
-      rbox.appendChild(el("div", "side-head", "Runtime"));
+      rrows.push(el("div", "side-head", "Runtime"));
       var rrow = function (k, v) {
         if (v == null || v === "") return;
         var r = el("div", "urow");
         r.appendChild(el("span", null, k));
         r.appendChild(el("span", null, String(v)));
-        rbox.appendChild(r);
+        rrows.push(r);
       };
       if (rt.context_left != null) {
         rrow("context", rt.context_left + "% left");
@@ -1323,6 +1323,7 @@
       });
       if (rt.reached) rrow("limit reached", rt.reached);
     }
+    syncKids(rbox, rrows, rowKey);
 
     renderTasks(m.tasks);
     renderCrumbs(m.ancestors);
@@ -1385,33 +1386,34 @@
   // the live task files server-side). Each row: status glyph + #id + subject
   // (activeForm for the in-progress one); click toggles the description +
   // dependency details inline. The whole control hides when the session has no
-  // tasks; the panel's open state and expanded rows survive live meta refreshes
-  // (only the box's children are rebuilt).
+  // tasks; the panel's open state and expanded rows survive live meta refreshes.
+  // #s973: the server sends a meta record whenever the usage moves, so the list is drawn aside
+  // and only the cards and section heads that differ are written (`syncKids`); a card a finger
+  // is on keeps its node, and a refresh that changes nothing writes nothing.
   // #83 the floating task panel: finished → running → pending, IDs ascending in each
   // section. While auto-focus is engaged (default; ⌖ re-engages after a manual
-  // scroll), every refresh re-centers the viewport on the MIDDLE of the running
-  // section — so as the agent finishes tasks and picks up new ones, done items
+  // scroll), every refresh that changes the list re-centers the viewport on the MIDDLE of
+  // the running section — so as the agent finishes tasks and picks up new ones, done items
   // visibly scroll up through the panel.
   var taskAutoFocus = true;
   function renderTasks(tasks) {
     var wrap = $("tasknav"), box = $("taskbox"), btn = $("btn-tasks");
     if (!wrap || !box || !btn) return;
     if (!tasks || !tasks.length) {
-      wrap.style.display = "none";
+      setDisplay(wrap, "none");
       taskPanel(false);
-      box.textContent = "";
+      if (box.firstChild) box.textContent = "";
       return;
     }
     // Preserve which details are expanded across live meta refreshes.
     var openIds = {};
     all("#taskbox .task-item.open").forEach(function (t) { openIds[t.dataset.tid] = 1; });
-    wrap.style.display = "";
-    box.textContent = "";
+    setDisplay(wrap, "");
     var open = tasks.filter(function (t) { return t.status !== "Completed"; }).length;
     var label = btn.querySelector(".tf-label");
     menuLabel(label, "Tasks (" + open, " open", ")");
-    var title = $("tp-title");
-    if (title) title.textContent = "Session tasks — " + open + " open";
+    var title = $("tp-title"), titleText = "Session tasks — " + open + " open";
+    if (title && title.textContent !== titleText) title.textContent = titleText;
     var byId = function (a, b) {
       var na = parseInt(a.id, 10), nb = parseInt(b.id, 10);
       if (!isNaN(na) && !isNaN(nb)) return na - nb;
@@ -1458,15 +1460,67 @@
       it.appendChild(det);
       return it;
     }
-    function section(name, list, cls) {
+    var want = [];
+    function section(name, list) {
       if (!list.length) return;
-      box.appendChild(el("div", "task-sec", name));
-      list.forEach(function (t) { box.appendChild(item(t)); });
+      want.push(el("div", "task-sec", name));
+      list.forEach(function (t) { want.push(item(t)); });
     }
     section("Finished", done);
     section("Running", run);
     section("Pending", pend);
-    if (taskAutoFocus) centerTasks();
+    if (syncKids(box, want, taskKey) && taskAutoFocus) centerTasks();
+  }
+  // A task card is named by its task, a section head by its words (#s973).
+  function taskKey(n) {
+    if (n.nodeType !== 1) return null;
+    if (n.dataset.tid != null) return "t:" + n.dataset.tid;
+    return n.className === "task-sec" ? "s:" + n.textContent : null;
+  }
+  // A row of the runtime box or a crumb is named by its class and its first words (#s973).
+  function rowKey(n) {
+    return n.nodeType === 1 ? n.className + "|" + (n.firstChild ? n.firstChild.textContent : "") : null;
+  }
+  // A display written only where it differs: in Chrome a same-value write queues no mutation, but
+  // the compare is what says so (#s973).
+  function setDisplay(e, v) {
+    if (e.style.display !== v) e.style.display = v;
+  }
+  // #s973: make `box`'s children the nodes `want` lists, in order, keeping each child that reads
+  // exactly as the one wanted under the same key (`isEqualNode`: its attributes, words and
+  // children) and writing only the others. The server sends a meta record whenever the usage
+  // moves, and a card, a row or a crumb drawn again under a finger is a tap target gone; on iOS
+  // even a write that changes nothing costs a tap its click (page-performance.md). `keyOf(node)`
+  // names a node, null for one never kept. What is not kept is taken out first, so a kept node is
+  // not moved to close the gap it leaves. Says whether it wrote anything.
+  function syncKids(box, want, keyOf) {
+    var have = Object.create(null), kept = new Set(), wrote = false;
+    Array.prototype.forEach.call(box.childNodes, function (c) {
+      var k = keyOf(c);
+      if (k != null && !(k in have)) have[k] = c;
+    });
+    var nodes = want.map(function (w) {
+      var k = keyOf(w), h = k != null && k in have ? have[k] : null;
+      if (h) delete have[k];
+      if (!h || !h.isEqualNode(w)) return w;
+      kept.add(h);
+      return h;
+    });
+    Array.prototype.slice.call(box.childNodes).forEach(function (c) {
+      if (kept.has(c)) return;
+      box.removeChild(c);
+      wrote = true;
+    });
+    var at = box.firstChild;
+    nodes.forEach(function (n) {
+      if (n === at) {
+        at = at.nextSibling;
+        return;
+      }
+      box.insertBefore(n, at);
+      wrote = true;
+    });
+    return wrote;
   }
   // Scroll the panel so the middle of the running section sits mid-viewport; with no
   // running tasks, center the FINISHED/PENDING BOUNDARY — where work will resume
@@ -1505,30 +1559,31 @@
   function renderCrumbs(ancestors) {
     var nav = $("crumbs");
     if (!nav) return;
-    nav.textContent = "";
     // #140: the crumb lives in the masthead, which scrolls away — and inside the monitor
     // the view is an iframe, so the browser's Back button is not a way up either. The
     // toolbar carries a persistent twin of the same step-up.
+    // #s973: every meta record comes here, so the crumbs and the ↑ are written only where they
+    // differ, and a crumb keeps its node.
     var btn = $("btn-up");
     if (!ancestors || !ancestors.length) {
-      nav.style.display = "none";
-      if (btn) btn.style.display = "none";
+      if (nav.firstChild) nav.textContent = "";
+      setDisplay(nav, "none");
+      if (btn) setDisplay(btn, "none");
       return;
     }
     var parent = ancestors[ancestors.length - 1]; // the immediate (spawning) parent
+    var tip = "Back to the parent session — " + (parent.title || parent.id);
     if (btn) {
-      btn.style.display = "";
-      btn.dataset.parent = parent.id;
-      btn.title = "Back to the parent session — " + (parent.title || parent.id);
+      setDisplay(btn, "");
+      if (btn.dataset.parent !== String(parent.id)) btn.dataset.parent = parent.id;
+      if (btn.title !== tip) btn.title = tip;
     }
     var up = el("a", "crumb crumb-up", "↑ " + (parent.title || parent.id));
     up.href = "?session=" + encodeURIComponent(parent.id);
     up.dataset.parent = parent.id;
-    up.title = "Back to the parent session — " + (parent.title || parent.id);
-    nav.appendChild(up);
-    nav.appendChild(el("span", "crumb-sep", "›"));
-    nav.appendChild(el("span", "crumb crumb-cur", document.title || "current"));
-    nav.style.display = "";
+    up.title = tip;
+    syncKids(nav, [up, el("span", "crumb-sep", "›"), el("span", "crumb crumb-cur", document.title || "current")], rowKey);
+    setDisplay(nav, "");
   }
 
   // The "Agents ▾" menu: this session's sub-agents, **active first, then waiting (#s929), then
