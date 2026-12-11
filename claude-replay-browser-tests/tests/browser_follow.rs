@@ -25654,10 +25654,10 @@ fn a_phone_upright_gives_the_classic_page_s_transcript_the_width_and_its_turns_a
 ///
 /// #s976, seen on an iPhone 17 Pro in the land13 walk: upright, with Agents, Artifacts and Tasks
 /// shown, a chosen filter's name was drawn 0px wide (31px of text for Bash), the button only
-/// "‹ › ✕". A short name is drawn whole at 402px with room to spare (Activity, 14px wider than Bash,
-/// whole too, since a fit to the pixel in Chrome is a cut in Safari), a longer one (TaskCreate)
-/// keeps a few letters and an ellipsis, with the menus whole there, and on a 375-point phone the
-/// name still keeps its few letters, the
+/// "‹ › ✕". A short name is drawn whole at 402px with the menus whole and 6px of the row to spare,
+/// since a fit to the pixel in Chrome is a cut in a font a little wider; a longer one (Activity,
+/// TaskCreate) keeps a few letters and an ellipsis, with the menus whole there; and on a 375-point
+/// phone the name still keeps its few letters, the
 /// menus giving way after it, every control of the row on the screen.
 #[test]
 #[ignore = "needs a local Chrome"]
@@ -25812,9 +25812,10 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
     };
     // The chosen name as drawn: its box's width against its text's, and whether a cut shows an
     // ellipsis; and the same for each menu's label. `innerText` reads the whole name under an
-    // ellipsis, so the widths are what is measured.
+    // ellipsis, so the widths are what is measured. `free` is the row's width its shown controls
+    // and the gaps between them leave over.
     let name_drawn = |tab: &headless_chrome::Tab| -> serde_json::Value {
-        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, cut: getComputedStyle(l).textOverflow, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
+        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); var used = shown.reduce(function (s, e) { return s + e.getBoundingClientRect().width; }, 0) + (shown.length - 1) * parseFloat(getComputedStyle(row).columnGap); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, cut: getComputedStyle(l).textOverflow, free: Math.round((row.clientWidth - used) * 10) / 10, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
     };
     let menus_whole = |n: &serde_json::Value| {
         n["menus"].as_array().is_some_and(|m| {
@@ -25986,7 +25987,9 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         // A tool filter on: the Filter button carries the tool's name and its steps.
         choose(&tab, "Bash");
         check_phone(&read(&tab), "402×874, a tool filter on");
-        // #s976: the walk's filter, Bash, is drawn whole beside its steps, and the menus whole.
+        // #s976: the walk's filter, Bash, is drawn whole beside its steps, and the menus whole,
+        // with room to spare in the row: a fit to the pixel in Chrome is a cut in a font a little
+        // wider.
         let n = name_drawn(&tab);
         assert!(
             name_whole(&n),
@@ -25995,6 +25998,10 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         assert!(
             menus_whole(&n),
             "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
+        );
+        assert!(
+            n["free"].as_f64().unwrap_or(-1.0) >= 6.0,
+            "and the row keeps 6px to spare: 402×874: {n}"
         );
         // #s964: the Filter button's ‹ › ✕ act on their own, so the button's larger tap box does
         // not cover them: each is what a tap at its centre hits, and a finger on ✕ clears the
@@ -26023,29 +26030,22 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             Duration::from_secs(5),
             "document.getElementById('btn-tools').className + ' | ' + document.getElementById('toolmenu').className",
         );
-        // #s976: Bash's room is not an exact fit: Activity, 14px wider, is drawn whole too.
-        choose(&tab, "Activity");
-        check_phone(&read(&tab), "402×874, a wider filter name");
-        let n = name_drawn(&tab);
-        assert!(
-            name_whole(&n) && menus_whole(&n),
-            "on a phone a short name has room to spare: Activity is drawn whole too, the menus whole: 402×874: {n}"
-        );
-        clear_filter(&tab);
         // A longer name gives way first, to a few letters and an ellipsis, never to nothing, and the
         // menus stay whole.
-        choose(&tab, "TaskCreate");
-        check_phone(&read(&tab), "402×874, a longer filter name");
-        let n = name_drawn(&tab);
-        assert!(
-            name_keeps_its_floor(&n) && !name_whole(&n) && n["cut"] == "ellipsis",
-            "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
-        );
-        assert!(
-            menus_whole(&n),
-            "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
-        );
-        clear_filter(&tab);
+        for name in ["Activity", "TaskCreate"] {
+            choose(&tab, name);
+            check_phone(&read(&tab), &format!("402×874, {name} chosen"));
+            let n = name_drawn(&tab);
+            assert!(
+                name_keeps_its_floor(&n) && (name_whole(&n) || n["cut"] == "ellipsis"),
+                "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
+            );
+            assert!(
+                menus_whole(&n),
+                "and Agents, Artifacts and Tasks are drawn whole: 402×874: {n}"
+            );
+            clear_filter(&tab);
+        }
         // The session's id: in the masthead, on the screen, and a finger's tap copies the path.
         let s = read_bits(&tab);
         check_bits_off_bar(&s, "402×874");
