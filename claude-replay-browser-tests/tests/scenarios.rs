@@ -13714,6 +13714,106 @@ fn app_shell_a_downward_glide_keeps_its_last_unit() {
     scenario_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::AppShell);
 }
 
+/// #s978, the records change during a glide (the review of #s961): the transaction a live record
+/// opens chose its window with the plain `rangeFor`, so the edge a scroll update had just kept
+/// went at the next record that arrived, and the glide mounted it again at its next move, the churn
+/// `keepLeadingEdge` was written to stop; the walk's step came as a live record arrived. A finger
+/// glides the view down, a forward step and a 3px step back in turn (the update keeps the last unit,
+/// heading down), and holds there while a turn is appended at the end; the records transaction
+/// keeps the window's last unit too. An append, or a run rewritten in place, leaves every mounted
+/// index where it was; a prepend or a rewrite from inside the window takes the plain window.
+fn scenario_a_record_in_a_downward_glide_keeps_its_last_unit(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    land_midway(tab, surface);
+    install_glide_steps(tab, surface);
+    eval(tab, "window.__s978.down()");
+    std::thread::sleep(Duration::from_millis(80));
+    // Six rounds: a forward step, a step back, and a turn appended while the finger holds still.
+    // About half the steps back ask for a window that ends earlier than the one mounted (the case
+    // above measured 5 and 6 of 12), so the records transactions have a last unit to give up.
+    for round in 0..6 {
+        let at = eval(tab, "window.__s978.forward()");
+        assert!(
+            at.is_number(),
+            "{surface:?}: round {round} found a unit to glide to"
+        );
+        std::thread::sleep(Duration::from_millis(80));
+        eval(tab, "window.__s978.back()");
+        std::thread::sleep(Duration::from_millis(80));
+        let mark = eval(tab, "window.__s978.mark = performance.now()");
+        assert!(mark.is_number());
+        let growth = format!(
+            "{}{}",
+            user_at(&format!("live question {round}: one more"), &now_minus(5)),
+            assistant_at(
+                &format!(
+                    "live answer {round}: {}",
+                    "streamed prose for the tail. ".repeat(12)
+                ),
+                &now_minus(4)
+            )
+        );
+        harness::append(&fx.path, &growth);
+        until(
+            tab,
+            "(window.__viewportHistory.states || []).some(function (e) { return e.t >= window.__s978.mark && e.cause === 'records'; })",
+            "the appended turn's records transaction, the finger still down",
+            Duration::from_secs(15),
+            "window.__s978.states()",
+        );
+    }
+    let states = glide_states(tab);
+    eval(tab, "window.__s978.lift()");
+    // Each records transaction against the state before it.
+    let mut ran = 0;
+    let mut back = Vec::new();
+    for i in 1..states.len() {
+        let (prev, now) = (&states[i - 1], &states[i]);
+        if now.0 != "records" {
+            continue;
+        }
+        assert!(
+            now.2,
+            "{surface:?}: the records transaction ran while the glide lasted: {states:?}"
+        );
+        ran += 1;
+        if now.1 < prev.1 {
+            back.push(format!("state {i}: hi {} -> {}", prev.1, now.1));
+        }
+    }
+    assert!(
+        ran >= 6,
+        "{surface:?}: each appended turn opened a records transaction during the glide: {states:?}"
+    );
+    assert!(
+        back.is_empty(),
+        "{surface:?}: a record arriving during a downward glide keeps the window's last unit ({}): \
+         {states:?}",
+        back.join(", ")
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_record_in_a_downward_glide_keeps_its_last_unit() {
+    let _serial = serial();
+    let fx = fixture("scenario-glide-records-classic", 60);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_record_in_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_record_in_a_downward_glide_keeps_its_last_unit() {
+    let _serial = serial();
+    let fx = fixture("scenario-glide-records-app", 60);
+    let page = open(Surface::AppShell, &fx, 3979);
+    scenario_a_record_in_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a held landing yields to the reader's wheel (#196 stage 4) ──────────────────────
 
 /// R5, continued. Since #196 stage 4 a jump is one transaction and the engine HOLDS its landing:
