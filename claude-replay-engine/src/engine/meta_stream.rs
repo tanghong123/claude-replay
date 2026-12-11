@@ -610,7 +610,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v131: #s956 — an Antigravity step CANCELED folds Cancelled with
 /// `ToolExecution::stop_timing_unknown`, since it does not say whether it was stopped before it
 /// ran or while it ran. A v130 fold holds it as stopped while it ran.
-pub const FOLD_VERSION: u16 = 131;
+///
+/// v132: #s971 — a Claude native `TaskCreate` result (`toolUseResult` `{"task":{"id","subject"}}`)
+/// is not read for `taskq` output, whose create line it matches word for word. A v131 fold holds
+/// every native task twice, as `<n>` and as queue task `q<n>`.
+pub const FOLD_VERSION: u16 = 132;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

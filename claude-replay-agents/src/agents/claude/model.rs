@@ -612,6 +612,21 @@ fn task_op(name: &str, id: &str, input: &Value) -> Option<claude_replay_engine::
     }
 }
 
+/// #s971: whether a result is a native task tool's, read from its record's `toolUseResult`:
+/// `TaskCreate` writes `{"task":{"id":"<n>","subject":"<subject>"}}` (measured in hong-devserver's
+/// store, client 2.1.288: 21 results carry that shape and nothing else, every one of them opening
+/// with the line below). Its text is the client's own `Task #<n> created successfully: <subject>`, which is
+/// also what `taskq create` prints first, so `taskq_ops` read it as queue task `q<n>` and every
+/// native task stood in the Tasks list twice, as `<n>` and `q<n>`. The client's own words are
+/// never taskq output, so such a result is not read for it. Bash's result, which carries taskq's
+/// output, is `{"stdout":…}`, and a result with no `toolUseResult` is still read, as before: 14 of
+/// the 17 such results there that open with that line carry a taskq record.
+fn native_task_result(tur: &Value) -> bool {
+    tur.get("task").is_some_and(|t| {
+        t.get("id").is_some_and(Value::is_string) && t.get("subject").is_some_and(Value::is_string)
+    })
+}
+
 /// #s272 mirror of the fold's `UserInbox` arm: pop a queued copy by its text (`queue` is `None`
 /// where the caller already did), then the person's turn for the first message with an id and
 /// the text it is for a later copy.
@@ -6659,9 +6674,12 @@ fn decode_record(
                                 tool_result_text(blk.get("content").unwrap_or(&Value::Null), &tur);
                             // `taskq` records ride a Bash result's stdout (see `taskq_ops`).
                             // Emitted BEFORE the ToolResult so a create's ops are in the same
-                            // order the fold would have seen them from native task tools.
-                            for op in taskq_ops(tid, &txt) {
-                                msgs.push(Message::TaskOp(op));
+                            // order the fold would have seen them from native task tools. A
+                            // native task tool's own result is not taskq's (#s971).
+                            if !native_task_result(&tur) {
+                                for op in taskq_ops(tid, &txt) {
+                                    msgs.push(Message::TaskOp(op));
+                                }
                             }
                             // #s594: read before the text moves into the result.
                             let declined = declined_before_run(v, &txt, tool_results(arr));
