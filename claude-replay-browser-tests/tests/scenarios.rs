@@ -1126,7 +1126,21 @@ fn press_the_control_to_the_top(tab: &headless_chrome::Tab, surface: Surface, fi
         }
     };
     match surface {
-        Surface::Classic => press("#btn-top", "the top bar's control to the top"),
+        Surface::Classic => {
+            press("#btn-top", "the top bar's control to the top");
+            // On a touch screen hover reveals nothing (phone.md): after the tap ⤒ is drawn as at
+            // rest, never as a toggle switched on (the Simulator walk saw it keep the hover's
+            // background, as ☰ did before #s957).
+            if finger {
+                until(
+                    tab,
+                    "(function(){ var b = document.getElementById('btn-top'); return !matchMedia('(hover:none)').matches || getComputedStyle(b).backgroundColor === getComputedStyle(b.parentElement).backgroundColor || getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)'; })()",
+                    "⤒ to be drawn as at rest after the tap",
+                    Duration::from_secs(3),
+                    "(function(){ var b = document.getElementById('btn-top'); return JSON.stringify({ hoverNone: matchMedia('(hover:none)').matches, hovered: b.matches(':hover'), bg: getComputedStyle(b).backgroundColor, row: getComputedStyle(b.parentElement).backgroundColor }); })()",
+                );
+            }
+        }
         Surface::AppShell => {
             press("#sessionTitle", "the session's title");
             until(
