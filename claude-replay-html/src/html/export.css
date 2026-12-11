@@ -1157,13 +1157,16 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   #topbar .qnav.on::after { top: -12px; bottom: -12px; left: -3px; right: -3px; }
   /* The Filter button's ‹ › ✕ act on their own (export.js), so they lie above its box. */
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
-  /* #s976: the jump to the bottom is a 44px control at the bottom right, what arrived counted on its
+  /* #s976: the jump to the bottom is a control at the bottom right, what arrived counted on its
      corner: the 140px pill at the foot's centre covered a prompt's title as the reader scrolled up.
-     Beside the prose column (its text ends about 351px into a 402px screen) only the blocks' edges,
-     their #, a prompt's time and {} and a wide code line's last letters pass under it. Its words
-     give way; its name keeps them (aria-label, export.js). `body` outranks the pill's own rule, which
-     comes later in this file. */
-  body #newbadge { left: auto; right: 6px; transform: none; width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 18px; }
+     It takes a finger's 44 points, but draws a 32px disc at the right of that box, through a box
+     nobody sees, as the top bar's controls do (#s987): on an iPhone a full line of the prose column
+     reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc, and the disc
+     starts at 364 and 712. Only the blocks' edges, their #, a prompt's time and {} and a wide code
+     line's last letters pass under it. Its words give way; its name keeps them (aria-label,
+     export.js). `body` outranks the pill's own rule, which comes later in this file. */
+  body #newbadge { left: auto; right: 6px; bottom: 28px; transform: none; width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 18px; }
+  #newbadge::after { content: ""; position: absolute; top: -6px; bottom: -6px; left: -12px; right: 0; }
   #newbadge .nb-w { display: none; }
   #newbadge .nb-n {
     position: absolute; top: -6px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;

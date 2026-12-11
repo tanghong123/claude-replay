@@ -309,10 +309,16 @@ bottom, and at every pixel of a gap of 6px or less to the next control (the rows
 
 **The classic page's jump to the bottom on a phone** (#s976): scrolled up while messages arrived,
 its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of a prompt's title in the
-land13 walk. On a phone it is a 44px control at the bottom right, the count of what arrived on its
-corner, beside the prose column (whose text ends about 351px into a 402px screen), so only the
-blocks' edges, their `#`, a prompt's time and `{}` and a wide code line's last letters pass under it,
-as the app shell's jump is a 44px control on a phone too. Its words give way and its `aria-label`
+land13 walk. On a phone it is a control at the bottom right, the count of what arrived on its
+corner, beside the prose column, so only the blocks' edges, their `#`, a prompt's time and `{}` and a
+wide code line's last letters pass under it, as the app shell's jump is a 44px control on a phone
+too. Its box takes a finger's 44 points and draws a 32px disc at its right, through a box nobody
+sees, as the top bar's controls do (#s987): in the land14 walk a full line of the prose column in
+wide capitals reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. The
+disc starts past the column's edge (364 and 712); a tap on the line ends under the box's hidden
+part goes to the jump, which costs nothing, since a tap on prose does nothing on a phone. The
+control came back once a tap on it reached the end with Safari's bars collapsed (#s987, the engine's
+`endTop`; land14 had taken it out). Its words give way and its `aria-label`
 keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
 desktop draws the pill as it was (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
 The following-live chip shares the corner, but the control is on only while the page does not

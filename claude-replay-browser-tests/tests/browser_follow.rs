@@ -27002,11 +27002,13 @@ fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() 
 
 /// #s976, seen on an iPhone 17 Pro in the land13 walk: scrolled up while messages arrived, the
 /// classic page's "↓ N new messages" pill, 140px wide at the screen's foot, covered part of a
-/// prompt's title. On a phone it is a 44px control at the bottom right, beside the prose column,
-/// where only the blocks' edges, their `#`, a prompt's time and `{}` and the last characters of a
-/// wide code line pass: it covers no line of a prompt or an answer at any of five places in the
-/// session, it still counts what arrived, the "following live" chip is not drawn under it, and a
-/// finger's tap on it goes to the bottom. A desktop window keeps the pill with its words, centred.
+/// prompt's title. On a phone it is a control at the bottom right, beside the prose column, where
+/// only the blocks' edges, their `#`, a prompt's time and `{}` and the last characters of a wide
+/// code line pass: it covers no line of a prompt or an answer at any of five places in the session,
+/// what it draws starts past the column's edge upright and sideways (#s987: an iPhone's full line
+/// reached 11px under a 44px disc), its box takes a finger's 44 points, it still counts what
+/// arrived, the "following live" chip is not drawn under it, and a finger on the part of its box it
+/// does not draw goes to the bottom. A desktop window keeps the pill with its words, centred.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
@@ -27088,7 +27090,20 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             }
         });
         var r = b.getBoundingClientRect(), chip = document.getElementById('livechip');
+        // #s987: the prose column's right content edge, which no line of a prompt or an answer
+        // passes; and a finger's 44 points ending at the drawn control's right, 6px above and below
+        // it, every point of which is the control's.
+        var edge = 0;
+        document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (e) {
+            var q = e.getBoundingClientRect(), cs = getComputedStyle(e);
+            if (q.width) edge = Math.max(edge, q.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth));
+        });
+        var miss = 0, tried = 0;
+        for (var px = r.right - 43.5; px < r.right; px += 3.5) for (var py = r.top - 5.5; py < r.bottom + 6; py += 3.5) {
+            tried++; var at = document.elementFromPoint(px, py); if (!at || !b.contains(at)) miss++;
+        }
         return { on: b.classList.contains('on'), w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: r.top + r.height / 2,
+            edge: Math.round(edge * 10) / 10, tapTried: tried, tapMiss: miss, spare: r.left - 8,
             text: b.textContent, words: b.innerText, count: n ? n.textContent : null, countDrawn: !!(nr && nr.width > 0 && nr.right <= innerWidth && nr.top >= 0),
             chip: parseFloat(getComputedStyle(chip).opacity), covers: hits.slice(0, 6), sy: Math.round(scrollY), vw: innerWidth, mid: document.documentElement.clientWidth / 2 };
     })()"#;
@@ -27143,8 +27158,13 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             let at = format!("402×874 at {k}/5 of the page: {m}");
             assert!(m["on"] == true, "scrolled up, the pill is on: {at}");
             assert!(
-                m["w"].as_f64().unwrap_or(0.0) >= 44.0 && m["h"].as_f64().unwrap_or(0.0) >= 44.0,
+                m["tapTried"].as_u64().unwrap_or(0) > 100 && m["tapMiss"] == 0,
                 "on a phone the jump takes a finger's 44 points: {at}"
+            );
+            assert!(
+                m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                    && m["edge"].as_f64().unwrap_or(0.0) > 300.0,
+                "what it draws starts past the prose column's edge, which a full line reaches (#s987): {at}"
             );
             assert!(
                 m["covers"].as_array().is_some_and(|c| c.is_empty()),
@@ -27161,10 +27181,25 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
                 "the following-live chip is not drawn under it: {at}"
             );
         }
+        // Held sideways too: the walk's full line reached 711 of 874 there (#s987).
+        harness::phone(&tab, 874, 402);
+        std::thread::sleep(Duration::from_millis(600));
         let m = harness::probe(&tab, measure);
+        assert!(
+            m["on"] == true
+                && m["tapMiss"] == 0
+                && m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                && m["edge"].as_f64().unwrap_or(0.0) > 600.0,
+            "held sideways, it takes a finger's 44 points and draws nothing over the prose column: {m}"
+        );
+        harness::phone(&tab, 402, 874);
+        std::thread::sleep(Duration::from_millis(600));
+        // A finger on the part of its box nobody sees, left of what it draws.
+        let m = harness::probe(&tab, measure);
+        assert!(m["on"] == true, "back upright, the pill is still on: {m}");
         harness::finger_tap(
             &tab,
-            m["x"].as_f64().unwrap_or(0.0),
+            m["spare"].as_f64().unwrap_or(0.0),
             m["y"].as_f64().unwrap_or(0.0),
         );
         harness::until(
