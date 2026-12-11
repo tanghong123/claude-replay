@@ -685,8 +685,9 @@ predicate applied one level higher: **refine only while the thing being held STR
 edge.**
 
 ```js
+// Since #s986 the edge is `seenFrom`, below any bar the page lays over the view's top.
 let row = null;
-for (let scope = child; scope.top < viewportTop; scope = row) {
+for (let scope = child; scope.top < seenFrom; scope = row) {
   const inner = rowIn(scope.element);
   if (!inner) break;
   row = inner;

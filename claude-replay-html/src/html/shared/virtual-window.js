@@ -768,19 +768,24 @@ class VirtualWindow {
     const at = this.readTop(), lag = this.frame.scrollTop() - at;
     const viewportTop = this.frame.viewportTop() - lag;
     const viewportBottom = viewportTop + this.frame.clientHeight();
+    // What the reader can see begins below the bar the page lays over the view's top (#s986,
+    // `band`): a record that ends under it is out of sight, and held by it a change to it moved what
+    // they were reading. Only which item and row are picked moves: every top in the anchor is still
+    // measured from the view's own top, where the placement writes it.
+    const seenFrom = viewportTop + this.band();
     const rects = element => {
       const rect = element.getBoundingClientRect();
       return { element, top: rect.top, bottom: rect.bottom, height: rect.height };
     };
     const items = [...this.mount.children].map(rects);
-    let child = firstVisible(items, viewportTop, viewportBottom, 1, false);
+    let child = firstVisible(items, seenFrom, viewportBottom, 1, false);
     if (!child) return null;
     // A PLACEHOLDER straddling the top (design/slow-links.md §6.2) is no anchor while the item after
     // it begins on screen (#s291). Its top is out of sight and it has no rows to refine into (below),
     // and its height is a guess the fill replaces: held by that top, the fill or a moved estimate
     // resizes it and carries everything the reader can see by the difference (measured: 3.5px when
     // a piece filled the prompt above the reader's answer). The content below it is what they see.
-    if (child.top < viewportTop - 1 && this.placeholderAt(Number(child.element.dataset.unitIndex))) {
+    if (child.top < seenFrom - 1 && this.placeholderAt(Number(child.element.dataset.unitIndex))) {
       const next = items[items.indexOf(child) + 1];
       if (next && next.top < viewportBottom) child = next;
     }
@@ -791,7 +796,7 @@ class VirtualWindow {
     // (`rescaled`, #s913).
     const fallback = this.modelAnchor();
     const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
-    const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
+    const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), seenFrom, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
     // cannot see, so it is the only thing whose top is a lie about where they are reading.
@@ -812,7 +817,7 @@ class VirtualWindow {
     // begins well below it anchors lower than the reader is reading. Uncorrected before this too,
     // and it needs a tall body AHEAD of the children.
     let row = null;
-    for (let scope = child; scope.top < viewportTop; scope = row) {
+    for (let scope = child; scope.top < seenFrom; scope = row) {
       const inner = rowIn(scope.element);
       if (!inner) break;
       row = inner;
@@ -910,7 +915,14 @@ class VirtualWindow {
    *  read with its item's height qualifies: a landing takes its height once placed (`readLanding`,
    *  #s979), and one not yet placed is not judged. The scroll since `P` was read is not weighed. A fold's
    *  reshape starts with none (0 in the walk's dump and in every run of its case); a transaction
-   *  that places a `P` it kept with a drift lands a folded head that much off the line. */
+   *  that places a `P` it kept with a drift lands a folded head that much off the line.
+   *
+   *  "Above the view" is above what the reader can see: the band a bar over the view's top covers
+   *  counts as above it (#s986, `band`). A record folded to end under the bar is as far out of
+   *  sight as one folded wholly above the view, and at its old top its head sat hidden there.
+   *
+   *  A landing held by a row that survives a fold keeps its row, and its record keeps that row's
+   *  line: the row is put back on it when the record opens again, as before #s979. */
   held(item, position) {
     const row = this.heldRow(item, position);
     if (row) return { element: row, sat: position.blockTop };
@@ -918,7 +930,8 @@ class VirtualWindow {
     // A landing held by a row keeps that row's line in `top`, where its item lands once the row is
     // gone; whether the item folded is judged from where it really began (`itemTop`, `readLanding`).
     const began = position.itemTop != null ? position.itemTop : position.top;
-    const folded = began < 0 && position.height > 0 && began + now <= 0 && now <= began + position.height;
+    const band = this.band();
+    const folded = began < band && position.height > 0 && began + now <= band && now <= began + position.height - band;
     return { element: item, sat: folded ? this.headLine() : position.top };
   }
 
@@ -927,6 +940,25 @@ class VirtualWindow {
    *  (the classic page's `GOTO_Y`, the app shell's `landing`). */
   headLine() {
     return 0;
+  }
+
+  /** How far below the view's top a bar the page lays over its scroller covers it (#s986): nothing
+   *  by default. What lies under the bar is out of the reader's sight, so it is no anchor
+   *  (`captureDomAnchor`) and a record folded to end there has folded under the reader (`held`).
+   *  The classic page's fixed top bar reaches its bottom edge; the app shell's turn bar declares
+   *  its band as the transcript's `scroll-padding-top`. A page reads it from its layout, never from
+   *  anything the engine's own position decides: a band that moved with the position would move
+   *  the anchor that moved it. Not the same as `headLine`, which lies below the band: a record
+   *  between the bar and the line is in sight. */
+  coveredBand() {
+    return 0;
+  }
+
+  /** The page's band (`coveredBand`), at most half the view: a window no taller than its bar still
+   *  has something in sight to hold. */
+  band() {
+    const band = this.coveredBand() || 0;
+    return band > 0 ? Math.min(band, this.frame.clientHeight() / 2) : 0;
   }
 
   /** The ONE write (framework I2): `P` in, `scrollTop` out, through the frame's `scrollTo`. Written,

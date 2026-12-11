@@ -2977,8 +2977,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const src = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
   const vpSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
   // The rule is the shared module's since #107; this page measures the rects and reads it.
-  assert.match(src, /const rowIn = element => firstVisible\(\[\.\.\.element\.querySelectorAll\("\[data-block-index\]"\)\]\.map\(rects\), viewportTop, Infinity, 1, true\);/, "the anchor descends to the first visible row of the unit");
-  assert.match(src, /for \(let scope = child; scope\.top < viewportTop; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
+  assert.match(src, /const rowIn = element => firstVisible\(\[\.\.\.element\.querySelectorAll\("\[data-block-index\]"\)\]\.map\(rects\), seenFrom, Infinity, 1, true\);/, "the anchor descends to the first visible row of the unit (visible: below any bar over the view's top, #s986)");
+  assert.match(src, /const seenFrom = viewportTop \+ this\.band\(\);/, "…which is where the capture judges what is in sight (#s986)");
+  assert.match(src, /for \(let scope = child; scope\.top < seenFrom; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
   assert.equal(firstVisible([{ index: 0, top: 900, bottom: 1000, height: 100 }], 0, 500, 1, false), null, "a unit below the viewport is no anchor — the scroll offset places the window");
   assert.match(src, /const row = item\.querySelector\(`\[data-block-index="\$\{position\.block\}"\]`\);/, "…and the placement puts that row back");
   assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.transact\("measure", \{ spontaneous: true, measure: true \}\);/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
@@ -3084,7 +3085,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /const left = exact == null \? 0 : this\.readTop\(\) - exact;\n\s*if \(left && Math\.abs\(left\) <= 1\) \{/, "…less the remainder of the anchor it placed, never a clamp's (#s291)");
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
-  assert.match(src, /if \(child\.top < viewportTop - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top is no anchor while the unit after it begins on screen (#s291)");
+  assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
   assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*const drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
@@ -4900,6 +4901,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.deepEqual(pick(echoed), placeholder == null ? ["u8", -75, "8.1", -25] : ["u9", 125, null, 0], `…which is the row straddling the top, or the item after a straddling placeholder (#s568)`);
       assert.equal(rowed(1000, 1675, placeholder).offsetOf(echoed), 1675, `…and names the latest write (#s568)`);
     }
+    // #s986: what a bar over the view's top covers is out of the reader's sight. Under a 130px band
+    // the item they saw first ends under the bar (u8 at -75..125), so the anchor is the item after
+    // it, refined into its first row below the band since its own top is under the bar; every top
+    // is still measured from the view's top, so placing it writes the offset the reader is at.
+    // Under a 60px band u8 still reaches below the bar: the capture is the one with no band. A band
+    // past half the view counts as half of it, so a short window still has an anchor.
+    {
+      const barred = band => Object.assign(rowed(1675, 1675, null), { coveredBand: () => band });
+      const pick = a => (a ? [a.key, a.top, a.block, a.blockTop] : null);
+      const under = barred(130), anchor = under.captureDomAnchor();
+      assert.deepEqual(pick(anchor), ["u9", 125, "9.1", 175], "an item ending under the bar is no anchor: the next one is, by its first row below the bar (#s986)");
+      assert.equal(under.offsetOf(anchor), 1675, "…measured from the view's own top, so its placement is where the reader is (#s986)");
+      assert.deepEqual(pick(barred(60).captureDomAnchor()), ["u8", -75, "8.1", -25], "an item reaching below the bar is still the anchor (#s986)");
+      assert.deepEqual(pick(barred(1000).captureDomAnchor()), ["u9", 125, "9.1", 175], "a band past half the view counts as half of it (#s986)");
+    }
   }
   // #s977: what an anchor holds, and where, read once by the placement, the rescale and the check.
   // A row the page hid (the classic page keeps a closed fold's nested records in its DOM) has a rect
@@ -4977,6 +4993,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(narrowed(item(500, shown), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).blockTop, -60, "…and one held by its row keeps the row's line (#s979)");
     assert.equal(narrowed(item(500, null), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).top, -60, "…as does its item once the row is gone: that `top` is the row's line, not a share of the item (#s979)");
     assert.equal(narrowed(item(500, null), landing()).top, -426, "…and one not yet placed is returned as it is (#s979)");
+    // #s986: the band a bar over the view's top covers counts as above the view. The classic page's
+    // shape: a bar to 78, the line at 120, a record read 9px down with its head under the bar.
+    const barred = Object.assign(Object.create(VirtualWindow.prototype), { headLine: () => 120, coveredBand: () => 78, frame: { clientHeight: () => 800 } });
+    const atNine = { ...onItem, top: 9, height: 900 };
+    assert.deepEqual(pick(item(30, null, 9), atNine, barred), ["item", 120], "a record folded to end under the bar has folded under the reader: its head lands on the line, in sight (#s986)");
+    assert.deepEqual(pick(item(30, null, 9), atNine), ["item", 9], "…where judged against the view's own top it was kept, hidden under the bar (#s986)");
+    assert.deepEqual(pick(item(30, null, 60), { ...atNine, top: 60 }, barred), ["item", 60], "a record folded to reach below the bar keeps its top (#s986)");
+    assert.deepEqual(pick(item(30, null, 9), { ...atNine, height: 90 }, barred), ["item", 9], "…and so does one that lost less than lay above the band's edge (#s986)");
+    assert.deepEqual(pick(item(30, null, 120), { ...atNine, top: 120 }, barred), ["item", 120], "…and one landed on the line below the bar is never judged folded (#s986)");
   }
   assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
