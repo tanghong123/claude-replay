@@ -87,5 +87,7 @@ sub-agent's page with the panel open and a card open: a record that moves only t
 nothing to the list, its title, the runtime box, the crumbs or the ↑, and every node is the one it
 was) and `a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those` (a record
 that finishes one task, starts another and names a newer client redraws those two cards and the
-client row, and keeps the third card, the runtime box's head and the crumbs, none of them moved). The crumbs cannot
-change under a live page: the server derives a session's ancestry once, as it first serves it.
+client row, and keeps the third card, the runtime box's head and the crumbs, none of them moved). The
+ancestry in the crumbs cannot change under a live page, since the server derives it once, as it first
+serves the session; the current crumb shows the page's title, which a meta record's title can change,
+and its key carries that text, so a new title replaces that one crumb.

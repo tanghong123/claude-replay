@@ -26788,8 +26788,9 @@ fn a_classic_meta_record_that_changes_no_task_runtime_or_crumb_writes_none_there
 /// #s973: what a meta record does change still reaches the page, and only that. On the same page, a
 /// tail record that finishes task #1, starts #2 and comes from a newer client: the panel reads
 /// Finished #1, Running #2, Pending #3 under "2 open" (it was 3), the runtime box's client row says 2.1.235,
-/// and task #3's card, the runtime box's head and the crumbs keep their nodes. (The crumbs cannot
-/// change under a live page: the server derives a session's ancestry once, as it first serves it.)
+/// and task #3's card, the runtime box's head and the crumbs keep their nodes. (The ancestry in the
+/// crumbs cannot change under a live page, since the server derives it once; the current crumb shows
+/// the page's title and is replaced only when that changes.)
 #[test]
 #[ignore = "needs a local Chrome"]
 fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() {
