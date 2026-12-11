@@ -830,9 +830,10 @@ class VirtualWindow {
    *  the height it was read at to the one it has now. Only above the view: a row that begins on
    *  screen keeps its line. A landing is scaled too once placed (`readLanding`, #s979): the share of
    *  its item above the view is where the reader is in it, whether they scrolled there or a restore
-   *  put them there. Its row takes no height, so a landing held by a row keeps its line, as a
-   *  revealed hit should. A position read at the new layout, or one with no height (a landing not
-   *  yet placed, a model position), is returned as it is. */
+   *  put them there. A landing held by a row keeps its line, as a revealed hit should: the row takes
+   *  no height, and the `top` its item lands at once the row is gone is that line, not a share of the
+   *  item. A position read at the new layout, or one with no height (a landing not yet placed, a
+   *  model position), is returned as it is. */
   rescaled(position) {
     if (position.source !== "anchor") return position;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
@@ -844,6 +845,7 @@ class VirtualWindow {
       const blockTop = scale(position.blockTop, position.blockHeight, row.getBoundingClientRect().height);
       return blockTop === position.blockTop ? position : { ...position, blockTop };
     }
+    if (position.itemTop != null) return position;
     const top = scale(position.top, position.height, item.getBoundingClientRect().height);
     return top === position.top ? position : { ...position, top };
   }
@@ -913,7 +915,10 @@ class VirtualWindow {
     const row = this.heldRow(item, position);
     if (row) return { element: row, sat: position.blockTop };
     const now = item.getBoundingClientRect().height;
-    const folded = position.top < 0 && position.height > 0 && position.top + now <= 0 && now <= position.top + position.height;
+    // A landing held by a row keeps that row's line in `top`, where its item lands once the row is
+    // gone; whether the item folded is judged from where it really began (`itemTop`, `readLanding`).
+    const began = position.itemTop != null ? position.itemTop : position.top;
+    const folded = began < 0 && position.height > 0 && began + now <= 0 && now <= began + position.height;
     return { element: item, sat: folded ? this.headLine() : position.top };
   }
 
@@ -1157,25 +1162,37 @@ class VirtualWindow {
 
   /** A held landing, read at the layout its placement left (#s979) as `captureDomAnchor` reads any
    *  anchor. It takes its item's height, so the fold (`held`) and the width rescale (`rescaled`)
-   *  judge it as they judge a place the reader scrolled to. A landing held by a row also takes its
-   *  item's own top, the row's line less where the row sits inside it, since `landingAt` gave it the
-   *  row's line. The hold still places the row on its line, or an item held by itself at its top.
+   *  judge it as they judge a place the reader scrolled to.
+   *
+   *  A landing held by a row also takes its item's own top (`itemTop`): the row's line less where
+   *  the row sits inside it. Its `top` stays the row's line, which `landingAt` gave it. That is where
+   *  the item's head lands if the row goes and the item did not fold: a nested record jumped to on
+   *  the line, then collapse-all, shows its record's head on that line. Moved to the item's own top
+   *  instead, the head went above the line by the row's offset, under the classic page's bar or
+   *  past the view's top (the review of #s979). Once the row is gone and the item holds the landing
+   *  at `top`, that is the item's top, and `itemTop` is dropped.
    *
    *  Before #s979 a landing had no height, and one above the view stayed there when collapse-all
    *  folded its record: a session reopened inside a record, then collapse-all, left the record's
    *  head wholly above the view on both pages.
    *
    *  A landing the placement just folded, its head put on the page's line (`held`), is held from
-   *  there by that head, and its row is dropped. Kept at its old top with its new height, the check
-   *  that follows would judge it unfolded and want it at that top (I7), and the next transaction
-   *  would put it back wholly above the view. Read before the height changes: `held` weighs what the
-   *  item lost against the height it was placed at. */
+   *  there by that head, and its row is dropped. So is the model form it falls back on. Kept at its
+   *  old top with its new height, the check that follows would judge it unfolded and want it at that
+   *  top (I7), and the next transaction would put it back wholly above the view. Read before the
+   *  height changes: `held` weighs what the item lost against the height it was placed at. */
   readLanding(position) {
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     const { element, sat } = this.held(item, position);
     const rect = item.getBoundingClientRect();
-    if (element !== item) position.top = position.blockTop - (element.getBoundingClientRect().top - rect.top);
-    else if (sat !== position.top) { position.top = sat; position.block = null; position.blockTop = 0; }
+    if (element !== item) position.itemTop = position.blockTop - (element.getBoundingClientRect().top - rect.top);
+    else {
+      position.itemTop = null;
+      if (sat !== position.top) {
+        position.top = sat; position.block = null; position.blockTop = 0;
+        if (position.fallback) position.fallback = { ...position.fallback, offset: -sat };
+      }
+    }
     position.height = rect.height;
   }
 
