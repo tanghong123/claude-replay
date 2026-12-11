@@ -2209,7 +2209,7 @@
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .phone-dock #filterTranscriptBtn.on{background:var(--primary-soft);color:var(--primary);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 55%,transparent)}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500):has(.phone-dock .header-searchbox:is(.phone-open,.has-query)) .jump-to-bottom{display:none!important}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .info-popover{max-height:calc(calc(100 * var(--pl-dvh)) - var(--phone-top,100px) - var(--phone-bottom,var(--phone-dock-h)) - 12px)}
-#sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .session-copy-menu{max-height:calc(calc(100 * var(--pl-dvh)) - var(--phone-top,100px) - var(--phone-bottom,var(--phone-dock-h)) - 24px);overflow-y:auto;overscroll-behavior:contain}
+#sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500).pl-coarse .session-copy-menu{max-height:calc(calc(100 * var(--pl-dvh)) - var(--phone-top,100px) - var(--phone-bottom,var(--phone-dock-h)) - 24px);overflow-y:auto;overscroll-behavior:contain}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .preview-head #closePreview{width:44px;height:44px}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .search-suggest-row{min-height:44px}
