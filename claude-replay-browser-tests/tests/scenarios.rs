@@ -27040,10 +27040,12 @@ fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
     harness::eval(tab, "(function(){ var d = document.createElement('div'); d.style.cssText = 'width:4000px;height:1px'; document.body.appendChild(d); return 1; })()");
     settle();
     let wide = probe(tab, CLASSIC_END);
+    let width = probe(tab, "(function(){ return { innerW: innerWidth, boxW: (document.scrollingElement || document.documentElement).clientWidth }; })()");
     assert!(
         wide["inner"].as_f64().unwrap_or(0.0) > wide["box"].as_f64().unwrap_or(f64::NAN) + 4.0
-            && wide["seen"] == wide["box"],
-        "the premise: the document's horizontal scrollbar takes room the window's height holds and the box's and the visual viewport's do not: {wide}"
+            && wide["seen"] == wide["box"]
+            && width["innerW"].as_f64().unwrap_or(0.0) > width["boxW"].as_f64().unwrap_or(f64::NAN) + 1.0,
+        "the premise: the document's scrollbars take room (the window wider than the box), its horizontal one in the window's height and not in the box's or the visual viewport's: {wide} {width}"
     );
     scroll_by(tab, Surface::Classic, -2400);
     settle();
