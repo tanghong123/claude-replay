@@ -1169,7 +1169,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
     position: absolute; top: -6px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
     border: 1px solid var(--fg); border-radius: 9px; background: var(--bg); color: var(--fg); font: 600 11px/16px var(--sans); text-align: center;
   }
-  #newbadge.on ~ #livechip { opacity: 0; }
+  /* The following-live chip shares the corner, but the control is on only while the page does not
+     follow, when the chip draws nothing (#s983: never both in 656 frames of appends while
+     following and scrolls to the top healed), so no rule hides it. */
 }
 @media (hover:none) {
   /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and
