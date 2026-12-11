@@ -13571,6 +13571,149 @@ fn app_shell_holds_through_growth_above_the_reader_during_a_fling() {
     scenario_growth_above_the_reader_during_a_fling_holds(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a downward touch glide keeps its last unit (#s978) ─────────────────────────────
+
+/// A finger on the transcript that the case moves by hand (`window.__s978`): `down` lands it
+/// mid-screen and moves it up, which begins the touch glide, and it stays down until `lift`, so
+/// the glide lasts however long a step waits. `forward` moves the view down by about a screen's
+/// fifth, to 1px past the foot of a unit (the one before the first whose top sits 200px or more
+/// below the viewport's top), and `back` moves it up 3px, into that unit: the anchor steps back by
+/// one unit, and the window it asks for ends that much earlier. Each move writes the offset and
+/// sends the scroll event the engine hears, as a glide's own moves do.
+fn install_glide_steps(tab: &headless_chrome::Tab, surface: Surface) {
+    let classic = matches!(surface, Surface::Classic);
+    let s = surface.scroller();
+    let units = match surface {
+        Surface::Classic => "#stream [data-unit-key]",
+        Surface::AppShell => ".virtual-window > [data-unit-key]",
+    };
+    let ok = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var classic = {classic}, s = {s}, ev = classic ? window : s;
+        var vpTop = function () {{ return classic ? 0 : s.getBoundingClientRect().top; }};
+        var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+        var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+        var target = document.elementFromPoint(x, y);
+        var on = classic ? document.getElementById('stream') : s;
+        if (!target || !on.contains(target)) return 'the finger is not on the transcript: ' + (target ? target.tagName + '.' + target.className : null);
+        var touch = function (cy) {{ return new Touch({{ identifier: 3, target: target, clientX: x, clientY: cy }}); }};
+        var send = function (type, t) {{ var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); }};
+        var g = window.__s978 = {{ steps: [] }};
+        g.down = function () {{ send('touchstart', touch(y)); send('touchmove', touch(y - 30)); g.t0 = performance.now(); return true; }};
+        g.write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); var at = Math.round(s.scrollTop); g.steps.push(at); return at; }};
+        g.forward = function () {{
+            var top = vpTop(), list = [...s.querySelectorAll('{units}')];
+            for (var i = 1; i < list.length; i++) {{
+                if (list[i].getBoundingClientRect().top - top >= 200) return g.write(s.scrollTop + list[i - 1].getBoundingClientRect().bottom - top + 1);
+            }}
+            return null;
+        }};
+        g.back = function () {{ return g.write(s.scrollTop - 3); }};
+        g.lift = function () {{ send('touchend', touch(y - 30)); g.t1 = performance.now(); return true; }};
+        // The engine's states since the finger landed: cause, window end, glide.
+        g.states = function () {{ return JSON.stringify((window.__viewportHistory.states || []).filter(function (e) {{ return e.t >= g.t0; }}).map(function (e) {{ return [e.cause, e.hi, !!e.glide]; }})); }};
+        return 'ok';
+    }})()"#
+        ),
+    );
+    assert_eq!(
+        ok.as_str(),
+        Some("ok"),
+        "{surface:?}: the glide's steps installed"
+    );
+}
+
+/// The states [`install_glide_steps`] read: `(cause, hi, glide)` each.
+fn glide_states(tab: &headless_chrome::Tab) -> Vec<(String, i64, bool)> {
+    let raw = eval(tab, "window.__s978.states()");
+    let rows: Vec<(String, i64, bool)> =
+        serde_json::from_str(raw.as_str().unwrap_or("[]")).unwrap_or_default();
+    rows
+}
+
+/// Halfway up a long session, unpinned, the engine at rest.
+fn land_midway(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    for _ in 0..4 {
+        scroll_by(tab, surface, -900);
+    }
+    settle();
+    settle();
+    std::thread::sleep(Duration::from_millis(1200));
+}
+
+/// #s978, from a Simulator walk: in one downward fling, as a live record arrived, the window's last
+/// unit stepped back (hi 275 to 274, cause `update`, glide on). A logged rerun showed the path: the
+/// glide's second update read the offset 3px up from its first, and `keepLeadingEdge` (#s961) took
+/// its heading from that last move, so for one update a downward glide kept the window's first unit
+/// and let its last one go, for the glide to mount it again a moment later. Here a finger lands and
+/// the view glides down, a forward step and a 3px step back in turn, twelve times; the first
+/// update after the first step back is the report's. While the glide lasts the window's last unit
+/// never steps back: the heading is the glide's own, and a step back smaller than a turn
+/// (`GLIDE_TURN_PX`) does not turn it.
+fn scenario_a_downward_glide_keeps_its_last_unit(tab: &headless_chrome::Tab, surface: Surface) {
+    land_midway(tab, surface);
+    install_glide_steps(tab, surface);
+    eval(tab, "window.__s978.down()");
+    std::thread::sleep(Duration::from_millis(80));
+    for step in 0..12 {
+        let at = eval(tab, "window.__s978.forward()");
+        assert!(
+            at.is_number(),
+            "{surface:?}: step {step} found a unit to glide to"
+        );
+        std::thread::sleep(Duration::from_millis(80));
+        eval(tab, "window.__s978.back()");
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    let states = glide_states(tab);
+    eval(tab, "window.__s978.lift()");
+    let steps = eval(tab, "JSON.stringify(window.__s978.steps)");
+    let updates: Vec<i64> = states
+        .iter()
+        .filter(|(cause, _, glide)| cause == "update" && *glide)
+        .map(|(_, hi, _)| *hi)
+        .collect();
+    assert!(
+        updates.len() >= 12,
+        "{surface:?}: the glide's moves ran their updates, or this case tests nothing: {states:?}"
+    );
+    let back: Vec<String> = updates
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| w[1] < w[0])
+        .map(|(i, w)| format!("update {}: hi {} -> {}", i + 1, w[0], w[1]))
+        .collect();
+    assert!(
+        back.is_empty(),
+        "{surface:?}: a downward glide never steps its window's last unit back, though an update \
+         reads a small move up ({}):\nhi at each update {updates:?}\noffsets {}\nstates {states:?}",
+        back.join(", "),
+        steps.as_str().unwrap_or("?")
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_downward_glide_keeps_its_last_unit() {
+    let _serial = serial();
+    let fx = fixture("scenario-glide-heading-classic", 60);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_downward_glide_keeps_its_last_unit() {
+    let _serial = serial();
+    let fx = fixture("scenario-glide-heading-app", 60);
+    let page = open(Surface::AppShell, &fx, 3978);
+    scenario_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a held landing yields to the reader's wheel (#196 stage 4) ──────────────────────
 
 /// R5, continued. Since #196 stage 4 a jump is one transaction and the engine HOLDS its landing:
