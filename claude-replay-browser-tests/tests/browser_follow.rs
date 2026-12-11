@@ -27096,6 +27096,41 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
         let (_browser, tab) = harness::chrome_tab();
         harness::phone(&tab, 402, 874);
         load(&tab);
+        // #s983: the control is on only while the page does not follow, so the following-live chip
+        // in the same corner never needs hiding under it. Read at every scroll the following page
+        // makes, at every change of either class, and at the end, through tall turns arriving while
+        // the page follows. Scroll events, not frames: headless frames are lazy (#204), and the
+        // crate's frame audit counts every frame callback.
+        harness::eval(&tab, "(function(){ var b = document.getElementById('newbadge'); var s = window.__bothOn = { scrolls: 0, both: [] }; \
+            var check = function (kind) { if (document.body.classList.contains('following') && b.classList.contains('on') && s.both.length < 4) s.both.push({ kind: kind, sy: Math.round(scrollY), text: b.textContent }); }; \
+            addEventListener('scroll', function () { s.scrolls++; check('scroll'); }, { passive: true }); \
+            var mo = new MutationObserver(function () { check('class'); }); mo.observe(document.body, { attributes: true, attributeFilter: ['class'] }); mo.observe(b, { attributes: true, attributeFilter: ['class'] }); return 'ok'; })()");
+        let long =
+            "The gauge reads twelve again, and the needle has not moved past the next mark. "
+                .repeat(12);
+        for n in 0..3u32 {
+            harness::append(
+                &src,
+                &(harness::user_at(
+                    &format!("## Question {n}: and still?"),
+                    &harness::rfc3339_secs_ago(8),
+                ) + &harness::assistant_at(
+                    &format!("{long}\\n\\n{long}"),
+                    &harness::rfc3339_secs_ago(7),
+                )),
+            );
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        let seen = harness::probe(&tab, "(function(){ return { seen: window.__bothOn, following: document.body.classList.contains('following'), on: document.getElementById('newbadge').classList.contains('on') }; })()");
+        assert!(
+            seen["following"] == true
+                && seen["on"] == false
+                && seen["seen"]["scrolls"].as_u64().unwrap_or(0) > 0
+                && seen["seen"]["both"]
+                    .as_array()
+                    .is_some_and(|b| b.is_empty()),
+            "while the page follows its tall arrivals, the jump control is never on: {seen}"
+        );
         arrive(&tab, 11);
         for k in 0..5u32 {
             harness::wheel_scroll(
