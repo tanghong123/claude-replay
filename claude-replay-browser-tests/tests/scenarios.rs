@@ -27025,10 +27025,11 @@ const CLASSIC_END: &str = "(function(){ var s = document.scrollingElement || doc
 
 /// #s987's guard where scrollbars take room. The document frame reads a visual viewport taller than
 /// the box as the window's own height (iOS with Safari's bars collapsed scrolls the document by it),
-/// which holds only because the visual viewport holds no scrollbar where `innerHeight` does. With a
-/// horizontal scrollbar on the document the jump to the end must reach the box's end, the true one
-/// here, and the page follow: were the visual viewport to hold the bar, the engine's end would sit
-/// the bar's height short of the true one and the jump would stop there.
+/// but only where no scrollbar takes room, and Chrome's visual viewport holds none where
+/// `innerHeight` does. With a horizontal scrollbar on the document the jump to the end must reach
+/// the box's end, the true one here, and the page follow: an end read from the window's height
+/// would sit the bar's height short of the true one and the jump would stop there (a mutant that
+/// ends the document by `innerHeight` fails here).
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {

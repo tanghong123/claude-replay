@@ -837,8 +837,10 @@ element, but the document on iOS scrolls by `innerHeight`, measured on iOS 27: z
 292, with the keyboard up sideways 223, and with Safari's bars collapsed 754 against 714 upright
 and 402 against 292 sideways (#s987). A desktop's `innerHeight` holds a horizontal scrollbar the box
 does not, so the box's height bounds it, or the visual viewport's where that is taller by more than
-a pixel: the visual viewport holds no scrollbar (Chrome with one on the document: box 742, visual
-viewport 742, `innerHeight` 757), so taller than the box it is the window's own height.
+a pixel: zoomed out below 1, or where no scrollbar takes room (the window no wider than the box), the
+browser's bars collapsed. Where one does take room the box decides at scale 1: Chrome's visual
+viewport holds no scrollbar (one on the document: box 742, visual viewport 742, `innerHeight` 757),
+and one that did would end the document a scrollbar short.
 `clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read the nearer
 of the two ends, `endTop()`: the box's, or the frame's where iOS ends the document first (#s987: with
 the bars collapsed the box's end lay 40px past any scroll, the page read a gap of 40 at the true end,

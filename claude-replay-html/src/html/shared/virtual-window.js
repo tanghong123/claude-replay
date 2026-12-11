@@ -3000,18 +3000,22 @@ function documentFrame() {
     clientHeight: () => el().clientHeight,
     scrollHeight: () => el().scrollHeight,
     // The furthest the document's offset can go, the bound of every write (#s767): not always
-    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight` (measured on
-    // iOS 27 at every hold: zoomed out below 1, 723 where the box is 714, so a write at the box's end
-    // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
-    // 223, each letting the offset go further), and with Safari's bars collapsed, 754 where the box is
-    // 714 upright and 402 where it is 292 sideways (#s987). A desktop's `innerHeight` also holds a
-    // horizontal scrollbar, which the box does not, so the box's height bounds it there. The visual
-    // viewport's does not hold one (measured in Chrome: box 742, visual viewport 742, `innerHeight`
-    // 757), so where that is taller than the box by more than a pixel it is the window's own height:
-    // iOS's bars collapsed, or the page zoomed out below 1.
+    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight`. Measured on
+    // iOS 27 at #s767's holds: zoomed out below 1, 723 where the box is 714, so a write at the box's
+    // end went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
+    // 223, each letting the offset go further. Measured on an iPhone 17 Pro with Safari's bars
+    // collapsed (#s987): 754 where the box is 714 upright, 402 where it is 292 sideways. A desktop's
+    // `innerHeight` also holds a horizontal scrollbar, which the box does not, so the box's height
+    // bounds it there. A visual viewport more than a pixel taller than the box is the window's own
+    // height, and the document scrolls by it: zoomed out below 1, or, where no scrollbar takes room
+    // (the window no wider than the box: iOS, Android), the browser's bars collapsed. Where a
+    // scrollbar does take room the box decides at scale 1 whatever the visual viewport says: Chrome's
+    // holds no scrollbar (box 742, visual viewport 742, `innerHeight` 757), and one that held it
+    // would put the end a scrollbar short of the true one, with the gap reading none.
     maxTop: () => {
       const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
-      const seen = vv && vv.height > box + 1 ? Math.ceil(vv.height) : box;
+      const roomless = !(window.innerWidth > el().clientWidth + 1);
+      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || roomless) ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
     viewportTop: () => 0,

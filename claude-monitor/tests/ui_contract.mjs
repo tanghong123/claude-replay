@@ -4439,32 +4439,35 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // (a page wider than the phone pinched back) 723 where the box is 714; zoomed in 237 where it is
   // 292; the keyboard up sideways 223 (its visual viewport 3); and with Safari's bars collapsed, 754
   // where the box is 714 upright, 402 where it is 292 sideways (iPhone 17 Pro, #s987). A desktop's
-  // `innerHeight` holds a horizontal scrollbar the box does not, and its visual viewport does not
-  // (Chrome on the build box: box 742, visual viewport 742, `innerHeight` 757, the end the box's), so
-  // a visual viewport taller than the box is the window's own height. A row here once had one hold
-  // the scrollbar at scale 1, a review's worry no browser showed; #s987 measured the opposite on iOS.
-  // The box's height stays the frame's `clientHeight`; the end the verdicts read is the nearer of the
-  // two (`endTop`, below).
+  // `innerHeight` holds a horizontal scrollbar the box does not, and Chrome's visual viewport does not
+  // (on the build box: box 742, visual viewport 742, `innerHeight` 757, the end the box's), so a
+  // visual viewport taller than the box is the window's own height. Where a scrollbar takes room (the
+  // window wider than the box, `bars` below) the box decides at scale 1 whatever the visual viewport
+  // says: a browser whose visual viewport held the scrollbar (a review's worry, #s767, unmeasured)
+  // would otherwise end the document a scrollbar short. The box's height stays the frame's
+  // `clientHeight`; the end the verdicts read is the nearer of the two (`endTop`, below).
   const savedDocument = globalThis.document, savedWindow = globalThis.window;
   try {
-    const page = { clientHeight: 714, scrollHeight: 179024, scrollTop: 178301 };
+    const page = { clientHeight: 714, clientWidth: 402, scrollHeight: 179024, scrollTop: 178301 };
     globalThis.document = { scrollingElement: page, documentElement: page };
-    for (const [box, seen, scale, inner, by, what] of [
+    for (const [box, seen, scale, inner, by, what, bars = false] of [
       [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1"],
+      [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1, its window wider than the box", true],
       [292, 237, 1.231, 237, 237, "iOS zoomed in"],
       [292, 3, 1.231, 223, 223, "iOS with the keyboard up, sideways"],
       [714, 754, 1, 754, 754, "iOS with Safari's bars collapsed, upright (#s987)"],
       [292, 402, 1, 402, 402, "iOS with Safari's bars collapsed, sideways (#s987)"],
       [714, 714, 1, 714, 714, "iOS with Safari's bars shown"],
-      [714, 714, 1, 714, 714, "a desktop"],
-      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar"],
-      [742, 742, 1, 757, 742, "Chrome with a horizontal scrollbar, measured (#s987)"],
+      [714, 714, 1, 714, 714, "a desktop", true],
+      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar", true],
+      [742, 742, 1, 757, 742, "Chrome with a horizontal scrollbar, measured (#s987)", true],
+      [714, 729, 1, 729, 714, "a visual viewport that holds the scrollbar where scrollbars take room", true],
       [714, 714.6, 0.999, 715, 714, "a fraction over the box"],
       [714, null, 1, 714, 714, "no visual viewport"],
       [714, 714, 1, 0, 714, "no innerHeight"],
     ]) {
       page.clientHeight = box;
-      globalThis.window = Object.assign({ innerHeight: inner }, seen == null ? {} : { visualViewport: { height: seen, scale } });
+      globalThis.window = Object.assign({ innerHeight: inner, innerWidth: bars ? 417 : 402 }, seen == null ? {} : { visualViewport: { height: seen, scale } });
       assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
       assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
     }
