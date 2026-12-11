@@ -1136,6 +1136,22 @@ fn press_the_control_to_the_top(tab: &headless_chrome::Tab, surface: Surface, fi
                 Duration::from_secs(5),
                 "document.getElementById('sessionCopyMenu').className",
             );
+            // On a phone the menu stops above the dock, which is drawn over it: held sideways its
+            // last row sat under the dock, where no tap reached it, once the row to the top made the
+            // menu a row taller (#s967, the Simulator walk).
+            if finger {
+                let clear = eval(tab, "(function(){ var m = document.getElementById('sessionCopyMenu').getBoundingClientRect(); var d = document.querySelector('#sessionView .phone-dock'); var r = d && d.getClientRects().length ? d.getBoundingClientRect() : null; return JSON.stringify({ menu: Math.round(m.bottom), dock: r ? Math.round(r.top) : null, wh: [innerWidth, innerHeight] }); })()");
+                let clear: serde_json::Value =
+                    serde_json::from_str(clear.as_str().unwrap_or("{}")).unwrap_or_default();
+                let (Some(menu), Some(dock)) = (clear["menu"].as_i64(), clear["dock"].as_i64())
+                else {
+                    panic!("{surface:?}: the menu and the phone's dock are drawn: {clear}");
+                };
+                assert!(
+                    menu <= dock,
+                    "{surface:?}: the session's menu stops above the dock: {clear}"
+                );
+            }
             press(
                 "#sessionCopyMenu [data-session-top]",
                 "the session menu's row to the top",
@@ -1293,14 +1309,15 @@ fn open_phone(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened 
     opened
 }
 
-/// The same on a phone, by a finger's tap: upright, then held sideways.
+/// The same on a phone, by a finger's tap: upright, then held sideways in Safari, whose bars leave a
+/// 402-point-tall iPhone 17 Pro 292 of it (the Simulator walk, where the session's menu met the dock).
 fn scenario_the_control_to_the_top_on_a_phone(
     tab: &headless_chrome::Tab,
     surface: Surface,
     fx: &Fixture,
 ) {
     let mut missed = Vec::new();
-    for (leg, w, h) in [("upright", 390, 844), ("sideways", 874, 402)] {
+    for (leg, w, h) in [("upright", 390, 844), ("sideways", 874, 292)] {
         harness::phone(tab, w, h);
         settle();
         std::thread::sleep(Duration::from_millis(400));
