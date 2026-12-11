@@ -1798,6 +1798,106 @@ fn app_shell_keeps_a_search_hit_at_the_end_through_growth() {
     scenario_a_search_hit_at_the_end_stays_through_growth(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a phone's search step judges "on screen" above the keyboard (#s1000) ──────────
+
+/// Twelve turns, then two hits an exchange apart ("needle alpha", then "needle bravo" below a
+/// paragraph of filler), then a dozen more exchanges, so the page has room to lift either hit.
+fn keyboard_search_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 59u64;
+    let mut pair = |ask: &str, answer: &str| {
+        transcript += &user_at(ask, &now_minus(at));
+        transcript += &assistant_at(answer, &now_minus(at - 1));
+        at -= 2;
+    };
+    pair("the first one", "needle alpha is here.");
+    pair(
+        "the second one",
+        &format!("{}needle bravo is here.", "plain words. ".repeat(40)),
+    );
+    for k in 0..12 {
+        pair(
+            &format!("filler {k}"),
+            &"plain words after the hits. ".repeat(6),
+        );
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 26,
+    }
+}
+
+/// On a phone with the keyboard up, a search step brings a hit out from under the keyboard (#s1000).
+/// iOS keeps `innerHeight` at the whole window while the keyboard is up; what the reader sees is the
+/// visual viewport's height, and rects are measured from its top. The step used to judge "already on
+/// screen" against `innerHeight`, so a mounted hit between the two was left where it sat, under the
+/// keyboard. Here the keyboard is a shadowed `visualViewport.height` of 376px (an iPhone 17 Pro
+/// upright), the first step lands "needle alpha" on the landing line, and "needle bravo" sits mounted
+/// below the visible part but above `innerHeight`; the next step must move it into the visible part.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_search_step_moves_a_hit_from_under_the_keyboard() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-keyboard-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    let kb = 376;
+    eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return {kb}; }} }}); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; }})()"));
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    let current = "(function(){ var m = document.querySelector('#stream mark.hl.cur'); if (!m) return 'none'; var r = m.getBoundingClientRect(), b = document.getElementById('topbar'); return JSON.stringify({ text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(b ? b.getBoundingClientRect().bottom : 0), inner: innerHeight, visible: visualViewport.height }); })()";
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, current).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let alpha = read();
+    assert_eq!(
+        alpha["text"], "needle alpha",
+        "the first step lands the first hit: {alpha}"
+    );
+    // The next hit is already mounted, below the visible part and above `innerHeight - 8`: the
+    // place where the old test called it comfortably in view.
+    let bravo = eval(tab, "(function(){ var m = [...document.querySelectorAll('#stream mark.hl')].find(function (x) { return /needle bravo/.test(x.parentElement.textContent); }); if (!m) return 'none'; var r = m.getBoundingClientRect(), b = document.getElementById('topbar'); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(b ? b.getBoundingClientRect().bottom : 0), inner: innerHeight }); })()");
+    let bravo: serde_json::Value =
+        serde_json::from_str(bravo.as_str().unwrap_or("{}")).unwrap_or_default();
+    let (top, bottom, bar, inner) = (
+        bravo["top"].as_i64().unwrap_or(-1),
+        bravo["bottom"].as_i64().unwrap_or(-1),
+        bravo["bar"].as_i64().unwrap_or(-1),
+        bravo["inner"].as_i64().unwrap_or(-1),
+    );
+    assert!(
+        top >= bar + 8 && top > kb && bottom <= inner - 8,
+        "setup: \"needle bravo\" mounted below the {kb}px visible part and above innerHeight - 8, \
+         got {bravo} (alpha {alpha})"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = read();
+    let (top, bottom) = (
+        landed["top"].as_i64().unwrap_or(-1),
+        landed["bottom"].as_i64().unwrap_or(-1),
+    );
+    assert_eq!(
+        landed["text"], "needle bravo",
+        "the second step lands the second hit: {landed}"
+    );
+    assert!(
+        top >= 0 && bottom <= kb,
+        "the step left \"needle bravo\" under the keyboard: its mark at {top}..{bottom}, the visible \
+         part 0..{kb} ({landed})"
+    );
+}
+
 /// A fixture whose tail holds a slash command whose output carries terminal styling — the dim
 /// pair Claude Code really writes around `/compact`'s line (#130).
 fn fixture_styled_command(name: &str) -> Fixture {
