@@ -189,7 +189,10 @@ out that fast also overshoots below scale 1 for a quarter second with the visual
 held at 1 (the #s1032 walk: `innerHeight` 986 where the box is 714, the window wider with it), and
 `documentFrame`'s `maxTop` read the wider window as a scrollbar's room, so the end was the box's and
 the gap 90, past the hold. A window wider than its box by more than a scrollbar takes
-(`SCROLLBAR_ROOM`, 24px) is zoomed out now, and its end is the visual viewport's.
+(`SCROLLBAR_ROOM`, 24px) is zoomed out now, and its end is the visual viewport's. That end is
+272px above the one Safari settles at a quarter second later, so a tail placed inside the overshoot
+would land short and heal with a jump; the touch glide should hold that write until the view is
+still, which the walk's trace is to confirm (no tail write between the let-go and the settle).
 With the keyboard up the box's end still decides: `innerHeight` follows the finger there through a
 drag (714, 640, 464, 279 in the walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
 zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end

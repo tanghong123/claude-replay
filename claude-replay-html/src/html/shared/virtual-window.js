@@ -298,8 +298,10 @@ const UNHEARD_MS = 2000;
 const ECHO_MS = 120;
 
 /** #s1028, `documentFrame`'s `maxTop`: the most a window can be wider than its box for a scrollbar
- *  (a classic one is 15 to 17px). Wider than that, the window is zoomed out below 1, as Safari's
- *  fast pinch out leaves it for a quarter second with its `scale` held at 1. */
+ *  (a classic one is 15 to 17px at 100%; a desktop zoomed out to 67% or less measures it wider in
+ *  CSS px, but its visual viewport is no taller than its box there, so the test never reaches it).
+ *  Wider than that, the window is zoomed out below 1, as Safari's fast pinch out leaves it for a
+ *  quarter second with its `scale` held at 1. */
 const SCROLLBAR_ROOM = 24;
 
 /** #340, a page's touch glide (`touchGlide`, #s947): how long the view must go without a scroll
