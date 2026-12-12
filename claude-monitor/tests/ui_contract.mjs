@@ -4690,9 +4690,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       // with `scale` held at 1, the visual viewport and `innerHeight` 986 where the box is 714, and the
       // window wider in proportion (402 x 986 / 714). Wider than any scrollbar, it is zoomed out.
       [714, 986, 1, 986, 986, "iOS's fast pinch out overshooting below 1, its scale held at 1 (#s1028)", 555],
-      // …while one barely overshooting (749, the window 422) reads as a scrollbar's room: the end
-      // then lies at most 42px off, inside the hold a follower's pinch is judged within.
+      // …while one barely overshooting (749, the window 422) reads as a scrollbar's room, as before
+      // the change: the box's end, about 43px from the visual viewport's at most, if the offset kept
+      // the view's bottom on the document's end (the walk's let-go did not: 804 above it, not 986).
       [714, 749, 1, 749, 714, "iOS's pinch out overshooting by under a scrollbar's width", 422],
+      // …and the threshold pinned from above: a window 28px wider than its box is zoomed out.
+      [714, 760, 1, 760, 760, "iOS's pinch out overshooting by just over a scrollbar's width", 430],
     ]) {
       page.clientHeight = box;
       const width = typeof bars === "number" ? bars : bars ? 417 : 402;
