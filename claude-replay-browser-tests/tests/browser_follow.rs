@@ -38646,3 +38646,131 @@ fn a_phone_s_sub_agent_page_keeps_a_few_letters_of_the_word_filter() {
     drop(server);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// #s983, from its review: the first row of the phone's top bar lies above the second so the line
+/// between them is exact, but at `z-index: 1` it held the search-scope menu, which opens from that
+/// row over the second, at the row's level. The Filter button's ‹ › ✕ (`z-index: 1`, later in the
+/// page) then lay over the open menu: upright, with a filter chosen, a tap on the menu over ✕ (and
+/// over › at 375 points) hit the step instead of the menu. Wherever the open menu covers a control of
+/// the second row, it takes the tap, upright and sideways.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
+    let _serial = serial();
+    const SID: &str = "39830000-0000-4000-8000-000000009831";
+    let base = harness::base("classic-phone-scope-menu-over-row2");
+    let src = base.join(format!("{SID}.jsonl"));
+    let call = |id: &str, name: &str, input: &str, result: &str, ts: &str| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        )
+    };
+    let mut t = String::new();
+    for turn in 0..8u32 {
+        let ago = u64::from(20 - turn) * 60;
+        t += &harness::user_at(
+            &format!("question {turn}: read the gauge"),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        t += &call(
+            &format!("b{turn}"),
+            "Bash",
+            "{\"command\":\"cat gauge.log\"}",
+            "gauge 12",
+            &harness::rfc3339_secs_ago(ago - 10),
+        );
+        t += &harness::assistant_at(
+            "the gauge reads twelve",
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    let ts = harness::rfc3339_secs_ago(90);
+    t += &harness::agent_spawn_at("ag1", "Explore", &ts);
+    t += &format!("{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"a963\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"ag1\",\"content\":\"done\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+    t += &call("ar1", "Artifact", "{\"file_path\":\"/r/gauge-deck.html\",\"description\":\"The gauge deck.\",\"favicon\":\"🧭\"}", "Published /r/gauge-deck.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f5\\n\\nTo update: republish the same path.", &harness::rfc3339_secs_ago(80));
+    for (i, subject) in ["calibrate the gauge", "log the readings"]
+        .iter()
+        .enumerate()
+    {
+        let n = i + 1;
+        let ts = harness::rfc3339_secs_ago(70 - i as u64);
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc{i}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"{subject}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc{i}\",\"content\":\"Task #{n} created successfully: {subject}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        );
+    }
+    t += &harness::assistant_at("Both tasks are queued.", &harness::rfc3339_secs_ago(60));
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // For each drawn control of the second row the open menu overlaps, what a tap at the middle of
+    // the overlap hits.
+    let look = r#"(function(){
+        var nm = function (e) { return e ? e.tagName + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : '') : null; };
+        var menu = document.getElementById('qscopemenu'), m = menu.getBoundingClientRect();
+        var row2 = document.querySelectorAll('#topbar .tbrow')[1];
+        var over = [...row2.querySelectorAll('*')].filter(function (e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map(function (e) {
+            var r = e.getBoundingClientRect(), l = Math.max(r.left, m.left), rr = Math.min(r.right, m.right), t = Math.max(r.top, m.top), b = Math.min(r.bottom, m.bottom);
+            if (rr - l < 1 || b - t < 1) return null;
+            var h = document.elementFromPoint((l + rr) / 2, (t + b) / 2);
+            return { c: nm(e), x: Math.round((l + rr) / 2), y: Math.round((t + b) / 2), inMenu: !!h && menu.contains(h), by: nm(h) };
+        }).filter(Boolean);
+        var steps = [...document.querySelectorAll('#btn-tools .tf-prev, #btn-tools .tf-next, #btn-tools .tf-x')].filter(function (e) {
+            var r = e.getBoundingClientRect();
+            return r.width > 0 && Math.min(r.right, m.right) - Math.max(r.left, m.left) >= 1 && Math.min(r.bottom, m.bottom) - Math.max(r.top, m.top) >= 1;
+        }).length;
+        return { vw: innerWidth, on: menu.classList.contains('on'), over: over, steps: steps };
+    })()"#;
+    for (w, h) in [(402u32, 874u32), (375, 667), (874, 402)] {
+        for name in ["Bash", "TaskCreate"] {
+            let (_browser, tab) = harness::chrome_tab();
+            harness::phone(&tab, w, h);
+            tab.navigate_to(&url).unwrap();
+            tab.wait_until_navigated().unwrap();
+            harness::until(&tab, "document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('tasknav')).display !== 'none'", "drawn", Duration::from_secs(30), "document.body.className");
+            std::thread::sleep(Duration::from_millis(600));
+            harness::eval(&tab, &format!("(function(){{ var it = [...document.querySelectorAll('#toolitems .tool-item')].find(function (e) {{ return e.textContent.trim().indexOf({name:?}) === 0; }}); it.click(); return 'ok'; }})()"));
+            harness::until(
+                &tab,
+                "document.getElementById('btn-tools').classList.contains('active')",
+                "filter on",
+                Duration::from_secs(5),
+                "document.getElementById('btn-tools').textContent",
+            );
+            std::thread::sleep(Duration::from_millis(400));
+            let at = harness::probe(&tab, "(function(){ var r = document.getElementById('qscope').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+            harness::finger_tap(
+                &tab,
+                at["x"].as_f64().unwrap_or(0.0),
+                at["y"].as_f64().unwrap_or(0.0),
+            );
+            harness::until(
+                &tab,
+                "document.getElementById('qscopemenu').classList.contains('on')",
+                "scope menu open",
+                Duration::from_secs(5),
+                "document.getElementById('qscopemenu').className",
+            );
+            std::thread::sleep(Duration::from_millis(300));
+            let n = harness::probe(&tab, look);
+            let seen = format!("{w}x{h} {name}: {n}");
+            if h > w {
+                assert!(
+                    n["steps"].as_u64().unwrap_or(0) >= 1,
+                    "upright the open menu covers a step of the chosen filter, or this proves nothing: {seen}"
+                );
+            }
+            assert!(
+                n["over"].as_array().is_some_and(|o| o.iter().all(|x| x["inMenu"] == true)),
+                "a tap on the open scope menu where it covers the second row lands on the menu: {seen}"
+            );
+        }
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&base);
+}
