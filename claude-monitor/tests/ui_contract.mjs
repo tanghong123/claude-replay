@@ -30,7 +30,7 @@ import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projectio
 import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, scanCountText, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -1575,8 +1575,27 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
     { id: "legacy", state: "finished" }, { id: "growing", state: "growing" },
   ];
   assert.equal(mix.filter(needsPerson).length, 5, "the fixture holds five that need a person, two of them idle with no wait dot");
-  assert.deepEqual(needsYou(mix), { count: 5, text: "5 needs you", label: "5 sessions need you" }, "counted by needsPerson");
+  // #s1018 (Hong, on #s1016): only a wait on the person lights a head; a failure, a stall or an exit
+  // mid-work stays red on its own row, and the Blocked filter still lists it.
+  assert.deepEqual(mix.filter(waitsOnPerson).map(r => r.id), ["perm", "ask", "owed"], "a permission, a question and a turn ending in a question wait on the person; a failure and an exit mid-work do not");
+  assert.ok(waitsOnPerson(row("plan", "wait", "plan-approval")) && waitsOnPerson(row("stall", "idle", "stalled")) === false && waitsOnPerson(row("err", "idle", "error")) === false);
+  assert.deepEqual(needsYou(mix), { count: 3, text: "3 needs you", label: "3 sessions need you" }, "counted by waitsOnPerson");
   assert.deepEqual(needsYou([row("one", "wait", "plan-approval")]), { count: 1, text: "1 needs you", label: "1 session needs you" });
+  // #s1018: a wait the person has seen lights no head: opened since it began, or seen in herdr.
+  const began = Date.parse("2026-12-12T10:00:00Z") / 1000;
+  const waiting = row("w", "idle", "ended-question", { stateSince: "2026-12-12T10:00:00Z", activityTs: began - 10 });
+  assert.equal(waitBegan(waiting), began, "a wait began when its verdict was published");
+  assert.equal(waitBegan(row("x", "wait", "question", { activityTs: 5 })), 5, "else at its last activity");
+  assert.equal(waitSeen(waiting, 0), false, "never opened");
+  assert.equal(waitSeen(waiting, began - 10), false, "opened before the wait began: its last activity is not enough");
+  assert.equal(waitSeen(waiting, began), true, "opened once it began");
+  assert.equal(waitSeen({ ...waiting, herdrSeen: true }, 0), true, "seen in herdr, never opened here");
+  assert.equal(waitSeen({ ...waiting, herdrSeen: false }, began - 10), false, "herdr says not yet");
+  assert.equal(waitSeen({ ...waiting, stateSince: null, activityTs: 0 }, 0), false, "no times and no read mark is not seen");
+  const later = { ...waiting, stateSince: "2026-12-12T11:00:00Z" };
+  assert.equal(waitSeen(later, began), false, "a new wait lights it again");
+  assert.equal(needsYou([waiting, row("p", "wait", "permission")], r => waitSeen(r, r.id === "w" ? began : 0)).count, 1, "a seen wait leaves the count, an unseen one stays");
+  assert.equal(needsYou([waiting], () => true), null, "every wait seen: nothing");
   for (const none of [[], undefined, [row("tool", "busy", "tool"), row("done", "idle", "done")], [null]]) assert.equal(needsYou(none), null, `nothing at 0: ${JSON.stringify(none)}`);
   // Under the filter, each head counts the rows it shows: a project's, summed for its agent and its
   // machine; a row the filter or a hide leaves out is not under any head, and is not counted.
@@ -1589,22 +1608,27 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   const shown = buckets => visibleTree(agents, { showHidden: false, buckets, bucketsOf });
   const counts = tree => tree.flatMap(agent => agent.projects.map(project => [project.id, needsYou(project.rows)?.count || 0, project.rows.filter(needsPerson).length]));
   const byDefault = shown(new Set(["recent", "blocked"]));
-  assert.deepEqual(counts(byDefault), [["terns", 2, 2], ["skuas", 0, 0]], "the default filter shows every blocked row but the hidden one, and the count is exactly those");
-  assert.equal(needsYou(byDefault[0].projects.flatMap(project => project.rows)).count, 2, "an agent's count is its projects' summed");
-  assert.deepEqual(counts(visibleTree(agents, { showHidden: true, buckets: null, bucketsOf })), [["terns", 3, 3], ["skuas", 0, 0]], "Include hidden lists the hidden row, and its head counts it");
+  assert.deepEqual(counts(byDefault), [["terns", 1, 2], ["skuas", 0, 0]], "the default filter shows every blocked row but the hidden one, and the count is the waits among them, not the failure (#s1018)");
+  assert.equal(needsYou(byDefault[0].projects.flatMap(project => project.rows)).count, 1, "an agent's count is its projects' summed");
+  assert.deepEqual(counts(visibleTree(agents, { showHidden: true, buckets: null, bucketsOf })), [["terns", 2, 3], ["skuas", 0, 0]], "Include hidden lists the hidden row, and its head counts it");
   assert.deepEqual(counts(shown(new Set(["idle"]))), [["skuas", 0, 0]], "a filter that leaves the blocked rows out leaves nothing to count");
   const blockedOnly = shown(new Set(["blocked"]));
-  assert.deepEqual(blockedOnly.flatMap(agent => agent.projects.flatMap(project => project.rows.map(r => r.id))), ["t1", "t2"], "the Blocked filter alone lists exactly the rows the count counted");
+  assert.deepEqual(blockedOnly.flatMap(agent => agent.projects.flatMap(project => project.rows.map(r => r.id))), ["t1", "t2"], "the Blocked filter alone lists the wait the count counted and the failure it does not (#s1018)");
   // An arranged section's rows, nested ones included; an entry the monitor has no row for has none.
   const nodes = [{ id: "a", row: row("a", "wait", "permission"), children: [{ id: "b", row: row("b", "idle", "failed"), children: [] }, { id: "x", row: null, children: [{ id: "c", row: row("c", "idle", "done"), children: [] }] }] }, { id: "d", row: null, children: [] }];
   assert.deepEqual(arrangedRows(nodes).map(r => r.id), ["a", "b", "c"]);
-  assert.equal(needsYou(arrangedRows(nodes)).count, 2);
+  assert.equal(needsYou(arrangedRows(nodes)).count, 1, "the permission, not the failure (#s1018)");
   assert.deepEqual(arrangedRows([]), []);
   // The view: every head that groups sessions under the filter carries the count from the rows it
   // draws, written inside its markup (so the tree's one compare, `treeWritten`, keeps a refresh whose
   // count did not change from writing anything), and an arranged section's as an image of the dot.
   const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
-  assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
+  assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows, headSeen\);\n  if \(!needs\) return "";/, "the count is needsYou's over the waits not seen, and nothing at 0");
+  // #s1018: seen is the session open now, or opened since its wait began, or seen in herdr; the read
+  // mark a choice writes reaches the wait's start, and follows a wait that begins while it is open.
+  assert.match(listSource, /function headSeen\(row\) \{ return row\.id === indexState\.selected \|\| waitSeen\(row, indexState\.read\[row\.id\]\); \}/, "the open session, or one the reader has seen");
+  assert.match(fnOf("take"), /indexState\.read\[id\] = Math\.max\(Number\(row\.activityTs\) \|\| 0, waitBegan\(row\)\) \|\| Date\.now\(\) \/ 1000;/, "a choice reads up to the wait's start");
+  assert.match(fnOf("renderTree"), /if \(open && waitsOnPerson\(open\) && waitBegan\(open\) > Number\(indexState\.read\[open\.id\] \|\| 0\)\) \{ indexState\.read\[open\.id\] = waitBegan\(open\); persist\(\); \}/, "a wait that begins while its session is open is read there, written only when it moves");
   assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the count's words, then by what it does");
   // #s1015: a red dot, no pill of words (Hong: "just showing a red-dot on the parent folders"): the
   // button and the arranged section's image draw nothing inside, and the words are their names.

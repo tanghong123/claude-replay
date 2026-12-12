@@ -3930,7 +3930,7 @@ const railed = new URLSearchParams(location.search).has("rail");
 addEventListener("error", event => { if (!(!event.error && /^ResizeObserver loop/.test(String(event.message)))) host.errors.push(String(event.message)); });
 addEventListener("unhandledrejection", event => host.errors.push(String(event.reason && event.reason.message || event.reason)));
 const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const rows = {{ROWS}};
+const rows = window.__served = {{ROWS}};
 const layout = {{LAYOUT}};
 const server = {
   fetch: async path => {
@@ -4050,9 +4050,9 @@ fn needs_case_world() -> (String, String) {
     (sessions.to_string(), layout.to_string())
 }
 
-/// #s940: each head of the list says how many of the sessions under it need a person, counted by
-/// `needsPerson` over the rows it shows (a failed turn and a turn that ended with a question count,
-/// with no wait dot; a running tool and a recent answer do not), and nothing at 0. A poll that
+/// #s940: each head of the list says how many of the sessions under it wait on the person, counted
+/// over the rows it shows (a turn that ended with a question counts, with no wait dot; since #s1018 a
+/// failed turn does not, nor a running tool or a recent answer), and nothing at 0. A poll that
 /// changes nothing writes nothing. The count is a button: a real click shows the Blocked sessions
 /// alone exactly as the filter's sheet does (the remembered choice, the sheet's boxes, the glyph and
 /// its title, the rows), and the head neither folds nor opens; Enter keeps the focus on it. Arranged
@@ -4121,7 +4121,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
     let long = format!("p:p:/tmp/{NEEDS_LONG_NAME}");
     let petrels = "p:p:/tmp/petrels";
     let by_default = serde_json::json!({
-        "a:claude": "3 needs you", terns: "2 needs you", skuas: null, long.as_str(): "1 needs you",
+        "a:claude": "2 needs you", terns: "1 needs you", skuas: null, long.as_str(): "1 needs you",
         "a:codex": "2 needs you", petrels: "2 needs you",
     });
 
@@ -4224,7 +4224,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
     assert_eq!(
         after,
         serde_json::json!({
-            "needs": { "a:claude": "3 needs you", terns: "2 needs you", long.as_str(): "1 needs you", "a:codex": "2 needs you", petrels: "2 needs you" },
+            "needs": { "a:claude": "2 needs you", terns: "1 needs you", long.as_str(): "1 needs you", "a:codex": "2 needs you", petrels: "2 needs you" },
             "claude": "true", "sheet": true, "errors": [],
         }),
         "the head neither folded nor opened the sheet; the project with none needing a person left with its rows"
@@ -4277,7 +4277,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
     assert_eq!(
         arranged,
         serde_json::json!([
-            { "key": "L:claude-app:recents", "expanded": "true", "needs": "4 needs you", "tag": "span", "name": "4 needs you" },
+            { "key": "L:claude-app:recents", "expanded": "true", "needs": "3 needs you", "tag": "span", "name": "3 needs you" },
             { "key": "L:claude-app:rest", "expanded": "false", "needs": "1 needs you", "tag": "button", "name": "1 needs you — show the Blocked sessions" },
         ]),
         "a section the filter does not narrow says its count; the rest, under the filter, offers it, counting only what it lists: not the question the app placed, nor the hidden failure"
@@ -4311,7 +4311,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
                 "Blocked": { "needs": false, "rows": blocked },
                 "Idle": { "needs": false, "rows": idle },
             },
-            "section": "4 needs you",
+            "section": "3 needs you",
         })
     );
     // The rest's count, on a folded head: the filter set, the head still folded. The menu, which may
@@ -4354,7 +4354,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         serde_json::json!({
             "open": true,
             "heads": [
-                [terns, "true", "2 needs you", "2 needs you — show the Blocked sessions"],
+                [terns, "true", "1 needs you", "1 needs you — show the Blocked sessions"],
                 [skuas, "true", null, null],
                 [long.as_str(), "true", "1 needs you", "1 needs you — show the Blocked sessions"],
             ],
@@ -4372,7 +4372,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         serde_json::json!({
             "open": true,
             "heads": [
-                [terns, "true", "2 needs you", "2 needs you — show the Blocked sessions"],
+                [terns, "true", "1 needs you", "1 needs you — show the Blocked sessions"],
                 [long.as_str(), "true", "1 needs you", "1 needs you — show the Blocked sessions"],
             ],
             "buckets": ["blocked"], "focused": null,
@@ -4434,6 +4434,175 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         harness::probe(&tab, &format!("{fit}('a:claude', '.agent-label-name')")),
         want_fit(true),
         "an agent's name gives way to its count"
+    );
+    let errors = harness::probe(&tab, "window.__host.errors");
+    drop(monitor);
+    assert_eq!(errors, serde_json::json!([]));
+}
+
+const SEEN_WAIT: &str = "cccccccc-0000-4000-8000-000001018001";
+const SEEN_DONE: &str = "cccccccc-0000-4000-8000-000001018002";
+const SEEN_HERDR: &str = "cccccccc-0000-4000-8000-000001018003";
+const SEEN_OWED: &str = "cccccccc-0000-4000-8000-000001018004";
+const SEEN_FAILED: &str = "cccccccc-0000-4000-8000-000001018005";
+
+/// #s1018's world: in terns a permission waiting and an answer; in petrels two turns that ended with
+/// a question, one herdr reads as seen and one not yet; in skuas a failure.
+fn seen_case_world() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let row = |id: &str, state: &str, reason: &str, ago: u64, herdr_seen: Option<bool>| {
+        let mut row = serde_json::json!({
+            "id": id, "name": format!("session {}", &id[id.len() - 3..]), "agent": "claude",
+            "state": "idle",
+            "agentState": state, "stateReason": reason, "stateDetail": "",
+            "stateConfidence": "observed", "stateSince": null,
+            "activityTs": now - ago, "activity": "1m",
+            "ignoreKey": format!("s:{id}"), "hidden": false, "family": id,
+        });
+        if let Some(seen) = herdr_seen {
+            row["herdrSeen"] = seen.into();
+        }
+        row
+    };
+    let group = |label: &str, rows: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "kind": "project", "label": label, "secondary": format!("~/{label}"), "metaLine": "",
+            "hasTerm": false, "growing": 0, "idle": 0, "total": rows.len(),
+            "ignoreKey": format!("p:/tmp/{label}"), "hidden": false, "rows": rows,
+        })
+    };
+    serde_json::json!({
+        "groups": [
+            group("terns", vec![
+                row(SEEN_WAIT, "wait", "permission", 120, None),
+                row(SEEN_DONE, "idle", "done", 60, None),
+            ]),
+            group("petrels", vec![
+                row(SEEN_HERDR, "idle", "ended-question", 90, Some(true)),
+                row(SEEN_OWED, "idle", "ended-question", 100, Some(false)),
+            ]),
+            group("skuas", vec![row(SEEN_FAILED, "idle", "failed", 80, None)]),
+        ],
+        "ignoredCount": 0,
+    })
+    .to_string()
+}
+
+/// #s1018 (Hong, on #s1016: "first options 1 and 2 are needed; secondly, it would be great if we
+/// could auto-clear the flag without me having to open the session. I think herdr already does
+/// this"): a head lights only for a wait on the person, never a failure, and a wait the person has
+/// seen lights no head: the session open now, one opened since its wait began, one whose pane herdr
+/// reads as seen. A new wait lights it again, and a wait that begins while its session is open is
+/// seen there, so its head stays dark when the reader moves on.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_seen_wait_lights_no_head_and_a_new_wait_lights_it_again() {
+    let _serial = serial();
+    let base = base("kit-seen");
+    let stores = Stores::new(&base);
+    let monitor = Monitor::spawn(Kind::V1, 3941, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    monitor.pair(&tab);
+    let mut answers: Vec<Answer> = kit_answers("")
+        .into_iter()
+        .filter(|answer| answer.path != "/kit-host")
+        .collect();
+    answers.push(Answer {
+        pattern: "*/kit-needs*".into(),
+        path: "/kit-needs".into(),
+        content_type: "text/html; charset=utf-8".into(),
+        body: HOST_NEEDS
+            .replace("{{MERMAID}}", claude_replay_html::mermaid_runtime_path())
+            .replace("{{ROWS}}", &seen_case_world())
+            .replace("{{LAYOUT}}", "{\"available\":false}"),
+    });
+    harness::answer_in_browser(&tab, answers);
+    let diag = "JSON.stringify({ host: window.__host, heads: window.__heads && window.__heads() })";
+    tab.navigate_to(&monitor.url("kit-needs")).unwrap();
+    tab.wait_until_navigated().unwrap();
+    until(
+        &tab,
+        "!!(window.__host && (window.__host.mounted || window.__host.error))",
+        "the host to mount the list",
+        Duration::from_secs(20),
+        diag,
+    );
+    assert_eq!(
+        harness::probe(&tab, "window.__host.error"),
+        serde_json::Value::Null
+    );
+    let terns = "p:p:/tmp/terns";
+    let petrels = "p:p:/tmp/petrels";
+    let skuas = "p:p:/tmp/skuas";
+    let needs_are = |want: serde_json::Value, what: &str| {
+        until(
+            &tab,
+            &format!("(function (want) {{ var n = window.__needs ? window.__needs() : {{}}; return Object.keys(n).length === Object.keys(want).length && Object.keys(want).every(function (k) {{ return n[k] === want[k]; }}); }})({want})"),
+            what,
+            Duration::from_secs(15),
+            diag,
+        );
+        assert_eq!(harness::probe(&tab, "window.__needs()"), want, "{what}");
+    };
+    // The server's answer changes, and the list asks again.
+    let serve = |change: &str| {
+        eval(
+            &tab,
+            &format!("(function () {{ var rows = window.__served.groups.flatMap(function (g) {{ return g.rows; }}); var row = function (id) {{ return rows.filter(function (r) {{ return r.id === id; }})[0]; }}; {change}; window.__asked = false; window.__list.refresh().then(function () {{ window.__asked = true; }}); return 'ok'; }})()"),
+        );
+        until(
+            &tab,
+            "window.__asked === true",
+            "the list to ask again",
+            Duration::from_secs(15),
+            diag,
+        );
+    };
+    let choose = |id: &str| {
+        eval(&tab, &format!("window.__list.select({id:?}); 'ok'"));
+    };
+
+    needs_are(
+        serde_json::json!({ "a:claude": "2 needs you", terns: "1 needs you", petrels: "1 needs you", skuas: null }),
+        "a permission and an unseen turn's question light their heads; a question seen in herdr and a failure do not",
+    );
+    choose(SEEN_WAIT);
+    needs_are(
+        serde_json::json!({ "a:claude": "1 needs you", terns: null, petrels: "1 needs you", skuas: null }),
+        "the session open lights nothing",
+    );
+    choose(SEEN_DONE);
+    needs_are(
+        serde_json::json!({ "a:claude": "1 needs you", terns: null, petrels: "1 needs you", skuas: null }),
+        "opened since its wait began, it stays dark once the reader moves on",
+    );
+    serve(&format!(
+        "row({SEEN_WAIT:?}).stateSince = new Date(Date.now() + 60000).toISOString()"
+    ));
+    needs_are(
+        serde_json::json!({ "a:claude": "2 needs you", terns: "1 needs you", petrels: "1 needs you", skuas: null }),
+        "a new wait lights it again",
+    );
+    serve(&format!("row({SEEN_OWED:?}).herdrSeen = true"));
+    needs_are(
+        serde_json::json!({ "a:claude": "1 needs you", terns: "1 needs you", petrels: null, skuas: null }),
+        "herdr reads the pane as seen: its head goes dark without the session being opened",
+    );
+    choose(SEEN_WAIT);
+    needs_are(
+        serde_json::json!({ "a:claude": null, terns: null, petrels: null, skuas: null }),
+        "every wait seen",
+    );
+    serve(&format!(
+        "row({SEEN_WAIT:?}).stateSince = new Date(Date.now() + 120000).toISOString()"
+    ));
+    choose(SEEN_DONE);
+    needs_are(
+        serde_json::json!({ "a:claude": null, terns: null, petrels: null, skuas: null }),
+        "a wait that began while its session was open was seen there",
     );
     let errors = harness::probe(&tab, "window.__host.errors");
     drop(monitor);
