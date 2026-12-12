@@ -86,8 +86,18 @@ a Home Screen app held sideways, whose 126px the top bar and the lit turn bar le
 (#s1017, the rule of #s1008,
 `classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_down_under_the_lit_turn_bar`;
 #s1001 counted the bar alone and landed the hit under the turn bar with the keyboard up). Mid-page
-with a band that holds a line, the keyboard stays. The app shell's step lands above its find pill,
-which rides the keyboard (`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
+with a band that holds a line, the keyboard stays. A step lands, and judges the keyboard, by the
+band it read before its own writes (#s1027). From the session's end it first jumps to the hit's
+record, which the page has not mounted. In walk24 on an iPhone 17 Pro, held sideways as a Home
+Screen app with the keyboard up, the landing line read after a 9808px jump came to 9922 (9899 on
+main), so the placement, −8387, was clamped to the page's top. Both numbers fit the fixed top bar's
+box read about 9802px down: iOS had not yet moved the bar with the page. That is inferred from the
+one reading, not measured; a walk that reads the bar in the same task as a script scroll, keyboard
+up and down, would settle it
+(`classic_page_a_search_step_from_the_end_sideways_as_a_home_screen_app_lands_its_hit_in_sight`,
+whose stand-in lags the bar's box behind a script scroll until the page hears it). The app shell's
+step lands above its find pill, which rides the keyboard
+(`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
 
 **The query is
 ONE prefix at the start of the box** (#367, `design/in-session-search.md` §9): letters u a t o w
