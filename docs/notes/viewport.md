@@ -242,8 +242,8 @@ near a session's end the browser pulls the offset back as the page loses height,
 no move of the reader's, so that pull is not added to the placement (added, it carried the reply
 90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
 across a size step (3549px at 12px and at 11.5px), so nothing moves there. Long lines that wrap anew
-do lose rows: a block's own A− A+ go through `sizeStepped` there too since #s1011, while the
-page-wide keys remeasure and hold the first line in sight (#s985, below).
+do lose rows: a block's own A− A+ go through `sizeStepped` there too since #s1011, and over
+wrapped lines they hold the first line in sight, as the page-wide keys do (#s985, below).
 `classic_page_a_code_size_step_keeps_the_reader_in_place` and
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
@@ -261,8 +261,10 @@ its line (`relined`, the transaction's `reflow`). The reply then moves only by w
 sight gained. A landing in force keeps its own line. The steps that take a note: the classic page's
 wrap key and a pane's own wrap control (`setWrap`, `toggleBlockWrap`, then `reflowed`); on the app
 shell the wrap key and a size step (`applyReading`, through `remeasure`) and a pane's own wrap
-control (`setCodeOverride`, through `rerender`); a pane's own size control goes through
-`sizeStepped` since #s1011, which keeps the share above the band's edge (#s1003, below). The classic page's size step keeps #s982's
+control (`setCodeOverride`, through `rerender`), and its own size control over wrapped lines
+(`setCodeOverride`, through `sizeStepped` since #s1011: the note rides the size step's transaction,
+so the clamp onto the end stays the engine's own). Without wrapping that size control keeps the
+share above the band's edge (#s1003, below). The classic page's size step keeps #s982's
 share; which line it holds below the bars is #s1003's (over wrapped lines the share moved the first
 line in sight 6.75px). `classic_page_a_wrap_step_keeps_the_reader_in_place` and its app-shell twin
 hold the first line in sight across the wrap key with the pane's foot in sight and mid-pane (where

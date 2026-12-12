@@ -1943,10 +1943,13 @@ class VirtualWindow {
    *  a pane whose foot is in view moves by what the pane's lines in sight lost, and no more. The page was laid out anew
    *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
    *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
-   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
-  sizeStepped() {
+   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view.
+   *  Over lines that wrap, a size does not reflow a pane in proportion, so the host passes the note
+   *  `noteReflow` took before it wrote the size (`options.reflow`), and the line it names keeps its
+   *  line instead of the share (#s985; the app shell's own A− A+ since #s1011). */
+  sizeStepped(options = {}) {
     if (!this.laidOut()) { this.wasHidden = true; return; }
-    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true });
+    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true, reflow: options.reflow || null });
   }
 
   /** Whether the scroller has a box (#s464). A host can hide the view, and a hidden scroller lays

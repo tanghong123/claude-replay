@@ -7792,7 +7792,8 @@ fn scenario_a_wrap_step_keeps_the_reader_in_place(
             "the minus key makes the code smaller: {p} then {a}"
         );
         step("+");
-        // The pane's own minus, which rebuilds the pane (`rerender`), then its own plus back.
+        // The pane's own minus, then its own plus back: a size step on the classic page, and on the
+        // app shell `sizeStepped` with the note of the first line in sight (#s1011, #s985).
         let own = |what: &str, control: &str| {
             let clicked = eval(tab, &format!("(function(){{ var root = {root}; for (var e = window.__wrapPane; e && e !== root; e = e.parentElement) {{ var b = e.querySelector({control:?}); if (b) {{ b.click(); return 'clicked'; }} }} return 'no control'; }})()"));
             assert_eq!(
