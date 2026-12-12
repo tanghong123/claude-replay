@@ -1163,6 +1163,10 @@ class VirtualWindow {
       this.recentWrites = [];
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
+      // It forgets the offset from before a clamp the engine took as its own too (#s1013): a range
+      // is no offset for `readTop` to take in its place, and its path, which `ownScroll` walks, is
+      // the belief now (#s1020). An instant write keeps it, as it keeps the writes before it.
+      this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
       this.wrote = this.frame.scrollTop();
@@ -1576,7 +1580,9 @@ class VirtualWindow {
    *  scrolls or pulls past the end is heard as before. */
   clampEcho(top, at = performance.now()) {
     const clamp = this.clampedFrom;
-    if (!clamp || this.dragging) return false;
+    // Only against an instant write, as `echoOf`: `readTop` takes the write in the echo's place
+    // (#s1020).
+    if (!clamp || typeof this.wrote !== "number" || this.dragging) return false;
     if (at - clamp.at > ECHO_MS || performance.now() - clamp.at > ECHO_MS) return false;
     return Math.abs(top - clamp.top) <= 1;
   }

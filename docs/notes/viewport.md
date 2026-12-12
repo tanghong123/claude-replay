@@ -200,11 +200,17 @@ offset from before the clamp, 16px past the new end as the page sprang back, and
 clamp again, 5 of 5. Read as the reader's inside the tap's window, it acquired the end. The size keys
 showed no such event. `ownOffset` keeps where the offset stood before the clamp, and an event there,
 within `ECHO_MS` of the clamp and before any input, is an echo (`clampEcho`, trace `scroll:echo` with
-`clamp`), as is the offset a transaction reads then (`readTop`). Chrome does not sit past the end,
+`clamp`), as is the offset a transaction reads then (`readTop`). It is matched only while the
+engine's write is an instant one: a smooth write the engine starts inside the window forgets it, and
+`readTop` once returned that write's range there (#s1020). An instant write keeps it, as it keeps
+the writes before it. Chrome does not sit past the end,
 so `…_a_late_event_at_the_offset_before_a_clamp_is_no_follow` reports that event as iOS did: on the
 clamp's own scroll event a listener makes the scroller's `scrollTop` read the old offset for one
 event, then the real one again, and the case asserts from the trace that the event came inside the
-click's input window. It stands in for the device; the walk is the check.
+click's input window. The late event goes out in a microtask, not 16ms on as on the device, and the
+case checks on the trace's clock that it came well inside the 120ms window: a timer a slow runner
+delayed failed it as if the fix were missing (#s1020). It stands in for the device; the walk is the
+check.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
