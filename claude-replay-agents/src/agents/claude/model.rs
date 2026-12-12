@@ -4157,6 +4157,35 @@ const GLOB_SHAPE: &[&str] = &[
     "totalMatches",
     "truncated",
 ];
+/// Every key a Claude Edit result carrying `nearbyLines` was met with (#s1007, client 2.1.346).
+/// Measured on diablo on 2026-12-12, over the 23 transcripts that carry it. It was on 287 of that
+/// client's 419 Edit results, always beside `contentNotInModelContext: true` (#290: the edit's
+/// content was kept out of the model's context), and twice beside `staleRecovered`.
+///
+/// It is a string, and what the model was shown of the file in place of its content. It holds:
+/// - a header line from the client;
+/// - the file's first three lines, numbered as `cat -n` numbers them;
+/// - a `...` line;
+/// - the numbered lines around the edit.
+///
+/// On every one of the 287 it is the tail of the result text, word for word. That text opens with
+/// the success line, so it reads as Edit's boilerplate (`is_boilerplate`), and the card draws the
+/// edit from `structuredPatch` as before. The lines around the edit are the diff's own lines, and
+/// the file's head says nothing about the edit, so nothing is drawn for it. REVISIT if it is ever
+/// met outside the result text, or on a result that is not an Edit (it is known in this shape
+/// only, so either is reported).
+const EDIT_NEARBY_LINES_SHAPE: &[&str] = &[
+    "contentNotInModelContext",
+    "filePath",
+    "nearbyLines",
+    "newString",
+    "oldString",
+    "originalFile",
+    "replaceAll",
+    "staleRecovered",
+    "structuredPatch",
+    "userModified",
+];
 
 /// Every key an Artifact create-from-type result was met with (#306, client 2.1.280). Since client
 /// 2.1.296 a create can also end with `init_references` and `after_quickstart` (#s152, the one such
@@ -4559,6 +4588,8 @@ const CRON_CREATE_SHAPE: &[&str] = &[
 const SEND_UNCONFIRMED_SHAPE: &[&str] = &["delivery", "message", "success"];
 
 const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
+    // #s1007: an Edit's `nearbyLines`, the tail of its own result text (`EDIT_NEARBY_LINES_SHAPE`).
+    ("nearbyLines", EDIT_NEARBY_LINES_SHAPE),
     // CronCreate returns `{id, humanSchedule, recurring, durable}` and CronDelete `{id}` alone; the
     // result text already states the job id, its schedule in words, whether it recurs and whether
     // it is session-only.
@@ -16178,6 +16209,55 @@ mod tests {
             mine("s-s718b"),
             vec!["derived-from unknown via subprocess with an id".to_string()],
             "and the parse reports it"
+        );
+    }
+
+    #[test]
+    fn an_edits_nearby_lines_are_known_in_its_shape_and_its_text_stays_boilerplate() {
+        let unknown = |v: &Value| -> Vec<String> {
+            unknown_tool_result_keys(v)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        let nearby = "\n\nA header line.\n     1\tfn a() {}\n     2\t\n     3\tfn b() {}\n...\n    12\tlet x = 2;";
+        let edit = serde_json::json!({"filePath": "/w/a.rs", "oldString": "1", "newString": "2",
+            "originalFile": null, "structuredPatch": [], "userModified": false, "replaceAll": false,
+            "contentNotInModelContext": true, "nearbyLines": nearby});
+        assert_eq!(
+            unknown(&edit),
+            Vec::<String>::new(),
+            "an Edit result with its nearby lines, known: {edit}"
+        );
+        let mut stale = edit.clone();
+        stale["staleRecovered"] = Value::Bool(true);
+        assert_eq!(
+            unknown(&stale),
+            Vec::<String>::new(),
+            "and beside staleRecovered: {stale}"
+        );
+        let mut beside = edit.clone();
+        beside["aKeyBesideNearbyLinesS1007"] = Value::from(1);
+        assert_eq!(
+            unknown(&beside),
+            vec![
+                "aKeyBesideNearbyLinesS1007".to_string(),
+                "nearbyLines".to_string()
+            ],
+            "beside a key nobody has met it is reported with it"
+        );
+        let write = serde_json::json!({"type": "update", "filePath": "/w/a.rs", "content": "x",
+            "structuredPatch": [], "originalFile": null, "nearbyLines": nearby});
+        assert_eq!(
+            unknown(&write),
+            vec!["nearbyLines".to_string()],
+            "on a result that is not an Edit it is reported: {write}"
+        );
+        assert!(
+            is_boilerplate(&format!(
+                "The file /w/a.rs has been updated successfully.{nearby}"
+            )),
+            "the result text it ends is still Edit's boilerplate"
         );
     }
 
