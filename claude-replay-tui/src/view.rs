@@ -3255,6 +3255,49 @@ mod tests {
         );
     }
 
+    /// #s993 (Hong's choice on #s994): a Claude call's card head ends with its time, read from its
+    /// record's timestamp and its result record's, as a Codex card's does. An edit's head shows it
+    /// as drawn by default; a command's, inside its run, once the run is open. Parsed through the
+    /// public path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn a_claude_call_s_head_shows_its_time() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"rename the tern field"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:12:34.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e1","content":"The file /w/tern.rs has been updated."}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:12:34.500Z","message":{"role":"assistant","content":[{"type":"text","text":"Renamed; now counting."}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:12:35.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --all"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:29:25.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:29:26.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Renamed and counted."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s993-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let rows = |fold: FoldPolicy| {
+            let mut v = View::new(blocks.clone(), "s", false, fold);
+            let buf = draw(&mut v, 120, 40);
+            (0..buf.area.height)
+                .map(|y| row(&buf, y).trim_end().to_string())
+                .collect::<Vec<String>>()
+        };
+        let closed = rows(FoldPolicy::default());
+        assert!(
+            closed
+                .iter()
+                .any(|r| r.contains("tern.rs") && r.ends_with("12m 34s")),
+            "the edit's head ends with its time: {closed:#?}"
+        );
+        let open = rows(FoldPolicy::none());
+        assert!(
+            open.iter()
+                .any(|r| r.contains("count-terns --all") && r.ends_with("16m 50s")),
+            "the command's head ends with its time: {open:#?}"
+        );
+    }
+
     /// #s954: an edit the person stopped WHILE it ran (`toolCallEnded` "stopped_during_run",
     /// Claude Code 2.1.340, Cancelled since #s949) may have run in part: it keeps its diff under a
     /// note saying so, never "Error: not applied", and claims no `Added N lines`. A fresh write

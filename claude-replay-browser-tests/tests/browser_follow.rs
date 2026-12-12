@@ -23233,6 +23233,8 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
     );
     let s = harness::Surface::AppShell.scroller();
     let read = format!("(function(){{ var s = {s}; var t = s.getBoundingClientRect().top; var u = document.querySelector('.virtual-window > [data-unit-index=\"0\"]'); return JSON.stringify({{ scrollTop: Math.round(s.scrollTop), first: u ? u.dataset.unitKey : null, firstTop: u ? Math.round(u.getBoundingClientRect().top - t) : null, from: u ? Number(u.dataset.unitFrom) : null, following: document.getElementById('jumpToBottom').getAttribute('aria-hidden') === 'true', toast: (document.getElementById('toast') || {{}}).textContent || '' }}); }})()");
+    let before: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
     tab.find_element("#sessionTitle")
         .expect("the session's title")
         .click()
@@ -23249,7 +23251,20 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         .click()
         .expect("press it");
     std::thread::sleep(Duration::from_millis(400));
-    let held = harness::eval(&tab, &read);
+    let held: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
+    // Held (#s974): the toast says the page goes there when it arrives, and nothing moved meanwhile:
+    // the offset, and what is drawn at the transcript's top, are as they were before the press.
+    assert!(
+        held["toast"]
+            .as_str()
+            .is_some_and(|t| t.contains("Still loading"))
+            && held["scrollTop"] == before["scrollTop"]
+            && held["first"] == before["first"]
+            && held["firstTop"] == before["firstTop"],
+        "pressed behind the loading card, the move is held with the toast saying so, and nothing \
+         moves before the head lands (before: {before}; held: {held})"
+    );
     harness::eval(&tab, "window.__releaseHead(); 1");
     harness::until(
         &tab,
@@ -23285,6 +23300,138 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         "a turn appended after it leaves the reader where they are: {landed} -> {after}"
     );
     assert_eq!(harness::eval(&tab, VIOLATIONS).as_str(), Some("[]"));
+}
+
+/// A short session on the app shell for the session menu's cases (#s974), in a mouse window of the
+/// size given (`harness::mouse_window`, set before the page decides its layout) or the default one,
+/// drawn and with its id known to the menu.
+fn session_menu_world(
+    name: &str,
+    port: u16,
+    window: Option<(u32, u32)>,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    let base = harness::base(name);
+    let stores = harness::Stores::new(&base);
+    let sid = format!("dddd4444-0000-4000-8000-00000000{port:04}");
+    stores.claude_session(&sid, &harness::long_session(8, harness::Shape::default()));
+    let m = harness::Monitor::spawn(harness::Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    m.pair(&tab);
+    if let Some((w, h)) = window {
+        harness::mouse_window(&tab, w, h);
+    }
+    m.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "!!document.getElementById('sessionTitle') && !!document.querySelector('.transcript .turn.user') && !document.querySelector('#sessionCopyMenu [data-copy-session=\"id\"]').disabled",
+        "the session drawn, its id known to the menu",
+        Duration::from_secs(20),
+        "document.title",
+    );
+    (m, browser, tab)
+}
+
+/// #s974 (#s967's review, its first item): in a narrow window with a mouse (the phone's layout, the
+/// dock drawn, no touch) the session's menu keeps the bridge a mouse crosses from the title, the
+/// menu's `:before` over the gap. A cap on the menu's height scrolls it and clips that bridge, so
+/// #s967 put the cap on a touch screen only (d4a08fb5); with it on a mouse too, a mouse that took
+/// half a second across the gap found the menu closed (the gap read the turn's subtitle).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_mouse_crosses_from_the_title_to_its_menu_in_a_narrow_window() {
+    let _serial = serial();
+    let (_m, _browser, tab) = session_menu_world("title-menu-bridge", 3976, Some((480, 800)));
+    let layout = harness::eval(&tab, "document.getElementById('sessionView').className");
+    assert!(
+        layout
+            .as_str()
+            .is_some_and(|c| c.contains("pl-phone") && !c.contains("pl-coarse")),
+        "the phone's layout with a mouse: {layout:?}"
+    );
+    let over = harness::probe(
+        &tab,
+        "(function(){ var r = document.getElementById('sessionTitle').getBoundingClientRect(); return { x: Math.round(r.left + Math.min(8, r.width / 2)), y: Math.round(r.top + r.height / 2), bottom: r.bottom }; })()",
+    );
+    let point = |x: f64, y: f64| headless_chrome::browser::tab::point::Point { x, y };
+    let x = over["x"].as_f64().unwrap_or(0.0);
+    tab.move_mouse_to_point(point(x, over["y"].as_f64().unwrap_or(0.0)))
+        .expect("the mouse over the session's name");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "a hover on the name to open its menu",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    let menu = harness::probe(
+        &tab,
+        "(function(){ var m = document.getElementById('sessionCopyMenu').getBoundingClientRect(), b = document.querySelector('#sessionCopyMenu button').getBoundingClientRect(); return { top: m.top, row: b.top + b.height / 2 }; })()",
+    );
+    let top = menu["top"].as_f64().unwrap_or(0.0);
+    let title_bottom = over["bottom"].as_f64().unwrap_or(0.0);
+    assert!(
+        top > title_bottom + 6.0,
+        "a gap to cross between the name and its menu (name to {title_bottom}, menu from {top})"
+    );
+    // Into the gap, 6px above the menu, and rest there longer than the close's 120ms.
+    tab.move_mouse_to_point(point(x, top - 6.0))
+        .expect("the mouse in the gap");
+    std::thread::sleep(Duration::from_millis(500));
+    let gap = harness::probe(
+        &tab,
+        &format!("(function(){{ var h = document.elementFromPoint({x}, {}); return {{ open: document.getElementById('sessionCopyMenu').classList.contains('open'), under: h ? (h.closest('#sessionCopyMenu') ? 'the menu' : h.id || String(h.className) || h.tagName) : null }}; }})()", top - 6.0),
+    );
+    tab.move_mouse_to_point(point(x, menu["row"].as_f64().unwrap_or(0.0)))
+        .expect("the mouse on the menu's first row");
+    std::thread::sleep(Duration::from_millis(300));
+    let on_row = harness::eval(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+    );
+    assert_eq!(
+        (gap["open"].as_bool(), on_row.as_bool()),
+        (Some(true), Some(true)),
+        "a mouse resting in the gap on its way from the name keeps the menu open, and reaches its \
+         first row (#s974; in the gap: {gap})"
+    );
+}
+
+/// #s974 (#s967's review, its fourth item): from the keyboard, Enter on the session's title opens its
+/// menu with the first row focused, Go to the top, as a menu button's first item is and as the rows
+/// are drawn; Tab moves on to Session ID. Decided so on #s974: before #s967 a second Enter copied
+/// the id, and now it goes to the top, but the order is the menu's own and the same for a mouse, a
+/// finger and a key, a keyboard reader reaches the id one Tab on, and the transcript's own Home
+/// still goes to the top without the menu. A change of the order is a decision, and this holds it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_enter_on_the_title_focuses_the_menus_first_row() {
+    let _serial = serial();
+    let (_m, _browser, tab) = session_menu_world("title-enter-order", 3975, None);
+    let focused = "(function(){ var a = document.activeElement; return a ? (a.id || (a.hasAttribute('data-session-top') ? 'top' : a.getAttribute('data-copy-session') || a.tagName)) : null; })()";
+    harness::eval(&tab, "document.getElementById('sessionTitle').focus(); 1");
+    tab.press_key("Enter").expect("Enter on the title");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "Enter on the title to open its menu",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    assert_eq!(
+        harness::eval(&tab, focused).as_str(),
+        Some("top"),
+        "Enter on the title focuses the menu's first row, Go to the top (#s974)"
+    );
+    tab.press_key("Tab").expect("Tab in the menu");
+    assert_eq!(
+        harness::eval(&tab, focused).as_str(),
+        Some("id"),
+        "…and Tab moves on to Session ID"
+    );
 }
 
 /// #314: a reader who has scrolled up INSIDE the tail keeps their place when the head lands in

@@ -131,6 +131,20 @@ Three things are the reader's, and only the reader's:
   #s502) keeps the pin only where it lands at the true end, as a jump to the end would take it. A
   step back from the end of a session whose last turns are short lands within the hold slack, and a
   pin kept there let the tail's converge take the reader straight back to the end.
+  The true end a reader not following acquires is the furthest the offset can go (`furthestTop`), not
+  the box's end (#s989): zoomed in on iOS the document scrolls past the box's end, and a spread at the
+  end of a session moved the offset 119px past it while the visual viewport stayed 80px short of the
+  document's end (iPhone 17 Pro, 1.79). Read against the box's end, the finger that spread acquired
+  the end and the next turn carried a search hit held there off the top. A follower's gaps still read
+  the box's end, which the tail writes, and so do the commanded moves above (a turn step, a jump).
+  Nor does a PINCH acquire the end, wherever it leaves the offset (`pinching`, `pinchAfter`, #s989):
+  with the fingers at the foot of the screen the zoomed view stays on the document's end, and the
+  Simulator walk's spread there read 1px short of the furthest end on its first scroll (scale 1.057).
+  Where the fingers are decides that reach (15 to 44px for a spread high on the screen, 1 at the
+  foot), so only the fingers tell a pinch from a scroll to the end. Two fingers make the gesture a
+  pinch (a touch event with two touches, or iOS's `gesturestart`); a first finger down, a key or a
+  wheel starts another gesture, and the next one-finger scroll to the end acquires it. A follower's
+  pinch is judged as any other move of theirs.
 
 ### 1.7 The position
 
@@ -170,7 +184,11 @@ begins above the view, and never a model position, which records no height). A c
 takes its item's height once placed (`readLanding`, #s979), so a landing held by its item is scaled
 too; its row takes none, so a landing held by a row keeps the row's line.
 Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
-and the next record took the top. A remeasure at the same width (wrapping, a text size) does not
+and the next record took the top. A code-size step rescales the same way (#s982, `sizeStepped`:
+the page says so with `rescale`), since a pane's lines take height in proportion to the size; held
+by its line, a pane whose foot alone was in view kept its top 3000px above the view and the reply
+below it went out of sight. It is a fresh layout too (`relaid`), so a clamp near the end, which no
+input of the reader's made, is not added to the placement. A remeasure at the same width (wrapping, a text size) does not
 reflow a record in proportion and keeps the row's line as before. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
@@ -513,7 +531,7 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
-  if width changed since P0: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913)
+  if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191

@@ -19,7 +19,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -4037,7 +4037,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(1300, 1475);
       assert.equal(vw.following, false, "…and the drag back up to reread stays the reader's");
     }
-    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
+    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.pinching = pinchAfter\(this\.pinching, event\);\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524), and every input says whether the gesture is a pinch (#s989)");
     // A transaction that meets the spring-back before its event (the turn under the finger rendering
     // as the band settles) reads it as the scroll handler does: no move of the reader's.
     {
@@ -4056,7 +4056,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n\s*const verdict = this\.following && spring \? "none" : classifyScroll\(this\.following, user, gap, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), and a follower keeps following through a spring-back whatever the gap (#s631)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4329,6 +4329,111 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /`null` for an anchor whose record is not\n\s*\*\s*mounted: nothing to hold it by\./, "…which offsetOf says in its own words");
   assert.doesNotMatch(src, /this\.frame\.scrollBy\(/, "…and nothing in the engine nudges the offset by an increment any more");
   console.log("#132 anchor-is-the-position cases passed");
+}
+
+// #s989: a spread at the end does not take the reader who is not following to the end. Measured on an
+// iPhone 17 Pro (iOS 27, the classic page, #s987's walk): a search step held on the session's last hit,
+// the offset at the box's end (`scrollHeight - clientHeight`, 58327 of 59041, the box 714), not
+// following. A spread to 1.79 moved the offset to 58446, 119 past the box's end, while the document
+// still scrolled by `innerHeight` (396) to 58645, and the visual viewport sat 80px above the
+// document's end. Read against the box's end that was a pull past the end with the finger on the
+// glass, the page acquired the end, and three turns later the hit was at the top edge (three runs of
+// five; a spread to 3.69, `innerHeight` 192, the offset at 58523, the same). A non-follower's acquire is
+// judged against the end the offset can reach. A follower's end stays the box's: the tail writes it.
+{
+  const sh = 59041, box = 714;
+  const zoomed = (inner, fields = {}) => {
+    const top = { at: sh - box };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: sh - box,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const finger = at => { top.at = at; vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    return { vw, finger };
+  };
+  for (const [inner, at, what] of [[396, 58446, "a spread to 1.79"], [192, 58523, "a spread to 3.69"]]) {
+    const { vw, finger } = zoomed(inner);
+    finger(at);
+    assert.equal(vw.following, false, `${what} at the end, past the box's end and short of the document's, does not follow (#s989)`);
+    finger(sh - inner);
+    assert.equal(vw.following, true, `…and the finger taking the zoomed view on to the document's end does (${what})`);
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box + 40);
+    assert.equal(vw.following, true, "unzoomed, a finger's pull past the end acquires it, as before (#s989)");
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box);
+    assert.equal(vw.following, true, "…and so does a finger's scroll to the end");
+  }
+  {
+    const { vw } = zoomed(396, { lastInputStamp: performance.now() - 5000 });
+    vw.frame.scrollTop = () => sh - 396;
+    vw.onScroll({ timeStamp: performance.now() });
+    assert.equal(vw.following, false, "…and a scroll with no input behind it acquires nothing, zoomed or not");
+  }
+  {
+    // Zoomed in, a follower's finger moving down to 40px short of the box's end: 358 short of the
+    // furthest, past the hold, so a follower that read that end would let go.
+    const { vw, finger } = zoomed(396, { following: true, wrote: sh - box - 60, recentWrites: [{ top: sh - box - 60, at: performance.now() - 3000 }] });
+    finger(sh - box - 40);
+    assert.equal(vw.following, true, "a follower's move down within the hold of the box's end keeps following, zoomed in: its end is still the box's (#s989)");
+  }
+  {
+    // The Simulator walk of the furthest-end rule (run fz3-p5): fingers spread at the foot of the
+    // screen. On the pinch's first scroll event the visual viewport's bottom stayed on the document's
+    // end: scale 1.0573, `innerHeight` 675 (714 / 1.0573), the offset at 56687 with the box 714 and
+    // `scrollHeight` 57363 (gap -38), so the offset could go 1px further, within the 2px acquire. Where
+    // the fingers are decides that reach (15 to 44 high on the screen, 5 mid, 1 at the foot), so only
+    // the fingers tell a pinch from a scroll to the end.
+    const shp = 57363, inner = 675;
+    const at = { top: 56687 };
+    const make = fields => Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => at.top, scrollHeight: () => shp, clientHeight: () => box, maxTop: () => shp - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: 56600,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const scroll = vw => { vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    const pinch = make({ pinching: true });
+    scroll(pinch);
+    assert.equal(pinch.following, false, "a pinch at the foot of the screen, its first scroll 1px short of the furthest end, acquires nothing (#s989, fz3-p5)");
+    const finger = make({ pinching: false });
+    scroll(finger);
+    assert.equal(finger.following, true, "…where one finger's scroll to the same offset does: the reach cannot tell them apart");
+    const follower = make({ pinching: true, following: true, wrote: 56640, recentWrites: [{ top: 56640, at: performance.now() - 3000 }] });
+    scroll(follower);
+    assert.equal(follower.following, true, "…and a follower's pinch within the hold keeps following: the pinch takes away only the acquire");
+  }
+  {
+    // What makes the gesture a pinch, and what ends it (`pinchAfter`).
+    const engine = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
+    const touch =(type, n) => ({ type, touches: { length: n } });
+    for (const [what, before, event, after] of [
+      ["a second finger landing", false, touch("touchstart", 2), true],
+      ["two fingers moving", false, touch("touchmove", 2), true],
+      ["iOS's gesturestart", false, { type: "gesturestart" }, true],
+      ["one finger moving on after the other lifted", true, touch("touchmove", 1), true],
+      ["a pointer's own events", true, { type: "pointermove" }, true],
+      ["a first finger down", true, touch("touchstart", 1), false],
+      ["a key", true, { type: "keydown", key: "End" }, false],
+      ["a wheel", true, { type: "wheel", deltaY: 100 }, false],
+      ["one finger moving", false, touch("touchmove", 1), false],
+    ]) assert.equal(pinchAfter(before, event), after, `${what}: ${before ? "a pinch" : "no pinch"} before, ${after ? "a pinch" : "no pinch"} after (#s989)`);
+    assert.match(engine, /frame\.on\("gesturestart", event => \{ this\.pinching = pinchAfter\(this\.pinching, event\); \}, \{ passive: true, capture: true \}\);/, "…and iOS's gesturestart is heard on the frame, marking no intent (#s989)");
+    assert.match(engine, /this\.trace\("scroll", \{ user, up, spring, pinch: this\.pinching, verdict, gap: Math\.round\(gap\), reach: Math\.round\(reach\),/, "…and each scroll's trace row says whether it was a pinch and the reach it was judged by, for the next walk (#s989)");
+  }
+  console.log("#s989 a spread at the end acquires nothing cases passed");
 }
 
 // #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit
@@ -5069,7 +5174,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
-  assert.match(viewSrc, /revealElement\(nested, \{ top: 18 \}\);/, "a nested hash landing is a reveal");
+  assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…and so is a search mark below the fold (#s248: a third into the space above the floor, #s263: below the turn bar)");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ dirtyFrom: ti, intent: true, pin: pin \}\);/, "goToId is one landing, stamped");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: dy \}, \{ intent: true \}\);/, "landOn is one landing, stamped as it always was");

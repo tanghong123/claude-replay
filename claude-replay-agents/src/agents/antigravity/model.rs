@@ -769,6 +769,7 @@ pub(crate) const SHAPING: Shaping = Shaping {
     join_result,
     keep_orphan: |_| true,
     finish_turns: claude_replay_engine::seam::coalesce_spans,
+    time_call: None,
 };
 
 /// The token keys a step can carry, all four folded by `metrics.rs`. A step carrying none of them
