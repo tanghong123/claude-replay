@@ -12284,7 +12284,7 @@ fn app_shell_collapse_all_after_a_deep_link_into_a_nested_record() {
 fn covered_band_js(surface: Surface) -> &'static str {
     match surface {
         Surface::Classic => "(function(){ var b = document.getElementById('topbar'), s = document.getElementById('stickybar'); var e = b ? Math.max(0, b.getBoundingClientRect().bottom) : 0; var r = s && s.getBoundingClientRect(); return Math.round(r && r.height > 0 ? Math.max(e, (parseFloat(getComputedStyle(s).top) || 0) + r.height) : e); })()",
-        Surface::AppShell => "(function(){ var t = document.querySelector('.transcript'); var b = document.getElementById('turnStickyBar'); return t && b && b.getBoundingClientRect().height > 0 ? Math.round(parseFloat(getComputedStyle(t).scrollPaddingTop) || 0) : 0; })()",
+        Surface::AppShell => "(function(){ var b = document.getElementById('turnStickyBar'); var h = b ? b.getBoundingClientRect().height : 0; return h > 0 ? Math.round((parseFloat(getComputedStyle(b).top) || 0) + h) : 0; })()",
     }
 }
 
@@ -12561,9 +12561,9 @@ fn classic_page_collapse_all_folds_the_first_record_to_end_under_the_bar() {
     );
 }
 
-/// The app shell's twin is parity coverage: it passed before #s986's fix too (the red run of
-/// 52e7ba5f). The flip it guards is the classic page's, whose turn bar comes unstuck as the record
-/// folds and takes its part of the band with it.
+/// The app shell's twin is parity coverage: it passed before the review's fix (7ca43d5e) too, in
+/// the red run of 52e7ba5f. The flip it guards is the classic page's, whose turn bar comes unstuck as
+/// the record folds and takes its part of the band with it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_collapse_all_folds_the_first_record_to_end_under_the_bar() {

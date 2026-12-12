@@ -203,8 +203,10 @@ default none). The classic page's fixed top bar covers the view to its bottom ed
 (`#stickybar`) to the bottom it has where it sticks, counted at every scroll position: in its place
 above the stream it sits above every record, so it hides none, and a band that counted it only while
 stuck changed with the scroll, so a fold under the reader read before a head landing and after it
-could get two answers (the review of 4f087f90). The app shell's turn bar covers the band it declares
-as the transcript's `scroll-padding-top`, while it is drawn (a phone hides it). Each is read from the
+could get two answers (the review of 4f087f90). The app shell's turn bar covers the view to the
+bottom it has where it sticks, while it is drawn (a phone hides it): about 31px, not the 52px the
+transcript declares as its `scroll-padding-top`, which leaves a gap below the bar for a landed record
+where a head is in plain sight (the review of d4f13eb3). Each is read from the
 page's layout, never from whether a turn bar is lit: a bar lights from the turn the engine's position
 is in, and a band that followed it would move the anchor that lights it. The band is at most half the
 view, so a short window still has something to hold. Two decisions read it:
