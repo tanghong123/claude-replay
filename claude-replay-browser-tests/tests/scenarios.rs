@@ -2325,13 +2325,18 @@ fn classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_k
     );
 }
 
-/// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4);
-/// with the top bar's 78px that is room for a line, and a search step lands its hit there, keeping
-/// the keyboard up (#s1001). The landing line was `GOTO_Y` (120), whose line runs past the band's
-/// foot, under the keyboard.
+/// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4).
+/// Mid-page the turn bar is lit and stuck under the top bar, down to about 109px (#s986), which
+/// leaves about 17px above the keyboard: no line fits there, so a search step puts the keyboard
+/// down and lands its hit below the turn bar, where it shows once the keyboard is down (#s1017, the
+/// rule of #s1008). #s1001's band counted the top bar alone. It saw room for a line between 78 and
+/// 126, landed the hit at about 97px, under the lit turn bar, and kept the keyboard up. Before
+/// #s1001 the landing line was `GOTO_Y` (120), whose line ran past the band's foot, under the
+/// keyboard.
 #[test]
 #[ignore = "needs a local Chrome"]
-fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard() {
+fn classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_down_under_the_lit_turn_bar(
+) {
     let _serial = serial();
     let fx = keyboard_search_fixture("scenario-search-band-sideways-classic");
     let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
@@ -2355,18 +2360,33 @@ fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_t
         num(&landed, "gap") > 1,
         "setup: the hit lands mid-page, not at the page's end: {landed}"
     );
+    let turn = eval(
+        tab,
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(); return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(b.bottom) }); })()",
+    );
+    let turn: serde_json::Value =
+        serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
     assert!(
-        inside_band(&landed) && num(&landed, "top") >= num(&landed, "bar"),
-        "held sideways the step landed \"needle alpha\" outside the 126px band, or under the bar: \
-         its mark at {}..{}, the band {}..{} ({landed})",
+        turn["on"] == true
+            && (num(&turn, "top") - num(&turn, "bar")).abs() <= 1
+            && num(&turn, "bottom") > num(&turn, "bar") + 20
+            && num(&turn, "bottom") + 8 + 24 > num(&landed, "bandFoot") - 8,
+        "setup: the turn bar is lit and stuck under the top bar, leaving no line above the \
+         keyboard: {turn} ({landed})"
+    );
+    assert!(
+        num(&landed, "top") >= num(&turn, "bottom")
+            && num(&landed, "bottom") <= num(&landed, "inner"),
+        "held sideways the step landed \"needle alpha\" under the lit turn bar: its mark at {}..{}, \
+         the turn bar's bottom {} ({landed}; the turn bar {turn})",
         num(&landed, "top"),
         num(&landed, "bottom"),
-        num(&landed, "bandTop"),
-        num(&landed, "bandFoot")
+        num(&turn, "bottom")
     );
     assert_eq!(
-        landed["focused"], true,
-        "a band that holds the hit keeps the keyboard up: the search field lost focus ({landed})"
+        landed["focused"], false,
+        "the step left the keyboard up over a band the lit turn bar leaves no line in: the search \
+         field kept focus ({landed}; the turn bar {turn})"
     );
 }
 
