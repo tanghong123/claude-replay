@@ -67,6 +67,20 @@ a resume clears it (never with `running`, so no count of active agents moved); t
 both pages and the TUI's `a` popup draw it as waiting. A `Waiting` event resets a spawn exactly
 as `Finished` does but for the mark, so `SessionMeta::push` and the stream's fold stay arm for arm.
 
+**A Claude call's time is read from two timestamps** (#s993, Hong's choice on #s994: "every
+Claude call shows its time, as Codex"). Claude's format records no run time for a call, so the
+fold takes it from the `timestamp` of the record that made the call to that of the first record
+carrying its result, paired by the call's id (`Shaping::time_call`, `call_duration` in the
+engine), in whole milliseconds; it reaches the head as the chip a Codex call's recorded duration
+already makes ("12s", "16m 50s"), on both pages and in the TUI, and `--json` as `ms`
+(FOLD_VERSION 134). It is wall-clock, so it includes any wait for a permission prompt or a
+question's answer. No result, a missing timestamp, or an interval that is not positive (a call and
+its result in one record, as a server-side consult is written) gives no time; the request log
+(`api-request-blob`, no timestamp) pairs nothing. Sub-agent transcripts follow the same rule. The
+Qoder CLI and the QoderWork family, which write Claude's format, are left out (`QODER_SHAPING`):
+the choice named Claude's calls, and their timestamps were not measured for it. An `Agent`/`Task`
+spawn is a sub-agent card, not a call, and shows no chip.
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read

@@ -218,6 +218,22 @@ function inputMovesView(event) {
   return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
 
+/** Is the reader's gesture a pinch once this input is heard (#s989, the engine's `pinching`)? Two
+ *  fingers on the glass make it one: a `touchstart` or `touchmove` that carries two or more touches,
+ *  or WebKit's `gesturestart`, which iOS fires as the second finger lands. It stays one until the
+ *  reader starts another gesture: a first finger down, a key or a wheel. A finger lifting leaves it a
+ *  pinch, so the zoom's own scrolls after the lift are still the pinch's; any other input leaves it
+ *  as it was. Pure, so the contract can ask it without a browser. */
+function pinchAfter(pinching, event) {
+  if (event.type === "gesturestart") return true;
+  if ((event.type === "touchstart" || event.type === "touchmove") && event.touches) {
+    if (event.touches.length > 1) return true;
+    if (event.type === "touchstart" && event.touches.length === 1) return false;
+  }
+  if (event.type === "keydown" || event.type === "wheel") return false;
+  return pinching;
+}
+
 /** The viewport history's bound (design/viewport-history.md §2): an hour, or what a case asks for
  *  with `?historyMs=<n>` — the one way a scenario can prove that entries age out. */
 const HISTORY_MS = 3600000;
@@ -529,6 +545,11 @@ class VirtualWindow {
     // further down it is reading into what landed, and the stretch is over (#s631).
     this.springEnd = null;
     this.springPeak = null;
+    // Whether the reader's gesture is a pinch (`pinchAfter`, #s989): two fingers made it one, and no
+    // first finger, key or wheel has started another since. A reader not following acquires nothing
+    // while it is: zoomed in on iOS, a spread whose fingers are at the foot of the screen keeps the
+    // view on the document's end, and its first scroll read 1px short of the furthest end.
+    this.pinching = false;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -586,6 +607,7 @@ class VirtualWindow {
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
       if ((event.type === "touchstart" && event.touches && event.touches.length === 1) || event.type === "keydown" || (event.type === "wheel" && event.deltaY < 0)) this.springEnd = this.springPeak = null;
+      this.pinching = pinchAfter(this.pinching, event);
       this.markIntent(event.timeStamp, inputMovesView(event));
       this.noteInput(event);
     };
@@ -593,16 +615,19 @@ class VirtualWindow {
       if (type === "keydown" && frame.onKey) frame.onKey(noteIntent, { passive: true, capture: true });
       else frame.on(type, noteIntent, { passive: true, capture: true });
     }
+    // iOS's word that a second finger landed (#s989), heard even should its touch event come late.
+    // It moves nothing by itself, so it marks no intent.
+    frame.on("gesturestart", event => { this.pinching = pinchAfter(this.pinching, event); }, { passive: true, capture: true });
     frame.on("scroll", event => this.onScroll(event), { passive: true });
     // The scrollbar thumb owns the position while the pointer holds it (#98).
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
     for (const type of ["pointerup", "pointercancel", "mouseup"]) addEventListener(type, () => this.endDrag(), { passive: true, capture: true });
     addEventListener("blur", () => this.endDrag());
-    // #s947: the touch glide, for a page that asks for it (`touchGlide`). The app shell keeps its own
-    // copy in its `Viewport` (#372, #s943) and does not ask, so every method below that reads the
-    // glide reads it only where `glides` is set, and means for that page what it always did.
-    // `touchGlide` may be a test of a touch's target (#s955): only a finger moving what the frame
-    // scrolls starts a glide, where the frame's listeners hear more than that.
+    // #s947: the touch glide, for a page that asks for it (`touchGlide`). Both pages ask (the app
+    // shell since #s984, in place of its own copy in its `Viewport`, #372, #s943); every method below
+    // that reads the glide still reads it only where `glides` is set. `touchGlide` may be a test of a
+    // touch's target (#s955): only a finger moving what the frame scrolls starts a glide, and only
+    // such fingers are counted, where a touch's `touches` lists every finger on the glass.
     this.glides = !!touchGlide;
     this.glidesFrom = typeof touchGlide === "function" ? touchGlide : () => true;
     if (this.glides) this.listenForGlides();
@@ -768,19 +793,24 @@ class VirtualWindow {
     const at = this.readTop(), lag = this.frame.scrollTop() - at;
     const viewportTop = this.frame.viewportTop() - lag;
     const viewportBottom = viewportTop + this.frame.clientHeight();
+    // What the reader can see begins below the bar the page lays over the view's top (#s986,
+    // `band`): a record that ends under it is out of sight, and held by it a change to it moved what
+    // they were reading. Only which item and row are picked moves: every top in the anchor is still
+    // measured from the view's own top, where the placement writes it.
+    const seenFrom = viewportTop + this.band();
     const rects = element => {
       const rect = element.getBoundingClientRect();
       return { element, top: rect.top, bottom: rect.bottom, height: rect.height };
     };
     const items = [...this.mount.children].map(rects);
-    let child = firstVisible(items, viewportTop, viewportBottom, 1, false);
+    let child = firstVisible(items, seenFrom, viewportBottom, 1, false);
     if (!child) return null;
     // A PLACEHOLDER straddling the top (design/slow-links.md §6.2) is no anchor while the item after
     // it begins on screen (#s291). Its top is out of sight and it has no rows to refine into (below),
     // and its height is a guess the fill replaces: held by that top, the fill or a moved estimate
     // resizes it and carries everything the reader can see by the difference (measured: 3.5px when
     // a piece filled the prompt above the reader's answer). The content below it is what they see.
-    if (child.top < viewportTop - 1 && this.placeholderAt(Number(child.element.dataset.unitIndex))) {
+    if (child.top < seenFrom - 1 && this.placeholderAt(Number(child.element.dataset.unitIndex))) {
       const next = items[items.indexOf(child) + 1];
       if (next && next.top < viewportBottom) child = next;
     }
@@ -791,7 +821,7 @@ class VirtualWindow {
     // (`rescaled`, #s913).
     const fallback = this.modelAnchor();
     const anchor = { source: "anchor", key: child.element.dataset.unitKey, index: Number(child.element.dataset.unitIndex), top: child.top - viewportTop, height: child.height, block: null, blockTop: 0, blockHeight: 0, at, width: fallback ? fallback.width : null, seen: fallback ? fallback.seen : null, fallback };
-    const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), viewportTop, Infinity, 1, true);
+    const rowIn = element => firstVisible([...element.querySelectorAll("[data-block-index]")].map(rects), seenFrom, Infinity, 1, true);
     // ONE predicate, applied from the item down: refine only while the thing you are holding
     // STRADDLES the viewport edge. Whatever straddles is the only thing whose top the reader
     // cannot see, so it is the only thing whose top is a lie about where they are reading.
@@ -812,7 +842,7 @@ class VirtualWindow {
     // begins well below it anchors lower than the reader is reading. Uncorrected before this too,
     // and it needs a tall body AHEAD of the children.
     let row = null;
-    for (let scope = child; scope.top < viewportTop; scope = row) {
+    for (let scope = child; scope.top < seenFrom; scope = row) {
       const inner = rowIn(scope.element);
       if (!inner) break;
       row = inner;
@@ -853,6 +883,83 @@ class VirtualWindow {
     return top === position.top ? position : { ...position, top };
   }
 
+  /** What a code line is on this page (#s985): a selector for one row of a code pane, or none. */
+  lineSelector() {
+    return null;
+  }
+
+  /** Before a step that reflows code out of proportion to what the engine read (#s985): wrapping
+   *  long lines, or a code size at which they wrap anew. The page takes this note before it moves,
+   *  and the step's transaction holds what it names (`relined`): the first thing that begins in
+   *  sight below the band, a code line where one does (`lineSelector`), else a row or the item.
+   *  Held by its top, as any other change holds it, the record straddling the view's top kept a
+   *  line far above the view where it was, and all it gained or lost below that line moved what
+   *  the reader saw: wrapping a pane whose foot alone was on screen carried the reply below it
+   *  3337px down. Null where nothing begins in sight (one record fills the view): the step then
+   *  holds as any change does. */
+  noteReflow() {
+    if (!this.laidOut()) return null;
+    // Judged at the latest write while the browser echoes an earlier one (#s568), as `captureDomAnchor`
+    // judges what is in sight.
+    const lag = this.frame.scrollTop() - this.readTop();
+    const viewportTop = this.frame.viewportTop() - lag, seenFrom = viewportTop + this.band();
+    const viewportBottom = viewportTop + this.frame.clientHeight();
+    const lines = this.lineSelector();
+    const candidates = lines ? `[data-block-index], ${lines}` : "[data-block-index]";
+    // What begins in sight: a hidden element has no geometry and is passed over.
+    const begins = rect => rect.height > 0 && rect.top >= seenFrom - 0.5 && rect.top < viewportBottom;
+    for (const item of this.mount.children) {
+      const rect = item.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom <= seenFrom) continue;
+      if (rect.top >= viewportBottom) return null;
+      const key = item.dataset.unitKey, index = Number(item.dataset.unitIndex);
+      if (begins(rect)) return { key, index, block: null, line: -1, sat: rect.top - viewportTop };
+      // The item straddles the band's edge: what inside it begins in sight, in document order.
+      for (const element of item.querySelectorAll(candidates)) {
+        const at = element.getBoundingClientRect();
+        if (at.height > 0 && at.top >= viewportBottom) return null;
+        if (!begins(at)) continue;
+        const isRow = element.matches("[data-block-index]");
+        const row = isRow ? element : element.closest("[data-block-index]");
+        const holder = row && row !== item && item.contains(row) ? row : item;
+        const line = isRow ? -1 : [...holder.querySelectorAll(lines)].indexOf(element);
+        return { key, index, block: holder === item ? null : holder.dataset.blockIndex, line, sat: at.top - viewportTop };
+      }
+    }
+    return null;
+  }
+
+  /** The position that holds what `note` named where it is now (#s985, `noteReflow`), its line on
+   *  screen kept: the row (or item) it is in, placed so that it sits where the note saw it. The
+   *  anchor as it was where the note's line or row is gone, and a landing in force, which keeps
+   *  its own line. */
+  relined(position, note) {
+    if (!note || position.source !== "anchor" || position.commanded) return position;
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === note.key);
+    if (!item || Number(item.dataset.unitIndex) !== note.index) return position;
+    const row = note.block == null ? item : item.querySelector(`[data-block-index="${note.block}"]`);
+    const element = row && note.line >= 0 ? row.querySelectorAll(this.lineSelector() || ":not(*)")[note.line] : row;
+    if (!element) return position;
+    const itemRect = item.getBoundingClientRect(), rowRect = row.getBoundingClientRect();
+    if (rowRect.height <= 0) return position;
+    const blockTop = note.sat - (element.getBoundingClientRect().top - rowRect.top);
+    const held = { ...position, key: note.key, index: note.index, top: blockTop - (rowRect.top - itemRect.top), height: itemRect.height };
+    // A landing's own top (`readLanding`) is the landing's, not this hold's.
+    delete held.itemTop;
+    return row === item
+      ? { ...held, block: null, blockTop: 0, blockHeight: 0 }
+      : { ...held, block: note.block, blockTop, blockHeight: rowRect.height };
+  }
+
+  /** The page reflowed code since it took `note` (#s985): the classic page's wrap, the page-wide one
+   *  or a block's own. The DOM has already moved, so this measures now, as `sizeStepped` does, and
+   *  the page was laid out anew (`relaid`): the offset the browser pulled back as it lost height is
+   *  no move of the reader's. */
+  reflowed(note) {
+    if (!this.laidOut()) { this.wasHidden = true; return; }
+    this.transact("measure", { spontaneous: true, measure: true, relaid: true, reflow: note });
+  }
+
   /** The scroll offset `P` names (framework §1.7). The anchor IS the position (#132) — an item, a
    *  row inside it, and where on screen that row sat — and the offset is DERIVED from it, from the
    *  item's own rect: the same quantity the sums stand for, known exactly where it is mounted, and
@@ -865,8 +972,9 @@ class VirtualWindow {
   offsetOf(position) {
     // The tail is the furthest the offset can go, not `scrollHeight`: written as `scrollHeight`
     // the browser clamps it and every placement reads as a full-viewport correction that was
-    // never made (the trace showed twelve in a row at the bottom of a quiet page).
-    if (position.source === "tail") return Math.max(0, this.frame.scrollHeight() - this.frame.clientHeight());
+    // never made (the trace showed twelve in a row at the bottom of a quiet page). The same end the
+    // gaps read (`endTop`, #s987).
+    if (position.source === "tail") return Math.max(0, this.endTop());
     if (position.source === "model") return this.documentTopOf(position.index) + position.offset;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) {
@@ -913,7 +1021,14 @@ class VirtualWindow {
    *  read with its item's height qualifies: a landing takes its height once placed (`readLanding`,
    *  #s979), and one not yet placed is not judged. The scroll since `P` was read is not weighed. A fold's
    *  reshape starts with none (0 in the walk's dump and in every run of its case); a transaction
-   *  that places a `P` it kept with a drift lands a folded head that much off the line. */
+   *  that places a `P` it kept with a drift lands a folded head that much off the line.
+   *
+   *  "Above the view" is above what the reader can see: the band a bar over the view's top covers
+   *  counts as above it (#s986, `band`). A record folded to end under the bar is as far out of
+   *  sight as one folded wholly above the view, and at its old top its head sat hidden there.
+   *
+   *  A landing held by a row that survives a fold keeps its row, and its record keeps that row's
+   *  line: the row is put back on it when the record opens again, as before #s979. */
   held(item, position) {
     const row = this.heldRow(item, position);
     if (row) return { element: row, sat: position.blockTop };
@@ -921,7 +1036,8 @@ class VirtualWindow {
     // A landing held by a row keeps that row's line in `top`, where its item lands once the row is
     // gone; whether the item folded is judged from where it really began (`itemTop`, `readLanding`).
     const began = position.itemTop != null ? position.itemTop : position.top;
-    const folded = began < 0 && position.height > 0 && began + now <= 0 && now <= began + position.height;
+    const band = this.band();
+    const folded = began < band && position.height > 0 && began + now <= band && now <= began + position.height - band;
     return { element: item, sat: folded ? this.headLine() : position.top };
   }
 
@@ -930,6 +1046,26 @@ class VirtualWindow {
    *  (the classic page's `GOTO_Y`, the app shell's `landing`). */
   headLine() {
     return 0;
+  }
+
+  /** How far below the view's top a bar the page lays over its scroller covers it (#s986): nothing
+   *  by default. What lies under the bar is out of the reader's sight, so it is no anchor
+   *  (`captureDomAnchor`) and a record folded to end there has folded under the reader (`held`).
+   *  The classic page's fixed top bar reaches its bottom edge, and its turn bar the bottom it has
+   *  where it sticks; the app shell's turn bar too, about 31px, above its 52px landing line. A page
+   *  reads it from its layout, never from
+   *  anything the engine's own position decides: a band that moved with the position would move
+   *  the anchor that moved it. Not the same as `headLine`, which lies below the band: a record
+   *  between the bar and the line is in sight. */
+  coveredBand() {
+    return 0;
+  }
+
+  /** The page's band (`coveredBand`), at most half the view: a window no taller than its bar still
+   *  has something in sight to hold. */
+  band() {
+    const band = this.coveredBand() || 0;
+    return band > 0 ? Math.min(band, this.frame.clientHeight() / 2) : 0;
   }
 
   /** The ONE write (framework I2): `P` in, `scrollTop` out, through the frame's `scrollTo`. Written,
@@ -1414,6 +1550,14 @@ class VirtualWindow {
   forgetWrites() {
     this.wrote = null;
     this.recentWrites = [];
+  }
+
+  /** Take `top` as an offset the engine wrote, so the scroll event reporting it is heard as its own
+   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). */
+  ownOffset(top) {
+    this.wrote = top;
+    this.recentWrites = [{ top, at: performance.now() }];
+    this.latestHeard = false;
   }
 
   /** Is `top` the browser still on its way to the engine's latest instant write, by an earlier one
@@ -2193,7 +2337,7 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      const drift = across && !this.movedByReader(p0) ? 0 : moved;
+      let drift = across && !this.movedByReader(p0) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -2253,8 +2397,14 @@ class VirtualWindow {
       // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
       // is after a code-size step (`rescale`, #s982): a pane's lines take height in proportion to the
       // size. Not for wrapping or a text size, which do not reflow a record in proportion: there the
-      // row keeps its line as before.
-      if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
+      // row keeps its line as before, unless the step noted what the reader could see before the page
+      // moved (`reflow`, #s985): then that keeps its line.
+      // The note was read where the reader is now, before the page moved: what they scrolled since `P`
+      // was read is in it already, and added again as drift it moved them twice (the review of
+      // 7e2ca0ef).
+      const relined = shown && !returning && p0 && p0.source === "anchor" && options.reflow ? this.relined(p0, options.reflow) : null;
+      if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
+      else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);
@@ -2302,6 +2452,12 @@ class VirtualWindow {
       // transaction read the clamp as a move nobody heard and held the new session's tail for an
       // event that came a second later on a lazy tab (`confirmFollow`, #s431).
       if (shown && !this.count) this.knowOffset();
+      // The browser's clamp as the page was laid out shorter (`across`, no move of the reader's) that
+      // the placement left where it is: the scroll event reporting it comes after this transaction,
+      // inside the input window of the key or tap that changed the layout, and read as the reader's
+      // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
+      // end). The transaction placed the reader at that offset, so its event is the engine's own.
+      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
@@ -2687,14 +2843,28 @@ class VirtualWindow {
   }
 
   /** Rebuild what is mounted — a fold opened, a filter changed, the raw view — holding the
-   *  reader's place: the same window (the tail's while following), every element built again. */
-  rerender() {
+   *  reader's place: the same window (the tail's while following), every element built again.
+   *  A rebuild that reflows code (`reflow`, a block's own wrap or size, #s985) holds what the reader
+   *  could see before it, noted while the old elements still stand. */
+  rerender(options = {}) {
     if (!this.count) return;
-    this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0 });
+    const reflow = options.reflow ? this.noteReflow() : null;
+    this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0, reflow });
   }
 
   gapToBottom() {
-    return this.frame.scrollHeight() - this.frame.clientHeight() - this.frame.scrollTop();
+    return this.endTop() - this.frame.scrollTop();
+  }
+
+  /** The end the gaps, the tail and the follow verdicts read (#s987): the box's,
+   *  `scrollHeight - clientHeight`, or the frame's furthest offset where that comes first. On iOS
+   *  with Safari's bars collapsed the document scrolls by the taller window (754 against the box's
+   *  714 upright, 402 against 292 sideways), so the box's end is one no scroll reaches: read against
+   *  it, the true end showed a gap of the bars' height, the page stopped following there and offered
+   *  the jump again, which went to the same place. Where the frame's end lies past the box's (iOS
+   *  zoomed in, or the keyboard up, #s767) the box's still decides, as it did. */
+  endTop() {
+    return Math.min(this.frame.scrollHeight() - this.frame.clientHeight(), this.furthestTop());
   }
 
   /** The furthest the offset can go, the bound of every write (#s767): the frame's own answer, which
@@ -2780,8 +2950,19 @@ class VirtualWindow {
     // gap, its tail placement waits for the touch, and the band is not the reader leaving.
     const spring = this.springsBack(top);
     const up = before != null && top < before - 0.5 && !spring;
-    const verdict = this.following && spring ? "none" : classifyScroll(this.following, user, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, verdict, gap: Math.round(gap), lag: Math.round(at - this.lastInputStamp) });
+    // A reader not following acquires the end only where the offset can go no further (#s989). Zoomed
+    // in on iOS the document scrolls past the box's end (by `innerHeight`, `furthestTop`): a spread at
+    // the end moved the offset 119px past it, the visual viewport still 80px short of the document's
+    // end, and read against the box's end the finger that spread acquired it, so the next turn carried
+    // the reader's search hit off the top. A follower's end stays the box's, which the tail writes, and
+    // a frame with no end of its own (`maxTop`) ends at the box's.
+    const reach = this.following || !this.frame.maxTop ? gap : this.frame.maxTop() - top;
+    // Nor does a pinch acquire it, wherever it leaves the offset (`pinching`): with the fingers at the
+    // foot of the screen the zoomed view stays on the document's end, and the walk's spread there read
+    // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
+    // the end; a follower's pinch is judged as any other move of theirs.
+    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();
@@ -2864,7 +3045,7 @@ class VirtualWindow {
           return;
         }
         const top = this.inFlight() ? this.wrote.to : this.readTop();
-        const gap = this.frame.scrollHeight() - this.frame.clientHeight() - top;
+        const gap = this.endTop() - top;
         // A turn step (`pin: "acquire"`, #s487, the owner's #s502) keeps the pin only where a jump
         // to the end would take it, at the true end: a step back from the end can land within the
         // hold slack, and a pin kept there let the tail's converge take the reader back to the end.
@@ -3026,6 +3207,8 @@ class VirtualWindow {
       dirtyFrom: 0,
       // The page is already laid out anew: `P` is not read from it (#s886, `relaidSince`).
       relaid: true,
+      // A step that reflowed code noted what the reader could see before the page moved (#s985).
+      reflow: options.reflow || null,
       // Six places: a slow drag's ratios are each near 1 and multiply to the column's widths, so a
       // product of ratios rounded to three would drift from them (#s513).
       fields: { ratio: Math.round(ratio * 1e6) / 1e6, did },
@@ -3055,15 +3238,22 @@ function documentFrame() {
     clientHeight: () => el().clientHeight,
     scrollHeight: () => el().scrollHeight,
     // The furthest the document's offset can go, the bound of every write (#s767): not always
-    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight` (measured on
-    // iOS 27 at every hold: zoomed out below 1, 723 where the box is 714, so a write at the box's end
-    // went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
-    // 223, each letting the offset go further). A desktop's `innerHeight` also holds a horizontal
-    // scrollbar, which the box does not, so the box's height bounds it there, as does the visual
-    // viewport's where the page is zoomed out below 1 (more than a pixel over the box).
+    // `scrollHeight - clientHeight` on iOS, which scrolls the document by `innerHeight`. Measured on
+    // iOS 27 at #s767's holds: zoomed out below 1, 723 where the box is 714, so a write at the box's
+    // end went 9px past it and bounced; zoomed in, 237 where it is 292, and the keyboard up sideways,
+    // 223, each letting the offset go further. Measured on an iPhone 17 Pro with Safari's bars
+    // collapsed (#s987): 754 where the box is 714 upright, 402 where it is 292 sideways. A desktop's
+    // `innerHeight` also holds a horizontal scrollbar, which the box does not, so the box's height
+    // bounds it there. A visual viewport more than a pixel taller than the box is the window's own
+    // height, and the document scrolls by it: zoomed out below 1, or, where no scrollbar takes room
+    // (the window no wider than the box: iOS, Android), the browser's bars collapsed. Where a
+    // scrollbar does take room the box decides at scale 1 whatever the visual viewport says: Chrome's
+    // holds no scrollbar (box 742, visual viewport 742, `innerHeight` 757), and one that held it
+    // would put the end a scrollbar short of the true one, with the gap reading none.
     maxTop: () => {
       const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
-      const seen = vv && vv.scale < 1 && vv.height > box + 1 ? Math.ceil(vv.height) : box;
+      const roomless = !(window.innerWidth > el().clientWidth + 1);
+      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || roomless) ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
     viewportTop: () => 0,
@@ -3168,4 +3358,4 @@ function mountEverythingRequested(search) {
   }
 }
 
-export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView };
+export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView, pinchAfter };

@@ -19,7 +19,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -27,10 +27,10 @@ import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveK
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
 import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
-import { revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
+import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, scanCountText, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -1575,8 +1575,33 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
     { id: "legacy", state: "finished" }, { id: "growing", state: "growing" },
   ];
   assert.equal(mix.filter(needsPerson).length, 5, "the fixture holds five that need a person, two of them idle with no wait dot");
-  assert.deepEqual(needsYou(mix), { count: 5, text: "5 needs you", label: "5 sessions need you" }, "counted by needsPerson");
+  // #s1018 (Hong, on #s1016): only a wait on the person lights a head; a failure, a stall or an exit
+  // mid-work stays red on its own row, and the Blocked filter still lists it.
+  assert.deepEqual(mix.filter(waitsOnPerson).map(r => r.id), ["perm", "ask", "owed"], "a permission, a question and a turn ending in a question wait on the person; a failure and an exit mid-work do not");
+  assert.ok(waitsOnPerson(row("plan", "wait", "plan-approval")) && waitsOnPerson(row("stall", "idle", "stalled")) === false && waitsOnPerson(row("err", "idle", "error")) === false);
+  assert.deepEqual(needsYou(mix), { count: 3, text: "3 needs you", label: "3 sessions need you" }, "counted by waitsOnPerson");
   assert.deepEqual(needsYou([row("one", "wait", "plan-approval")]), { count: 1, text: "1 needs you", label: "1 session needs you" });
+  // #s1018: a wait the person has seen lights no head: opened since it began, or seen in herdr.
+  const began = Date.parse("2026-12-12T10:00:00Z") / 1000;
+  const waiting = row("w", "idle", "ended-question", { stateSince: "2026-12-12T10:00:00Z", activityTs: began - 10 });
+  assert.equal(waitBegan(waiting), began, "a wait began when its verdict was published");
+  assert.equal(waitBegan(row("x", "wait", "question", { activityTs: 5 })), 5, "else at its last activity");
+  assert.equal(waitSeen(waiting, 0), false, "never opened");
+  assert.equal(waitSeen(waiting, began - 10), false, "opened before the wait began: its last activity is not enough");
+  assert.equal(waitSeen(waiting, began), true, "opened once it began");
+  assert.equal(waitSeen({ ...waiting, herdrSeen: true }, 0), true, "seen in herdr, never opened here");
+  assert.equal(waitSeen({ ...waiting, herdrSeen: false }, began - 10), false, "herdr says not yet");
+  assert.equal(waitSeen({ ...waiting, stateSince: null, activityTs: 0 }, 0), false, "no times and no read mark is not seen");
+  const later = { ...waiting, stateSince: "2026-12-12T11:00:00Z" };
+  assert.equal(waitSeen(later, began), false, "a new wait lights it again");
+  // The #s1018 review: the next turn ends on another question with no new verdict published (the
+  // tracker never saw it busy), so only its last write is new; that is when its wait began.
+  const again = { ...waiting, activityTs: began + 30 };
+  assert.equal(waitBegan(again), began + 30, "the later of the verdict and the last write");
+  assert.equal(waitSeen(again, began), false, "a wait the tracker never saw begin still lights it again");
+  assert.equal(waitSeen(row("dialog", "wait", "permission", { herdrSeen: true }), 0), false, "herdr's seen bit never clears a dialog");
+  assert.equal(needsYou([waiting, row("p", "wait", "permission")], r => waitSeen(r, r.id === "w" ? began : 0)).count, 1, "a seen wait leaves the count, an unseen one stays");
+  assert.equal(needsYou([waiting], () => true), null, "every wait seen: nothing");
   for (const none of [[], undefined, [row("tool", "busy", "tool"), row("done", "idle", "done")], [null]]) assert.equal(needsYou(none), null, `nothing at 0: ${JSON.stringify(none)}`);
   // Under the filter, each head counts the rows it shows: a project's, summed for its agent and its
   // machine; a row the filter or a hide leaves out is not under any head, and is not counted.
@@ -1589,30 +1614,40 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   const shown = buckets => visibleTree(agents, { showHidden: false, buckets, bucketsOf });
   const counts = tree => tree.flatMap(agent => agent.projects.map(project => [project.id, needsYou(project.rows)?.count || 0, project.rows.filter(needsPerson).length]));
   const byDefault = shown(new Set(["recent", "blocked"]));
-  assert.deepEqual(counts(byDefault), [["terns", 2, 2], ["skuas", 0, 0]], "the default filter shows every blocked row but the hidden one, and the count is exactly those");
-  assert.equal(needsYou(byDefault[0].projects.flatMap(project => project.rows)).count, 2, "an agent's count is its projects' summed");
-  assert.deepEqual(counts(visibleTree(agents, { showHidden: true, buckets: null, bucketsOf })), [["terns", 3, 3], ["skuas", 0, 0]], "Include hidden lists the hidden row, and its head counts it");
+  assert.deepEqual(counts(byDefault), [["terns", 1, 2], ["skuas", 0, 0]], "the default filter shows every blocked row but the hidden one, and the count is the waits among them, not the failure (#s1018)");
+  assert.equal(needsYou(byDefault[0].projects.flatMap(project => project.rows)).count, 1, "an agent's count is its projects' summed");
+  assert.deepEqual(counts(visibleTree(agents, { showHidden: true, buckets: null, bucketsOf })), [["terns", 2, 3], ["skuas", 0, 0]], "Include hidden lists the hidden row, and its head counts it");
   assert.deepEqual(counts(shown(new Set(["idle"]))), [["skuas", 0, 0]], "a filter that leaves the blocked rows out leaves nothing to count");
   const blockedOnly = shown(new Set(["blocked"]));
-  assert.deepEqual(blockedOnly.flatMap(agent => agent.projects.flatMap(project => project.rows.map(r => r.id))), ["t1", "t2"], "the Blocked filter alone lists exactly the rows the count counted");
+  assert.deepEqual(blockedOnly.flatMap(agent => agent.projects.flatMap(project => project.rows.map(r => r.id))), ["t1", "t2"], "the Blocked filter alone lists the wait the count counted and the failure it does not (#s1018)");
   // An arranged section's rows, nested ones included; an entry the monitor has no row for has none.
   const nodes = [{ id: "a", row: row("a", "wait", "permission"), children: [{ id: "b", row: row("b", "idle", "failed"), children: [] }, { id: "x", row: null, children: [{ id: "c", row: row("c", "idle", "done"), children: [] }] }] }, { id: "d", row: null, children: [] }];
   assert.deepEqual(arrangedRows(nodes).map(r => r.id), ["a", "b", "c"]);
-  assert.equal(needsYou(arrangedRows(nodes)).count, 2);
+  assert.equal(needsYou(arrangedRows(nodes)).count, 1, "the permission, not the failure (#s1018)");
   assert.deepEqual(arrangedRows([]), []);
   // The view: every head that groups sessions under the filter carries the count from the rows it
   // draws, written inside its markup (so the tree's one compare, `treeWritten`, keeps a refresh whose
-  // count did not change from writing anything), and an arranged section's in plain words.
+  // count did not change from writing anything), and an arranged section's as an image of the dot.
   const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
-  assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
-  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the words it shows (WCAG 2.5.3), then by what it does");
+  assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows, headSeen\);\n  if \(!needs\) return "";/, "the count is needsYou's over the waits not seen, and nothing at 0");
+  // #s1018: seen is the session open now, or opened since its wait began, or seen in herdr; the read
+  // mark a choice writes reaches the wait's start, and follows a wait that begins while it is open.
+  assert.match(listSource, /function headSeen\(row\) \{ return row\.id === indexState\.selected \|\| waitSeen\(row, indexState\.read\[row\.id\]\); \}/, "the open session, or one the reader has seen");
+  assert.match(fnOf("take"), /indexState\.read\[id\] = waitBegan\(row\) \|\| Date\.now\(\) \/ 1000;/, "a choice reads up to the wait's start");
+  assert.match(fnOf("renderTree"), /if \(open && waitsOnPerson\(open\) && waitBegan\(open\) > Number\(indexState\.read\[open\.id\] \|\| 0\)\) \{ indexState\.read\[open\.id\] = waitBegan\(open\); persist\(\); \}/, "a wait that begins while its session is open is read there, written only when it moves");
+  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the count's words, then by what it does");
+  // #s1015: a red dot, no pill of words (Hong: "just showing a red-dot on the parent folders"): the
+  // button and the arranged section's image draw nothing inside, and the words are their names.
+  assert.match(fnOf("needsCountHtml"), /show only the Blocked sessions`\)\}"><\/button>`;/, "the button draws a dot, no words (#s1015)");
+  assert.match(fnOf("needsCountHtml"), /<span class="tree-needs" role="img" aria-label="\$\{escapeText\(needs\.text\)\}" title="\$\{escapeText\(needs\.label\)\}"><\/span>/, "the image is named by the words it no longer shows (#s1015)");
+  assert.doesNotMatch(fnOf("needsCountHtml"), />\$\{escapeText\(needs\.text\)\}</, "no head writes the count's words as text (#s1015)");
   assert.match(listSource, /^const agentRows = agent => agent\.projects\.flatMap\(project => project\.rows\);$/m, "an agent's, a machine's and the rest's rows are the ones in view (`rows`), never every session (`sessions`)");
   assert.match(fnOf("needsCountHtml"), /function needsCountHtml\(rows, actionable = shows\("filter"\)\)/, "a button only while the filter is shown");
   assert.match(fnOf("agentHeadHtml"), /needsCountHtml\(agentRows\(agent\)\)/, "an agent's head counts its projects' rows in view");
   assert.match(fnOf("agentProjectsHtml"), /const needs = needsCountHtml\(rows\);/, "a project's head counts its rows in view");
   assert.match(fnOf("machineGroupsHtml"), /needsCountHtml\(own\.flatMap\(agentRows\)\)/, "a machine's head counts its agents' rows in view");
   const arrangedFn = fnOf("arrangedSessionsHtml");
-  assert.match(arrangedFn, /needsCountHtml\(arrangedRows\(\[\.\.\.section\.nodes, \.\.\.section\.groups\.flatMap\(group => group\.nodes\)\]\), false\)/, "an arranged section's count is plain words: the filter does not narrow it");
+  assert.match(arrangedFn, /needsCountHtml\(arrangedRows\(\[\.\.\.section\.nodes, \.\.\.section\.groups\.flatMap\(group => group\.nodes\)\]\), false\)/, "an arranged section's count is no button: the filter does not narrow it");
   assert.match(arrangedFn, /const groupNeeds = view\.group === "state" \? "" : needsCountHtml\(arrangedRows\(group\.nodes\), false\);/, "grouped by state, a sub-head's count would repeat its name");
   assert.match(arrangedFn, /needsCountHtml\(restTree\.flatMap\(agentRows\)\)/, "the rest, under the filter, carries the button");
   assert.equal((listSource.match(/needsCountHtml\(/g) || []).length, 7, "one definition and six heads draw the count");
@@ -2977,8 +3012,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const src = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
   const vpSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
   // The rule is the shared module's since #107; this page measures the rects and reads it.
-  assert.match(src, /const rowIn = element => firstVisible\(\[\.\.\.element\.querySelectorAll\("\[data-block-index\]"\)\]\.map\(rects\), viewportTop, Infinity, 1, true\);/, "the anchor descends to the first visible row of the unit");
-  assert.match(src, /for \(let scope = child; scope\.top < viewportTop; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
+  assert.match(src, /const rowIn = element => firstVisible\(\[\.\.\.element\.querySelectorAll\("\[data-block-index\]"\)\]\.map\(rects\), seenFrom, Infinity, 1, true\);/, "the anchor descends to the first visible row of the unit (visible: below any bar over the view's top, #s986)");
+  assert.match(src, /const seenFrom = viewportTop \+ this\.band\(\);/, "…which is where the capture judges what is in sight (#s986)");
+  assert.match(src, /for \(let scope = child; scope\.top < seenFrom; scope = row\) \{\n\s+const inner = rowIn\(scope\.element\);\n\s+if \(!inner\) break;\n\s+row = inner;\n\s+\}/, "ONE predicate from the ITEM down: refine only while the thing being held STRADDLES the edge. Descending reaches the nested record the reader is inside rather than its wrapper (#177); STOPPING keeps a record whose own top is visible as the anchor, instead of handing it to a child below the head being read (#178, measured at 420px on the classic page)");
   assert.equal(firstVisible([{ index: 0, top: 900, bottom: 1000, height: 100 }], 0, 500, 1, false), null, "a unit below the viewport is no anchor — the scroll offset places the window");
   assert.match(src, /const row = item\.querySelector\(`\[data-block-index="\$\{position\.block\}"\]`\);/, "…and the placement puts that row back");
   assert.match(src, /measureNow\(\) \{\n(?:    \/\/.*\n)*    if \(!this\.laidOut\(\)\) \{ this\.wasHidden = true; return; \}\n    this\.transact\("measure", \{ spontaneous: true, measure: true \}\);/, "an observer-driven measure is a transaction on a change that already moved the DOM…");
@@ -3084,8 +3120,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /const left = exact == null \? 0 : this\.readTop\(\) - exact;\n\s*if \(left && Math\.abs\(left\) <= 1\) \{/, "…less the remainder of the anchor it placed, never a clamp's (#s291)");
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
-  assert.match(src, /if \(child\.top < viewportTop - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*const drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
+  assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*let drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -4036,7 +4072,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       at(1300, 1475);
       assert.equal(vw.following, false, "…and the drag back up to reread stays the reader's");
     }
-    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524)");
+    assert.match(engine, /if \(\(event\.type === "touchstart" && event\.touches && event\.touches\.length === 1\) \|\| event\.type === "keydown" \|\| \(event\.type === "wheel" && event\.deltaY < 0\)\) this\.springEnd = this\.springPeak = null;\n\s*this\.pinching = pinchAfter\(this\.pinching, event\);\n\s*this\.markIntent\(event\.timeStamp, inputMovesView\(event\)\);/, "a first finger down, a key or a wheel up starts a new gesture, ending a stretch past the end (#s524), and every input says whether the gesture is a pinch (#s989)");
     // A transaction that meets the spring-back before its event (the turn under the finger rendering
     // as the band settles) reads it as the scroll handler does: no move of the reader's.
     {
@@ -4055,7 +4091,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n\s*const verdict = this\.following && spring \? "none" : classifyScroll\(this\.following, user, gap, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), and a follower keeps following through a spring-back whatever the gap (#s631)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4330,6 +4366,111 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   console.log("#132 anchor-is-the-position cases passed");
 }
 
+// #s989: a spread at the end does not take the reader who is not following to the end. Measured on an
+// iPhone 17 Pro (iOS 27, the classic page, #s987's walk): a search step held on the session's last hit,
+// the offset at the box's end (`scrollHeight - clientHeight`, 58327 of 59041, the box 714), not
+// following. A spread to 1.79 moved the offset to 58446, 119 past the box's end, while the document
+// still scrolled by `innerHeight` (396) to 58645, and the visual viewport sat 80px above the
+// document's end. Read against the box's end that was a pull past the end with the finger on the
+// glass, the page acquired the end, and three turns later the hit was at the top edge (three runs of
+// five; a spread to 3.69, `innerHeight` 192, the offset at 58523, the same). A non-follower's acquire is
+// judged against the end the offset can reach. A follower's end stays the box's: the tail writes it.
+{
+  const sh = 59041, box = 714;
+  const zoomed = (inner, fields = {}) => {
+    const top = { at: sh - box };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: sh - box,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const finger = at => { top.at = at; vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    return { vw, finger };
+  };
+  for (const [inner, at, what] of [[396, 58446, "a spread to 1.79"], [192, 58523, "a spread to 3.69"]]) {
+    const { vw, finger } = zoomed(inner);
+    finger(at);
+    assert.equal(vw.following, false, `${what} at the end, past the box's end and short of the document's, does not follow (#s989)`);
+    finger(sh - inner);
+    assert.equal(vw.following, true, `…and the finger taking the zoomed view on to the document's end does (${what})`);
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box + 40);
+    assert.equal(vw.following, true, "unzoomed, a finger's pull past the end acquires it, as before (#s989)");
+  }
+  {
+    const { vw, finger } = zoomed(box);
+    finger(sh - box);
+    assert.equal(vw.following, true, "…and so does a finger's scroll to the end");
+  }
+  {
+    const { vw } = zoomed(396, { lastInputStamp: performance.now() - 5000 });
+    vw.frame.scrollTop = () => sh - 396;
+    vw.onScroll({ timeStamp: performance.now() });
+    assert.equal(vw.following, false, "…and a scroll with no input behind it acquires nothing, zoomed or not");
+  }
+  {
+    // Zoomed in, a follower's finger moving down to 40px short of the box's end: 358 short of the
+    // furthest, past the hold, so a follower that read that end would let go.
+    const { vw, finger } = zoomed(396, { following: true, wrote: sh - box - 60, recentWrites: [{ top: sh - box - 60, at: performance.now() - 3000 }] });
+    finger(sh - box - 40);
+    assert.equal(vw.following, true, "a follower's move down within the hold of the box's end keeps following, zoomed in: its end is still the box's (#s989)");
+  }
+  {
+    // The Simulator walk of the furthest-end rule (run fz3-p5): fingers spread at the foot of the
+    // screen. On the pinch's first scroll event the visual viewport's bottom stayed on the document's
+    // end: scale 1.0573, `innerHeight` 675 (714 / 1.0573), the offset at 56687 with the box 714 and
+    // `scrollHeight` 57363 (gap -38), so the offset could go 1px further, within the 2px acquire. Where
+    // the fingers are decides that reach (15 to 44 high on the screen, 5 mid, 1 at the foot), so only
+    // the fingers tell a pinch from a scroll to the end.
+    const shp = 57363, inner = 675;
+    const at = { top: 56687 };
+    const make = fields => Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => at.top, scrollHeight: () => shp, clientHeight: () => box, maxTop: () => shp - inner },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: null, recentWrites: [], topSeen: 56600,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    const scroll = vw => { vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    const pinch = make({ pinching: true });
+    scroll(pinch);
+    assert.equal(pinch.following, false, "a pinch at the foot of the screen, its first scroll 1px short of the furthest end, acquires nothing (#s989, fz3-p5)");
+    const finger = make({ pinching: false });
+    scroll(finger);
+    assert.equal(finger.following, true, "…where one finger's scroll to the same offset does: the reach cannot tell them apart");
+    const follower = make({ pinching: true, following: true, wrote: 56640, recentWrites: [{ top: 56640, at: performance.now() - 3000 }] });
+    scroll(follower);
+    assert.equal(follower.following, true, "…and a follower's pinch within the hold keeps following: the pinch takes away only the acquire");
+  }
+  {
+    // What makes the gesture a pinch, and what ends it (`pinchAfter`).
+    const engine = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
+    const touch =(type, n) => ({ type, touches: { length: n } });
+    for (const [what, before, event, after] of [
+      ["a second finger landing", false, touch("touchstart", 2), true],
+      ["two fingers moving", false, touch("touchmove", 2), true],
+      ["iOS's gesturestart", false, { type: "gesturestart" }, true],
+      ["one finger moving on after the other lifted", true, touch("touchmove", 1), true],
+      ["a pointer's own events", true, { type: "pointermove" }, true],
+      ["a first finger down", true, touch("touchstart", 1), false],
+      ["a key", true, { type: "keydown", key: "End" }, false],
+      ["a wheel", true, { type: "wheel", deltaY: 100 }, false],
+      ["one finger moving", false, touch("touchmove", 1), false],
+    ]) assert.equal(pinchAfter(before, event), after, `${what}: ${before ? "a pinch" : "no pinch"} before, ${after ? "a pinch" : "no pinch"} after (#s989)`);
+    assert.match(engine, /frame\.on\("gesturestart", event => \{ this\.pinching = pinchAfter\(this\.pinching, event\); \}, \{ passive: true, capture: true \}\);/, "…and iOS's gesturestart is heard on the frame, marking no intent (#s989)");
+    assert.match(engine, /this\.trace\("scroll", \{ user, up, spring, pinch: this\.pinching, verdict, gap: Math\.round\(gap\), reach: Math\.round\(reach\),/, "…and each scroll's trace row says whether it was a pinch and the reach it was judged by, for the next walk (#s989)");
+  }
+  console.log("#s989 a spread at the end acquires nothing cases passed");
+}
+
 // #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit
 // asks for a landing line below the end; iOS took the instant write past the end as a rubber band,
 // whose scroll events were read as the reader's and let go of the step's hold. A frame that records
@@ -4437,26 +4578,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   // iOS scrolls the document by `innerHeight`, measured on iOS 27 at each hold: zoomed out below 1
   // (a page wider than the phone pinched back) 723 where the box is 714; zoomed in 237 where it is
-  // 292; the keyboard up sideways 223 (its visual viewport 3). A desktop's `innerHeight` holds a
-  // horizontal scrollbar the box does not. The box's height stays the frame's `clientHeight`, so the
-  // gaps and the follow verdicts read as before.
+  // 292; the keyboard up sideways 223 (its visual viewport 3); and with Safari's bars collapsed, 754
+  // where the box is 714 upright, 402 where it is 292 sideways (iPhone 17 Pro, #s987). A desktop's
+  // `innerHeight` holds a horizontal scrollbar the box does not, and Chrome's visual viewport does not
+  // (on the build box: box 742, visual viewport 742, `innerHeight` 757, the end the box's), so a
+  // visual viewport taller than the box is the window's own height. Where a scrollbar takes room (the
+  // window wider than the box, `bars` below) the box decides at scale 1 whatever the visual viewport
+  // says: a browser whose visual viewport held the scrollbar (a review's worry, #s767, unmeasured)
+  // would otherwise end the document a scrollbar short. The box's height stays the frame's
+  // `clientHeight`; the end the verdicts read is the nearer of the two (`endTop`, below).
   const savedDocument = globalThis.document, savedWindow = globalThis.window;
   try {
-    const page = { clientHeight: 714, scrollHeight: 179024, scrollTop: 178301 };
+    const page = { clientHeight: 714, clientWidth: 402, scrollHeight: 179024, scrollTop: 178301 };
     globalThis.document = { scrollingElement: page, documentElement: page };
-    for (const [box, seen, scale, inner, by, what] of [
+    for (const [box, seen, scale, inner, by, what, bars = false] of [
       [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1"],
+      [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1, its window wider than the box", true],
       [292, 237, 1.231, 237, 237, "iOS zoomed in"],
       [292, 3, 1.231, 223, 223, "iOS with the keyboard up, sideways"],
-      [714, 714, 1, 714, 714, "a desktop"],
-      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar"],
-      [714, 729, 1, 729, 714, "a visual viewport that holds the scrollbar, unzoomed"],
+      [714, 754, 1, 754, 754, "iOS with Safari's bars collapsed, upright (#s987)"],
+      [292, 402, 1, 402, 402, "iOS with Safari's bars collapsed, sideways (#s987)"],
+      [714, 714, 1, 714, 714, "iOS with Safari's bars shown"],
+      [714, 714, 1, 714, 714, "a desktop", true],
+      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar", true],
+      [742, 742, 1, 757, 742, "Chrome with a horizontal scrollbar, measured (#s987)", true],
+      [714, 729, 1, 729, 714, "a visual viewport that holds the scrollbar where scrollbars take room", true],
       [714, 714.6, 0.999, 715, 714, "a fraction over the box"],
       [714, null, 1, 714, 714, "no visual viewport"],
       [714, 714, 1, 0, 714, "no innerHeight"],
     ]) {
       page.clientHeight = box;
-      globalThis.window = Object.assign({ innerHeight: inner }, seen == null ? {} : { visualViewport: { height: seen, scale } });
+      globalThis.window = Object.assign({ innerHeight: inner, innerWidth: bars ? 417 : 402 }, seen == null ? {} : { visualViewport: { height: seen, scale } });
       assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
       assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
     }
@@ -4465,6 +4617,43 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     globalThis.window = savedWindow;
   }
   console.log("#s767 a write never goes past the end cases passed");
+  // The end the verdicts read (#s987), on the iPhone's numbers: the bars collapsed upright, the
+  // document 71141 tall, the box 714, the window 754. The jump wrote the box's end, 70427; iOS stopped
+  // at 70387, its own, and the engine read a gap of 40 there, so the page stopped following and
+  // offered the jump again. Sideways, 45815 tall, 292 against 402: a gap of 110.
+  for (const [sh, box, inner, what] of [[71141, 714, 754, "upright"], [45815, 292, 402, "sideways"]]) {
+    let at = sh - inner;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => sh, clientHeight: () => box, viewportTop: () => 0, maxTop: () => sh - inner },
+    });
+    assert.equal(vw.gapToBottom(), 0, `at the true end the gap is none, ${what} (#s987)`);
+    assert.equal(vw.offsetOf({ source: "tail" }), sh - inner, `…and the tail is placed there, not at the box's end, ${what}`);
+    assert.equal(vw.endTop(), sh - inner, `…which is the end the verdicts read, ${what}`);
+    at = sh - inner - 30;
+    assert.equal(vw.gapToBottom(), 30, `above it the gap is the distance to it, ${what}`);
+  }
+  // Where the frame's end lies past the box's (#s767: iOS zoomed in, 237 against 292; the keyboard up
+  // sideways, 223), the box's end still decides, as it did.
+  for (const [inner, what] of [[237, "zoomed in"], [223, "the keyboard up"]]) {
+    const at = 179024 - 292;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => 179024, clientHeight: () => 292, viewportTop: () => 0, maxTop: () => 179024 - inner },
+    });
+    assert.equal(vw.gapToBottom(), 0, `at the box's end the gap is none, as before, iOS ${what}`);
+    assert.equal(vw.offsetOf({ source: "tail" }), 179024 - 292, `…and the tail is the box's end, as before, iOS ${what}`);
+  }
+  // An element frame's end is its box's, as it was; a page shorter than its box reads below zero, as it did.
+  {
+    let sh = 2000;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => 0, scrollHeight: () => sh, clientHeight: () => 400, viewportTop: () => 0, maxTop: () => Math.max(0, sh - 400) },
+    });
+    assert.equal(vw.gapToBottom(), 1600, "an element's gap is its box's, as before");
+    sh = 300;
+    assert.equal(vw.gapToBottom(), -100, "…and a page shorter than its box reads below zero, as before");
+    assert.equal(vw.offsetOf({ source: "tail" }), 0, "…its tail at the top");
+  }
+  console.log("#s987 the end the verdicts read cases passed");
 }
 
 // #132 steps 3-4: the reader owns the position while they are moving it, and a width change
@@ -4473,11 +4662,23 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   const src = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
   const vpSrc = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
   assert.match(src, /inputOwnsPosition\(\) \{\s*\n\s*return this\.dragging \|\| performance\.now\(\) - this\.lastUserInput < this\.userIntentMs;/, "a held thumb and a travelling fling own the position");
-  // #s947: so does a touch glide, on a page that asked the engine for one; the app shell keeps its
-  // own (`Viewport`), and the glide's still test asks the input half alone, or it would wait on itself.
+  // #s947: so does a touch glide, on a page that asked the engine for one, as both pages do since
+  // #s984; the glide's still test asks the input half alone, or it would wait on itself.
   assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| \(this\.glides && this\.touchGlide\);/, "…and a touch glide where the page asked for it");
   assert.match(src, /readerMoving\(\) \{\n    return this\.touching > 0 \|\| this\.inputOwnsPosition\(\) \|\|/, "…while the glide's own still test asks only the input");
-  assert.doesNotMatch(vpSrc, /touchGlide:/, "the app shell keeps its own glide and does not ask the engine for one");
+  // #s984: the app shell asks the engine for its glide, a finger counting only where it landed in
+  // the transcript: its own copy counted every finger on the glass, so a thumb resting on the
+  // session list held a glide the transcript's finger had begun. It keeps no copy of its own.
+  assert.match(vpSrc, /\n        touchGlide: target => target instanceof Node && scroller\.contains\(target\),\n/, "the app shell asks the engine for its glide, a finger counting where it landed in the transcript");
+  assert.doesNotMatch(vpSrc, /touches\.length|addEventListener\("touch|readerMoving\(\) \{|whenStill\(fn\) \{|checkStill\(\) \{|absorbCorrections\(\) \{/, "…and keeps no copy of the glide of its own");
+  {
+    // A session gone mid-glide takes its heading with it (`glideEdge`, #s961), which only the
+    // glide's own end forgets (`settleDebt`): kept, the next session's first glide measured its first
+    // heading from the old session's offset (#s984, from the review of #s978).
+    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
+    Viewport.prototype.cancelStill.call(gone);
+    assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.padDebt, gone.glideEdge], [0, false, 0, null], "a session gone mid-glide leaves no waiter, no glide, no debt and no heading behind");
+  }
   // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
   // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
   // finger that pans the document starts a glide.
@@ -4490,8 +4691,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // Under #s957 a phone's side list is a fixed layer that scrolls as a whole, its turn list inside
   // not at all, so the test walks out to the first box that really scrolls, the layer included.
   assert.match(exportSrc, /var PAN_BOXES = "#turnlist, #sidebar, #taskpanel \.tasks, #toolmenu, #agentmenu, #taskmenu, #artifactmenu";\n\s*function pansDocument\(t\) \{\n\s*if \(!\(t instanceof Element\)\) return true;\n\s*if \(t\.closest\("\.lb-stage"\)\) return false;\n\s*for \(var box = t\.closest\(PAN_BOXES\); box; box = box\.parentElement && box\.parentElement\.closest\(PAN_BOXES\)\) \{\n\s*var o = getComputedStyle\(box\)\.overflowY;\n\s*if \(\(o === "auto" \|\| o === "scroll"\) && box\.scrollHeight > box\.clientHeight\) return false;\n\s*\}\n\s*return true;\n\s*\}/, "…left out only for the boxes that scroll, while they have more to show, and the image view");
-  // #s955: one pair of still timings for both pages' glides.
-  assert.match(vpSrc, /\nconst STILL_MS = GLIDE_STILL_MS;\nconst STILL_READ_MS = GLIDE_STILL_READ_MS;\n/, "the app shell's still timings are the engine's");
+  // #s955: one pair of still timings for both pages' glides, the engine's, since #s984 read by the
+  // engine's glide alone.
+  assert.doesNotMatch(vpSrc, /STILL_MS|STILL_READ_MS/, "the app shell keeps no still timings of its own");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\); this\.trace\("tail:deferred", \{\}\); return "deferred"; \}/, "…so a placement on the TAIL waits for them to rest (#165), and for the event of a move a transaction met unheard (#s481) — an anchor or a model position is written at once, since #196 stage 2: the correction it carries is the engine's own displacement, computed where the reader is now, and withholding it IS the displacement (#180)");
   assert.match(src, /rest\(\) \{\n    if \(this\.dragging\) return;[^\n]*\n    if \(this\.readerOwnsPosition\(\)\) \{ this\.armRest\(\); return; \}/, "…and the one timer re-arms while they are still moving");
   assert.match(src, /this\.dragging = false;\n(?:\s*\/\/.*\n)*\s*this\.updateWindow\(\);/, "a drag ends in the model's own reset — the offset names a record, not the position from before the drag");
@@ -4526,7 +4728,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.match(classicSrc, /if \(!w \|\| !vw\.lastWidth \|\| Math\.abs\(w - vw\.lastWidth\) < 1\) return;\n      vw\.remeasure\(\{ widthOnly: true \}\);/, "the classic page's column observer is width-only, with no step of its own");
     assert.doesNotMatch(classicSrc, /> 0\.01/, "the classic page keeps no copy of the engine's step");
     assert.match(viewSrc, /paneLaidOutWidth = width;\n(?:  \/\/.*\n)*  viewport\.remeasure\(\{ widthOnly: true \}\);\n\};/, "the pane's layout is width-only");
-    assert.match(viewSrc, /if \(layoutChanged\) \{ viewport\.remeasure\(\); paneLaidOutWidth = laidOutWidth\(\); \}/, "a reading change is not: its text size relearns the heights");
+    assert.match(viewSrc, /if \(layoutChanged\) \{ viewport\.remeasure\(\{ reflow \}\); paneLaidOutWidth = laidOutWidth\(\); \}/, "a reading change is not: its text size relearns the heights (and a wrap or size step holds what was in sight, #s985)");
     assert.equal((viewSrc.match(/remeasure\(\{ widthOnly: true \}\)/g) || []).length, 1, "nothing else in the view remeasures width-only, the tool filter included");
   }
   assert.match(vpSrc, /this\.state\.heights\.set\(key, Math\.max\(ESTIMATE, height \* ratio\)\)/, "…never under the floor an estimate must be (rule 5)");
@@ -4900,6 +5102,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       assert.deepEqual(pick(echoed), placeholder == null ? ["u8", -75, "8.1", -25] : ["u9", 125, null, 0], `…which is the row straddling the top, or the item after a straddling placeholder (#s568)`);
       assert.equal(rowed(1000, 1675, placeholder).offsetOf(echoed), 1675, `…and names the latest write (#s568)`);
     }
+    // #s986: what a bar over the view's top covers is out of the reader's sight. Under a 130px band
+    // the item they saw first ends under the bar (u8 at -75..125), so the anchor is the item after
+    // it, refined into its first row below the band since its own top is under the bar; every top
+    // is still measured from the view's top, so placing it writes the offset the reader is at.
+    // Under a 60px band u8 still reaches below the bar: the capture is the one with no band. A band
+    // past half the view counts as half of it, so a short window still has an anchor.
+    {
+      const barred = band => Object.assign(rowed(1675, 1675, null), { coveredBand: () => band });
+      const pick = a => (a ? [a.key, a.top, a.block, a.blockTop] : null);
+      const under = barred(130), anchor = under.captureDomAnchor();
+      assert.deepEqual(pick(anchor), ["u9", 125, "9.1", 175], "an item ending under the bar is no anchor: the next one is, by its first row below the bar (#s986)");
+      assert.equal(under.offsetOf(anchor), 1675, "…measured from the view's own top, so its placement is where the reader is (#s986)");
+      assert.deepEqual(pick(barred(60).captureDomAnchor()), ["u8", -75, "8.1", -25], "an item reaching below the bar is still the anchor (#s986)");
+      assert.deepEqual(pick(barred(1000).captureDomAnchor()), ["u9", 125, "9.1", 175], "a band past half the view counts as half of it (#s986)");
+    }
   }
   // #s977: what an anchor holds, and where, read once by the placement, the rescale and the check.
   // A row the page hid (the classic page keeps a closed fold's nested records in its DOM) has a rect
@@ -4981,7 +5198,41 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(narrowed(item(500, shown), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).blockTop, -60, "…while one with no row height read keeps the row's line (#s979)");
     assert.equal(narrowed(item(500, null), landing({ block: "1", blockTop: -60, top: -60, itemTop: -426, height: 1000 })).top, -60, "…as does its item once the row is gone: that `top` is the row's line, not a share of the item (#s979)");
     assert.equal(narrowed(item(500, null), landing()).top, -426, "…and one not yet placed is returned as it is (#s979)");
+    // #s986: the band a bar over the view's top covers counts as above the view. The classic page's
+    // shape: a bar to 78, the line at 120, a record read 9px down with its head under the bar.
+    const barred = Object.assign(Object.create(VirtualWindow.prototype), { headLine: () => 120, coveredBand: () => 78, frame: { clientHeight: () => 800 } });
+    const atNine = { ...onItem, top: 9, height: 900 };
+    assert.deepEqual(pick(item(30, null, 9), atNine, barred), ["item", 120], "a record folded to end under the bar has folded under the reader: its head lands on the line, in sight (#s986)");
+    assert.deepEqual(pick(item(30, null, 9), atNine), ["item", 9], "…where judged against the view's own top it was kept, hidden under the bar (#s986)");
+    assert.deepEqual(pick(item(30, null, 60), { ...atNine, top: 60 }, barred), ["item", 60], "a record folded to reach below the bar keeps its top (#s986)");
+    assert.deepEqual(pick(item(30, null, 9), { ...atNine, height: 90 }, barred), ["item", 9], "…and so does one that lost less than lay above the band's edge (#s986)");
+    assert.deepEqual(pick(item(30, null, 120), { ...atNine, top: 120 }, barred), ["item", 120], "…and one landed on the line below the bar is never judged folded (#s986)");
   }
+  {
+    // #s985: a step that reflows code holds the first thing that begins in sight below the band. A
+    // pane (row "2") straddles the view's top under a 78px bar; of its lines, the fourth is the first
+    // to begin below the bar, at 80.
+    const rect = (top, height) => () => ({ top, bottom: top + height, height });
+    let tops = [-100, -80, -60, 80, 100];
+    const pane = { dataset: { blockIndex: "2" }, matches: sel => sel === "[data-block-index]", getBoundingClientRect: () => rect(-2000, tops[4] + 2020)(), querySelectorAll: () => lines };
+    const lines = tops.map((_, i) => ({ matches: () => false, closest: () => pane, getBoundingClientRect: () => rect(tops[i], 20)() }));
+    const unit = { dataset: { unitKey: "k", unitIndex: "4" }, getBoundingClientRect: () => rect(-2100, tops[4] + 2400)(), querySelectorAll: () => [pane, ...lines], querySelector: () => pane, contains: el => el === pane };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), { mount: { children: [unit] }, frame: { viewportTop: () => 0, clientHeight: () => 800, scrollTop: () => 4000 }, coveredBand: () => 78, lineSelector: () => ".line" });
+    const note = vw.noteReflow();
+    assert.deepEqual(note, { key: "k", index: 4, block: "2", line: 3, sat: 80 }, "a reflow step notes the first code line that begins below the bar, by its record, row and number (#s985)");
+    // Wrapping: every line above it took three rows, so it sits 3000px lower in its pane, which has
+    // not moved. Held, the pane goes up by as much and the line keeps its 80.
+    tops = [-100, -80, -60, 3080, 3140];
+    const p0 = { source: "anchor", key: "k", index: 4, top: -2100, height: 2400, block: "2", blockTop: -2000, blockHeight: 2100, itemTop: -2100, at: 4000, fallback: null };
+    const held = vw.relined(p0, note);
+    assert.deepEqual([held.block, held.blockTop, held.blockHeight, held.top, "itemTop" in held], ["2", -5000, 5160, -5100, false], "…and holds that line on its line once the pane has moved: its row is placed by it (#s985)");
+    assert.equal(vw.relined({ ...p0, commanded: true }, note).blockTop, -2000, "…but a landing in force keeps its own line (#s985)");
+    assert.equal(vw.relined(p0, { ...note, line: 9 }).blockTop, -2000, "…and a line that is gone leaves the anchor as it was (#s985)");
+    // Nothing begins in sight: the pane fills the view below the bar.
+    tops = [-100, -80, -60, 900, 920];
+    assert.equal(vw.noteReflow(), null, "where nothing begins in sight there is no note, and the step holds as any change does (#s985)");
+  }
+  assert.match(engine, /const relined = shown && !returning && p0 && p0\.source === "anchor" && options\.reflow \? this\.relined\(p0, options\.reflow\) : null;\n\s*if \(relined\) \{ if \(relined !== p0\) drift = 0; p0 = relined; \}/, "a position held by a reflow note is where the reader is now: the scroll they made since `P` was read is not added again as drift (#s985)");
   assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
   assert.match(engine, /const want = sat - drift;/, "…against where the placement held it (#s977)");
@@ -5048,7 +5299,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /byId\("jumpToBottom"\)\.onclick = \(\) => \{ stepLanded = null; setTurnsFollow\(true\); viewport\.follow\(\); \};/, "…called from the pill itself (which locks the Turns pane to the session again, #s207, and ends a turn step's hold on the current turn, #s487)");
   assert.match(viewSrc, /viewport\.pageBy\(direction, \{ intent: true \}\);/, "paging is the engine's, stamped as before");
   assert.match(viewSrc, /viewport\.reveal\(heads\[next\], \{ top: 160, smooth: true, intent: true \}\);/, "a stepped head is revealed smoothly — the classic page's rule, stamped as before");
-  assert.match(viewSrc, /revealElement\(nested, \{ top: 18 \}\);/, "a nested hash landing is a reveal");
+  assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…and so is a search mark below the fold (#s248: a third into the space above the floor, #s263: below the turn bar)");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ dirtyFrom: ti, intent: true, pin: pin \}\);/, "goToId is one landing, stamped");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: dy \}, \{ intent: true \}\);/, "landOn is one landing, stamped as it always was");
@@ -5091,7 +5342,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(options\.place === false \|\| options\.position === null\) return null;\n(?:.*\n){0,3}?\s*if \(this\.following\) return options\.tail === false \? null : TAIL;\n\s*if \(!this\.count \|\| this\.dragging\) return null;/, "the tail is P0 before the count is asked: a records change that fills an empty page while following starts from the tail");
   assert.doesNotMatch(engine, /options\.refresh|refresh: |, refresh[,)]|forceIndex|reconcile\(lo, hi|\bclearWindow\(/, "the `refresh` option, `forceIndex`, the page-facing reconcile and clearWindow are gone");
   assert.match(engine, /mountRange\(lo, hi, dirtyFrom = Infinity, p0 = null\) \{/, "mountRange takes the dirty index and P0 only");
-  assert.match(engine, /rerender\(\) \{\n\s*if \(!this\.count\) return;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0 \}\);/, "rerender keeps the window and rebuilds everything mounted");
+  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
   assert.match(engine, /if \(options\.decide === false\) \{ if \(this\.following !== wasFollowing\) this\.following = wasFollowing; this\.scheduleRemember\(\); return; \}/, "a landing another command refines does not decide the pin");
   // The tail's window is the END's screenful plus overscan above it (I11 for the tail), never a
   // landing's shape around the last record: no engine path mounts the tail through rangeAround.

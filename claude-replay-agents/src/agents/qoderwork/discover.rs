@@ -1067,9 +1067,17 @@ mod tests {
         )).unwrap();
         let qw = claude_replay_core::parse_session_as(Agent::QODERWORK, &f).unwrap();
         let cl = claude_replay_core::parse_session_as(Agent::CLAUDE, &f).unwrap();
+        // #s993: a Claude call carries its time from its record's timestamp and its result's; the
+        // family's calls do not, so the blocks are identical but for that one second.
+        let claude = format!("{:?}", cl.blocks());
+        let untimed = claude.replace(
+            "execution: Some(ToolExecution { status: None, exit_code: None, duration: Some(ToolDuration { secs: 1, nanos: 0 }), outside_sandbox: false, hidden_failure: None, stop_timing_unknown: false })",
+            "execution: None",
+        );
+        assert_ne!(claude, untimed, "Claude's call carries its time");
         assert_eq!(
             format!("{:?}", qw.blocks()),
-            format!("{:?}", cl.blocks()),
+            untimed,
             "blocks identical under delegation"
         );
         assert_eq!(qw.user_times, cl.user_times);

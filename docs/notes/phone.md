@@ -43,7 +43,16 @@ and a tap at the top of the screen, on the title, then the row, is the page's ow
 glyph of its own in the bar would have taken the title's room upright. On a touch screen the menu
 stops above the dock and scrolls the rest, as Info does: with that row, held sideways, its last row
 sat under the dock, where no tap reached it (the Simulator walk). Only on touch: a scroller clips the
-menu's `:before`, the bridge a mouse crosses from the title to the menu. **The tools float at the foot in
+menu's `:before`, the bridge a mouse crosses from the title to the menu
+(`app_shell_a_mouse_crosses_from_the_title_to_its_menu_in_a_narrow_window`: with the cap on a mouse
+too, a mouse resting in the gap found the turn's subtitle there and the menu closed). So with a mouse
+the menu is not capped, and in a window shorter than about 300px its last row can sit under the dock
+(#s974, measured: the menu ends 256px down, and at 400×280 the dock took the click at the last row's
+middle). That was left: the menu's z-index counts only inside the workspace (`isolation:isolate`),
+so lifting it over the dock means reordering the view's layers, and Tab still reaches the row. From
+the keyboard, Enter on the title focuses the menu's first row, Go to the top, as a menu button's first
+item and as the rows are drawn (#s974); Tab moves on to Session ID, and the transcript's own Home goes
+to the top without the menu. **The tools float at the foot in
 a DOCK** (#s37, the owner's idea, iOS 26's own pattern): Turns, Tasks, Agents and Aa in a glass pill
 above the home indicator, search beside it as a circle — the SAME reading and search clusters,
 moved between the top bar and the dock across the breakpoint (`placeToolbar`). The pill's glass is
@@ -271,7 +280,11 @@ row as well, a chosen Bash and the three menus are then drawn whole at 402px, wi
 the row to spare (the case holds at least 6px): a fit to the pixel in Chrome would be a cut in a
 font a little wider. While a filter
 is chosen its button keeps 100px (`filtering` on `#filternav`), about three letters and an ellipsis
-beside its steps; past that the menus' labels give way, on a 375-point phone too. The first row's gaps are 3px, so a
+beside its steps; past that the menus' labels give way, on a 375-point phone too. With none chosen
+it keeps a few letters as well (38px, a 24px label; #s983): it had no floor, and on a sub-agent page
+at 375px, ↑ beside it and two-digit counts on all three menus, the word was cut to 11px, one letter,
+with only the menus' counts between it and nothing
+(`a_phone_s_sub_agent_page_keeps_a_few_letters_of_the_word_filter`). The first row's gaps are 3px, so a
 held query keeps a field beside its count and steps (at 6px it was 9px wide). The field is 16px:
 at 13px Safari zoomed the page into it as it took focus, and the bar stood above the screen after
 the keyboard went. Upright at 402px with Agents, Artifacts and Tasks shown, the old bar ran the theme
@@ -310,20 +323,48 @@ box and the crumbs are written the same way since #s973 (`page-performance.md`).
 A finger's 44 points do not fit that bar (#s964): upright the first row holds the field and seven
 controls, nine with a query's steps, on 402px, and its 78px stay. The controls are drawn 15 to 28px
 tall in rows of 38 (the funnel 17px, the steps 15px), so on a phone each one takes a tap across its
-row's height and the gaps beside it, through an empty `::after` a few pixels larger than its face;
-nothing drawn moves. The same case holds it: at each control's centre, 2px inside its row's top and
-bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
-4px), a tap hits one of them.
+row's height and the gaps beside it, through an empty `::after` a few pixels wider than its face and
+as tall as its row; nothing drawn moves. The box spans its row's 38px about the control's middle,
+which is the row's, and stops at its lines (#s983): at 6px above and below the face, a 28px button's
+box took a pixel of the other row, and in the land14 walk on an iPhone a tap just below a view button
+landed on Artifacts or Tasks, whose boxes reached 2px into the first row. A finger aims at the row it
+sees, and below the bar is the page. Chrome's hit test gives a box a tap up to 0.75px above its top
+edge, so fitted to its row the second row's box still took the first row's last pixel, with the rows
+on half pixels (0.5, 38.5 and 76.5) or whole; the first row lies above the second (`z-index: 1`), its
+own box covering its band, and the line is exact. The same case holds it: at each control's centre,
+half a pixel inside its row's top and bottom, and at every pixel of a gap of 6px or less to the next
+control (the rows' gaps are 3 and 4px), a tap hits one of them; each box as laid out spans its row
+exactly; and a tap at a control's centre hits it no further than half a pixel past its row's lines.
 
-Two nits from the land13 walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
+**The classic page's jump to the bottom on a phone** (#s976): scrolled up while messages arrived,
+its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of a prompt's title in the
+land13 walk. On a phone it is a control at the bottom right, the count of what arrived on its
+corner, beside the prose column, so only the blocks' edges, their `#`, a prompt's time and `{}` and a
+wide code line's last letters pass under it, as the app shell's jump is a 44px control on a phone
+too. Its box takes a finger's 44 points and draws a 28px disc at its right, through a box nobody
+sees, as the top bar's controls do (#s987): in the land14 walk a full line of the prose column in
+wide capitals reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. A
+line that fills the column reaches its content edge, 34px in from the screen's (`main`'s 24px and a
+block's 10px), so the disc, 4px in and 28px wide, starts 2px past it at any width; the count moves
+in to stay on the screen. A tap on a line's end under the box's hidden 16px goes to the jump, a link
+there included. The
+control came back once a tap on it reached the end with Safari's bars collapsed (#s987, the engine's
+`endTop`; land14 had taken it out). Its words give way and its `aria-label`
+keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
+desktop draws the pill as it was (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
+The following-live chip shares the corner, but the control is on only while the page does not
+follow, when the chip draws nothing, so no rule hides it (#s983). The rule that did
+(`#newbadge.on ~ #livechip`) could never be seen: across tall turns arriving while the page
+followed, and scrolls to the top with no input that the follow rule healed, the two were never on
+together, in 656 frames or at any change of either class. The same case holds that: while the page
+follows its tall arrivals, the control is never on.
+
+Two more nits from that walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
 a monospace line scrolls sideways and iOS draws no scroll bar, so it reads as cut mid-word; that is
 the mode's design, and an ellipsis would hide text that scrolls. Wrapping is on by default, where
 nothing is cut at 402px; only the `w` key turns it off (no touch switch), and the choice is stored,
 so a walk that pressed `w` once carries it into later steps. Sideways with the keyboard up, Safari's
-own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured. The
-"↓ N new messages" pill, which covered part of a prompt's title in that walk, keeps its place for
-now: a 44px control at the bottom right was tried, and on an iPhone a tap on it stopped short of the end as
-Safari's bars collapsed under it (#s987).
+own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured.
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one

@@ -131,6 +131,20 @@ Three things are the reader's, and only the reader's:
   #s502) keeps the pin only where it lands at the true end, as a jump to the end would take it. A
   step back from the end of a session whose last turns are short lands within the hold slack, and a
   pin kept there let the tail's converge take the reader straight back to the end.
+  The true end a reader not following acquires is the furthest the offset can go (`furthestTop`), not
+  the box's end (#s989): zoomed in on iOS the document scrolls past the box's end, and a spread at the
+  end of a session moved the offset 119px past it while the visual viewport stayed 80px short of the
+  document's end (iPhone 17 Pro, 1.79). Read against the box's end, the finger that spread acquired
+  the end and the next turn carried a search hit held there off the top. A follower's gaps still read
+  the box's end, which the tail writes, and so do the commanded moves above (a turn step, a jump).
+  Nor does a PINCH acquire the end, wherever it leaves the offset (`pinching`, `pinchAfter`, #s989):
+  with the fingers at the foot of the screen the zoomed view stays on the document's end, and the
+  Simulator walk's spread there read 1px short of the furthest end on its first scroll (scale 1.057).
+  Where the fingers are decides that reach (15 to 44px for a spread high on the screen, 1 at the
+  foot), so only the fingers tell a pinch from a scroll to the end. Two fingers make the gesture a
+  pinch (a touch event with two touches, or iOS's `gesturestart`); a first finger down, a key or a
+  wheel starts another gesture, and the next one-finger scroll to the end acquires it. A follower's
+  pinch is judged as any other move of theirs.
 
 ### 1.7 The position
 
@@ -177,7 +191,10 @@ the page says so with `rescale`), since a pane's lines take height in proportion
 by its line, a pane whose foot alone was in view kept its top 3000px above the view and the reply
 below it went out of sight. It is a fresh layout too (`relaid`), so a clamp near the end, which no
 input of the reader's made, is not added to the placement. A remeasure at the same width (wrapping, a text size) does not
-reflow a record in proportion and keeps the row's line as before. One that
+reflow a record in proportion and keeps the row's line as before, unless the page noted what the
+reader could see before it moved (#s985, `noteReflow`, the transaction's `reflow`): then the first
+thing that begins in sight below the band, a code line where one does, keeps its line (`relined`).
+A wrap step and the app shell's size step take that note. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
@@ -200,7 +217,34 @@ collapse-all, shows its record's head on that line, as before. Without the heigh
 inside an open record, then collapse-all, left the record's head wholly above the view on both pages. A landing the placement folded is held from there
 by its head on the line, its row dropped: judged again at its folded height, the check would want it
 at its old top and the next transaction would put it back there. The app shell's collapse-all is
-pressed outside the transcript, so a landing is still held when the fold is placed.
+pressed outside the transcript, so a landing is still held when the fold is placed. A landing held by
+a row that survives a fold keeps its row, and its record that row's line: when the record opens
+again, the row is put back on the line.
+
+What the reader can see begins below any bar the page lays over the view's top (#s986, `coveredBand`,
+default none). The classic page's fixed top bar covers the view to its bottom edge, and its turn bar
+(`#stickybar`) to the bottom it has where it sticks, counted at every scroll position: in its place
+above the stream it sits above every record, so it hides none, and a band that counted it only while
+stuck changed with the scroll, so a fold under the reader read before a head landing and after it
+could get two answers (the review of 4f087f90). The app shell's turn bar covers the view to the
+bottom it has where it sticks, while it is drawn (a phone hides it): about 31px, not the 52px the
+transcript declares as its `scroll-padding-top`, which leaves a gap below the bar for a landed record
+where a head is in plain sight (the review of d4f13eb3). Each is read from the
+page's layout, never from whether a turn bar is lit: a bar lights from the turn the engine's position
+is in, and a band that followed it would move the anchor that lights it. The band is at most half the
+view, so a short window still has something to hold. Two decisions read it:
+- The capture: an item that ends under the bar is no anchor, and the descent refines while the thing
+  held straddles the band's edge. Held by a record under the bar, a change to it moved what the reader
+  was looking at: in hd-replay's #s977 walk (iPhone 17 Pro, classic page) expand-all opened a question
+  card under the bar, and the record below it went from 120 to 238. Every top the anchor records is
+  still measured from the view's own top, where the placement writes it; the band moves only which item
+  and row are picked.
+- The fold: "above the view" in `held` is above the band's edge. A record folded to end under the bar
+  is as far out of sight as one folded wholly above the view; kept at its old top, its head sat hidden
+  under the bar. It must also have lost at least as much as lay above the band's edge.
+The width rescale (`rescaled`) still scales only a share above the view's own top: what lies under the
+bar is laid out where the view measures it, and a row that begins there keeps its line.
+`headLine` is not the band: it lies below it, and a record between the bar and the line is in sight.
 
 ### 1.8 The tail
 
@@ -297,7 +341,10 @@ both surfaces unless named otherwise):
   (#176), `scenario_a_growth_in_a_visible_records_head_holds_it` (#178), `scenario_a_growth_around_the_run_displaces_the_reader`
   (#140 step 4), `scenario_a_landing_holds_through_a_growth_above_it`,
   `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader),
-  `scenario_collapse_all_after_reopening_inside_a_nested_record` (#s979: a landing folded under the reader, held on the line).
+  `scenario_collapse_all_after_reopening_inside_a_nested_record` (#s979: a landing folded under the reader, held on the line),
+  `scenario_collapse_all_after_a_deep_link_into_a_nested_record` (the review of #s979: a landing held by a row keeps its line),
+  `scenario_expand_all_keeps_the_record_below_one_under_the_bar` and
+  `scenario_collapse_all_folds_a_record_to_end_under_the_bar` (#s986: what lies under a bar over the view's top is out of sight).
 - I9 — `scenario_holds_when_unpinned`, `scenario_unpinned_inside_an_open_turn_holds_to_the_pixel`,
   `scenario_growth_above_the_reader_in_the_same_turn_holds`, `scenario_learning_heights_only_grows_the_page` (#184).
 - I10 — `scenario_a_long_jump_lands_on_content` (#191), `scenario_deep_jump_then_page_and_step`, `scenario_step_and_page`.
@@ -489,7 +536,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
-  if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
+  if reflow: P0 = relined(P0, reflow)   // the first line in sight before the step keeps its line (#s985)
+  else if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191
@@ -575,8 +623,9 @@ the tail waited for good, #s431), and while it lasts:
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
   waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
-  classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), while
-  the app shell keeps its own copy in `Viewport`; on the classic page it is held by
+  classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), and
+  since #s984 the app shell asks the engine for it too, in place of its own copy in `Viewport`, whose
+  test is whether a finger landed in the transcript; on the classic page it is held by
   `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (its
   first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit`, #s961). There the
   frame is the window, which hears every touch, so `touchGlide` is the page's test of a touch's
@@ -591,8 +640,10 @@ the tail waited for good, #s431), and while it lasts:
   same test, put once to each finger where it lands, decides which fingers the glide counts (#s960):
   a finger resting on the turn list held a glide another finger had begun on the transcript until it
   lifted too, long after the view was still
-  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`). Both
-  glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
+  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`); on the app shell
+  a thumb resting on the session list did the same until #s984
+  (`a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_glide`). Stillness is
+  timed with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides
   with a turn against them on 1.344.0, none after).
@@ -852,9 +903,18 @@ either way is the browser's own rounding of where that end is (iOS kept 178288 o
 178289), so nothing is written there. `maxTop` is `scrollHeight − clientHeight` on an
 element, but the document on iOS scrolls by `innerHeight`, measured on iOS 27: zoomed out below 1
 723px against the box's 714 (a write at the box's end went 9px past it), zoomed in 237 against
-292, and with the keyboard up sideways 223. A desktop's `innerHeight` holds a horizontal scrollbar
-the box does not, so the box's height, or the visual viewport's where that is taller, bounds it.
-`clientHeight` stays the box's, so the gaps, the tail and the follow verdicts read as they did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
+292, with the keyboard up sideways 223, and with Safari's bars collapsed 754 against 714 upright
+and 402 against 292 sideways (#s987). A desktop's `innerHeight` holds a horizontal scrollbar the box
+does not, so the box's height bounds it, or the visual viewport's where that is taller by more than
+a pixel: zoomed out below 1, or where no scrollbar takes room (the window no wider than the box), the
+browser's bars collapsed. Where one does take room the box decides at scale 1: Chrome's visual
+viewport holds no scrollbar (one on the document: box 742, visual viewport 742, `innerHeight` 757),
+and one that did would end the document a scrollbar short.
+`clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read the nearer
+of the two ends, `endTop()`: the box's, or the frame's where iOS ends the document first (#s987: with
+the bars collapsed the box's end lay 40px past any scroll, the page read a gap of 40 at the true end,
+stopped following and offered the jump to the end again). Where the frame's end lies past the box's
+(zoomed in, the keyboard up) the box's still decides, as it did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
 or the assignment; the frames' `scrollBy` goes, so the frame has one write and the "one
 `frame.scrollTo(` site" pin means what it says. The inventory also covers the write forms a grep for
 `scrollTo`/`scrollBy`/`scrollTop =` misses: `.scroll(`, `location.hash =` (the browser scrolls the

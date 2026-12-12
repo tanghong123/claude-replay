@@ -2309,6 +2309,23 @@
     // the fixed top bar: at 0 its head sat under the bar. `GOTO_Y` is assigned further down this
     // file, so a call before then reads the view's top.
     headLine() { return GOTO_Y || 0; }
+    // #s985: one row of a code pane (`CLASSIC_ROWS`), the line a wrap step holds.
+    lineSelector() { return ".nrow"; }
+    // #s986: the fixed top bar covers the view down to its bottom edge, and the turn bar stuck under
+    // it (`#stickybar`, sticky at the top bar's height) down to its own: what lies under them is out
+    // of the reader's sight, so no anchor is there, and a record folded to end there lands at
+    // `headLine`. Read from their boxes, never from whether the turn bar is lit: it lights from the
+    // turn the reader is in, and a band that followed it would move the anchor that lights it. The
+    // turn bar counts to the bottom it has where it sticks, wherever it is: in its place above the
+    // stream it lies above every record and hides none, and a band that counted it only while stuck
+    // changed with the scroll, so a fold judged before a head landing and after it could get two
+    // answers (the review of 4f087f90).
+    coveredBand() {
+      var bar = $("topbar"), turn = $("stickybar");
+      var edge = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      var r = turn ? turn.getBoundingClientRect() : null;
+      return r && r.height > 0 ? Math.max(edge, (parseFloat(getComputedStyle(turn).top) || 0) + r.height) : edge;
+    }
   })({
     frame: shared.documentFrame(),
     // The viewport trace's stored switch (#192), read here so the shared engine touches no store.
@@ -2393,7 +2410,15 @@
       badge.classList.remove("on");
       return;
     }
-    badge.textContent = want;
+    // One line, its count and words in spans of their own, so its text reads as before and a
+    // desktop draws it as before; on a phone the words give way and the count sits on the
+    // control's corner (#s976), and its name keeps the words.
+    var line = el("span", "nb-t", "↓ ");
+    if (newCount) line.appendChild(el("span", "nb-n", String(newCount)));
+    line.appendChild(el("span", "nb-w", newCount ? " new message" + (newCount === 1 ? "" : "s") : "Jump to bottom"));
+    badge.textContent = "";
+    badge.appendChild(line);
+    badge.setAttribute("aria-label", want.slice(2));
     badge.classList.add("on");
   }
   function showNew(n) {
@@ -2923,7 +2948,9 @@
     document.body.classList.toggle("wrap-code", on);
     refreshCode();
   }
-  function setWrap(on) { applyWrap(on); saveReading(); }
+  // #s985: wrapping reflows every pane out of proportion to its size, so the engine is told what the
+  // reader could see before the lines move (`noteReflow`), and that keeps its line.
+  function setWrap(on) { var note = vw.noteReflow(); applyWrap(on); saveReading(); vw.reflowed(note); }
 
   // ── #173 the per-block reading override ──────────────────────────────────────────
   // A pane's own A−/A+/wrap moves THAT BLOCK and nothing else, EPHEMERALLY: in memory,
@@ -2993,7 +3020,9 @@
     if (!o) return;
     var next = !wrapOf(o);
     if (next === wrap) delete o.wrap; else o.wrap = next;
+    var note = vw.noteReflow();
     codeSettled(node);
+    vw.reflowed(note);
   }
   function applyWide(on) {
     wide = on;

@@ -249,6 +249,48 @@ fn retry_note(v: &Value, injected: Injected, s: &str, m: Message) -> Message {
     }
 }
 
+/// The text a client note draws in place of its `content` (#s997, Hong's choice on #s998, "Show
+/// the text the agent was sent"): the record's `ownNoteText` (client 2.1.345), the text the model
+/// is SENT in place of `content`, cleaned as `content` is (caveats stripped, trimmed), on an
+/// `isMeta` record flagged `turnCompanion`. `None` keeps `content`: no such key, not a string, or
+/// empty once cleaned. Only the drawn text: which note a record is stays read from `content` and
+/// its own keys (`retry_ids`, `refused_note`).
+fn sent_note_text(v: &Value, injected: Injected) -> Option<String> {
+    if injected != Injected::Meta || v.get("turnCompanion").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let cleaned = strip_caveat(v.get("ownNoteText")?.as_str()?);
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+/// A note `m`, already classified from the record's `content`, drawing the text the agent was
+/// sent (`sent_note_text`) instead: a plain note, a retry note (#s500) or a stopped reply's note
+/// (#s378). Anything else is `m` as it was.
+fn drawn_as_sent(v: &Value, injected: Injected, m: Message) -> Message {
+    let Some(sent) = sent_note_text(v, injected) else {
+        return m;
+    };
+    match m {
+        Message::SystemNote {
+            kind: NoteKind::Plain,
+            ..
+        } => Message::SystemNote {
+            text: sent,
+            kind: NoteKind::Plain,
+        },
+        Message::RetryNote { ids, .. } => Message::RetryNote { ids, text: sent },
+        Message::RefusedNote {
+            id, kept_nothing, ..
+        } => Message::RefusedNote {
+            id,
+            text: sent,
+            kept_nothing,
+        },
+        m => m,
+    }
+}
+
 /// The records a note withdraws, when it is a retry note (#s500): an `isMeta` record with
 /// `retractedMessageUuids` whose string content `s` is a plain note, and which names no stopped
 /// reply (with `refusedMessageId` it is that reply's note, #s378). Both parse paths ask this one
@@ -1565,11 +1607,45 @@ const SYSTEM_SUBTYPES_KNOWN: &[&str] = &[
 /// aries-black, with this content every time: a self-closing marker the client tells the MODEL,
 /// which carries nothing a reader wrote or the agent did. So nothing is drawn, as for
 /// `sandbox_instructions` and `instructions`. The type is a generic envelope, so it is NOT in `ATTACHMENT_TYPES_KNOWN`: the
-/// attachment arm claims a record only when its content is exactly this marker, and any other
-/// content under the type still reaches the unknown sweep. REVISIT (a RENDER question for the
-/// owner): a content other than this marker, or the record in a main transcript with something a
-/// reader would want named.
+/// attachment arm claims a record only when its content is exactly this marker, or the time-gap
+/// sentence below (`is_time_gap_reminder`), and any other content under the type still reaches the
+/// unknown sweep. REVISIT (a RENDER question for the owner): a content other than these two, or
+/// the record in a main transcript with something a reader would want named.
 const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
+
+/// #s991 (clients 2.1.340 to 2.1.345): the second content a `critical_system_reminder` carries,
+/// one fixed client sentence, "N minutes passed between your tool call and these results. The
+/// current time is N minutes later than when you made the call." The record is
+/// `{type, onlyAsSystemMessage: true, content}` (`onlyAsSystemMessage` is new on this attachment;
+/// the marker's records have no such key), with `rendered` and `renderedRole: system` as for the
+/// marker. Measured on diablo, 2026-12-11, by structure only: 25 records in 6 transcripts, main
+/// sessions and sub-agents, N from 5 to 16 and the two numbers always equal. Every one follows the
+/// user record holding one `tool_result` (at times after `queued_command` attachments), at the
+/// same timestamp, always of a Bash call, and the time between the call's record and its result's
+/// record was N to N+1.5 minutes: the client telling the MODEL a call took that long. Claimed as
+/// known and drawn nothing, for now: whether a card shows the wait is the owner's question (#s994;
+/// #s993 draws it once he chooses), and the timestamps of the call and its result give the same
+/// time for every call. Keyed on the whole sentence, any whole numbers, `minute` or `minutes`, so
+/// any other wording under the type still reaches the sweep.
+fn is_time_gap_reminder(content: &str) -> bool {
+    // "<n> minute <rest>" or "<n> minutes <rest>", n one or more ASCII digits; either unit is taken
+    // with any number.
+    fn minutes(s: &str) -> Option<&str> {
+        let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let rest = &s[digits..];
+        rest.strip_prefix(" minutes ")
+            .or_else(|| rest.strip_prefix(" minute "))
+    }
+    minutes(content)
+        .and_then(|s| {
+            s.strip_prefix("passed between your tool call and these results. The current time is ")
+        })
+        .and_then(minutes)
+        == Some("later than when you made the call.")
+}
 
 /// `attachment.type`s met in the corpus (census, 2026-09-20: 39). Most are bookkeeping —
 /// `total_tokens_reminder` alone occurs 1,515 times in one session — and the handful that
@@ -1972,13 +2048,41 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // Measured 2026-11-24 on denali: ONE record, a withdrawn-reply note in a sub-agent
             // (2.1.331); the #s500 note on hong-devserver (2.1.325) had none.
             // Unread: the notes are read by their text and their own keys (`Block::Withdrawn`,
-            // `Block::SafetyStop`), and this changes nothing a reader needs. `ownNoteText` is left
-            // out of this census, so it reports as its own row. REVISIT: (1) the key on a record
-            // that is not `isMeta`, or on another record type; (2) `ownNoteText`: whether the note
-            // should draw that text rather than the placeholder is a RENDER question for the
-            // owner, queued with counts and client version, never decided here; (3) the key on a
-            // note the adapter does not recognise (a new kind of client note).
+            // `Block::SafetyStop`), and this changes nothing a reader needs. Its sibling
+            // `ownNoteText` is listed below since #s992, which measured it on a note without this
+            // key, and is READ since #s997: a note draws it in place of its `content`, this key or
+            // not. REVISIT: (1) the key on a record that is not `isMeta`, or on another record
+            // type; (2) `ownNoteText` beside it, never yet measured: the note would draw that text
+            // rather than the placeholder by Hong's choice on #s998, still recognised from its
+            // `content`, and the first such record is worth a look that the two belong together;
+            // (3) the key on a note the adapter does not recognise (a new kind of client note).
             "ownNote",
+            // #s992 (client 2.1.345): a string on the client's nudge after a background task's
+            // update (`isMeta`, `turnCompanion`, NO `ownNote`), the text the model is SENT in place
+            // of the record's `content`. Measured 2026-12-11 on diablo: 258 nudges in 5 main
+            // sessions, all 2.1.345, each `content` the same 642 characters ("About the update
+            // above only: …") and each `ownNoteText` the same 848, the same nudge with one more
+            // sentence before its last ("They may read only your last message, so if you do write,
+            // end by asking again, in full and with its reasons, for any decision that you asked
+            // them for and still need, but do not repeat offers of extra work."). The sessions'
+            // `api-request-blob` records, each one message as sent: 294 hold the nudge, every one
+            // the longer text, none the shorter; the 55 of a 2.1.339 to 2.1.341 session hold the
+            // shorter, as those clients wrote no `ownNoteText`. The 2.1.345 and 2.1.346 binaries
+            // carry the extra sentence as a constant of its own (2.1.341's does not), so the
+            // client assembles the longer text. Read-back (a resume) is not measured.
+            // READ since #s997, by Hong's choice on #s998 ("Show the text the agent was sent"):
+            // on an `isMeta` record flagged `turnCompanion`, a string that is not empty once
+            // cleaned as `content` is (`sent_note_text`) is drawn in place of `content` on the
+            // note's result line, and inside the mark of a withdrawn reply (#s500) or a stopped
+            // one (#s378) when the note is that. Only the drawn text: which note a record is stays
+            // read from `content` and its own keys, and a record without the key draws `content`
+            // as before. REVISIT: (1) a value that is not the nudge plus that sentence, or that
+            // varies between notes; (2) the key on a note other than this nudge, or beside `ownNote`
+            // (the PermissionDenied note #s685 read it on), which draws it by the same rule; (3) a
+            // transcript read back whose next request carries the shorter text; (4) the key on a
+            // record without `turnCompanion`, or whose `content` is not a string, which still draws
+            // `content`.
+            "ownNoteText",
             // #s374 (clients 2.1.308 to 2.1.318): three parallel lists on a task notification the
             // client hands a SUB-AGENT (`isMeta`, `origin.kind: "task-notification"`, its text a
             // `<task-notification>` element): per notice joined into the record, its length, whether
@@ -2588,6 +2692,16 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // prose with no mark; (3) such a record with more than one text block, whose first
             // alone goes under the mark.
             "refusedMessageId",
+            // #s1009 (client 2.1.335): beside `refusedMessageId` on that synthetic record, the id
+            // of the model that refused, which the record's own `message.model` ("<synthetic>")
+            // does not give. Measured 2026-12-12 on diablo, with `--unknown --since 7d` over 537
+            // transcripts: 2 records in one session, both "claude-opus-5-5", category
+            // "reasoning_extraction". On both, the record's text names the same model by its
+            // display name, twice, and that text is what the page folds under the mark (#s470).
+            // Unread. REVISIT: (1) a record whose text no longer names the model, where the mark
+            // could name it from this key, a RENDER question for the owner; (2) the key on a record
+            // that is not such a synthetic refusal.
+            "refusingModel",
             // #s499 (client 2.1.325): a string on every assistant record, who wrote it. Measured
             // 2026-11-15 on hong-devserver: about 33,000 records in 164 transcripts, main sessions
             // and sub-agents; "model" on every real answer, "other" on 4 records in 3 sessions,
@@ -2627,9 +2741,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // names another session than its `sessionId` is priced there and timed there, never
             // here (the monitor had priced the copies in both sessions and summed them per
             // project). The record is still drawn. `forkedFrom`, written beside it on a fork or
-            // branch, was met on a branch and is in this census (#s854) under the three record
-            // types measured carrying it — `attachment`, `user` and `system`, not this one, so a
-            // copy marker on a REPLY would still report. That the client writes it on a fork as
+            // branch, was met on a branch and is in this census (#s854), on `attachment`, `user`
+            // and `system` first and, since #s1005, on this type too, measured on copied replies
+            // (below). That the client writes it on a fork as
             // well as a branch, read from its code here, is also why `fork_origin` may ask it
             // before the `derived-from` entries: on a plain fork the two name the same session.
             // REVISIT: (1) a value naming a session the transcript does not derive from (no
@@ -2638,6 +2752,27 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // record type; (4) a copy whose `sessionId` is not rewritten (equal to the key), which
             // the fold would count here again.
             "requestSessionId",
+            // #s1005 (first met on a record of client 2.1.345): the `/branch` copy marker of #s854
+            // (its first measurement is on `attachment`), now on copied replies too, the same
+            // `{sessionId, messageUuid}`. Measured 2026-12-12 on denali over every main-session
+            // transcript: 10 branch transcripts in 9 projects carry it, each opening with a
+            // history-suppression record (cause `fork_inherit`), all ten parents on that box; 9 of
+            // them carry it on replies, 1,627 assistant records, and the 10th only on other copies.
+            // On all 1,627 `requestSessionId` is present and names the same session as
+            // `forkedFrom.sessionId`, and the record's `sessionId` is rewritten to the branch; no
+            // reply the branch made itself carries either. A copy keeps the parent's record whole,
+            // its `version` included, so the version a scan meets first is the copied record's, not
+            // the release that began copying replies. Whether the 2.1.337 branch of #s854 (17
+            // copies, no reply among them) had no reply to copy or came from a client that copied
+            // none is unmeasured. Unread: `copied_reply` in the metrics fold already prices each
+            // of these replies in the parent through `requestSessionId` (#s683), and the head probe
+            // (`discover::fork_origin`) reads the key on a record of any type. REVISIT: (1) a reply
+            // carrying it with no `requestSessionId` (nor `session_id`), or with the two naming
+            // different sessions: the fold would price the copy here as well as in the parent, so
+            // `copied_reply` would need to read this key; (2) a reply whose `sessionId` equals
+            // `forkedFrom.sessionId`, a copy left unrewritten; (3) the key on a reply the branch
+            // made itself, its message id absent from the parent.
+            "forkedFrom",
             // #s922 (client 2.1.339): `true` on the reply that closes a turn the client opened
             // by itself, when the agent had nothing to say. Measured 2026-12-08: 95 records in 8
             // main sessions on hong-devserver, 187 in 6 on denali; none on a sub-agent record,
@@ -2686,7 +2821,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // such record inside the 64 KB head, which on a branch is the only name of the parent
             // in reach, since its `derived-from` records sit past it. `messageUuid` is unread.
             // REVISIT if it ever names a session other than the one the record's `derived-from`
-            // calls its branch parent, or if a fork's records carry it too.
+            // calls its branch parent, or if a fork's records carry it too. #s1005 met it on
+            // copied replies as well (the `assistant` arm), in branch transcripts only, so the
+            // question of a fork stands.
             "forkedFrom",
         ],
     ),
@@ -4030,6 +4167,35 @@ const GLOB_SHAPE: &[&str] = &[
     "totalMatches",
     "truncated",
 ];
+/// Every key a Claude Edit result carrying `nearbyLines` was met with (#s1007, client 2.1.346).
+/// Measured on diablo on 2026-12-12, over the 23 transcripts that carry it. It was on 287 of that
+/// client's 419 Edit results, always beside `contentNotInModelContext: true` (#290: the edit's
+/// content was kept out of the model's context), and twice beside `staleRecovered`.
+///
+/// It is a string, and what the model was shown of the file in place of its content. It holds:
+/// - a header line from the client;
+/// - the file's first three lines, numbered as `cat -n` numbers them;
+/// - a `...` line;
+/// - the numbered lines around the edit.
+///
+/// On every one of the 287 it is the tail of the result text, word for word. That text opens with
+/// the success line, so it reads as Edit's boilerplate (`is_boilerplate`), and the card draws the
+/// edit from `structuredPatch` as before. The lines around the edit are the diff's own lines, and
+/// the file's head says nothing about the edit, so nothing is drawn for it. REVISIT if it is ever
+/// met outside the result text, or on a result that is not an Edit (it is known in this shape
+/// only, so either is reported).
+const EDIT_NEARBY_LINES_SHAPE: &[&str] = &[
+    "contentNotInModelContext",
+    "filePath",
+    "nearbyLines",
+    "newString",
+    "oldString",
+    "originalFile",
+    "replaceAll",
+    "staleRecovered",
+    "structuredPatch",
+    "userModified",
+];
 
 /// Every key an Artifact create-from-type result was met with (#306, client 2.1.280). Since client
 /// 2.1.296 a create can also end with `init_references` and `after_quickstart` (#s152, the one such
@@ -4432,6 +4598,8 @@ const CRON_CREATE_SHAPE: &[&str] = &[
 const SEND_UNCONFIRMED_SHAPE: &[&str] = &["delivery", "message", "success"];
 
 const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
+    // #s1007: an Edit's `nearbyLines`, the tail of its own result text (`EDIT_NEARBY_LINES_SHAPE`).
+    ("nearbyLines", EDIT_NEARBY_LINES_SHAPE),
     // CronCreate returns `{id, humanSchedule, recurring, durable}` and CronDelete `{id}` alone; the
     // result text already states the job id, its schedule in words, whether it recurs and whether
     // it is session-only.
@@ -5827,8 +5995,9 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             // becomes a structural `ToolExecution` status. FAILURES ONLY: this format's
             // success is the key's absence, not a recorded word (see the decoder's #26
             // note), and a success badge on every tool would be noise the presenters
-            // deliberately drop. Exit code and duration genuinely are not in this format
-            // and stay `None` rather than be invented. Guarded: a status a richer record
+            // deliberately drop. Exit code genuinely is not in this format and stays `None`
+            // rather than be invented; the duration is the fold's, read from the call's and the
+            // result's timestamps (#s993, `time_call`). Guarded: a status a richer record
             // already set is never stomped.
             if is_error == Some(true) {
                 let e = execution.get_or_insert(ToolExecution {
@@ -6628,7 +6797,9 @@ fn decode_record(
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
-                    msgs.push(retry_note(v, injected, s, refused_note(v, injected, m)));
+                    let m = retry_note(v, injected, s, refused_note(v, injected, m));
+                    // #s997: recognised from `content`, drawn as the agent was sent it.
+                    msgs.push(drawn_as_sent(v, injected, m));
                 }
             } else if let Some(arr) = content.as_array() {
                 let fallback = (injected == Injected::No)
@@ -6931,10 +7102,12 @@ fn decode_record(
                 msgs.push(Message::Attachment(att));
             } else if a.and_then(|a| a.get("type")).and_then(Value::as_str)
                 == Some("critical_system_reminder")
-                && a.and_then(|a| a.get("content")).and_then(Value::as_str)
-                    == Some(CRITICAL_REMINDER_MARKER)
+                && a.and_then(|a| a.get("content"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c == CRITICAL_REMINDER_MARKER || is_time_gap_reminder(c))
             {
-                // #s452: the marker measured, addressed to the model. Nothing drawn, nothing
+                // #s452: the marker measured, addressed to the model; #s991: the client's note that
+                // a tool call's results came minutes after the call. Nothing drawn, nothing
                 // reported; another content under the type falls through to the sweep below.
             } else {
                 // #264: an attachment of a type nothing above claimed. Most attachment types
@@ -7989,7 +8162,35 @@ pub(crate) const CLAUDE_SHAPING: Shaping = Shaping {
     join_result: apply_result,
     keep_orphan: claude_keep_orphan,
     finish_turns: claude_finish,
+    time_call: Some(time_call),
 };
+
+/// Claude's shaping for the Qoder CLI and the QoderWork family, which write Claude's format: their
+/// calls are not timed from their timestamps (#s993), since the owner's choice (#s994) named
+/// Claude's calls and their timestamps were not measured for it.
+pub(crate) const QODER_SHAPING: Shaping = Shaping {
+    time_call: None,
+    ..CLAUDE_SHAPING
+};
+
+/// #s993 (Hong's choice on #s994): a Claude call's time, read from its record's timestamp and its
+/// result record's ([`call_duration`]), wall-clock, so a wait for a permission prompt is in it. The
+/// format records no run time of its own. The first result's time is kept.
+fn time_call(block: &mut Block, duration: ToolDuration) {
+    if let Block::ToolUse { execution, .. } = block {
+        let e = execution.get_or_insert(ToolExecution {
+            status: None,
+            exit_code: None,
+            duration: None,
+            outside_sandbox: false,
+            hidden_failure: None,
+            stop_timing_unknown: false,
+        });
+        if e.duration.is_none() {
+            e.duration = Some(duration);
+        }
+    }
+}
 
 /// Build blocks in order, streaming one line at a time. Nothing is dropped
 /// or truncated. A `tool_use` is emitted immediately with an empty result; its
@@ -8019,6 +8220,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut stamped = 0usize;
     // tool_use id -> index of its ToolUse block in `out`, for result back-patching.
     let mut tool_slot: HashMap<String, BlockIndex> = HashMap::new();
+    // #s993 mirror: the time of the line each call was made on, by its id.
+    let mut call_ts: HashMap<String, EpochSeconds> = HashMap::new();
     // The session's cwd (from the transcript) — tool targets are shown relative to
     // it. CC records it on every event, so it's set from the first line, before any
     // tool_use; fall back to "" (absolute paths) if a tool_use somehow precedes it.
@@ -8200,6 +8403,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             let name = blk.get("name").and_then(Value::as_str).unwrap_or("tool");
                             let id = blk.get("id").and_then(Value::as_str).unwrap_or("");
                             tool_slot.insert(id.to_string(), out.len());
+                            if !id.is_empty() {
+                                match ev_ts {
+                                    Some(at) => call_ts.insert(id.to_string(), at),
+                                    None => call_ts.remove(id),
+                                };
+                            }
                             out.push(Block::ToolUse {
                                 name: name.to_string(),
                                 target: String::new(),
@@ -8260,6 +8469,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             stop_timing_unknown: false,
                                         });
                                     }
+                                }
+                                // #s993 mirror: the call's time.
+                                if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts) {
+                                    time_call(&mut out[idx], d);
                                 }
                             }
                         }
@@ -8325,6 +8538,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             }
                             if !id.is_empty() {
                                 tool_slot.insert(id.to_string(), idx);
+                                match ev_ts {
+                                    Some(at) => call_ts.insert(id.to_string(), at),
+                                    None => call_ts.remove(id),
+                                };
                             }
                             // #16 mirror: ExitPlanMode's inline plan surfaces as a
                             // plan attachment right after the call block.
@@ -8538,7 +8755,15 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         // Nested into its `Skill` block above — no loose result block.
                     } else if injected {
                         let before = out.len();
-                        push_injected(s, &mut out);
+                        // #s997 mirror: a note draws the text the agent was sent; a skill body
+                        // that found no block to nest into, and a note with nothing in its
+                        // `content`, stay as they were.
+                        match sent_note_text(&v, injection)
+                            .filter(|_| !is_skill_body(s) && !strip_caveat(s).trim().is_empty())
+                        {
+                            Some(sent) => out.push(Block::ToolResult(sent)),
+                            None => push_injected(s, &mut out),
+                        }
                         // #s378 mirror: the note naming a stopped reply this parse met is its mark,
                         // and so is one saying the client kept nothing of it (#s843).
                         let named = (injection == Injected::Meta)
@@ -8669,6 +8894,11 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             .unwrap_or(false),
                                     );
                                     apply_result(&mut out[idx], &txt, &tur, is_error);
+                                    // #s993 mirror: the call's time.
+                                    if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts)
+                                    {
+                                        time_call(&mut out[idx], d);
+                                    }
                                     // #s594 mirror: a call refused before it ran.
                                     if let Some(words) =
                                         declined_before_run(&v, &txt, tool_results(arr))
@@ -10442,6 +10672,183 @@ mod tests {
             }),
             "the recorded failure is a structural fact"
         );
+    }
+
+    /// #s993 (Hong's choice on #s994): every Claude call carries its time, read from its record's
+    /// `timestamp` and its result record's, wall-clock (a wait for a permission prompt included),
+    /// as a Codex call carries the duration its rollout records. Held on the streaming path and
+    /// on the frozen reference alike. Each case's calls are Bash commands named by their command.
+    #[test]
+    fn a_claude_call_carries_its_time_from_its_result() {
+        fn timed(jsonl: &str) -> Vec<(String, Option<ToolDuration>)> {
+            fn walk(blocks: &[Block], out: &mut Vec<(String, Option<ToolDuration>)>) {
+                for b in blocks {
+                    match b {
+                        Block::ToolUse {
+                            target, execution, ..
+                        } => out.push((target.clone(), execution.and_then(|e| e.duration))),
+                        Block::Thinking { tools, .. } => walk(tools, out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut streamed = Vec::new();
+            walk(
+                &replay(&tokenize(jsonl.lines()), &mut Vec::new(), &CLAUDE_SHAPING),
+                &mut streamed,
+            );
+            let mut reference = Vec::new();
+            walk(&parse_main(jsonl.lines(), &mut Vec::new()), &mut reference);
+            assert_eq!(streamed, reference, "both paths agree for:\n{jsonl}");
+            streamed
+        }
+        let call = |id: &str, at: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": "Bash",
+                "input": {"command": id}}]}})
+            .to_string()
+        };
+        let result = |id: &str, at: &str| {
+            serde_json::json!({"type": "user", "timestamp": at, "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}})
+            .to_string()
+        };
+        let secs = |secs: u64, nanos: u32| Some(ToolDuration { secs, nanos });
+        let prompt = r#"{"type":"user","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"count the terns"}}"#;
+
+        // A call and its result 754 s apart, and one 1.2 s apart (whole milliseconds, not the
+        // float difference of two epoch times).
+        let lines = [
+            prompt.to_string(),
+            call("long", "2026-12-11T10:00:00.000Z"),
+            result("long", "2026-12-11T10:12:34.000Z"),
+            call("short", "2026-12-11T10:13:00.300Z"),
+            result("short", "2026-12-11T10:13:01.500Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("long".to_string(), secs(754, 0)),
+                ("short".to_string(), secs(1, 200_000_000)),
+            ]
+        );
+
+        // Parallel calls: one reply's calls are written one record each, and each pairs with its
+        // own result, whatever order the results come back in.
+        let lines = [
+            prompt.to_string(),
+            call("p1", "2026-12-11T10:00:00.000Z"),
+            call("p2", "2026-12-11T10:00:00.100Z"),
+            result("p2", "2026-12-11T10:00:03.100Z"),
+            result("p1", "2026-12-11T10:00:05.250Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("p1".to_string(), secs(5, 250_000_000)),
+                ("p2".to_string(), secs(3, 0)),
+            ]
+        );
+
+        // The client's request log repeats a call's id, with no timestamp: it pairs nothing and
+        // changes nothing.
+        let blob_call = r#"{"type":"api-request-blob","sessionId":"s","hash":"h1","message":{"role":"assistant","content":[{"type":"tool_use","id":"long","name":"Bash","input":{"command":"long"}}]}}"#;
+        let blob_result = r#"{"type":"api-request-blob","sessionId":"s","hash":"h2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"long","content":"ok"}]}}"#;
+        let lines = [
+            prompt.to_string(),
+            call("long", "2026-12-11T10:00:00.000Z"),
+            blob_call.to_string(),
+            blob_result.to_string(),
+            result("long", "2026-12-11T10:12:34.000Z"),
+            blob_call.to_string(),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![("long".to_string(), secs(754, 0))]
+        );
+
+        // No time: a call with no result yet, a result stamped before its call, a result with no
+        // timestamp, and a call and result in one record (a server-side consult's is so written,
+        // and a zero interval says nothing).
+        let untimed = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"bare","content":"ok"}]}}"#;
+        let lines = [
+            prompt.to_string(),
+            call("back", "2026-12-11T10:00:10.000Z"),
+            result("back", "2026-12-11T10:00:05.000Z"),
+            call("bare", "2026-12-11T10:00:20.000Z"),
+            untimed.to_string(),
+            call("same", "2026-12-11T10:00:30.000Z"),
+            result("same", "2026-12-11T10:00:30.000Z"),
+            call("open", "2026-12-11T10:00:40.000Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("back".to_string(), None),
+                ("bare".to_string(), None),
+                ("same".to_string(), None),
+                ("open".to_string(), None),
+            ]
+        );
+        let consult = r#"{"type":"assistant","timestamp":"2026-12-11T10:00:50.000Z","message":{"role":"assistant","content":[{"type":"server_tool_use","id":"srv_1","name":"advisor","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv_1","content":{"type":"advisor_redacted_result","encrypted_content":"AAAA"}}]}}"#;
+        let blocks = replay(
+            &tokenize([prompt, consult].into_iter()),
+            &mut Vec::new(),
+            &CLAUDE_SHAPING,
+        );
+        let mut consults = Vec::new();
+        for b in &blocks {
+            match b {
+                Block::ToolUse { execution, .. } => consults.push(*execution),
+                Block::Thinking { tools, .. } => {
+                    for t in tools {
+                        if let Block::ToolUse { execution, .. } = t {
+                            consults.push(*execution);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(consults, vec![None], "{blocks:?}");
+    }
+
+    /// #s993: the time is Claude's alone. The QoderWork family reads Claude's format but was not
+    /// part of the choice, so a call of theirs carries no time from its timestamps.
+    #[test]
+    fn the_qoderwork_family_s_calls_carry_no_time_from_their_timestamps() {
+        let jsonl = concat!(
+            r#"{"type":"user","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#,
+            "\n",
+            r#"{"type":"user","timestamp":"2026-12-11T10:12:34.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"The file /w/tern.rs has been updated."}]}}"#,
+            "\n",
+        );
+        let edit = |adapter: &dyn TranscriptAdapter| {
+            replay(&tokenize(jsonl.lines()), &mut Vec::new(), adapter.shaping())
+                .into_iter()
+                .find_map(|b| match b {
+                    Block::ToolUse { execution, .. } => Some(execution),
+                    _ => None,
+                })
+                .expect("the edit")
+        };
+        assert_eq!(
+            edit(&crate::adapters::ClaudeAdapter).and_then(|e| e.duration),
+            Some(ToolDuration {
+                secs: 754,
+                nanos: 0
+            }),
+            "Claude's own"
+        );
+        for family in [
+            &crate::adapters::QoderAdapter as &dyn TranscriptAdapter,
+            &crate::adapters::QoderWorkAdapter,
+            &crate::adapters::QwenworkAdapter,
+        ] {
+            assert_eq!(edit(family), None, "{:?}'s", family.agent());
+        }
     }
 
     /// #s805 (Hong's choice on #s804): a SendMessage whose result says `success: false` is a
@@ -13332,11 +13739,38 @@ mod tests {
         );
     }
 
-    /// #s854: the `forkedFrom` copy marker client 2.1.337's `/branch` writes is known on each
-    /// record type measured carrying it — `user`, `system` and `attachment` — and a key the census
-    /// does not hold beside it still is. Removing `forkedFrom` from any of those three arms turns
-    /// this red, which was checked by doing it rather than claimed. The made-up keys are named for
-    /// this case alone, since the report is process-global and other cases filter it.
+    /// #s1009: `refusingModel`, which client 2.1.335 writes beside `refusedMessageId` on its
+    /// synthetic refusal error record, is known, and a key the census does not hold beside it still
+    /// is reported. Removing it from the assistant arm of the census turns this red. The made-up
+    /// key is named for this case alone, since the report is process-global and other cases
+    /// filter it.
+    #[test]
+    fn a_refusing_model_on_the_synthetic_refusal_is_known() {
+        unknown_watch_keys(true);
+        let jsonl = r##"
+{"type":"user","version":"2.1.335","sessionId":"s-s1009","uuid":"u1","timestamp":"2026-12-03T01:00:01.000Z","message":{"role":"user","content":"count the petrel burrows"}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s1009","uuid":"a1","parentUuid":"u1","madeBy":"model","timestamp":"2026-12-03T01:00:02.000Z","message":{"id":"msg_r1","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"category":"reasoning_extraction"},"usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"thinking","thinking":"","signature":"sig"}]}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s1009","uuid":"a2","parentUuid":"a1","madeBy":"model","isApiErrorMessage":true,"error":"invalid_request","refusedMessageId":"msg_r1","refusingModel":"claude-opus-5-5","aKeyBesideRefusingModelS1009":1,"timestamp":"2026-12-03T01:00:03.000Z","message":{"id":"msg_e1","role":"assistant","model":"<synthetic>","stop_reason":"refusal","stop_details":{"category":"reasoning_extraction"},"usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Claude Opus 5.5 stopped this reply. Claude Opus 5.5 cannot help with that."}]}}
+"##;
+        parse(jsonl);
+        let mine: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.at == UnknownAt::RecordKey && s.example.as_deref() == Some("s-s1009"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            mine,
+            vec!["assistant.aKeyBesideRefusingModelS1009".to_string()],
+            "refusingModel is known on the synthetic refusal; the made-up key beside it is reported"
+        );
+    }
+
+    /// #s854, #s1005: the `forkedFrom` copy marker client 2.1.337's `/branch` writes is known on
+    /// each record type measured carrying it — `user`, `system` and `attachment`, and a copied
+    /// reply (`assistant`, beside the `requestSessionId` naming the same parent) — and a key the
+    /// census does not hold beside it still is. Removing `forkedFrom` from any of those four arms
+    /// turns this red, which was checked by doing it rather than claimed. The made-up keys are
+    /// named for this case alone, since the report is process-global and other cases filter it.
     #[test]
     fn a_branch_copy_marker_is_known() {
         unknown_watch_keys(true);
@@ -13344,6 +13778,7 @@ mod tests {
 {"type":"user","version":"2.1.337","sessionId":"s-s854k","uuid":"u1","timestamp":"2026-12-05T01:00:01.000Z","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pu1"},"aKeyBesideForkedFromUserS854":1,"message":{"role":"user","content":"look"}}
 {"type":"system","version":"2.1.337","sessionId":"s-s854k","uuid":"c1","subtype":"compact_boundary","isMeta":false,"level":"info","timestamp":"2026-12-05T01:00:02.000Z","content":"x","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pc1"},"aKeyBesideForkedFromSystemS854":1}
 {"type":"attachment","version":"2.1.337","sessionId":"s-s854k","uuid":"t1","timestamp":"2026-12-05T01:00:03.000Z","attachment":{"type":"remote_session_change"},"forkedFrom":{"sessionId":"p-s854k","messageUuid":"pt1"},"aKeyBesideForkedFromAttachmentS854":1}
+{"type":"assistant","version":"2.1.345","sessionId":"s-s854k","uuid":"a1","timestamp":"2026-12-05T01:00:04.000Z","requestSessionId":"p-s854k","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pa1"},"aKeyBesideForkedFromAssistantS1005":1,"message":{"id":"msg_pa1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Seen."}]}}
 "##;
         parse(jsonl);
         let mut mine: Vec<String> = unknown_shapes()
@@ -13355,6 +13790,7 @@ mod tests {
         assert_eq!(
             mine,
             vec![
+                "assistant.aKeyBesideForkedFromAssistantS1005".to_string(),
                 "attachment.aKeyBesideForkedFromAttachmentS854".to_string(),
                 "system.aKeyBesideForkedFromSystemS854".to_string(),
                 "user.aKeyBesideForkedFromUserS854".to_string(),
@@ -15038,10 +15474,40 @@ mod tests {
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
     }
 
+    /// #s991: a session with one Bash call, its result, and, when given, a
+    /// `critical_system_reminder` carrying `note` after the result, as clients 2.1.340 on write it.
+    fn time_gap_session(id: &str, note: Option<&str>) -> String {
+        let mut lines = vec![
+            format!(
+                r#"{{"type":"user","version":"2.1.341","sessionId":"{id}","uuid":"u1","timestamp":"2026-12-11T01:00:00.000Z","message":{{"role":"user","content":"tally the plover counts"}}}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant","version":"2.1.341","sessionId":"{id}","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-11T01:00:05.000Z","message":{{"role":"assistant","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"toolu_g1","name":"Bash","input":{{"command":"sleep 600"}}}}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"user","version":"2.1.341","sessionId":"{id}","uuid":"r1","parentUuid":"a1","timestamp":"2026-12-11T01:10:40.000Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_g1","content":"done"}}]}}}}"#
+            ),
+        ];
+        if let Some(note) = note {
+            lines.push(format!(r#"{{"type":"attachment","version":"2.1.341","sessionId":"{id}","uuid":"m1","parentUuid":"r1","timestamp":"2026-12-11T01:10:40.000Z","attachment":{{"type":"critical_system_reminder","onlyAsSystemMessage":true,"content":"{note}"}},"rendered":[{{"content":"<system-reminder>{note}</system-reminder>"}}],"renderedRole":"system"}}"#));
+        }
+        let parent = if note.is_some() { "m1" } else { "r1" };
+        lines.push(format!(r#"{{"type":"assistant","version":"2.1.341","sessionId":"{id}","uuid":"a2","parentUuid":"{parent}","timestamp":"2026-12-11T01:10:45.000Z","message":{{"role":"assistant","content":[{{"type":"text","text":"The counts are in."}}]}}}}"#));
+        lines.join("\n")
+    }
+
     /// #s452: the 2.1.322 attachment `critical_system_reminder` carrying the marker measured
-    /// (`CRITICAL_REMINDER_MARKER`) is known: neither drawn nor reported. The type is keyed on that
-    /// content, so the same type carrying anything else is still reported as new. Removing the
-    /// arm turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN` turns the second.
+    /// (`CRITICAL_REMINDER_MARKER`) is known: neither drawn nor reported. #s991: so is the
+    /// time-gap sentence clients 2.1.340 on write after a tool call's result, for `minutes` and for
+    /// `minute`: the session draws exactly what it draws without the record. The type is keyed on
+    /// those contents, so the same type carrying anything else (another content, the sentence in
+    /// hours) is still reported as new. Removing the arm, or making `is_time_gap_reminder` answer
+    /// false, turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN`, or making
+    /// `is_time_gap_reminder` answer true for every content, turns the second.
+    ///
+    /// One case for the whole type: the unknown registry is process-wide and keeps the first
+    /// session that reported a name as its example, so a second case reporting
+    /// `critical_system_reminder` would race this one's example checks.
     #[test]
     fn a_critical_system_reminder_attachment_is_known() {
         let jsonl = r###"
@@ -15059,6 +15525,29 @@ mod tests {
             .filter(|s| s.example.as_deref() == Some("s-s452"))
             .collect();
         assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
+
+        let reported = |id: &str| -> Vec<String> {
+            unknown_shapes()
+                .into_iter()
+                .filter(|s| s.example.as_deref() == Some(id))
+                .map(|s| s.name)
+                .collect()
+        };
+        let without = |id: &str| format!("{:?}", parse(&time_gap_session(id, None)));
+        for (id, note) in [
+            (
+                "s-s991-minutes",
+                "10 minutes passed between your tool call and these results. The current time is 10 minutes later than when you made the call.",
+            ),
+            (
+                "s-s991-minute",
+                "1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call.",
+            ),
+        ] {
+            let with = format!("{:?}", parse(&time_gap_session(id, Some(note))));
+            assert_eq!(with, without(id), "{id}: the time-gap note draws nothing");
+            assert!(reported(id).is_empty(), "{id}: and is not reported as new");
+        }
 
         let other = r###"
 {"type":"user","version":"2.1.322","sessionId":"s-s452-other","uuid":"u1","timestamp":"2026-11-10T01:00:00.000Z","message":{"role":"user","content":"sort the heron sightings"}}
@@ -15080,6 +15569,47 @@ mod tests {
             vec!["critical_system_reminder".to_string()],
             "but it is reported as new, so the sweep sees it"
         );
+
+        // The sentence in another unit is reported too. The example is already the other
+        // content's, so the count says it: this case is the only one reporting the name.
+        let count = || {
+            unknown_shapes()
+                .into_iter()
+                .find(|s| s.agent == "claude" && s.name == "critical_system_reminder")
+                .map_or(0, |s| s.count)
+        };
+        let before = count();
+        let hours = "2 hours passed between your tool call and these results. The current time is 2 hours later than when you made the call.";
+        let with = format!(
+            "{:?}",
+            parse(&time_gap_session("s-s991-hours", Some(hours)))
+        );
+        assert_eq!(
+            with,
+            without("s-s991-hours"),
+            "the sentence in hours draws nothing either"
+        );
+        assert_eq!(count(), before + 1, "but it is reported as new");
+    }
+
+    #[test]
+    fn the_time_gap_sentence_is_matched_whole() {
+        let ok = |s: &str| is_time_gap_reminder(s);
+        assert!(ok("5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call."));
+        assert!(ok("16 minutes passed between your tool call and these results. The current time is 16 minutes later than when you made the call."));
+        assert!(ok("1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call."));
+        for not in [
+            "",
+            "minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call. And more.",
+            "5 minutes passed between your tool call and these results.",
+            "-5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 seconds passed between your tool call and these results. The current time is 5 seconds later than when you made the call.",
+            "2 hours passed between your tool call and these results. The current time is 2 hours later than when you made the call.",
+            CRITICAL_REMINDER_MARKER,
+        ] {
+            assert!(!ok(not), "not the sentence: {not:?}");
+        }
     }
 
     /// #s2: the 2.1.288 attachment `skill_mention` is known — neither reported as unknown nor
@@ -15715,6 +16245,55 @@ mod tests {
             mine("s-s718b"),
             vec!["derived-from unknown via subprocess with an id".to_string()],
             "and the parse reports it"
+        );
+    }
+
+    #[test]
+    fn an_edits_nearby_lines_are_known_in_its_shape_and_its_text_stays_boilerplate() {
+        let unknown = |v: &Value| -> Vec<String> {
+            unknown_tool_result_keys(v)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        let nearby = "\n\nA header line.\n     1\tfn a() {}\n     2\t\n     3\tfn b() {}\n...\n    12\tlet x = 2;";
+        let edit = serde_json::json!({"filePath": "/w/a.rs", "oldString": "1", "newString": "2",
+            "originalFile": null, "structuredPatch": [], "userModified": false, "replaceAll": false,
+            "contentNotInModelContext": true, "nearbyLines": nearby});
+        assert_eq!(
+            unknown(&edit),
+            Vec::<String>::new(),
+            "an Edit result with its nearby lines, known: {edit}"
+        );
+        let mut stale = edit.clone();
+        stale["staleRecovered"] = Value::Bool(true);
+        assert_eq!(
+            unknown(&stale),
+            Vec::<String>::new(),
+            "and beside staleRecovered: {stale}"
+        );
+        let mut beside = edit.clone();
+        beside["aKeyBesideNearbyLinesS1007"] = Value::from(1);
+        assert_eq!(
+            unknown(&beside),
+            vec![
+                "aKeyBesideNearbyLinesS1007".to_string(),
+                "nearbyLines".to_string()
+            ],
+            "beside a key nobody has met it is reported with it"
+        );
+        let write = serde_json::json!({"type": "update", "filePath": "/w/a.rs", "content": "x",
+            "structuredPatch": [], "originalFile": null, "nearbyLines": nearby});
+        assert_eq!(
+            unknown(&write),
+            vec!["nearbyLines".to_string()],
+            "on a result that is not an Edit it is reported: {write}"
+        );
+        assert!(
+            is_boilerplate(&format!(
+                "The file /w/a.rs has been updated successfully.{nearby}"
+            )),
+            "the result text it ends is still Edit's boilerplate"
         );
     }
 
@@ -17607,6 +18186,164 @@ mod tests {
                 "{shape}: both parse paths agree"
             );
         }
+    }
+
+    /// #s997 (Hong's choice on #s998, "Show the text the agent was sent"): Claude Code 2.1.345's
+    /// nudge after a background task's update (`isMeta`, `turnCompanion`) carries `ownNoteText`,
+    /// the text the model is SENT in place of `content`, one sentence longer. Its result line
+    /// draws that text; the same nudge without the key draws `content` as before. Recognising a
+    /// note stays on `content`: a withdrawn-reply note carrying the key is still its mark (#s500),
+    /// which now holds the text sent, and so is a stopped reply's note (#s378); the quiet closer
+    /// after the nudge is still the client's note (#s922). Both parse paths agree throughout.
+    /// Fixtures by hand: the nudge's `content` is shortened to its opening sentence, and no
+    /// `ownNoteText` was measured on a retry or stopped-reply note, so those texts are invented,
+    /// only to be told apart from `content`.
+    #[test]
+    fn a_note_draws_the_text_the_agent_was_sent() {
+        const CONTENT: &str = "<system-reminder>\nAbout the update above only: other background work is still running.\n</system-reminder>";
+        const SENT: &str = "<system-reminder>\nAbout the update above only: other background work is still running. They may read only your last message, so if you do write, end by asking again, in full and with its reasons, for any decision that you asked them for and still need, but do not repeat offers of extra work.\n</system-reminder>";
+        const NO_REPLY: &str = "No response requested.";
+        let at = |s: u32| format!("2026-12-11T10:00:{s:02}.000Z");
+        let sid = "s-s997";
+        let prompt = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u1","timestamp":at(0),"promptSource":"typed","turnOrigin":"human","origin":{"kind":"human"},"message":{"role":"user","content":"count the tern nests"}}).to_string();
+        let answer = serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"a1","madeBy":"model","timestamp":at(5),"message":{"id":"msg_a1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Counting."}]}}).to_string();
+        let notice = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u2","timestamp":at(30),"promptSource":"system","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b997</task-id>\n<status>completed</status>\n<summary>Background command \"count\" completed (exit code 0)</summary>\n</task-notification>"}}).to_string();
+        let nudge = |sent: Option<&str>| {
+            let mut n = serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"u3","timestamp":at(31),"isMeta":true,"turnCompanion":true,"message":{"role":"user","content":CONTENT}});
+            if let Some(t) = sent {
+                n["ownNoteText"] = t.into();
+            }
+            n.to_string()
+        };
+        let closer = serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"a2","madeBy":"model","closesQuietTurn":true,"timestamp":at(32),"message":{"id":"msg_a2","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":NO_REPLY}]}}).to_string();
+        let note = |blocks: &[Block], want: &str| {
+            blocks
+                .iter()
+                .filter(|b| matches!(b, Block::ToolResult(t) if t == want))
+                .count()
+        };
+        let trimmed = |s: &str| s.trim().to_string();
+
+        // (a) and (b): the nudge with the key draws the text sent; without it, `content`.
+        for (shape, sent, drawn, other) in [
+            ("with ownNoteText", Some(SENT), SENT, CONTENT),
+            ("without ownNoteText", None, CONTENT, SENT),
+        ] {
+            let jsonl = [
+                prompt.clone(),
+                answer.clone(),
+                notice.clone(),
+                nudge(sent),
+                closer.clone(),
+            ]
+            .join("\n");
+            let messages = tokenize(jsonl.lines());
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m, Message::SystemNote { text, kind: NoteKind::Plain } if *text == trimmed(drawn)))
+                    .count(),
+                1,
+                "{shape}: the nudge's note holds the text drawn: {messages:#?}"
+            );
+            let blocks = parse(&jsonl);
+            assert_eq!(
+                note(&blocks, &trimmed(drawn)),
+                1,
+                "{shape}: drawn as its result line: {blocks:#?}"
+            );
+            assert_eq!(
+                note(&blocks, &trimmed(other)),
+                0,
+                "{shape}: and never the other text: {blocks:#?}"
+            );
+            // (c): the reply that closes the quiet turn after it is still the client's note.
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m, Message::SystemNote { text, kind: NoteKind::QuietReply } if text == NO_REPLY))
+                    .count(),
+                1,
+                "{shape}: one quiet closer: {messages:#?}"
+            );
+            assert_eq!(
+                note(&blocks, NO_REPLY),
+                1,
+                "{shape}: the closer drawn as a note: {blocks:#?}"
+            );
+            assert_eq!(
+                blocks,
+                parse_main(jsonl.lines(), &mut Vec::new()),
+                "{shape}: both parse paths agree"
+            );
+        }
+
+        // (d): a withdrawn-reply note that carries the key is still its mark, holding the text sent.
+        const RETRY: &str =
+            "The previous response failed to produce a valid tool call. Please retry the tool call now.";
+        const RETRY_SENT: &str = "The previous response failed to produce a valid tool call, so it was withdrawn. Please retry the tool call now.";
+        let withdrawn = [
+            prompt.clone(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"w1","timestamp":at(1),"message":{"id":"msg_w1","role":"assistant","model":"claude-opus-5-5","stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":410},"content":[{"type":"thinking","thinking":"The nest log sits in tern-notes.md.","signature":"x"}]}}).to_string(),
+            serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"n1","timestamp":at(2),"isMeta":true,"turnCompanion":true,"ownNote":true,"ownNoteText":RETRY_SENT,"retractedMessageUuids":["w1"],"message":{"role":"user","content":RETRY}}).to_string(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"e1","timestamp":at(3),"message":{"id":"msg_e1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Forty nests."}]}}).to_string(),
+        ]
+        .join("\n");
+        let messages = tokenize(withdrawn.lines());
+        assert!(
+            messages.iter().any(
+                |m| matches!(m, Message::RetryNote { ids, text } if ids == &["w1"] && text == RETRY_SENT)
+            ),
+            "the retry note is recognised by its content and holds the text sent: {messages:#?}"
+        );
+        let blocks = parse(&withdrawn);
+        let marks: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Withdrawn { .. }))
+            .collect();
+        assert_eq!(marks.len(), 1, "one withdrawn mark: {blocks:#?}");
+        assert!(
+            matches!(marks[0], Block::Withdrawn { note, reply } if note == RETRY_SENT && reply.len() == 1),
+            "the mark holds the text sent, the reply under it: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(withdrawn.lines(), &mut Vec::new()),
+            "withdrawn: both parse paths agree"
+        );
+
+        // A stopped reply's note that carries the key is still its mark, holding the text sent.
+        const STOP: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error.";
+        const STOP_SENT: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error. Go on without it.";
+        let stopped = [
+            prompt.clone(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"s1","timestamp":at(1),"message":{"id":"msg_s997s","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"This request was flagged."},"content":[{"type":"thinking","thinking":"The burrows sit above the tern colony.","signature":"x"}]}}).to_string(),
+            serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"n2","timestamp":at(2),"isMeta":true,"turnCompanion":true,"ownNote":true,"ownNoteText":STOP_SENT,"refusedMessageId":"msg_s997s","message":{"role":"user","content":STOP}}).to_string(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"e2","timestamp":at(3),"message":{"id":"msg_e2","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"The burrow map is in skua-notes.md."}]}}).to_string(),
+        ]
+        .join("\n");
+        let messages = tokenize(stopped.lines());
+        assert!(
+            messages.iter().any(
+                |m| matches!(m, Message::RefusedNote { id, text, .. } if id == "msg_s997s" && text == STOP_SENT)
+            ),
+            "the stopped reply's note is recognised by its keys and holds the text sent: {messages:#?}"
+        );
+        let blocks = parse(&stopped);
+        let stops: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::SafetyStop { .. }))
+            .collect();
+        assert_eq!(stops.len(), 1, "one stopped mark: {blocks:#?}");
+        assert!(
+            matches!(stops[0], Block::SafetyStop { note, .. } if note == STOP_SENT),
+            "the mark holds the text sent: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(stopped.lines(), &mut Vec::new()),
+            "stopped: both parse paths agree"
+        );
     }
 
     /// #s328: 2.1.314's typed kind on an API error record is known, not reported while the sweep

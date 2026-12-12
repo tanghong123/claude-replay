@@ -84,8 +84,9 @@ during the glide keeps the edge as well, for an append or a run rewritten in pla
 (`…_a_record_in_a_downward_glide_keeps_its_last_unit`); a prepend, a rewrite inside the window, a
 command's landing and a remeasure take the plain window (the framework doc says why). The glide's end
 mounts nothing: the window stays as it left it until the next transaction that chooses a range. The classic page
-has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), where
-the app shell keeps its own copy in `Viewport`: `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
+has had the same glide since #s947, from the shared engine (`touchGlide`, `listenForGlides`), and the
+app shell has asked the engine for it too since #s984, in place of its own copy in `Viewport`:
+`a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone`
 holds it there (6 of 60 drags hopped before, by a whole measure). Its first-unit check, that the
 window's first unit never comes back down during an upward drag, is held apart on the same drags by
 `a_phone_slow_drag_keeps_the_classic_page_first_unit` (#s961): with the transcript a phone's
@@ -105,7 +106,12 @@ only the fingers that test lets pan, each judged once where it lands (#s960): it
 finger on the glass, so one resting on the turn list held a glide another finger had begun on the
 transcript until it lifted too
 (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`, whose drag carries the
-resting finger in every event's `touches` through `window.__heldTouches`). The drag helper's
+resting finger in every event's `touches` through `window.__heldTouches`). The app shell's frame is
+the transcript, so its test is only whether a finger landed in it (#s984): its own copy of the glide
+counted every finger, and a thumb resting on the session list held a glide the transcript's finger
+had begun (`a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_glide`, on an
+iPad sideways, where the list is a column). That thumb's lift is still heard at the window (#s431),
+though it no longer counts. The drag helper's
 finger lands on the unit it measures, since the window's middle can fall on the side list (it did
 upright on a phone, before #s957). Both
 glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. Reproducing a
@@ -150,6 +156,36 @@ the Dynamic Island sits, delivered nothing, following or not, from the Safari dr
 SpringBoard-targeted one (`TEST_RUNNER_APP=com.apple.springboard`); a tap on the clock at (70, 22)
 from the SpringBoard driver is a status-bar tap (the Safari driver was not tried there). walk957's
 "after a drag the status-bar tap reached the top" was its third try, a script's scroll.
+**Zoomed in on iOS, a spread at the end does not follow (#s989).** The document's offset passes the
+box's end by the visual viewport's `offsetTop` (119 at 1.79, 196 at 3.69 on an iPhone 17 Pro), so a
+non-follower's acquire reads the furthest end (framework §1.6). Headless Chrome cannot show it:
+`Input.synthesizePinchGesture` on a phone-emulated classic page left the scale at 1 and fired no
+visual viewport event (upright and sideways, 2 and 3), so the node contract holds it with the
+iPhone's numbers and the Simulator walk accepts it. In the same walk the page held the hit's mark
+to a pixel while a read of the visual viewport (`offsetTop`, `height`) said it had left it, and the
+screenshots showed it where it was: read the shots before taking that read as the reader's view.
+The Simulator walk of that rule (hd-replay, 2026-12-11, traces in `~/.local/state/claude-replay/walk989/`
+on hong-devserver) found where the furthest end does not suffice: a spread with the fingers at the
+foot of the screen keeps the zoomed view on the document's end, and its first scroll read 1px short
+of it (run fz3-p5: scale 1.0573, `innerHeight` 675, box 714, offset 56687, gap -38). So the engine
+tells a pinch by its fingers and a reader not following acquires nothing during one (`pinchAfter`,
+framework §1.6). The trace's `scroll` row says `pinch` and the `reach` it was judged by. Headless
+Chrome cannot zoom, but it delivers the fingers: `scenarios.rs`'s pinch cases scroll to the end
+inside the pinch's first two-finger `touchmove`, so the scroll is read against that input on any
+runner. Two walk lessons: a rig's spread can keep its first finger's stale `timeStamp`, so the page
+does not count it as the reader's (10 of 21 there); and rects are relative to the visual viewport,
+so a pinch's focal point can leave a hit off screen while the page holds it exactly.
+**A clamp a relayout made is no follow (#s1004).** Every input, a key or a tap that moves nothing
+included, makes the next 300ms of scroll events the reader's (`markIntent`, `userIntentMs`), and a
+reader not following who reaches the end by their own scroll acquires it. A code-size minus near
+the end shrinks a pane below the reader by more than lies below the view, so the browser pulls the
+offset onto the end. The transaction already takes that pull as none of the reader's (`relaid`,
+#s982), but the scroll event reporting it came after, inside the key's window, with reach 0, and it
+switched following on (headless Chrome, the classic page: a 396px pane, 20px below the view, two
+steps; the page lost 31px). Where the placement leaves the offset at such a clamp, the transaction
+takes it as an offset the engine wrote (`ownOffset`), so its event is heard as the engine's own
+(`ownScroll`). `classic_page_a_code_size_steps_clamp_onto_the_end_is_no_follow` holds it, and its
+app-shell twin, where the lines keep their pitch, holds following off across the same steps.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
@@ -174,14 +210,14 @@ a 3000px pane's foot alone in view, the minus key shrank the pane by 120px, its 
 reader's step (the keys, `setMono`, or a block's own A− A+, `stepBlockSize`), the classic page calls
 the engine's `sizeStepped`, which measures at once with `rescale`: the share of the record above the
 view is kept at its new height, as for a width change (`rescaled`, #s913), since a pane's lines take
-height in proportion to the size. Wrapping and a text size keep the line as before, as they do not
-reflow a record in proportion. The scaling is exact when the pane is the whole row; with other text
+height in proportion to the size. Wrapping and a text size do not reflow a record in proportion:
+a wrap step holds the first line in sight instead (#s985, below). The scaling is exact when the pane is the whole row; with other text
 in the row it is off by at most what the step changed. The step is also a fresh layout (`relaid`):
 near a session's end the browser pulls the offset back as the page loses height, and a size key is
 no move of the reader's, so that pull is not added to the placement (added, it carried the reply
 90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
-across a size step (3549px at 12px and at 11.5px), so nothing moves there; long lines that wrap anew
-at the new size were not measured. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
+across a size step (3549px at 12px and at 11.5px), so nothing moves there; over long lines that wrap
+anew at the new size, its size step holds the first line in sight (#s985, below). `classic_page_a_code_size_step_keeps_the_reader_in_place` and
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.
@@ -192,3 +228,22 @@ above the view, and the hit on line 150 of 160 rose from 120px to 9px with one m
 kept is the one above the view's top, so the hit still moves by its own line's share of the change,
 about 5px at the page's line; keeping the line below the bars instead is #s1003.
 `classic_page_a_code_size_step_after_a_search_landing_keeps_the_hit` and its twin hold it.
+
+**A wrap step keeps the first line in sight on its line** (#s985). Wrapping does not reflow a pane
+in proportion, so neither its top nor a share holds the reader: held by its top, wrapping a pane
+whose foot alone was in sight took it from 1774px to 5111px on the app shell and the reply below it
+3337px down; a share is off by the visible part times what the pane grew. So a step that reflows
+code notes, before the page moves, the first thing that begins in sight below the bars (#s986's
+band): a code line where one does (the page's `lineSelector`, `.nrow` on the classic page, `.line`
+on the app shell), else a row or the record (`noteReflow`). The step's transaction finds it again by
+record, row and line number, its elements rebuilt or not, and places its row so that the line keeps
+its line (`relined`, the transaction's `reflow`). The reply then moves only by what the lines in
+sight gained. A landing in force keeps its own line. The steps that take a note: the classic page's
+wrap key and a pane's own wrap control (`setWrap`, `toggleBlockWrap`, then `reflowed`); on the app
+shell the wrap key and a size step (`applyReading`, through `remeasure`) and a pane's own wrap or
+size control (`setCodeOverride`, through `rerender`). The classic page's size step keeps #s982's
+share; which line it holds below the bars is #s1003's (over wrapped lines the share moved the first
+line in sight 6.75px). `classic_page_a_wrap_step_keeps_the_reader_in_place` and its app-shell twin
+hold the first line in sight across the wrap key with the pane's foot in sight and mid-pane (where
+the pane's first half is short lines, so a share is not the line), a size step over wrapped lines
+(the app shell), and the pane's own wrap control.

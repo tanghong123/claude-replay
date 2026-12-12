@@ -23233,6 +23233,8 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
     );
     let s = harness::Surface::AppShell.scroller();
     let read = format!("(function(){{ var s = {s}; var t = s.getBoundingClientRect().top; var u = document.querySelector('.virtual-window > [data-unit-index=\"0\"]'); return JSON.stringify({{ scrollTop: Math.round(s.scrollTop), first: u ? u.dataset.unitKey : null, firstTop: u ? Math.round(u.getBoundingClientRect().top - t) : null, from: u ? Number(u.dataset.unitFrom) : null, following: document.getElementById('jumpToBottom').getAttribute('aria-hidden') === 'true', toast: (document.getElementById('toast') || {{}}).textContent || '' }}); }})()");
+    let before: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
     tab.find_element("#sessionTitle")
         .expect("the session's title")
         .click()
@@ -23249,7 +23251,20 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         .click()
         .expect("press it");
     std::thread::sleep(Duration::from_millis(400));
-    let held = harness::eval(&tab, &read);
+    let held: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, &read).as_str().unwrap_or("{}")).unwrap();
+    // Held (#s974): the toast says the page goes there when it arrives, and nothing moved meanwhile:
+    // the offset, and what is drawn at the transcript's top, are as they were before the press.
+    assert!(
+        held["toast"]
+            .as_str()
+            .is_some_and(|t| t.contains("Still loading"))
+            && held["scrollTop"] == before["scrollTop"]
+            && held["first"] == before["first"]
+            && held["firstTop"] == before["firstTop"],
+        "pressed behind the loading card, the move is held with the toast saying so, and nothing \
+         moves before the head lands (before: {before}; held: {held})"
+    );
     harness::eval(&tab, "window.__releaseHead(); 1");
     harness::until(
         &tab,
@@ -23285,6 +23300,138 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         "a turn appended after it leaves the reader where they are: {landed} -> {after}"
     );
     assert_eq!(harness::eval(&tab, VIOLATIONS).as_str(), Some("[]"));
+}
+
+/// A short session on the app shell for the session menu's cases (#s974), in a mouse window of the
+/// size given (`harness::mouse_window`, set before the page decides its layout) or the default one,
+/// drawn and with its id known to the menu.
+fn session_menu_world(
+    name: &str,
+    port: u16,
+    window: Option<(u32, u32)>,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    let base = harness::base(name);
+    let stores = harness::Stores::new(&base);
+    let sid = format!("dddd4444-0000-4000-8000-00000000{port:04}");
+    stores.claude_session(&sid, &harness::long_session(8, harness::Shape::default()));
+    let m = harness::Monitor::spawn(harness::Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    m.pair(&tab);
+    if let Some((w, h)) = window {
+        harness::mouse_window(&tab, w, h);
+    }
+    m.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "!!document.getElementById('sessionTitle') && !!document.querySelector('.transcript .turn.user') && !document.querySelector('#sessionCopyMenu [data-copy-session=\"id\"]').disabled",
+        "the session drawn, its id known to the menu",
+        Duration::from_secs(20),
+        "document.title",
+    );
+    (m, browser, tab)
+}
+
+/// #s974 (#s967's review, its first item): in a narrow window with a mouse (the phone's layout, the
+/// dock drawn, no touch) the session's menu keeps the bridge a mouse crosses from the title, the
+/// menu's `:before` over the gap. A cap on the menu's height scrolls it and clips that bridge, so
+/// #s967 put the cap on a touch screen only (d4a08fb5); with it on a mouse too, a mouse that took
+/// half a second across the gap found the menu closed (the gap read the turn's subtitle).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_mouse_crosses_from_the_title_to_its_menu_in_a_narrow_window() {
+    let _serial = serial();
+    let (_m, _browser, tab) = session_menu_world("title-menu-bridge", 3976, Some((480, 800)));
+    let layout = harness::eval(&tab, "document.getElementById('sessionView').className");
+    assert!(
+        layout
+            .as_str()
+            .is_some_and(|c| c.contains("pl-phone") && !c.contains("pl-coarse")),
+        "the phone's layout with a mouse: {layout:?}"
+    );
+    let over = harness::probe(
+        &tab,
+        "(function(){ var r = document.getElementById('sessionTitle').getBoundingClientRect(); return { x: Math.round(r.left + Math.min(8, r.width / 2)), y: Math.round(r.top + r.height / 2), bottom: r.bottom }; })()",
+    );
+    let point = |x: f64, y: f64| headless_chrome::browser::tab::point::Point { x, y };
+    let x = over["x"].as_f64().unwrap_or(0.0);
+    tab.move_mouse_to_point(point(x, over["y"].as_f64().unwrap_or(0.0)))
+        .expect("the mouse over the session's name");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "a hover on the name to open its menu",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    let menu = harness::probe(
+        &tab,
+        "(function(){ var m = document.getElementById('sessionCopyMenu').getBoundingClientRect(), b = document.querySelector('#sessionCopyMenu button').getBoundingClientRect(); return { top: m.top, row: b.top + b.height / 2 }; })()",
+    );
+    let top = menu["top"].as_f64().unwrap_or(0.0);
+    let title_bottom = over["bottom"].as_f64().unwrap_or(0.0);
+    assert!(
+        top > title_bottom + 6.0,
+        "a gap to cross between the name and its menu (name to {title_bottom}, menu from {top})"
+    );
+    // Into the gap, 6px above the menu, and rest there longer than the close's 120ms.
+    tab.move_mouse_to_point(point(x, top - 6.0))
+        .expect("the mouse in the gap");
+    std::thread::sleep(Duration::from_millis(500));
+    let gap = harness::probe(
+        &tab,
+        &format!("(function(){{ var h = document.elementFromPoint({x}, {}); return {{ open: document.getElementById('sessionCopyMenu').classList.contains('open'), under: h ? (h.closest('#sessionCopyMenu') ? 'the menu' : h.id || String(h.className) || h.tagName) : null }}; }})()", top - 6.0),
+    );
+    tab.move_mouse_to_point(point(x, menu["row"].as_f64().unwrap_or(0.0)))
+        .expect("the mouse on the menu's first row");
+    std::thread::sleep(Duration::from_millis(300));
+    let on_row = harness::eval(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+    );
+    assert_eq!(
+        (gap["open"].as_bool(), on_row.as_bool()),
+        (Some(true), Some(true)),
+        "a mouse resting in the gap on its way from the name keeps the menu open, and reaches its \
+         first row (#s974; in the gap: {gap})"
+    );
+}
+
+/// #s974 (#s967's review, its fourth item): from the keyboard, Enter on the session's title opens its
+/// menu with the first row focused, Go to the top, as a menu button's first item is and as the rows
+/// are drawn; Tab moves on to Session ID. Decided so on #s974: before #s967 a second Enter copied
+/// the id, and now it goes to the top, but the order is the menu's own and the same for a mouse, a
+/// finger and a key, a keyboard reader reaches the id one Tab on, and the transcript's own Home
+/// still goes to the top without the menu. A change of the order is a decision, and this holds it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_enter_on_the_title_focuses_the_menus_first_row() {
+    let _serial = serial();
+    let (_m, _browser, tab) = session_menu_world("title-enter-order", 3975, None);
+    let focused = "(function(){ var a = document.activeElement; return a ? (a.id || (a.hasAttribute('data-session-top') ? 'top' : a.getAttribute('data-copy-session') || a.tagName)) : null; })()";
+    harness::eval(&tab, "document.getElementById('sessionTitle').focus(); 1");
+    tab.press_key("Enter").expect("Enter on the title");
+    harness::until(
+        &tab,
+        "document.getElementById('sessionCopyMenu').classList.contains('open')",
+        "Enter on the title to open its menu",
+        Duration::from_secs(5),
+        "document.getElementById('sessionCopyMenu').className",
+    );
+    assert_eq!(
+        harness::eval(&tab, focused).as_str(),
+        Some("top"),
+        "Enter on the title focuses the menu's first row, Go to the top (#s974)"
+    );
+    tab.press_key("Tab").expect("Tab in the menu");
+    assert_eq!(
+        harness::eval(&tab, focused).as_str(),
+        Some("id"),
+        "…and Tab moves on to Session ID"
+    );
 }
 
 /// #314: a reader who has scrolled up INSIDE the tail keeps their place when the head lands in
@@ -25731,16 +25878,32 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             return { c: nm(e), text: e.textContent.trim().slice(0, 24), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom),
                 inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5, hit: !!h && e.contains(h), hitBy: nm(h) };
         });
-        // #s964: where a tap lands short of a control drawn smaller than its row. At its centre, 2px
-        // inside its row's top and bottom; and across each gap of 6px or less to the next control
-        // in the same row, at every pixel.
-        var short = [];
+        // #s964: where a tap lands short of a control drawn smaller than its row. At its centre,
+        // half a pixel inside its row's top and bottom (#s983: at 2px the case missed the second
+        // row taking the first row's last pixel); and across each gap of 6px or less to the next
+        // control in the same row, at every pixel.
+        // #s983: and where a control's box reaches past its row's lines, into the other row or below
+        // the bar. Its box as laid out (its `::after`, from its style) spans its row exactly; and
+        // what a tap hits, at its centre, every half pixel from 12px above its row to 12px below,
+        // ends within half a pixel of its row's lines. Chrome's hit test gives a box a tap up to
+        // 0.75px above its top edge, the rows on half pixels (0.5, 38.5, 76.5) or whole.
+        var short = [], over = [], reach = [], bar = document.getElementById('topbar').getBoundingClientRect();
         els.forEach(function (e, i) {
             var r = e.getBoundingClientRect(), row = e.closest('.tbrow'), rr = row.getBoundingClientRect(), x = r.left + r.width / 2;
-            [rr.top + 2, rr.bottom - 2].forEach(function (y) {
+            [rr.top + 0.5, rr.bottom - 0.5].forEach(function (y) {
                 var h = document.elementFromPoint(x, y);
-                if (!h || !e.contains(h)) short.push({ c: nm(e), x: Math.round(x), y: Math.round(y), by: nm(h) });
+                if (!h || !e.contains(h)) short.push({ c: nm(e), x: Math.round(x), y: y, by: nm(h) });
             });
+            var cs = getComputedStyle(e), ca = getComputedStyle(e, '::after');
+            var box = [r.top + parseFloat(cs.borderTopWidth) + parseFloat(ca.top), r.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(ca.bottom)];
+            var lo = null, hi = null;
+            for (var y = Math.max(0.25, rr.top - 12); y <= Math.min(innerHeight - 0.25, rr.bottom + 12); y += 0.5) {
+                var t = document.elementFromPoint(x, y);
+                if (t && e.contains(t)) { if (lo === null) lo = y; hi = y; }
+            }
+            reach.push({ c: nm(e), row: [rr.top, rr.bottom], face: [r.top, r.bottom], box: box, tap: [lo, hi] });
+            if (!(Math.abs(box[0] - rr.top) < 0.05 && Math.abs(box[1] - rr.bottom) < 0.05) || lo === null || lo < rr.top - 0.5 || hi > rr.bottom + 0.5)
+                over.push({ c: nm(e), x: Math.round(x), row: [rr.top, rr.bottom], box: box, tap: [lo, hi] });
             var n = els.slice(i + 1).filter(function (o) { return o.closest('.tbrow') === row; })
                 .sort(function (a, b) { return a.getBoundingClientRect().left - b.getBoundingClientRect().left; })
                 .find(function (o) { return o.getBoundingClientRect().left >= r.right - 0.5; });
@@ -25755,7 +25918,8 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         var q = document.getElementById('q'), qr = q.getBoundingClientRect();
         var qh = qr.width > 0 ? document.elementFromPoint(qr.left + qr.width / 2, qr.top + qr.height / 2) : null;
         var rows = document.querySelectorAll('#topbar .tbrow');
-        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out, short: short,
+        return JSON.stringify({ vw: innerWidth, bad: out.filter(function (x) { return !x.inside || !x.hit; }), n: out.length, ctrls: out, short: short, over: over, reach: reach,
+            bar: [bar.top, bar.bottom], rows: [...document.querySelectorAll('#topbar .tbrow')].map(function (w) { var b = w.getBoundingClientRect(); return [b.top, b.bottom]; }),
             q: { w: Math.round(qr.width), r: Math.round(qr.right), x: qr.left + qr.width / 2, y: qr.top + qr.height / 2, hit: qh === q, fs: parseFloat(getComputedStyle(q).fontSize) },
             shown: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { return getComputedStyle(document.getElementById(id)).display !== 'none'; }),
             searchRow: [...rows].indexOf(document.querySelector('.searchbox').parentElement),
@@ -25794,8 +25958,20 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         assert!(
             m["short"].as_array().is_some_and(|s| s.is_empty()),
             "on a phone every control of the top bar takes a tap across its row's height and the \
-             gaps beside it, though drawn smaller (where a tap fell short): {state}: {}",
-            m["short"]
+             gaps beside it, though drawn smaller (where a tap fell short): {state}: {}; reach {}",
+            m["short"],
+            m["reach"]
+        );
+        // #s983, from the land14 walk: a tap 5px below a first-row control landed on Artifacts or
+        // Tasks below it, whose boxes reached 2px into the first row. A finger aims at the row it
+        // sees, so a box ends at its row's lines, and at the bar's foot: below it is the page.
+        assert!(
+            m["over"].as_array().is_some_and(|s| s.is_empty()),
+            "on a phone each control's box of the top bar spans its row exactly, and takes no tap \
+             more than half a pixel past its row's lines (rows {}, bar {}): {state}: {}",
+            m["rows"],
+            m["bar"],
+            m["over"]
         );
     };
     // #s976: a tool filter chosen from the Filter menu by its name.
@@ -25810,12 +25986,14 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
         );
         std::thread::sleep(Duration::from_millis(400));
     };
-    // The chosen name as drawn: its box's width against its text's, and whether a cut shows an
+    // The chosen name as drawn: its box's width against its text's, and whether a cut draws an
     // ellipsis; and the same for each menu's label. `innerText` reads the whole name under an
-    // ellipsis, so the widths are what is measured. `free` is the row's width its shown controls
-    // and the gaps between them leave over.
+    // ellipsis, so the widths are what is measured. A cut draws one only where the text is clipped
+    // on one line by a box of its own (#s983): `text-overflow` alone reads `ellipsis` on any phone,
+    // drawn or not. `free` is the row's width its shown controls and the gaps between them leave
+    // over.
     let name_drawn = |tab: &headless_chrome::Tab| -> serde_json::Value {
-        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); var used = shown.reduce(function (s, e) { return s + e.getBoundingClientRect().width; }, 0) + (shown.length - 1) * parseFloat(getComputedStyle(row).columnGap); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, cut: getComputedStyle(l).textOverflow, free: Math.round((row.clientWidth - used) * 10) / 10, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
+        harness::probe(tab, "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); var used = shown.reduce(function (s, e) { return s + e.getBoundingClientRect().width; }, 0) + (shown.length - 1) * parseFloat(getComputedStyle(row).columnGap); var cs = getComputedStyle(l); return { name: l.textContent, w: l.clientWidth, text: l.scrollWidth, ellipsis: cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && /nowrap|pre/.test(cs.whiteSpace) && cs.display !== 'inline', free: Math.round((row.clientWidth - used) * 10) / 10, menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return { id: id, w: b.clientWidth, text: b.scrollWidth }; }) }; })()")
     };
     let menus_whole = |n: &serde_json::Value| {
         n["menus"].as_array().is_some_and(|m| {
@@ -25834,7 +26012,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
     // About three letters (24px of 12.5px text) and an ellipsis, at the least.
     let name_keeps_its_floor = |n: &serde_json::Value| {
         let w = n["w"].as_f64().unwrap_or(0.0);
-        w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["cut"] == "ellipsis")
+        w >= 24.0 && (w + 0.5 >= n["text"].as_f64().unwrap_or(999.0) || n["ellipsis"] == true)
     };
     let clear_filter = |tab: &headless_chrome::Tab| {
         harness::eval(
@@ -26037,7 +26215,7 @@ fn a_phone_upright_keeps_every_classic_top_bar_control_on_the_screen() {
             check_phone(&read(&tab), &format!("402×874, {name} chosen"));
             let n = name_drawn(&tab);
             assert!(
-                name_keeps_its_floor(&n) && (name_whole(&n) || n["cut"] == "ellipsis"),
+                name_keeps_its_floor(&n),
                 "on a phone a chosen filter's longer name keeps a few letters and an ellipsis: 402×874: {n}"
             );
             assert!(
@@ -26321,6 +26499,138 @@ fn a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide() 
          settled while a finger rests on the turn list: {last}"
     );
     drop(server);
+}
+
+/// #s984, the app shell's twin of #s960: its own copy of the glide counted every finger on the
+/// glass (`touching` was `event.touches.length`), so a thumb resting on the session list held a
+/// glide a finger had begun on the transcript, and the tail, the estimates and the settle of its pad
+/// waited until the thumb lifted too. On an iPad held sideways (1180×820), where the session list is
+/// a column beside the transcript, a finger lands on the list, moves it and stays down past the
+/// intent window; a second finger slow-drags the transcript and lifts. Once the view is still the
+/// glide is over with the first finger still down: a scroll update then runs with no glide and no
+/// debt.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_glide() {
+    let _serial = serial();
+    const SID: &str = "39840000-0000-4000-8000-000000000984";
+    let base = harness::base("session-list-finger-glide-app");
+    let stores = harness::Stores::new(&base);
+    let mut t = String::new();
+    for turn in 0..60u32 {
+        let ago = u64::from(70 - turn) * 60;
+        t += &harness::user_at(&format!("question {turn}"), &harness::rfc3339_secs_ago(ago));
+        t += &harness::assistant_at(
+            &format!("answer {turn}: {}", "a line of plain prose. ".repeat(12)),
+            &harness::rfc3339_secs_ago(ago - 30),
+        );
+    }
+    stores.claude_session(SID, &t);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 3984, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    harness::phone(&tab, 1180, 820);
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    harness::until(
+        &tab,
+        "!!window.__viewportHistory && document.querySelectorAll('.virtual-window > [data-unit-key]').length > 0 && document.querySelector('.transcript').scrollTop > 2000",
+        "the session open at its end",
+        Duration::from_secs(30),
+        "document.querySelector('.transcript') && document.querySelector('.transcript').scrollTop",
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // Halfway up, so the drag moves a reader who is not following.
+    let end = harness::eval(&tab, "document.querySelector('.transcript').scrollTop")
+        .as_f64()
+        .unwrap_or(0.0);
+    harness::wheel_scroll(
+        &tab,
+        harness::APP_SCROLLER,
+        &format!("s.scrollTop = {}", (end / 2.0).round()),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    // The first finger: on the session list beside the transcript, outside it; it moves and stays
+    // down.
+    let held = harness::eval(
+        &tab,
+        r#"(function(){
+        var list = document.getElementById('sessionList'), scroller = document.querySelector('.transcript');
+        if (!list) return 'no session list';
+        var r = list.getBoundingClientRect();
+        if (r.width < 40 || r.height < 80 || r.right > innerWidth || r.bottom <= 0) return 'the session list is not on the screen: ' + JSON.stringify(r);
+        var x = r.left + r.width / 2, y = Math.max(r.top, 0) + Math.min((Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / 2, 200);
+        var target = document.elementFromPoint(x, y);
+        if (!target || !list.contains(target)) return 'the finger is not on the session list: ' + (target ? target.className : 'nothing');
+        if (scroller.contains(target)) return 'the session list is inside the transcript';
+        var touch = function (cy) { return new Touch({ identifier: 7, target: target, clientX: x, clientY: cy }); };
+        var t0 = touch(y);
+        target.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true }));
+        var tk = t0;
+        for (var k = 1; k <= 3; k++) {
+            tk = touch(y - 12 * k);
+            target.dispatchEvent(new TouchEvent('touchmove', { touches: [tk], targetTouches: [tk], changedTouches: [tk], bubbles: true }));
+        }
+        window.__heldTouches = [tk];
+        return 'ok';
+    })()"#,
+    );
+    assert_eq!(
+        held.as_str(),
+        Some("ok"),
+        "the first finger held on the session list"
+    );
+    // Past the intent window its moves opened, with the first finger still down.
+    std::thread::sleep(Duration::from_millis(800));
+    // The second finger drags the transcript and lifts; the drag waits 1.2s after the lift, past
+    // the glide's still test.
+    let d = harness::touch_drag_on(&tab, harness::Surface::AppShell, 100, 18);
+    assert!(!d.is_null(), "the drag recorded nothing");
+    let glided = harness::eval(
+        &tab,
+        &format!(
+            "(window.__viewportHistory.states || []).some(function (s) {{ return s.t >= {} && s.t <= {} && s.glide; }})",
+            d["t0"], d["t1"]
+        ),
+    );
+    assert_eq!(
+        glided,
+        serde_json::Value::Bool(true),
+        "the transcript drag glided (a transaction under the finger said so), or this case tests \
+         nothing: {d}"
+    );
+    // A scroll update now: the view has been still for a second, the first finger is down.
+    harness::eval(
+        &tab,
+        "window.__s984t = performance.now(); document.querySelector('.transcript').dispatchEvent(new Event('scroll')); true",
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let last: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            &tab,
+            "(function(){ var s = (window.__viewportHistory.states || []).filter(function (s) { return s.t >= window.__s984t; }); var l = s[s.length - 1] || {}; return JSON.stringify({ states: s.length, cause: l.cause || null, glide: !!l.glide, debt: l.debt == null ? 0 : l.debt, pending: l.pending || null }); })()",
+        )
+        .as_str()
+        .unwrap_or("null"),
+    )
+    .unwrap_or(serde_json::Value::Null);
+    harness::eval(
+        &tab,
+        r#"(function(){
+        var t = window.__heldTouches[0];
+        window.__heldTouches = [];
+        t.target.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t], bubbles: true }));
+        return true;
+    })()"#,
+    );
+    assert!(
+        last["states"].as_i64().unwrap_or(0) > 0,
+        "the scroll ran a transaction: {last}"
+    );
+    assert!(
+        last["glide"] == false && last["debt"].as_f64() == Some(0.0),
+        "with the transcript's finger lifted and the view still, the glide is over and its pad \
+         settled while a finger rests on the session list: {last}"
+    );
 }
 
 /// The two side-list finger cases: a session open at its end, following, on a touch screen of
@@ -26997,6 +27307,253 @@ fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() 
         r["now"]["crumbs"] == r["before"]["crumbs"] && r["now"]["up"] == r["before"]["up"],
         "the crumbs and the ↑ read as before: {r}"
     );
+    drop(server);
+}
+
+/// #s976, seen on an iPhone 17 Pro in the land13 walk: scrolled up while messages arrived, the
+/// classic page's "↓ N new messages" pill, 140px wide at the screen's foot, covered part of a
+/// prompt's title. On a phone it is a control at the bottom right, beside the prose column, where
+/// only the blocks' edges, their `#`, a prompt's time and `{}` and the last characters of a wide
+/// code line pass: it covers no line of a prompt or an answer at any of five places in the session,
+/// what it draws starts past the column's edge upright and sideways (#s987: an iPhone's full line
+/// reached 11px under a 44px disc), its box takes a finger's 44 points, it still counts what
+/// arrived, the "following live" chip is not drawn under it, and a finger on the part of its box it
+/// does not draw goes to the bottom. A desktop window keeps the pill with its words, centred.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
+    let _serial = serial();
+    const SID: &str = "39760000-0000-4000-8000-000000000976";
+    let base = harness::base("classic-phone-jump");
+    let src = base.join(format!("{SID}.jsonl"));
+    let mut t = String::new();
+    for turn in 1..=10u32 {
+        let ago = u64::from(40 - turn) * 60;
+        t += &harness::user_at(
+            &format!("## Question {turn}: where should the gauge be read when the needle sits between two marks on the dial\\n\\nRead the gauge and tell me what it says, then log it."),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        // A word too long for a line breaks where the line ends (`overflow-wrap`), so its first line
+        // runs to the column's content edge, as a full line of prose does (#s987).
+        t += &harness::assistant_at(
+            &format!("The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in. The previous reading was eleven, so it rose by one since the last check.\\n\\n{}", "i".repeat(400)),
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let load = |tab: &headless_chrome::Tab| {
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.body.classList.contains('following')",
+            "the session drawn at its tail",
+            Duration::from_secs(30),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    // The reader scrolls to the top, and a turn arrives in one write: the pill counts its three
+    // records.
+    let arrive = |tab: &headless_chrome::Tab, n: u32| {
+        harness::wheel_scroll(tab, "window", "window.scrollTo(0, 0)");
+        std::thread::sleep(Duration::from_millis(500));
+        let turn = harness::user_at(
+            &format!("## Question {n}: and now?"),
+            &harness::rfc3339_secs_ago(6),
+        ) + &harness::assistant_at(
+            "One more reading: still twelve.",
+            &harness::rfc3339_secs_ago(5),
+        ) + &harness::assistant_at("And again: twelve.", &harness::rfc3339_secs_ago(4));
+        harness::append(&src, &turn);
+        harness::until(
+            tab,
+            "document.getElementById('newbadge').classList.contains('on') && document.getElementById('newbadge').textContent === '↓ 3 new messages'",
+            "the pill to count what arrived",
+            Duration::from_secs(20),
+            "document.getElementById('newbadge').textContent + ' | ' + document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(400));
+    };
+    // The pill (and its count, where drawn apart), and every line of a prompt's or an answer's
+    // text it lies over; the chip's opacity; the pill's drawn words.
+    let measure = r#"(function(){
+        var b = document.getElementById('newbadge'), boxes = [b.getBoundingClientRect()];
+        var n = b.querySelector('.nb-n'), nr = n ? n.getBoundingClientRect() : null;
+        if (nr && nr.width) boxes.push(nr);
+        var hits = [], reach = 0;
+        document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (root) {
+            var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), t;
+            while ((t = w.nextNode())) {
+                if (!t.textContent.trim() || t.parentElement.closest('.alink, .adot, .ts, .rawbtn, .caret')) continue;
+                var rg = document.createRange(); rg.selectNodeContents(t);
+                [...rg.getClientRects()].forEach(function (r) {
+                    if (!r.width) return;
+                    reach = Math.max(reach, r.right);
+                    boxes.forEach(function (q) {
+                        if (r.right > q.left + 0.5 && r.left < q.right - 0.5 && r.bottom > q.top + 0.5 && r.top < q.bottom - 0.5) hits.push(t.textContent.trim().slice(0, 30) + ' @' + Math.round(r.left) + '-' + Math.round(r.right));
+                    });
+                });
+            }
+        });
+        var r = b.getBoundingClientRect(), chip = document.getElementById('livechip');
+        // #s987: the prose column's right content edge, which no line of a prompt or an answer
+        // passes, and how far the lines mounted now really reach; and a finger's 44 points ending at
+        // the drawn control's right and centred on it, every point of which is the control's.
+        var edge = 0;
+        document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (e) {
+            var q = e.getBoundingClientRect(), cs = getComputedStyle(e);
+            if (q.width) edge = Math.max(edge, q.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth));
+        });
+        var miss = 0, tried = 0, cy = r.top + r.height / 2;
+        for (var px = r.right - 43.5; px < r.right; px += 3.5) for (var py = cy - 21.5; py < cy + 22; py += 3.5) {
+            tried++; var at = document.elementFromPoint(px, py); if (!at || !b.contains(at)) miss++;
+        }
+        return { on: b.classList.contains('on'), w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: cy,
+            edge: Math.round(edge * 10) / 10, reach: Math.round(reach * 10) / 10, tapTried: tried, tapMiss: miss, spare: r.left - 8,
+            text: b.textContent, words: b.innerText, count: n ? n.textContent : null, countDrawn: !!(nr && nr.width > 0 && nr.right <= innerWidth && nr.top >= 0),
+            chip: parseFloat(getComputedStyle(chip).opacity), covers: hits.slice(0, 6), sy: Math.round(scrollY), vw: innerWidth, mid: document.documentElement.clientWidth / 2 };
+    })()"#;
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        load(&tab);
+        // #s983: the control is on only while the page does not follow, so the following-live chip
+        // in the same corner never needs hiding under it. Read at every scroll the following page
+        // makes, at every change of either class, and at the end, through tall turns arriving while
+        // the page follows. Scroll events, not frames: headless frames are lazy (#204), and the
+        // crate's frame audit counts every frame callback.
+        harness::eval(&tab, "(function(){ var b = document.getElementById('newbadge'); var s = window.__bothOn = { scrolls: 0, both: [] }; \
+            var check = function (kind) { if (document.body.classList.contains('following') && b.classList.contains('on') && s.both.length < 4) s.both.push({ kind: kind, sy: Math.round(scrollY), text: b.textContent }); }; \
+            addEventListener('scroll', function () { s.scrolls++; check('scroll'); }, { passive: true }); \
+            var mo = new MutationObserver(function () { check('class'); }); mo.observe(document.body, { attributes: true, attributeFilter: ['class'] }); mo.observe(b, { attributes: true, attributeFilter: ['class'] }); return 'ok'; })()");
+        let long =
+            "The gauge reads twelve again, and the needle has not moved past the next mark. "
+                .repeat(12);
+        for n in 0..3u32 {
+            harness::append(
+                &src,
+                &(harness::user_at(
+                    &format!("## Question {n}: and still?"),
+                    &harness::rfc3339_secs_ago(8),
+                ) + &harness::assistant_at(
+                    &format!("{long}\\n\\n{long}"),
+                    &harness::rfc3339_secs_ago(7),
+                )),
+            );
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        let seen = harness::probe(&tab, "(function(){ return { seen: window.__bothOn, following: document.body.classList.contains('following'), on: document.getElementById('newbadge').classList.contains('on') }; })()");
+        assert!(
+            seen["following"] == true
+                && seen["on"] == false
+                && seen["seen"]["scrolls"].as_u64().unwrap_or(0) > 0
+                && seen["seen"]["both"]
+                    .as_array()
+                    .is_some_and(|b| b.is_empty()),
+            "while the page follows its tall arrivals, the jump control is never on: {seen}"
+        );
+        arrive(&tab, 11);
+        for k in 0..5u32 {
+            harness::wheel_scroll(
+                &tab,
+                "window",
+                &format!("window.scrollTo(0, (document.scrollingElement.scrollHeight - innerHeight) * {k} / 5)"),
+            );
+            std::thread::sleep(Duration::from_millis(500));
+            let m = harness::probe(&tab, measure);
+            let at = format!("402×874 at {k}/5 of the page: {m}");
+            assert!(m["on"] == true, "scrolled up, the pill is on: {at}");
+            assert!(
+                m["tapTried"].as_u64().unwrap_or(0) > 100 && m["tapMiss"] == 0,
+                "on a phone the jump takes a finger's 44 points: {at}"
+            );
+            assert!(
+                m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                    && m["edge"].as_f64().unwrap_or(0.0) > 300.0
+                    && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                    && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
+                "what it draws starts past the prose column's edge, which a line mounted now reaches \
+                 to within a letter and never passes (#s987): {at}"
+            );
+            assert!(
+                m["covers"].as_array().is_some_and(|c| c.is_empty()),
+                "on a phone the jump covers no line of a prompt or an answer: {at}"
+            );
+            assert!(
+                m["text"].as_str() == Some("↓ 3 new messages")
+                    && m["count"].as_str() == Some("3")
+                    && m["countDrawn"] == true,
+                "it still counts what arrived, drawn on the screen, and reads as before: {at}"
+            );
+            assert!(
+                m["chip"].as_f64().unwrap_or(1.0) == 0.0,
+                "the following-live chip is not drawn under it: {at}"
+            );
+        }
+        // Held sideways too: the walk's full line reached 711 of 874 there (#s987).
+        // Laid out again at each turn of the phone before it is read: the window at its new width,
+        // the control at its right.
+        let laid_out = |tab: &headless_chrome::Tab, w: u32| {
+            harness::until(
+                tab,
+                &format!("innerWidth === {w} && document.documentElement.clientWidth === {w} && document.getElementById('newbadge').getBoundingClientRect().right > {w} - 40"),
+                "the page laid out at the phone's new width",
+                Duration::from_secs(10),
+                "innerWidth + ' ' + document.documentElement.clientWidth + ' ' + document.getElementById('newbadge').getBoundingClientRect().right",
+            );
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        harness::phone(&tab, 874, 402);
+        laid_out(&tab, 874);
+        let m = harness::probe(&tab, measure);
+        assert!(
+            m["on"] == true
+                && m["tapMiss"] == 0
+                && m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                && m["edge"].as_f64().unwrap_or(0.0) > 600.0
+                && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
+            "held sideways, it takes a finger's 44 points and draws nothing over the prose column, \
+             which a line mounted now reaches to within a letter and never passes: {m}"
+        );
+        harness::phone(&tab, 402, 874);
+        laid_out(&tab, 402);
+        // A finger on the part of its box nobody sees, left of what it draws.
+        let m = harness::probe(&tab, measure);
+        assert!(m["on"] == true, "back upright, the pill is still on: {m}");
+        harness::finger_tap(
+            &tab,
+            m["spare"].as_f64().unwrap_or(0.0),
+            m["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            &tab,
+            "!document.getElementById('newbadge').classList.contains('on') && document.scrollingElement.scrollHeight - innerHeight - scrollY < 4",
+            "a finger on the jump to go to the bottom",
+            Duration::from_secs(10),
+            "document.getElementById('newbadge').className + ' | ' + Math.round(document.scrollingElement.scrollHeight - innerHeight - scrollY)",
+        );
+    }
+    {
+        // A desktop window keeps the pill as it was: centred at the foot, its words drawn.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::resize(&tab, 1280.0, 900.0);
+        load(&tab);
+        arrive(&tab, 12);
+        let m = harness::probe(&tab, measure);
+        assert!(
+            m["words"].as_str() == Some("↓ 3 new messages")
+                && (m["x"].as_f64().unwrap_or(0.0) - m["mid"].as_f64().unwrap_or(0.0)).abs() < 2.0,
+            "a desktop's pill draws its words, centred: {m}"
+        );
+    }
     drop(server);
 }
 
@@ -38065,4 +38622,287 @@ fn the_window_around_an_anchor_holds_still_with_a_peer_card_at_its_edge() {
         seen["flips"], 0,
         "the window around X keeps its first unit while the reader wheels a few pixels (knife edge {knife}): {seen}"
     );
+}
+
+/// #s983, from the review of #s976: with no filter chosen, the Filter button had no floor and the
+/// largest shrink weight on the row, so on the narrowest upright phone (375 points) a sub-agent
+/// page, its ↑ beside the button and two-digit counts on Agents, Artifacts and Tasks, cut the word
+/// first and the menus' counts stood between it and nothing. It keeps a few letters and an ellipsis,
+/// as a chosen name does, and every control of the row stays on the screen; at 402 it is whole.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_sub_agent_page_keeps_a_few_letters_of_the_word_filter() {
+    let _serial = serial();
+    const SID: &str = "39830000-0000-4000-8000-000000000983";
+    let base = harness::base("classic-phone-subagent-filter");
+    let src = base.join(format!("{SID}.jsonl"));
+    let call = |id: &str, name: &str, input: &str, result: &str, ts: &str| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        )
+    };
+    let crowded = |p: &str, agent: &str| -> String {
+        let mut t = String::new();
+        for turn in 0..10u32 {
+            let ago = u64::from(40 - turn) * 60;
+            t += &harness::user_at(
+                &format!("## Question {turn}: where should the gauge be read when the needle sits between two marks on the dial\\n\\nRead the gauge and tell me what it says, then log it."),
+                &harness::rfc3339_secs_ago(ago),
+            );
+            t += &call(
+                &format!("{p}b{turn}"),
+                "Bash",
+                "{\"command\":\"cat gauge.log\"}",
+                "gauge 12",
+                &harness::rfc3339_secs_ago(ago - 10),
+            );
+            t += &harness::assistant_at(
+                "The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in.",
+                &harness::rfc3339_secs_ago(ago - 20),
+            );
+        }
+        let ts = harness::rfc3339_secs_ago(90);
+        for g in 0..10u32 {
+            let ag = if g == 0 {
+                agent.to_string()
+            } else {
+                format!("{agent}x{g}")
+            };
+            t += &harness::agent_spawn_at(&format!("{p}ag{g}"), "Explore", &ts);
+            t += &format!("{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"{ag}\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{p}ag{g}\",\"content\":\"done\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+            t += &call(
+                &format!("{p}ar{g}"),
+                "Artifact",
+                &format!("{{\"file_path\":\"/r/gauge-deck-{g}.html\",\"description\":\"The gauge deck.\",\"favicon\":\"🧭\"}}"),
+                &format!("Published /r/gauge-deck-{g}.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f{g}\\n\\nTo update: republish the same path."),
+                &harness::rfc3339_secs_ago(80),
+            );
+        }
+        let subjects: Vec<String> = (0..12).map(|k| format!("log reading {k}")).collect();
+        for (i, subject) in subjects.iter().enumerate() {
+            let n = i + 1;
+            let ts = harness::rfc3339_secs_ago(70 - i as u64);
+            t += &format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{p}tc{i}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n\
+                 {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"{subject}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{p}tc{i}\",\"content\":\"Task #{n} created successfully: {subject}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+            );
+        }
+        t += &harness::assistant_at("The tasks are queued.", &harness::rfc3339_secs_ago(60));
+        t
+    };
+    // The parent and its sub-agent each spawn ten agents, publish ten artifacts and create twelve
+    // tasks: two-digit counts on all three menus.
+    std::fs::write(&src, crowded("p", "a983")).unwrap();
+    let child_dir = base.join(SID).join("subagents");
+    std::fs::create_dir_all(&child_dir).unwrap();
+    std::fs::write(child_dir.join("agent-a983.jsonl"), crowded("c", "a984")).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // The second row as drawn: whether ↑ is in it, the word Filter's box against its text, whether
+    // a cut draws an ellipsis (as `name_drawn` reads it), each menu's label, and the shown controls
+    // any part of which lies off the screen.
+    let row = "(function(){ var l = document.querySelector('#btn-tools .tf-label'), row = l.closest('.tbrow'), cs = getComputedStyle(l), up = document.getElementById('btn-up'); var shown = [...row.children].filter(function (e) { return e.getBoundingClientRect().width > 0; }); \
+        return { up: getComputedStyle(up).display !== 'none' && up.closest('.tbrow') === row, w: l.clientWidth, text: l.scrollWidth, ellipsis: cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && /nowrap|pre/.test(cs.whiteSpace) && cs.display !== 'inline', \
+        off: shown.filter(function (e) { var r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(function (e) { return e.id || e.className; }), \
+        ctrls: shown.map(function (e) { return (e.id || e.className) + ':' + Math.round(e.getBoundingClientRect().width * 10) / 10; }), \
+        menus: ['agentnav', 'artifactnav', 'tasknav'].map(function (id) { var b = document.querySelector('#' + id + ' .tf-label'); return b ? b.textContent + ':' + b.clientWidth + '/' + b.scrollWidth : id + ':none'; }) }; })()";
+    for (w, h) in [(375u32, 667u32), (402, 874)] {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, w, h);
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            &tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('agentnav')).display !== 'none'",
+            "the parent drawn with its Agents menu",
+            Duration::from_secs(30),
+            "document.body.className",
+        );
+        // The menu's items are written as it opens.
+        harness::eval(&tab, "document.getElementById('btn-agents').click(); 'ok'");
+        harness::until(
+            &tab,
+            "!!document.querySelector('a.agent-item')",
+            "the parent's sub-agents listed",
+            Duration::from_secs(10),
+            "document.getElementById('agentitems').innerHTML.slice(0, 200)",
+        );
+        let href = harness::eval(
+            &tab,
+            "document.querySelector('a.agent-item').getAttribute('href')",
+        );
+        assert!(
+            href.as_str().is_some_and(|h| h.starts_with("?session=")),
+            "the parent links its sub-agent's page: {href}"
+        );
+        harness::eval(&tab, &format!("location.assign({href}); 'ok'"));
+        harness::until(
+            &tab,
+            "location.search.indexOf('session=') >= 0 && getComputedStyle(document.getElementById('btn-up')).display !== 'none' && document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('tasknav')).display !== 'none'",
+            "the sub-agent page with its way up and its menus",
+            Duration::from_secs(30),
+            "location.search + ' | ' + document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        let n = harness::probe(&tab, row);
+        let at = format!("{w}×{h}, a sub-agent page: {n}");
+        assert!(
+            n["up"] == true
+                && n["menus"].as_array().is_some_and(|m| m.len() == 3
+                    && m.iter().all(|x| {
+                        x.as_str()
+                            .is_some_and(|s| s.chars().filter(char::is_ascii_digit).count() >= 2)
+                    })),
+            "the row holds ↑ and two-digit counts on all three menus, or this proves nothing: {at}"
+        );
+        let lw = n["w"].as_f64().unwrap_or(0.0);
+        let whole = lw > 0.0 && lw + 0.5 >= n["text"].as_f64().unwrap_or(999.0);
+        if w == 375 {
+            assert!(
+                lw >= 24.0 && (whole || n["ellipsis"] == true),
+                "on a phone the word Filter keeps a few letters and an ellipsis, chosen or not: {at}"
+            );
+        } else {
+            assert!(whole, "with room, the word Filter is whole: {at}");
+        }
+        assert!(
+            n["off"].as_array().is_some_and(|o| o.is_empty()),
+            "every control of the row is on the screen: {at}"
+        );
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #s983, from its review: the first row of the phone's top bar lies above the second so the line
+/// between them is exact, but at `z-index: 1` it held the search-scope menu, which opens from that
+/// row over the second, at the row's level. The Filter button's ‹ › ✕ (`z-index: 1`, later in the
+/// page) then lay over the open menu: upright, with a filter chosen, a tap on the menu over ✕ (and
+/// over › at 375 points) hit the step instead of the menu. Wherever the open menu covers a control of
+/// the second row, it takes the tap, upright and sideways.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
+    let _serial = serial();
+    const SID: &str = "39830000-0000-4000-8000-000000009831";
+    let base = harness::base("classic-phone-scope-menu-over-row2");
+    let src = base.join(format!("{SID}.jsonl"));
+    let call = |id: &str, name: &str, input: &str, result: &str, ts: &str| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\",\"input\":{input}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"{result}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        )
+    };
+    let mut t = String::new();
+    for turn in 0..8u32 {
+        let ago = u64::from(20 - turn) * 60;
+        t += &harness::user_at(
+            &format!("question {turn}: read the gauge"),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        t += &call(
+            &format!("b{turn}"),
+            "Bash",
+            "{\"command\":\"cat gauge.log\"}",
+            "gauge 12",
+            &harness::rfc3339_secs_ago(ago - 10),
+        );
+        t += &harness::assistant_at(
+            "the gauge reads twelve",
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    let ts = harness::rfc3339_secs_ago(90);
+    t += &harness::agent_spawn_at("ag1", "Explore", &ts);
+    t += &format!("{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"a963\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"ag1\",\"content\":\"done\"}}]}},\"timestamp\":\"{ts}\"}}\n");
+    t += &call("ar1", "Artifact", "{\"file_path\":\"/r/gauge-deck.html\",\"description\":\"The gauge deck.\",\"favicon\":\"🧭\"}", "Published /r/gauge-deck.html at https://claude.ai/code/artifact/f37a45eb-a40c-48b9-9cc0-81f27c9811f5\\n\\nTo update: republish the same path.", &harness::rfc3339_secs_ago(80));
+    for (i, subject) in ["calibrate the gauge", "log the readings"]
+        .iter()
+        .enumerate()
+    {
+        let n = i + 1;
+        let ts = harness::rfc3339_secs_ago(70 - i as u64);
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"tc{i}\",\"name\":\"TaskCreate\",\"input\":{{\"subject\":\"{subject}\",\"description\":\"{subject}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n\
+             {{\"type\":\"user\",\"toolUseResult\":{{\"task\":{{\"id\":\"{n}\",\"subject\":\"{subject}\"}}}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"tc{i}\",\"content\":\"Task #{n} created successfully: {subject}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+        );
+    }
+    t += &harness::assistant_at("Both tasks are queued.", &harness::rfc3339_secs_ago(60));
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    // For each drawn control of the second row the open menu overlaps, what a tap at the middle of
+    // the overlap hits.
+    let look = r#"(function(){
+        var nm = function (e) { return e ? e.tagName + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : '') : null; };
+        var menu = document.getElementById('qscopemenu'), m = menu.getBoundingClientRect();
+        var row2 = document.querySelectorAll('#topbar .tbrow')[1];
+        var over = [...row2.querySelectorAll('*')].filter(function (e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map(function (e) {
+            var r = e.getBoundingClientRect(), l = Math.max(r.left, m.left), rr = Math.min(r.right, m.right), t = Math.max(r.top, m.top), b = Math.min(r.bottom, m.bottom);
+            if (rr - l < 1 || b - t < 1) return null;
+            var h = document.elementFromPoint((l + rr) / 2, (t + b) / 2);
+            return { c: nm(e), x: Math.round((l + rr) / 2), y: Math.round((t + b) / 2), inMenu: !!h && menu.contains(h), by: nm(h) };
+        }).filter(Boolean);
+        var steps = [...document.querySelectorAll('#btn-tools .tf-prev, #btn-tools .tf-next, #btn-tools .tf-x')].filter(function (e) {
+            var r = e.getBoundingClientRect();
+            return r.width > 0 && Math.min(r.right, m.right) - Math.max(r.left, m.left) >= 1 && Math.min(r.bottom, m.bottom) - Math.max(r.top, m.top) >= 1;
+        }).length;
+        return { vw: innerWidth, on: menu.classList.contains('on'), over: over, steps: steps };
+    })()"#;
+    for (w, h) in [(402u32, 874u32), (375, 667), (874, 402)] {
+        for name in ["Bash", "TaskCreate"] {
+            let (_browser, tab) = harness::chrome_tab();
+            harness::phone(&tab, w, h);
+            tab.navigate_to(&url).unwrap();
+            tab.wait_until_navigated().unwrap();
+            harness::until(&tab, "document.querySelectorAll('#stream [data-unit-key]').length > 0 && getComputedStyle(document.getElementById('tasknav')).display !== 'none'", "drawn", Duration::from_secs(30), "document.body.className");
+            std::thread::sleep(Duration::from_millis(600));
+            harness::eval(&tab, &format!("(function(){{ var it = [...document.querySelectorAll('#toolitems .tool-item')].find(function (e) {{ return e.textContent.trim().indexOf({name:?}) === 0; }}); it.click(); return 'ok'; }})()"));
+            harness::until(
+                &tab,
+                "document.getElementById('btn-tools').classList.contains('active')",
+                "filter on",
+                Duration::from_secs(5),
+                "document.getElementById('btn-tools').textContent",
+            );
+            std::thread::sleep(Duration::from_millis(400));
+            let at = harness::probe(&tab, "(function(){ var r = document.getElementById('qscope').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+            harness::finger_tap(
+                &tab,
+                at["x"].as_f64().unwrap_or(0.0),
+                at["y"].as_f64().unwrap_or(0.0),
+            );
+            harness::until(
+                &tab,
+                "document.getElementById('qscopemenu').classList.contains('on')",
+                "scope menu open",
+                Duration::from_secs(5),
+                "document.getElementById('qscopemenu').className",
+            );
+            std::thread::sleep(Duration::from_millis(300));
+            let n = harness::probe(&tab, look);
+            let seen = format!("{w}x{h} {name}: {n}");
+            if h > w {
+                assert!(
+                    n["steps"].as_u64().unwrap_or(0) >= 1,
+                    "upright the open menu covers a step of the chosen filter, or this proves nothing: {seen}"
+                );
+            }
+            assert!(
+                n["over"].as_array().is_some_and(|o| o.iter().all(|x| x["inMenu"] == true)),
+                "a tap on the open scope menu where it covers the second row lands on the menu: {seen}"
+            );
+        }
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&base);
 }

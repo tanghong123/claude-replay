@@ -1138,9 +1138,11 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* The filter gives way first; while one is chosen (`filtering`, export.js) its button keeps 100px,
      about three letters and an ellipsis beside its steps, and then the menus' labels give way. Its
      shrink is that large because a share of a pixel cut from a menu draws its ellipsis: at 100,
-     TaskCreate's name left Artifacts 55px of 56 at 402px. */
+     TaskCreate's name left Artifacts 55px of 56 at 402px. With none chosen it keeps a few letters
+     too (#s983): on a sub-agent page at 375px, ↑ beside it and two-digit counts on all three menus,
+     the word was cut to 11px, one letter, and only the menus' counts stood between it and nothing. */
   #topbar .toolfilter { flex: 0 1 auto; min-width: 0; }
-  #topbar #filternav { flex-shrink: 10000; }
+  #topbar #filternav { flex-shrink: 10000; min-width: 38px; }
   #topbar #filternav.filtering { min-width: 100px; }
   #topbar .toolfilter > .tbtn { display: inline-flex; align-items: center; max-width: 100%; }
   #topbar .toolfilter .tf-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1151,12 +1153,44 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
      moves. The funnel (17px) and the query's steps (15px) gain the most. */
   #topbar .tbtn, #topbar .qscope, #topbar .qnav.on { position: relative; }
   #topbar .tbtn::after, #topbar .qscope::after, #topbar .qnav.on::after { content: ""; position: absolute; }
-  /* Measured from the padding edge, so a button's 1px border is inside these: 6 and 3px past it. */
-  #topbar .tbtn::after { top: -7px; bottom: -7px; left: -4px; right: -4px; }
-  #topbar .qscope::after { top: -11px; bottom: -11px; left: -3px; right: -6px; }
-  #topbar .qnav.on::after { top: -12px; bottom: -12px; left: -3px; right: -3px; }
+  /* Up and down each box spans its row's 38px (`.tbrow`) about the control's middle, which is its
+     row's, and no more (#s983): 6px past a 28px button took a pixel of the other row, and on an
+     iPhone a tap just below a first-row control landed on Agents, Artifacts or Tasks under it. A
+     finger aims at the row it sees, and below the bar is the page. Across, they are measured from
+     the padding edge, so a button's 1px border is inside these: 3px past it. */
+  #topbar .tbtn::after, #topbar .qscope::after, #topbar .qnav.on::after { top: calc(50% - 19px); bottom: calc(50% - 19px); }
+  #topbar .tbtn::after { left: -4px; right: -4px; }
+  #topbar .qscope::after { left: -3px; right: -6px; }
+  #topbar .qnav.on::after { left: -3px; right: -3px; }
+  /* Chrome's hit test gives a box a tap up to 0.75px above its top edge, so the second row's took
+     the first row's last pixel even fitted to its row (on whole pixels too). The first row lies
+     above the second, and its own box covers its band: the line between them is exact. Its menu
+     keeps its place (`.qscopewrap` holds it) and still opens over the second row. It lies at 2, above
+     the Filter button's ‹ › ✕ below (1): its stacking context holds that menu at the row's level, and
+     at 1, later in the page, the steps lay over the open menu and took its taps (#s983). */
+  #topbar .tbrow:first-child { position: relative; z-index: 2; }
   /* The Filter button's ‹ › ✕ act on their own (export.js), so they lie above its box. */
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
+  /* #s976: the jump to the bottom is a control at the bottom right, what arrived counted on its
+     corner: the 140px pill at the foot's centre covered a prompt's title as the reader scrolled up.
+     It takes a finger's 44 points, but draws a 28px disc at the right of that box, through a box
+     nobody sees, as the top bar's controls do (#s987): on an iPhone a full line of the prose column
+     reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. A line that
+     fills the column reaches its content edge, 34px in from the screen's (main's 24px and a block's
+     10px), so the disc, 4px in and 28px wide, starts 2px past it at any width. Only the blocks'
+     edges, their #, a prompt's time and {} and a wide code line's last letters pass under it. Its
+     words give way; its name keeps them (aria-label, export.js). `body` outranks the pill's own
+     rule, which comes later in this file. */
+  body #newbadge { left: auto; right: 4px; bottom: 28px; transform: none; width: 28px; height: 28px; padding: 0; justify-content: center; font-size: 16px; }
+  #newbadge::after { content: ""; position: absolute; top: -8px; bottom: -8px; left: -16px; right: 0; }
+  #newbadge .nb-w { display: none; }
+  #newbadge .nb-n {
+    position: absolute; top: -6px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+    border: 1px solid var(--fg); border-radius: 9px; background: var(--bg); color: var(--fg); font: 600 11px/16px var(--sans); text-align: center;
+  }
+  /* The following-live chip shares the corner, but the control is on only while the page does not
+     follow, when the chip draws nothing (#s983: never both in 656 frames of appends while
+     following and scrolls to the top healed), so no rule hides it. */
 }
 @media (hover:none) {
   /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and

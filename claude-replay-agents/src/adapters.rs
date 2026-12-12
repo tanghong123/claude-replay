@@ -446,8 +446,9 @@ impl TranscriptAdapter for QoderAdapter {
         let dirs = agents::qoder::discover::subagents_dirs(path);
         agents::claude::model::enrich_tree_in(&QoderAdapter, &dirs, blocks);
     }
+    // Claude's shaping, its calls not timed from their timestamps (#s993).
     fn shaping(&self) -> &'static Shaping {
-        &agents::claude::model::CLAUDE_SHAPING
+        &agents::claude::model::QODER_SHAPING
     }
     fn elision(&self) -> claude_replay_engine::seam::Elision {
         agents::claude::model::CLAUDE_ELISION
@@ -609,8 +610,9 @@ macro_rules! qwork_family_adapter {
             fn spawn_links(&self, path: &Path) -> Vec<claude_replay_engine::seam::SpawnLink> {
                 agents::qoderwork::discover::spawn_links(path)
             }
+            // Claude's shaping, its calls not timed from their timestamps (#s993).
             fn shaping(&self) -> &'static Shaping {
-                &agents::claude::model::CLAUDE_SHAPING
+                &agents::claude::model::QODER_SHAPING
             }
             fn elision(&self) -> claude_replay_engine::seam::Elision {
                 agents::claude::model::CLAUDE_ELISION

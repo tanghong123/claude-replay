@@ -43,10 +43,11 @@ pub fn parse_path_timed_for(
 /// [`TranscriptAdapter`](crate::adapter) hooks, returned by its `shaping()`. Each agent
 /// supplies a `&'static` const (`CLAUDE_SHAPING` / `CODEX_SHAPING`); the `Replayer` fold takes
 /// it by reference on every parse (batch and live). Everything else
-/// in this module is agent-agnostic; these **four** fn-pointer hooks (each documented on its
+/// in this module is agent-agnostic; these **five** fn-pointer hooks (each documented on its
 /// field below) are the only points Claude and Codex differ: `build_tool` (shape a `tool_use`
 /// into a block), `join_result` (attach its result), `keep_orphan` (keep a resultless
-/// result?), and `finish_turns` (final turn shaping).
+/// result?), `finish_turns` (final turn shaping), and the optional `time_call` (record a call's
+/// time from its record's and its result's timestamps, #s993).
 pub struct Shaping {
     /// Build the block for a `tool_use` from its raw fields (`id`, `name`, `input`, `cwd`).
     /// This is the block-model lift's L2 hook (M14): the tokenizer emits raw
@@ -66,6 +67,31 @@ pub struct Shaping {
     pub keep_orphan: fn(&str) -> bool,
     /// Final turn shaping — Claude groups thinking + coalesces activity runs; Codex is identity.
     pub finish_turns: fn(Vec<Block>) -> Vec<Block>,
+    /// Record a call's time, read from the timestamps of its record and its result's (#s993):
+    /// given, the fold hands each joined call the interval [`call_duration`] reads between the
+    /// two lines' times, and the hook records it. `None` for a format whose calls carry a time of
+    /// their own (Codex) or whose timestamps were not chosen to be read so (#s994 chose Claude's).
+    pub time_call: Option<fn(&mut Block, ToolDuration)>,
+}
+
+/// A call's time from its record's timestamp to its result record's (#s993), in whole
+/// milliseconds (two epoch times near 1.8e9 differ in their last float bits). `None` when either
+/// is missing or the interval is not positive: a result stamped before its call, or one written
+/// in its call's own record (a server-side consult), says nothing of how long the call took.
+/// Shared with the full parse, so the two paths cannot disagree.
+#[doc(hidden)]
+pub fn call_duration(
+    called: Option<EpochSeconds>,
+    answered: Option<EpochSeconds>,
+) -> Option<ToolDuration> {
+    let ms = ((answered? - called?) * 1000.0).round();
+    (ms.is_finite() && ms >= 1.0).then(|| {
+        let ms = ms as u64;
+        ToolDuration {
+            secs: ms / 1000,
+            nanos: (ms % 1000) as u32 * 1_000_000,
+        }
+    })
 }
 
 /// A notice that joined a turn, until the duration of its own work arrives (#s754).
@@ -123,6 +149,9 @@ pub struct Replayer<'a> {
     pending_ts: Option<EpochSeconds>,
     stamped: usize,
     tool_slot: HashMap<String, BlockIndex>,
+    /// #s993: the time of the line each call in `tool_slot` was made on, by its id, for a shaping
+    /// that times calls (`Shaping::time_call`). Retired with its slot.
+    call_ts: HashMap<String, EpochSeconds>,
     /// Timestamp of the previous event line of ANY kind — CC's thinking clock (#57):
     /// a thinking's duration is `its ts − this` (so a burst right after the turn's own
     /// text measures from that text, not from the last tool result).
@@ -390,6 +419,7 @@ impl<'a> Replayer<'a> {
             pending_ts: None,
             stamped: 0,
             tool_slot: HashMap::new(),
+            call_ts: HashMap::new(),
             prev_ts: None,
             queue: Vec::new(),
             suppress: Vec::new(),
@@ -498,6 +528,10 @@ impl<'a> Replayer<'a> {
                     record_agent(&mut self.agent_ids, &self.out[rel]);
                     if !id.is_empty() {
                         self.tool_slot.insert(id.clone(), logical);
+                        match self.pending_ts {
+                            Some(at) => self.call_ts.insert(id.clone(), at),
+                            None => self.call_ts.remove(id),
+                        };
                     }
                 }
                 Message::ToolResult {
@@ -512,6 +546,13 @@ impl<'a> Replayer<'a> {
                     let text = &crate::engine::ansi::strip_ansi(text).into_owned();
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
                         join_result(&mut self.out[rel], text, tur, *is_error);
+                        // #s993: the call's time, from its line's to this result's.
+                        if let Some(time_call) = self.shaping.time_call {
+                            let called = self.call_ts.get(tool_use_id).copied();
+                            if let Some(d) = call_duration(called, self.pending_ts) {
+                                time_call(&mut self.out[rel], d);
+                            }
+                        }
                         drop_ended_resumes(&mut self.out[rel], &self.reported, self.pending_ts);
                         note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         // The result may have filled the spawn's `agent_id`; refresh the map so a
@@ -1195,6 +1236,8 @@ impl<'a> Replayer<'a> {
         self.base = hi;
         self.suppress.retain(|&i| i >= self.base);
         self.tool_slot.retain(|_, &mut v| v >= self.base);
+        let slots = &self.tool_slot;
+        self.call_ts.retain(|id, _| slots.contains_key(id));
         self.replies.retain(|&(_, i)| i >= self.base);
         if matches!(self.last_skill, Some(i) if i < self.base) {
             self.last_skill = None;
