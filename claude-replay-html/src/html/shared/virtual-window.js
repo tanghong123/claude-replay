@@ -297,6 +297,13 @@ const UNHEARD_MS = 2000;
  *  for some) must hold nothing past it. */
 const ECHO_MS = 120;
 
+/** #s1028, `documentFrame`'s `maxTop`: the most a window can be wider than its box for a scrollbar
+ *  (a classic one is 15 to 17px at 100%; a desktop zoomed out to 67% or less measures it wider in
+ *  CSS px, but its visual viewport is no taller than its box there, so the test never reaches it).
+ *  Wider than that, the window is zoomed out below 1, as Safari's fast pinch out leaves it for a
+ *  quarter second with its `scale` held at 1. */
+const SCROLLBAR_ROOM = 24;
+
 /** #340, a page's touch glide (`touchGlide`, #s947): how long the view must go without a scroll
  *  event before it may be still, and how far apart the two reads that confirm it are. A fling on
  *  iOS goes on for seconds after the finger lifts with no input behind it, only scroll events, and
@@ -1415,15 +1422,24 @@ class VirtualWindow {
     this.lastContentTop = this.contentTop();
   }
 
-  /** The reader just did something. Two clocks, because they answer different questions: handler
-   *  time is "how long since they touched anything", the EVENT's own stamp is what a later scroll
-   *  event is compared against (#156). Public, because a page can move the view on the reader's
-   *  behalf where no input event of its own fires — the classic page's drag-select auto-scroll
-   *  runs on a 16ms timer while the pointer rests in the band, and without this stamp the engine
-   *  reads each of those scrolls as displacement and, while pinned, heals it straight back. */
+  /** The reader just did something. Two marks, because they answer different questions: handler
+   *  time is "how long since they touched anything" (a click that reshapes the page clears it,
+   *  `readerReshaped`), and `lastInputStamp` is where the window opens in which a later scroll event,
+   *  read by its OWN stamp, is the reader's (#156: a scroll handler that runs late still reads the
+   *  move's time). Public, because a page can move the view on the reader's behalf where no input
+   *  event of its own fires — the classic page's drag-select auto-scroll runs on a 16ms timer while
+   *  the pointer rests in the band, and without this stamp the engine reads each of those scrolls as
+   *  displacement and, while pinned, heals it straight back.
+   *
+   *  That window opens at the input's stamp or when the page heard it, whichever is later (#s1030),
+   *  as the reader's other tests (`inputOwnsPosition`, so `confirmFollow`) already read the input.
+   *  Behind a busy main thread an input is heard well after its stamp, and what it scrolls once heard
+   *  (a key's own scroll, a page's handler) is stamped then: read from the input's own stamp, a touch
+   *  heard more than 300ms late made a scroll up from the followed end that read as no move of the
+   *  reader's, and it was healed back to the end once they rested. */
   markIntent(stamp, moves = true) {
     this.lastUserInput = performance.now();
-    this.lastInputStamp = stamp || performance.now();
+    this.lastInputStamp = Math.max(stamp || 0, this.lastUserInput);
     if (moves) this.lastMoveInput = this.lastUserInput;
     // The reader touched something: whatever the engine last wrote, the next scroll event is theirs,
     // and a landing they asked for is theirs to leave (§4.10). Where it last put the offset stays its
@@ -1515,15 +1531,17 @@ class VirtualWindow {
     const gap = this.gapToBottom();
     if (!this.readerOwnsPosition()) {
       if (!this.unheard) this.unheard = { at: performance.now() };
-      this.trace("follow:unheard", { verdict: "wait", belief, top: Math.round(top), gap: Math.round(gap) });
+      this.trace("follow:unheard", { verdict: "wait", belief, pinch: this.pinching, top: Math.round(top), gap: Math.round(gap) });
       return;
     }
     // A transaction can meet the rubber band's spring-back before its event does (a turn that landed
     // under the finger renders as the band settles): no move of the reader's here either (#s524), and
-    // it keeps following whatever the gap (#s631).
+    // it keeps following whatever the gap (#s631). A pinch's move is judged within the hold, as the
+    // scroll handler judges it (`onScroll`, #s995): a fast zoom out at the end that a transaction met
+    // first read as a move up 43px short of the end and let go (#s1028).
     const spring = this.springsBack(top);
-    const verdict = spring ? "none" : classifyScroll(true, true, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, top < belief && !this.echoesAfterInput(top));
-    this.trace("follow:unheard", { verdict, belief, spring, top: Math.round(top), gap: Math.round(gap) });
+    const verdict = spring ? "none" : classifyScroll(true, true, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, top < belief && !this.echoesAfterInput(top) && !this.pinching);
+    this.trace("follow:unheard", { verdict, belief, spring, pinch: this.pinching, top: Math.round(top), gap: Math.round(gap) });
     if (verdict !== "unfollow") return;
     this.following = false;
     this.followChanged();
@@ -2890,15 +2908,23 @@ class VirtualWindow {
     return this.endTop() - this.frame.scrollTop();
   }
 
-  /** The end the gaps, the tail and the follow verdicts read (#s987): the box's,
-   *  `scrollHeight - clientHeight`, or the frame's furthest offset where that comes first. On iOS
-   *  with Safari's bars collapsed the document scrolls by the taller window (754 against the box's
+  /** The end the gaps, the tail and the follow verdicts read (#s987): the frame's furthest offset
+   *  where that comes before the box's (`scrollHeight - clientHeight`) or where the frame is zoomed
+   *  in, and the box's otherwise. On iOS with Safari's bars collapsed the document scrolls by the
+   *  taller window (754 against the box's
    *  714 upright, 402 against 292 sideways), so the box's end is one no scroll reaches: read against
    *  it, the true end showed a gap of the bars' height, the page stopped following there and offered
-   *  the jump again, which went to the same place. Where the frame's end lies past the box's (iOS
-   *  zoomed in, or the keyboard up, #s767) the box's still decides, as it did. */
+   *  the jump again, which went to the same place. Zoomed in (`zoomedIn`, #s995) the furthest offset
+   *  is the end too, though it lies past the box's: the document scrolls by the visual viewport's
+   *  height there, and the box's end left the follower's view short of the document's end by what
+   *  the zoom hides (511px at 3.714 on an iPhone 17 Pro), so each turn moved the view by that much.
+   *  At scale 1 with the keyboard up (#s767) the box's end still decides, as it did: `innerHeight`
+   *  there follows the finger through a drag (714, 640, 464, 279 in one), and following there was
+   *  found whole. Zoomed in with the keyboard up, the zoom decides: the furthest end. */
   endTop() {
-    return Math.min(this.frame.scrollHeight() - this.frame.clientHeight(), this.furthestTop());
+    const far = this.furthestTop();
+    if (this.frame.zoomedIn && this.frame.zoomedIn()) return far;
+    return Math.min(this.frame.scrollHeight() - this.frame.clientHeight(), far);
   }
 
   /** The furthest the offset can go, the bound of every write (#s767): the frame's own answer, which
@@ -2989,18 +3015,25 @@ class VirtualWindow {
     // keeps following through it whatever the gap (#s631): a turn that landed under the finger made the
     // gap, its tail placement waits for the touch, and the band is not the reader leaving.
     const spring = this.springsBack(top);
-    const up = before != null && top < before - 0.5 && !spring;
+    // Nor is a pinch's move up the reader heading up (#s995): zooming out at the end moves the offset
+    // up with the view's bottom held on the document's end, and a follower is judged by where the
+    // pinch leaves the view, within the hold, so an `innerHeight` a frame behind the visual viewport
+    // does not let go. Zoomed in, the follower's end is the furthest, and before it was the rubber
+    // band that carried them through.
+    const up = before != null && top < before - 0.5 && !spring && !this.pinching;
     // A reader not following acquires the end only where the offset can go no further (#s989). Zoomed
     // in on iOS the document scrolls past the box's end (by `innerHeight`, `furthestTop`): a spread at
     // the end moved the offset 119px past it, the visual viewport still 80px short of the document's
     // end, and read against the box's end the finger that spread acquired it, so the next turn carried
-    // the reader's search hit off the top. A follower's end stays the box's, which the tail writes, and
-    // a frame with no end of its own (`maxTop`) ends at the box's.
+    // the reader's search hit off the top. A follower's end is `endTop`'s, which the tail writes: the
+    // furthest zoomed in (#s995), the box's with the keyboard up. A frame with no end of its own
+    // (`maxTop`) ends at the box's.
     const reach = this.following || !this.frame.maxTop ? gap : this.frame.maxTop() - top;
     // Nor does a pinch acquire it, wherever it leaves the offset (`pinching`): with the fingers at the
     // foot of the screen the zoomed view stays on the document's end, and the walk's spread there read
     // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
-    // the end; a follower's pinch is judged as any other move of theirs.
+    // the end; a follower's pinch is judged by where it leaves the view, within the hold, whichever way
+    // it moves (`up`, #s995).
     const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
     if (verdict === "follow" || verdict === "unfollow") {
@@ -3289,13 +3322,25 @@ function documentFrame() {
     // (the window no wider than the box: iOS, Android), the browser's bars collapsed. Where a
     // scrollbar does take room the box decides at scale 1 whatever the visual viewport says: Chrome's
     // holds no scrollbar (box 742, visual viewport 742, `innerHeight` 757), and one that held it
-    // would put the end a scrollbar short of the true one, with the gap reading none.
+    // would put the end a scrollbar short of the true one, with the gap reading none. A window wider
+    // than the box by more than a scrollbar takes is zoomed out, whatever its scale says (#s1028):
+    // Safari's fast pinch out overshoots below 1 with `scale` held at 1, the visual viewport 986 where
+    // the box is 714 and the window wider with it; read as a scrollbar's room, the end was the box's,
+    // 90px above the offset the view showed the document's end from, and the follower let go there.
     maxTop: () => {
       const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
-      const roomless = !(window.innerWidth > el().clientWidth + 1);
-      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || roomless) ? Math.ceil(vv.height) : box;
+      const wider = (window.innerWidth || 0) - el().clientWidth;
+      const scrollbar = wider > 1 && wider <= SCROLLBAR_ROOM;
+      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || !scrollbar) ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
+    // Zoomed in by the reader's pinch (#s995): the visual viewport's scale over 1. There the document
+    // scrolls by the visual viewport, and its furthest offset is the end the follower is kept at
+    // (`endTop`). That rests on the offset reaching `maxTop` wherever `innerHeight` is shorter than
+    // the box, as iOS's Safari does (measured, #s767, #s989), and as the reach a reader not following
+    // acquires at already assumes. A desktop's pinch zoom keeps `innerHeight` the window's, so its end
+    // stays the box's. Zoomed in with the keyboard up, the furthest end decides as well.
+    zoomedIn: () => { const vv = window.visualViewport; return !!vv && vv.scale > 1.001; },
     viewportTop: () => 0,
     // The document is always laid out.
     laidOut: () => true,

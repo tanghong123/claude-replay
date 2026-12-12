@@ -211,6 +211,47 @@ click's input window. The late event goes out in a microtask, not 16ms on as on 
 case checks on the trace's clock that it came well inside the 120ms window: a timer a slow runner
 delayed failed it as if the fix were missing (#s1020). It stands in for the device; the walk is the
 check.
+**An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
+input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
+thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a
+page's handler) is stamped then. On CI the pinch case's first step, a scroll up from the followed end
+made in the touch's handler, came more than 300ms past the touch's stamp: it read as no move of the
+reader's (`heal`), the tail waited for rest, and the reader was put back at the end. The scroll
+event's own stamp is still what is read against the window (#156: a scroll handler that runs late),
+and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
+so `confirmFollow`) already read the input.
+`a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
+**Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
+had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
+714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns
+later the view sat 511px short of the document's end and every turn moved it by what the zoom hid
+(296 to 513px over the runs). `endTop` now answers the furthest offset where the frame says it is
+zoomed in (`documentFrame`'s `zoomedIn`, the visual viewport's scale over 1). So the tail is placed
+at the document's end, a follower's move up from it lets go as at scale 1 (read against the box's
+end it was the rubber band and kept following), and a follower's spread away from the end lets go,
+so the next turn leaves the view where the reader zoomed. A spread at the foot keeps the view on
+the document's end and keeps following. A pinch's move up is not the reader heading up: zooming
+back out at the end moves the offset up with the view's bottom held on the document's end, and a
+follower's move up is held to the 2px acquire slack, so an `innerHeight` a frame behind would let
+go; the pinch is judged within the hold instead (the review's finding; before, the gap read against
+the box's end was below zero and the rubber band carried it). So is a pinch a transaction meets
+before its scroll event (`confirmFollow`, #s1028): the walk's 0.25s zoom out from 3.7 read 130px up
+and 43px short of the end there, and let go, though the scroll handler would have kept it. A pinch
+out that fast also overshoots below scale 1 for a quarter second with the visual viewport's `scale`
+held at 1 (the #s1032 walk: `innerHeight` 986 where the box is 714, the window wider with it), and
+`documentFrame`'s `maxTop` read the wider window as a scrollbar's room, so the end was the box's and
+the gap 90, past the hold. A window wider than its box by more than a scrollbar takes
+(`SCROLLBAR_ROOM`, 24px) is zoomed out now, and its end is the visual viewport's. That end is
+272px above the one Safari settles at a quarter second later, so a tail placed inside the overshoot
+would land short and heal with a jump; the touch glide should hold that write until the view is
+still, which the walk's trace is to confirm (no tail write between the let-go and the settle).
+With the keyboard up the box's end still decides: `innerHeight` follows the finger there through a
+drag (714, 640, 464, 279 in the walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
+zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end
+decides, unwalked. It all rests on the offset reaching `maxTop` wherever `innerHeight` is shorter
+than the box, as iOS's Safari does; a desktop's pinch zoom keeps `innerHeight` the window's, so its
+end stays the box's, and an element frame has no `zoomedIn`. Headless Chrome cannot zoom, so the
+node contract holds it with the walk's numbers and the Simulator walk accepts it.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
