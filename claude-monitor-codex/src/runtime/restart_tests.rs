@@ -283,16 +283,86 @@ fn a_turn_off_is_retried_only_while_it_says_to_retry_after_it_settles() {
     assert_eq!(tries.get(), 1, "a worker failure is never retried");
 }
 
+/// remote-run's tag, when this test runs under it (#s1006). remote-run stops what a run leaves behind
+/// by its process group, then by this tag in a process's environment. A fixture server has a session
+/// of its own and a cleared environment, so it escaped both: a test killed mid-run on the build box
+/// left its servers running for hours. Every fixture server carries the tag on.
+fn remote_run_tag() -> Option<String> {
+    std::env::var_os("REMOTE_RUN_TAG").and_then(|tag| tag.into_string().ok())
+}
+
 fn install_fixture(runtime: &NativeRuntime) {
-    let quote =
-        |path: &std::path::Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
+    crate::write_script(
+        &runtime.config.binary,
+        &fixture_launcher(runtime, remote_run_tag().as_deref()),
+    );
+}
+
+/// The app-server stand-in the activate path runs. The runtime gives its server only the variables
+/// it allows, so the launcher exports the tag itself.
+fn fixture_launcher(runtime: &NativeRuntime, tag: Option<&str>) -> String {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
     let token = runtime
         .token_file
         .as_ref()
-        .map(|path| format!("export NATIVE_RESTART_FIXTURE_TOKEN={}\n", quote(path)))
+        .map(|path| {
+            format!(
+                "export NATIVE_RESTART_FIXTURE_TOKEN={}\n",
+                quote(path.to_str().unwrap())
+            )
+        })
         .unwrap_or_default();
-    let script = format!("#!/bin/sh\nexport NATIVE_RESTART_FIXTURE_ENDPOINT='{}'\n{token}exec {} --exact runtime::restart_tests::fixture_server --nocapture\n", runtime.config.gateway.endpoint, quote(&std::env::current_exe().unwrap()));
-    crate::write_script(&runtime.config.binary, &script);
+    let tag = tag
+        .map(|tag| format!("export REMOTE_RUN_TAG={}\n", quote(tag)))
+        .unwrap_or_default();
+    format!("#!/bin/sh\nexport NATIVE_RESTART_FIXTURE_ENDPOINT='{}'\n{token}{tag}exec {} --exact runtime::restart_tests::fixture_server --nocapture\n", runtime.config.gateway.endpoint, quote(std::env::current_exe().unwrap().to_str().unwrap()))
+}
+
+/// The websocket fixture server, started straight from this test binary.
+fn websocket_fixture_command(tag: Option<&str>) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "runtime::restart_tests::fixture_server",
+            "--nocapture",
+        ])
+        .env_clear();
+    if let Some(tag) = tag {
+        command.env("REMOTE_RUN_TAG", tag);
+    }
+    command
+}
+
+#[test]
+fn a_fixture_server_carries_remote_runs_tag_through_its_cleared_environment() {
+    let (_root, runtime) = restart_fixture();
+    let tagged = fixture_launcher(&runtime, Some("/locks/it's:run-1"));
+    assert!(
+        tagged.contains("\nexport REMOTE_RUN_TAG='/locks/it'\\''s:run-1'\n"),
+        "{tagged}"
+    );
+    let untagged = fixture_launcher(&runtime, None);
+    assert!(!untagged.contains("REMOTE_RUN_TAG"), "{untagged}");
+    let envs = |command: &Command| {
+        command
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect::<Vec<(String, Option<String>)>>()
+    };
+    assert_eq!(
+        envs(&websocket_fixture_command(Some("/locks:run-1"))),
+        vec![(
+            "REMOTE_RUN_TAG".to_string(),
+            Some("/locks:run-1".to_string())
+        )]
+    );
+    assert!(envs(&websocket_fixture_command(None)).is_empty());
 }
 
 fn websocket_restart_fixture() -> (RestartScratch, Arc<NativeRuntime>, Reap) {
@@ -302,14 +372,8 @@ fn websocket_restart_fixture() -> (RestartScratch, Arc<NativeRuntime>, Reap) {
     ServerToken::load_or_create(state).unwrap();
     let ready = root.join("endpoint");
     let log = std::fs::File::create(&original.config.log_path).unwrap();
-    let mut command = Command::new(std::env::current_exe().unwrap());
+    let mut command = websocket_fixture_command(remote_run_tag().as_deref());
     command
-        .args([
-            "--exact",
-            "runtime::restart_tests::fixture_server",
-            "--nocapture",
-        ])
-        .env_clear()
         .env("NATIVE_RESTART_FIXTURE_ENDPOINT", "ws://127.0.0.1:0")
         .env(
             "NATIVE_RESTART_FIXTURE_TOKEN",
