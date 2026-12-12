@@ -5229,6 +5229,15 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(pick(item(30, null, 60), { ...atNine, top: 60 }, barred), ["item", 60], "a record folded to reach below the bar keeps its top (#s986)");
     assert.deepEqual(pick(item(30, null, 9), { ...atNine, height: 90 }, barred), ["item", 9], "…and so does one that lost less than lay above the band's edge (#s986)");
     assert.deepEqual(pick(item(30, null, 120), { ...atNine, top: 120 }, barred), ["item", 120], "…and one landed on the line below the bar is never judged folded (#s986)");
+    // #s1003: the share a code-size step or a width change keeps is the one above the band's edge,
+    // where the anchor was picked, so the line just below the bar keeps its place. A record read
+    // 426px into, 1000px tall then 500px: scaled about the view's own top it went to -213, and the
+    // line under a bar to 78 moved 39px.
+    const scaled = (it, position) => Object.assign(Object.create(VirtualWindow.prototype), { coveredBand: () => 78, frame: { clientHeight: () => 800 }, mount: { children: [it] } }).rescaled(position);
+    assert.equal(scaled(item(500, null), onItem).top, -174, "a record's share above the band's edge is kept at its new height (#s1003)");
+    assert.equal(scaled(item(500, null, 40), { ...onItem, top: 40 }).top, 59, "…one that begins under the bar is scaled too: its top is out of sight (#s1003)");
+    assert.equal(scaled(item(500, null, 100), { ...onItem, top: 100 }).top, 100, "…and one that begins in sight keeps its line (#s1003)");
+    assert.equal(scaled(item(1000, { getBoundingClientRect: box(-60, 150) }), { ...inRow, blockHeight: 300 }).blockTop, 9, "…as a row's share does (#s1003)");
   }
   {
     // #s985: a step that reflows code holds the first thing that begins in sight below the band. A
