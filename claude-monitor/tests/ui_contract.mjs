@@ -5231,7 +5231,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /vw\.scrollBy\(-speed, \{ intent: true \}\);/, "the drag-select tick is a move, stamped per tick as before");
   assert.match(classic, /vw\.holdThrough\(apply\);/, "a fold toggle holds the reader through the engine, with no stamp");
   assert.match(classic, /if \(r\.top < 96 && r\.bottom > 96\) vw\.reveal\(h, \{ top: 104 \}\);/, "…and the sliver nudge is a reveal with no stamp (the audit reaches it by synthetic click)");
-  assert.match(classic, /if \(moved\) vw\.reveal\(target, \{ top: GOTO_Y, smooth: !instant, pin: pin \}\);/, "goTo is a reveal, smooth unless instant");
+  assert.match(classic, /if \(moved\) vw\.reveal\(target, \{ top: landingLine\(target\), smooth: !instant, pin: pin \}\);/, "goTo is a reveal on the landing line inside the visible band (#s1001), smooth unless instant");
   assert.match(classic, /vw\.reveal\(h, \{ top: 160, smooth: true, intent: true \}\);/, "stepHead is a smooth reveal, stamped: its key is no move of the view's by itself (#s905)");
   assert.equal((classic.match(/vw\.follow\(\);/g) || []).length, 3, "the badge, the restore's tail and a live open take the pin through the engine");
   console.log("#196 stage 4 cases passed");

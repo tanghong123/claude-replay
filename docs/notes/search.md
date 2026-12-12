@@ -46,14 +46,31 @@ The cases are `a_desktop_search_step_never_leaves_a_match_under_the_compose_box`
 `a_search_step_in_a_short_space_leaves_the_match_below_the_turn_bar`,
 `a_search_step_deep_inside_a_tall_unit_enters_at_the_record_there` and
 `a_phone_search_held_sideways_lands_a_match_below_its_process_head`.
-The classic page's search step judges "already on screen" against the visible height above a
-phone's keyboard (`visualViewport.height` where it is shorter than `innerHeight`, which iOS keeps
-at the whole window), so a mounted hit under the keyboard is brought into view rather than left
-there (#s1000, `classic_page_a_phone_search_step_moves_a_hit_from_under_the_keyboard`). In the
-session's last lines no landing can lift it, since the page is at its end and iOS keeps
-`innerHeight` until the reader drags: there the classic page's step puts the keyboard down by
-blurring the search field, and mid-page the keyboard stays (#s996, Hong's choice on #s999,
-`classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end`).
+The classic page's search step judges and lands by the visible band (`visibleBand`, #s1001): the
+part of the window the reader sees, in rect coordinates, from the top bar's top plus
+`visualViewport.offsetTop` for the visual viewport's height. With a phone's keyboard up iOS keeps
+`innerHeight` at the whole window and measures rects from the visible part's top (an iPhone 17 Pro
+upright: 714, the visible part 376 at offsetTop 186, the bar at −186), while Chrome zoomed in
+measures them from the layout viewport's top; the bar is fixed at the layout top, so the one rule
+covers both. A hit counts as already on screen only inside the band, below the bar where the bar
+shows, so a mounted hit under the keyboard or above the visible part is brought into it (#s1000,
+`classic_page_a_phone_search_step_moves_a_hit_from_under_the_keyboard`,
+`classic_page_a_phone_search_step_moves_a_hit_from_above_the_visible_band`,
+`classic_page_a_phone_search_step_moves_a_hit_hidden_above_the_screen_with_the_bar_off_it`). A
+current hit outside the band is not where the reader is, so the next step enters afresh
+(`classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_keyboard`), from the
+band's top (no case yet holds a re-entry with the band's top off the window's). The
+landing line is `GOTO_Y` below the band's top where a line fits there, else a third of the band
+(`classic_page_a_zoomed_search_step_lands_inside_the_visible_band`,
+`classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard`). Where
+no landing can show the hit, the step puts the keyboard down by blurring the search field: in the
+session's last lines, since the page is at its end and iOS keeps `innerHeight` until the reader
+drags (#s996, Hong's choice on #s999,
+`classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end`), and where
+the band holds no line, as Safari held sideways leaves about 16px under the bar (#s1001,
+`classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_above_it`). Mid-page
+with a band that holds a line, the keyboard stays. The app shell's step lands above its find pill,
+which rides the keyboard (`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
 
 **The query is
 ONE prefix at the start of the box** (#367, `design/in-session-search.md` §9): letters u a t o w
