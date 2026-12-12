@@ -218,6 +218,22 @@ function inputMovesView(event) {
   return !(event.key === " " && target && typeof target.closest === "function" && target.closest("button,summary,select,[role=button]"));
 }
 
+/** Is the reader's gesture a pinch once this input is heard (#s989, the engine's `pinching`)? Two
+ *  fingers on the glass make it one: a `touchstart` or `touchmove` that carries two or more touches,
+ *  or WebKit's `gesturestart`, which iOS fires as the second finger lands. It stays one until the
+ *  reader starts another gesture: a first finger down, a key or a wheel. A finger lifting leaves it a
+ *  pinch, so the zoom's own scrolls after the lift are still the pinch's; any other input leaves it
+ *  as it was. Pure, so the contract can ask it without a browser. */
+function pinchAfter(pinching, event) {
+  if (event.type === "gesturestart") return true;
+  if ((event.type === "touchstart" || event.type === "touchmove") && event.touches) {
+    if (event.touches.length > 1) return true;
+    if (event.type === "touchstart" && event.touches.length === 1) return false;
+  }
+  if (event.type === "keydown" || event.type === "wheel") return false;
+  return pinching;
+}
+
 /** The viewport history's bound (design/viewport-history.md §2): an hour, or what a case asks for
  *  with `?historyMs=<n>` — the one way a scenario can prove that entries age out. */
 const HISTORY_MS = 3600000;
@@ -529,6 +545,11 @@ class VirtualWindow {
     // further down it is reading into what landed, and the stretch is over (#s631).
     this.springEnd = null;
     this.springPeak = null;
+    // Whether the reader's gesture is a pinch (`pinchAfter`, #s989): two fingers made it one, and no
+    // first finger, key or wheel has started another since. A reader not following acquires nothing
+    // while it is: zoomed in on iOS, a spread whose fingers are at the foot of the screen keeps the
+    // view on the document's end, and its first scroll read 1px short of the furthest end.
+    this.pinching = false;
     // The viewport trace (#192): every decision the engine makes, with the geometry it saw, in a
     // ring buffer the reader can copy out of a bug report — `copy(window.__viewportTrace)` — and
     // on the console under one prefix. On by the page's URL or storage; `options.trace` overrides.
@@ -586,6 +607,7 @@ class VirtualWindow {
       // is over (`springEnd`, #s524). A second finger joins the gesture it lands in; a wheel down may be
       // the momentum that pulled past the end (the band's spring-back is the browser's, with no wheel).
       if ((event.type === "touchstart" && event.touches && event.touches.length === 1) || event.type === "keydown" || (event.type === "wheel" && event.deltaY < 0)) this.springEnd = this.springPeak = null;
+      this.pinching = pinchAfter(this.pinching, event);
       this.markIntent(event.timeStamp, inputMovesView(event));
       this.noteInput(event);
     };
@@ -593,6 +615,9 @@ class VirtualWindow {
       if (type === "keydown" && frame.onKey) frame.onKey(noteIntent, { passive: true, capture: true });
       else frame.on(type, noteIntent, { passive: true, capture: true });
     }
+    // iOS's word that a second finger landed (#s989), heard even should its touch event come late.
+    // It moves nothing by itself, so it marks no intent.
+    frame.on("gesturestart", event => { this.pinching = pinchAfter(this.pinching, event); }, { passive: true, capture: true });
     frame.on("scroll", event => this.onScroll(event), { passive: true });
     // The scrollbar thumb owns the position while the pointer holds it (#98).
     frame.on("pointerdown", event => { if (frame.isScrollbarTarget(event)) this.beginDrag(); }, { passive: true, capture: true });
@@ -1710,6 +1735,20 @@ class VirtualWindow {
     this.transact("measure", { spontaneous: true, measure: true });
   }
 
+  /** The page changed a code size (#s982): the page-wide one, or one block's. The DOM has already
+   *  moved, as for the observer's own measure, which this runs at once rather than a frame later,
+   *  with the reader's share of the record they are inside kept at its new height (`rescaled`, as
+   *  for a width change): a pane's lines take height in proportion to the size. Held by its top as
+   *  before, a pane whose foot alone was on screen kept a line 3000px above the view, and the
+   *  minus key carried the reply below it 160px up and out of sight. The page was laid out anew
+   *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
+   *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
+   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
+  sizeStepped() {
+    if (!this.laidOut()) { this.wasHidden = true; return; }
+    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true });
+  }
+
   /** Whether the scroller has a box (#s464). A host can hide the view, and a hidden scroller lays
    *  nothing out: each item reads as its margins alone and the offset as 0. Measured, the sums would
    *  learn margins for heights and `P` would be read at the top, so the reader shown the view again
@@ -2185,10 +2224,11 @@ class VirtualWindow {
         quiet = !this.measureMounted();
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they
-      // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. Only a
-      // width change: wrapping or a text size does not reflow a record in proportion, and there the
+      // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
+      // is after a code-size step (`rescale`, #s982): a pane's lines take height in proportion to the
+      // size. Not for wrapping or a text size, which do not reflow a record in proportion: there the
       // row keeps its line as before.
-      if (shown && !returning && p0 && p0.source === "anchor" && p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5) p0 = this.rescaled(p0);
+      if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);
@@ -2725,8 +2765,19 @@ class VirtualWindow {
     // gap, its tail placement waits for the touch, and the band is not the reader leaving.
     const spring = this.springsBack(top);
     const up = before != null && top < before - 0.5 && !spring;
-    const verdict = this.following && spring ? "none" : classifyScroll(this.following, user, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, verdict, gap: Math.round(gap), lag: Math.round(at - this.lastInputStamp) });
+    // A reader not following acquires the end only where the offset can go no further (#s989). Zoomed
+    // in on iOS the document scrolls past the box's end (by `innerHeight`, `furthestTop`): a spread at
+    // the end moved the offset 119px past it, the visual viewport still 80px short of the document's
+    // end, and read against the box's end the finger that spread acquired it, so the next turn carried
+    // the reader's search hit off the top. A follower's end stays the box's, which the tail writes, and
+    // a frame with no end of its own (`maxTop`) ends at the box's.
+    const reach = this.following || !this.frame.maxTop ? gap : this.frame.maxTop() - top;
+    // Nor does a pinch acquire it, wherever it leaves the offset (`pinching`): with the fingers at the
+    // foot of the screen the zoomed view stays on the document's end, and the walk's spread there read
+    // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
+    // the end; a follower's pinch is judged as any other move of theirs.
+    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();
@@ -3120,4 +3171,4 @@ function mountEverythingRequested(search) {
   }
 }
 
-export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView };
+export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView, pinchAfter };
