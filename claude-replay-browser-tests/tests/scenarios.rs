@@ -1636,7 +1636,10 @@ fn scenario_a_scroll_up_heard_late_leaves_the_end(tab: &headless_chrome::Tab, su
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
     std::thread::sleep(Duration::from_millis(400));
-    assert!(is_following(tab, surface), "{surface:?}: the open follows the end");
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: the open follows the end"
+    );
     eval(
         tab,
         "(function(){ addEventListener('touchstart', function h(e) { removeEventListener('touchstart', h, true); window.__heardLate = Math.round(performance.now() - e.timeStamp); }, true); return 'ok'; })()",
@@ -1648,7 +1651,12 @@ fn scenario_a_scroll_up_heard_late_leaves_the_end(tab: &headless_chrome::Tab, su
         1,
         "s.scrollHeight - s.clientHeight - 400",
     );
-    touch_event_stamped(tab, Kind::TouchStart, &[(195.0, 420.0, 0.0)], Some(HEARD_LATE));
+    touch_event_stamped(
+        tab,
+        Kind::TouchStart,
+        &[(195.0, 420.0, 0.0)],
+        Some(HEARD_LATE),
+    );
     touch_event(tab, Kind::TouchEnd, &[]);
     settle();
     // Past the intent window, where a tail that waited for rest is placed.
