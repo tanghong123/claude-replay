@@ -254,10 +254,28 @@ record, row and line number, its elements rebuilt or not, and places its row so 
 its line (`relined`, the transaction's `reflow`). The reply then moves only by what the lines in
 sight gained. A landing in force keeps its own line. The steps that take a note: the classic page's
 wrap key and a pane's own wrap control (`setWrap`, `toggleBlockWrap`, then `reflowed`); on the app
-shell the wrap key and a size step (`applyReading`, through `remeasure`) and a pane's own wrap or
-size control (`setCodeOverride`, through `rerender`). The classic page's size step keeps #s982's
+shell the wrap key and a size step (`applyReading`, through `remeasure`) and a pane's own wrap
+control (`setCodeOverride`, through `rerender`); a pane's own size control goes through
+`sizeStepped` since #s1011, which keeps the share above the band's edge (#s1003, below). The classic page's size step keeps #s982's
 share; which line it holds below the bars is #s1003's (over wrapped lines the share moved the first
 line in sight 6.75px). `classic_page_a_wrap_step_keeps_the_reader_in_place` and its app-shell twin
 hold the first line in sight across the wrap key with the pane's foot in sight and mid-pane (where
 the pane's first half is short lines, so a share is not the line), a size step over wrapped lines
 (the app shell), and the pane's own wrap control.
+
+**The share kept is the one above the band's edge** (#s1003). The #s982 walk (iPhone 17 Pro, the
+classic page) found the share kept above the view's own top, which lies under the classic page's
+top bar and the turn bar stuck under it (to about 111px upright). So the code line just below the
+bars, the first one the reader reads, moved by the bars' height times the change, and the reply
+below a pane whose foot was in view by the foot's height times it: a 3008px Read losing 160px moved
+the reply 4, 11 and 19px with the foot at 98, 228 and 388px. `rescaled` now keeps the share above
+the band's edge (`band`, #s986), where the anchor is picked, for a code-size step and a width change
+alike. With a pane's foot in view, its lines in sight still take less height, so the code line at
+the bars keeps its place and the reply below rises by what those lines lost: (foot − band) × the
+change, about 6px and 15px for the walk's 228 and 388. Holding the reply instead would move the code
+line at the bars by as much the other way, and a revealed search hit (#s1002) sits at that line. A
+foot under the bars leaves the reply as the anchor, which keeps its line. On the app shell the band
+is its turn bar, and a size step over short lines moves nothing there. `classic_page_a_code_size_step_holds_the_line_below_the_bars`
+holds the code line at the band for a reader halfway down the code and for one at its foot, bounds
+the reply's rise by what the lines in sight lost, and holds the reply with the foot under the bars,
+two steps each way.

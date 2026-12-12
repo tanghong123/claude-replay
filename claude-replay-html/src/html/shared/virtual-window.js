@@ -871,7 +871,13 @@ class VirtualWindow {
     if (position.source !== "anchor") return position;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) return position;
-    const scale = (sat, then, now) => sat < 0 && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? sat * now / then : sat;
+    // The share kept is the one above what the reader can see, the band's edge (#s1003, `band`), as
+    // the anchor was picked there (`captureDomAnchor`): a row that begins under a bar is out of
+    // sight, and the line at the band's edge is the first one read. Kept above the view's own top
+    // instead, the line under the classic page's bars moved by the band times the change (a 3008px
+    // Read shrinking by 160px moved it 6px), and so did the text below a pane whose foot was in view.
+    const band = this.band();
+    const scale = (sat, then, now) => sat < band && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? band + (sat - band) * now / then : sat;
     // `offsetOf` holds the row where it resolves with a height, else the item (`held`).
     const row = this.heldRow(item, position);
     if (row) {
@@ -1926,7 +1932,9 @@ class VirtualWindow {
    *  with the reader's share of the record they are inside kept at its new height (`rescaled`, as
    *  for a width change): a pane's lines take height in proportion to the size. Held by its top as
    *  before, a pane whose foot alone was on screen kept a line 3000px above the view, and the
-   *  minus key carried the reply below it 160px up and out of sight. The page was laid out anew
+   *  minus key carried the reply below it 160px up and out of sight. The share is the one above the
+   *  band's edge (#s1003), so the line just below the classic page's bars keeps its place; text below
+   *  a pane whose foot is in view moves by what the pane's lines in sight lost, and no more. The page was laid out anew
    *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
    *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
    *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
