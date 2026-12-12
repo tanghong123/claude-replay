@@ -2421,6 +2421,53 @@ mod price_tests {
         }
     }
 
+    /// #s1031: gpt-6.3-astra, priced before first use from the pricing page's props and its model
+    /// page (read raw 2026-12-12T17:47Z). Codex records the request id with dots, which lookup
+    /// spells as the catalog's dashes, and it reaches a row of its own: Standard $8 / $10 30m
+    /// write / $0.40 cached / $40, over 272K the page's long rule, Fast 2x and Batch half. The
+    /// page prints no Flex row (the model does not support Flex processing) and no Ultrafast row
+    /// (its model page says it does not support Ultrafast mode), so either prices at Standard as
+    /// an estimate. It cannot share gpt-6-2-astra's row, whose rates match but which carries
+    /// Ultrafast at 3x.
+    #[test]
+    fn gpt_6_3_astra_prices_through_its_own_row_as_codex_writes_it() {
+        let table = PriceTable::new();
+        assert_eq!(
+            resolve(&table, "gpt-6.3-astra"),
+            Some(p("8", "10", "0.4", "40"))
+        );
+        let tokens = TokenCounts {
+            input: 1_000_000,
+            cache_creation: 1_000_000,
+            cache_read: 1_000_000,
+            output: 1_000_000,
+            ..Default::default()
+        };
+        let short = 8.0 + 10.0 + 0.4 + 40.0;
+        let long = 16.0 + 20.0 + 0.8 + 60.0;
+        for (is_long, standard) in [(false, short), (true, long)] {
+            for (tier, factor, estimate) in [
+                (ServiceTier::Standard, 1.0, false),
+                (ServiceTier::Fast, 2.0, false),
+                (ServiceTier::Batch, 0.5, false),
+                (ServiceTier::Flex, 1.0, true),
+                (ServiceTier::from_recorded("ultrafast"), 1.0, true),
+            ] {
+                let context = RequestPricing {
+                    tier,
+                    long_context: Some(is_long),
+                    tier_confirmed: true,
+                };
+                let (cost, estimated) = context.cost_with(&table, "gpt-6.3-astra", tokens);
+                assert!(
+                    (cost.unwrap() - standard * factor).abs() < 1e-9,
+                    "{tier:?} long={is_long}: {cost:?}"
+                );
+                assert_eq!(estimated, estimate, "{tier:?} long={is_long}");
+            }
+        }
+    }
+
     #[test]
     fn zero_token_model_buckets_have_no_cost_state() {
         let per_model = BTreeMap::from([

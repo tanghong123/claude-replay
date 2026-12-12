@@ -4920,6 +4920,41 @@ pub fn drag_select(tab: &headless_chrome::Tab, x1: f64, y1: f64, x2: f64, y2: f6
     .unwrap();
 }
 
+/// A real left click at (x, y) in the viewport: the pointer moves there, presses and lifts. A
+/// script's `click()` sends no `pointerdown`, so the engine stamps no input for it
+/// (`markIntent`), and a case about what a press does to the next scroll event needs the press.
+pub fn mouse_click(tab: &headless_chrome::Tab, x: f64, y: f64) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchMouseEvent, DispatchMouseEventTypeOption, MouseButton,
+    };
+    for (kind, buttons) in [
+        (DispatchMouseEventTypeOption::MouseMoved, 0),
+        (DispatchMouseEventTypeOption::MousePressed, 1),
+        (DispatchMouseEventTypeOption::MouseReleased, 0),
+    ] {
+        let moved = matches!(kind, DispatchMouseEventTypeOption::MouseMoved);
+        tab.call_method(DispatchMouseEvent {
+            Type: kind,
+            x,
+            y,
+            modifiers: None,
+            timestamp: None,
+            button: (!moved).then_some(MouseButton::Left),
+            buttons: Some(buttons),
+            click_count: (!moved).then_some(1),
+            force: None,
+            tangential_pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            twist: None,
+            delta_x: None,
+            delta_y: None,
+            pointer_Type: None,
+        })
+        .unwrap();
+    }
+}
+
 /// The text a copy would take: the live selection as a string.
 pub fn selection_text(tab: &headless_chrome::Tab) -> String {
     eval(

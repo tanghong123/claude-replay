@@ -240,8 +240,12 @@ view, so a short window still has something to hold. Two decisions read it:
 - The fold: "above the view" in `held` is above the band's edge. A record folded to end under the bar
   is as far out of sight as one folded wholly above the view; kept at its old top, its head sat hidden
   under the bar. It must also have lost at least as much as lay above the band's edge.
-The width rescale (`rescaled`) still scales only a share above the view's own top: what lies under the
-bar is laid out where the view measures it, and a row that begins there keeps its line.
+- The rescale (`rescaled`, a width change and a code-size step): the share kept is the one above the
+  band's edge (#s1003), where the anchor was picked, so the line just below the bar, the first one
+  the reader reads, keeps its place. A row that begins under the bar is scaled too, being out of
+  sight; one that begins below it keeps its line. Scaled about the view's own top, as before, a
+  code-size step moved the code line under the classic page's bars by the band's height times the
+  change, and the reply below a pane whose foot was in view by the foot's height times it.
 `headLine` is not the band: it lies below it, and a record between the bar and the line is in sight.
 
 ### 1.8 The tail

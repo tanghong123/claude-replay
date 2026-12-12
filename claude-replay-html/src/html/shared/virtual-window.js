@@ -533,6 +533,9 @@ class VirtualWindow {
     this.recentWrites = [];
     this.latestHeard = false;
     this.echoAfterInput = null;
+    // Where the offset stood before a clamp the engine took as its own (`ownOffset`, `{ top, at }`),
+    // which iOS may report once more after the clamp's own event (#s1013, `clampEcho`); null otherwise.
+    this.clampedFrom = null;
     // The end as it stood while a scroll event last read the view PAST it (a touch pulling past the
     // end, a fling's bounce), the lowest such end of that stretch; null otherwise. A move up that stays
     // at or below it is the rubber band springing back, not the reader leaving the end (#s524): a turn
@@ -868,7 +871,13 @@ class VirtualWindow {
     if (position.source !== "anchor") return position;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     if (!item || (position.index != null && Number(item.dataset.unitIndex) !== position.index)) return position;
-    const scale = (sat, then, now) => sat < 0 && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? sat * now / then : sat;
+    // The share kept is the one above what the reader can see, the band's edge (#s1003, `band`), as
+    // the anchor was picked there (`captureDomAnchor`): a row that begins under a bar is out of
+    // sight, and the line at the band's edge is the first one read. Kept above the view's own top
+    // instead, the line under the classic page's bars moved by the band times the change (a 3008px
+    // Read shrinking by 160px moved it 6px), and so did the text below a pane whose foot was in view.
+    const band = this.band();
+    const scale = (sat, then, now) => sat < band && then > 0 && now > 0 && Math.abs(now - then) >= 0.5 ? band + (sat - band) * now / then : sat;
     // `offsetOf` holds the row where it resolves with a height, else the item (`held`).
     const row = this.heldRow(item, position);
     if (row) {
@@ -1154,6 +1163,10 @@ class VirtualWindow {
       this.recentWrites = [];
       this.echoAfterInput = null;
       this.springEnd = this.springPeak = null;
+      // It forgets the offset from before a clamp the engine took as its own too (#s1013): a range
+      // is no offset for `readTop` to take in its place, and its path, which `ownScroll` walks, is
+      // the belief now (#s1020). An instant write keeps it, as it keeps the writes before it.
+      this.clampedFrom = null;
     } else {
       this.frame.scrollTo(to);
       this.wrote = this.frame.scrollTop();
@@ -1542,14 +1555,36 @@ class VirtualWindow {
   forgetWrites() {
     this.wrote = null;
     this.recentWrites = [];
+    this.clampedFrom = null;
   }
 
   /** Take `top` as an offset the engine wrote, so the scroll event reporting it is heard as its own
-   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). */
-  ownOffset(top) {
+   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). `from` is
+   *  where the offset stood before the clamp, which iOS may report once more (#s1013, `clampEcho`). */
+  ownOffset(top, from = null) {
+    const now = performance.now();
     this.wrote = top;
-    this.recentWrites = [{ top, at: performance.now() }];
+    this.recentWrites = [{ top, at: now }];
     this.latestHeard = false;
+    this.clampedFrom = from != null && Math.abs(from - top) > 1 ? { top: from, at: now } : null;
+  }
+
+  /** Is `top` iOS reporting the offset from before a clamp the engine took as its own (`ownOffset`,
+   *  #s1013)? A tap on a block's A− near the end shrank the page, the browser clamped the offset onto
+   *  the end, and the engine heard the clamp's event as its own; then Safari sent one more event, 16ms
+   *  later, reading the offset from before the clamp, 16px past the new end, as the page sprang back,
+   *  and the next one was at the clamp again (the iPhone walk's traces, 5 of 5). Read as the reader's
+   *  inside the tap's input window, that event acquired the end. Only at that offset, within `ECHO_MS`
+   *  of the clamp on the event's stamp and on the handler's clock, and never in a drag. Any input
+   *  since forgets it (`markIntent`), and so does an event that is no echo (`onScroll`): a reader who
+   *  scrolls or pulls past the end is heard as before. */
+  clampEcho(top, at = performance.now()) {
+    const clamp = this.clampedFrom;
+    // Only against an instant write, as `echoOf`: `readTop` takes the write in the echo's place
+    // (#s1020).
+    if (!clamp || typeof this.wrote !== "number" || this.dragging) return false;
+    if (at - clamp.at > ECHO_MS || performance.now() - clamp.at > ECHO_MS) return false;
+    return Math.abs(top - clamp.top) <= 1;
   }
 
   /** Is `top` the browser still on its way to the engine's latest instant write, by an earlier one
@@ -1569,10 +1604,11 @@ class VirtualWindow {
   }
 
   /** The offset as the reader's position counts it: the engine's latest instant write while the
-   *  browser echoes an earlier one (#s568), else the offset as it is. */
+   *  browser echoes an earlier one (#s568) or the offset from before a clamp it took as its own
+   *  (#s1013), else the offset as it is. */
   readTop() {
     const top = this.frame.scrollTop();
-    return this.echoOf(top) ? this.wrote : top;
+    return this.echoOf(top) || this.clampEcho(top) ? this.wrote : top;
   }
 
   /** Is a scroll event at `top` the engine's own? An instant write is one offset; a smooth one is
@@ -1902,13 +1938,18 @@ class VirtualWindow {
    *  with the reader's share of the record they are inside kept at its new height (`rescaled`, as
    *  for a width change): a pane's lines take height in proportion to the size. Held by its top as
    *  before, a pane whose foot alone was on screen kept a line 3000px above the view, and the
-   *  minus key carried the reply below it 160px up and out of sight. The page was laid out anew
+   *  minus key carried the reply below it 160px up and out of sight. The share is the one above the
+   *  band's edge (#s1003), so the line just below the classic page's bars keeps its place; text below
+   *  a pane whose foot is in view moves by what the pane's lines in sight lost, and no more. The page was laid out anew
    *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
    *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
-   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
-  sizeStepped() {
+   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view.
+   *  Over lines that wrap, a size does not reflow a pane in proportion, so the host passes the note
+   *  `noteReflow` took before it wrote the size (`options.reflow`), and the line it names keeps its
+   *  line instead of the share (#s985; the app shell's own A− A+ since #s1011). */
+  sizeStepped(options = {}) {
     if (!this.laidOut()) { this.wasHidden = true; return; }
-    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true });
+    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true, reflow: options.reflow || null });
   }
 
   /** Whether the scroller has a box (#s464). A host can hide the view, and a hidden scroller lays
@@ -2448,8 +2489,9 @@ class VirtualWindow {
       // the placement left where it is: the scroll event reporting it comes after this transaction,
       // inside the input window of the key or tap that changed the layout, and read as the reader's
       // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
-      // end). The transaction placed the reader at that offset, so its event is the engine's own.
-      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop);
+      // end). The transaction placed the reader at that offset, so its event is the engine's own. Where
+      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013).
+      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
@@ -2903,6 +2945,12 @@ class VirtualWindow {
     // what comes after it is the reader's.
     if (this.echoesAfterInput(top, event && event.timeStamp ? event.timeStamp : performance.now())) {
       this.trace("scroll:echo", { top: Math.round(top), afterInput: true });
+      return;
+    }
+    // The offset from before a clamp the engine took as its own, reported once more after the clamp's
+    // own event (#s1013, `clampEcho`): nothing to classify and no belief to move.
+    if (this.clampEcho(top, event && event.timeStamp ? event.timeStamp : performance.now())) {
+      this.trace("scroll:echo", { top: Math.round(top), clamp: true });
       return;
     }
     this.echoAfterInput = null;
