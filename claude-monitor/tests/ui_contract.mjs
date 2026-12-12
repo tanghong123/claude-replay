@@ -3101,7 +3101,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // is then never seen at all because the gap it measures is 0.
   assert.match(src, /confirmFollow\(top\) \{/, "a transaction checks the flag against the offset (#213)");
   assert.match(src, /const belief = this\.topBelief\(\);\n\s*if \(belief == null \|\| Math\.abs\(top - belief\) <= 1\) return;/, "…against the engine's BELIEF, not the gap — a gap alone would unfollow on every growth, which adds content below without moving the offset");
-  assert.match(src, /const gap = this\.gapToBottom\(\);\n\s*if \(!this\.readerOwnsPosition\(\)\) \{\n\s*if \(!this\.unheard\) this\.unheard = \{ at: performance\.now\(\) \};\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*const spring = this\.springsBack\(top\);\n\s*const verdict = spring \? "none" : classifyScroll\(true, true, gap, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, top < belief && !this\.echoesAfterInput\(top\)\);/, "…classified as the late event would classify it while the reader is moving the view, a spring-back keeping it whatever the gap (#s631); otherwise the late event decides, its stamp being the move's (#s481)");
+  assert.match(src, /const gap = this\.gapToBottom\(\);\n\s*if \(!this\.readerOwnsPosition\(\)\) \{\n\s*if \(!this\.unheard\) this\.unheard = \{ at: performance\.now\(\) \};\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*const spring = this\.springsBack\(top\);\n\s*const verdict = spring \? "none" : classifyScroll\(true, true, gap, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, top < belief && !this\.echoesAfterInput\(top\) && !this\.pinching\);/, "…classified as the late event would classify it while the reader is moving the view, a spring-back keeping it whatever the gap (#s631) and a pinch's move judged within the hold (#s1028); otherwise the late event decides, its stamp being the move's (#s481)");
   assert.match(src, /tailWaits\(options\) \{\n\s*return !options\.commanded && \(this\.readerOwnsPosition\(\) \|\| !!this\.unheard\);/, "…and until it does, the tail waits");
   assert.match(src, /if \(this\.tailWaits\(options\)\) \{ this\.defer\("tail"\);/, "…which `placeAfter` asks");
   assert.match(src, /&& !!this\.unheard && !options\.commanded && !this\.dragging && !this\.inFlight\(\);\n(?:\s*\/\/.*\n)*\s*if \(holdTail\) p0 = this\.captureDomAnchor\(\) \|\| this\.modelAnchor\(\);/, "…while the follower is held by what is on screen until the event comes: a prepend under an unheard move left the reader on turn 7 of 60 (#s431); never under a held thumb (I14) or a smooth write in flight (§4.10), and a measure that heard nothing new stays quiet for it too (#127)");
@@ -4471,6 +4471,29 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(vw.following, true, "…with `innerHeight` a step behind the visual viewport, 50px short of it");
     step(714, 714);
     assert.equal(vw.following, true, "…and back at scale 1, at the box's end");
+  }
+  {
+    // …and so does one whose fast zoom out a transaction meets before its scroll event (#s1028). The
+    // walk's 0.25s pinch from about 3.7 back to 1: a `follow:unheard` row read the offset 130px above
+    // the belief, 43px short of the end at scale 1, and let go there, so the next turn left the view
+    // about 200px from the end. The transaction's check judges a pinch's move as the scroll handler
+    // does, within the hold; a finger's move up as far still lets go.
+    const fast = pinching => {
+      const at = sh - box - 43;
+      const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+        laidOut: () => true,
+        frame: { scrollTop: () => at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - box, zoomedIn: () => false },
+        slacks: { acquire: 2, hold: 80, heal: 80 }, following: true, position: null, dragging: false, pinching,
+        unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, lastUserInput: -1e9,
+        wrote: at + 130, recentWrites: [{ top: at + 130, at: performance.now() - 3000 }], topSeen: at + 130,
+        trace: () => {}, followChanged: () => {},
+      });
+      vw.markIntent(performance.now());
+      vw.confirmFollow(at);
+      return vw.following;
+    };
+    assert.equal(fast(true), true, "a follower's fast zoom out at the end, met by a transaction before its event, keeps following (#s1028)");
+    assert.equal(fast(false), false, "…while a finger's move up as far, met the same way, lets go");
   }
   {
     // …while a spread with the fingers at the foot keeps the view on the document's end, and following.

@@ -1516,10 +1516,12 @@ class VirtualWindow {
     }
     // A transaction can meet the rubber band's spring-back before its event does (a turn that landed
     // under the finger renders as the band settles): no move of the reader's here either (#s524), and
-    // it keeps following whatever the gap (#s631).
+    // it keeps following whatever the gap (#s631). A pinch's move is judged within the hold, as the
+    // scroll handler judges it (`onScroll`, #s995): a fast zoom out at the end that a transaction met
+    // first read as a move up 43px short of the end and let go (#s1028).
     const spring = this.springsBack(top);
-    const verdict = spring ? "none" : classifyScroll(true, true, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, top < belief && !this.echoesAfterInput(top));
-    this.trace("follow:unheard", { verdict, belief, spring, top: Math.round(top), gap: Math.round(gap) });
+    const verdict = spring ? "none" : classifyScroll(true, true, gap, this.slacks.acquire, this.slacks.hold, this.slacks.heal, top < belief && !this.echoesAfterInput(top) && !this.pinching);
+    this.trace("follow:unheard", { verdict, belief, spring, pinch: this.pinching, top: Math.round(top), gap: Math.round(gap) });
     if (verdict !== "unfollow") return;
     this.following = false;
     this.followChanged();

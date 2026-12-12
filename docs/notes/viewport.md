@@ -209,7 +209,9 @@ the document's end and keeps following. A pinch's move up is not the reader head
 back out at the end moves the offset up with the view's bottom held on the document's end, and a
 follower's move up is held to the 2px acquire slack, so an `innerHeight` a frame behind would let
 go; the pinch is judged within the hold instead (the review's finding; before, the gap read against
-the box's end was below zero and the rubber band carried it). With the keyboard up the box's end
+the box's end was below zero and the rubber band carried it). So is a pinch a transaction meets
+before its scroll event (`confirmFollow`, #s1028): the walk's 0.25s zoom out from 3.7 read 130px up
+and 43px short of the end there, and let go, though the scroll handler would have kept it. With the keyboard up the box's end
 still decides: `innerHeight` follows the finger there through a drag (714, 640, 464, 279 in the
 walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
 zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end
