@@ -72,6 +72,8 @@ pub use crate::engine::replay::{withdrawable, withdrawn_run};
 // #s594: what a call refused before it ran shows, shared by both parse paths (and #s600's
 // blocked call, #s949's stopped one).
 pub use crate::engine::replay::{decline, mark_blocked, mark_stopped};
+// #s993: a call's time from its record's timestamp to its result's, shared by both parse paths.
+pub use crate::engine::replay::call_duration;
 // #s383: a transcript's bytes whatever form its store keeps them in — Codex compresses a
 // rollout untouched for seven days to `.jsonl.zst` — so a family lists, names and reads one
 // as the JSONL it stands for.

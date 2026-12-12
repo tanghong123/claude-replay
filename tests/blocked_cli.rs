@@ -150,10 +150,11 @@ fn a_call_a_hook_or_auto_mode_stopped_reads_blocked_with_its_reason_everywhere()
         "no diff of an edit that never happened:\n{text}"
     );
 
-    // The page's data: the chip and the reason, the same words.
+    // The page's data: the chip and the reason, the same words. Since #s993 a Claude call's chip
+    // ends with its time, one second from each call's record to its result's here.
     let html = run(&["--dump-html", "-"]);
     assert!(
-        html.matches(r#"{"c":"fail","x":"blocked"}"#).count() >= 3,
+        html.matches(r#"{"c":"fail","x":"blocked · 1s"}"#).count() >= 3,
         "each head's chip reads blocked, as a failure"
     );
     assert!(

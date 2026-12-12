@@ -1194,6 +1194,8 @@ pub(crate) const CODEX_SHAPING: Shaping = Shaping {
     join_result: apply_output_shaping,
     keep_orphan: codex_keep_orphan,
     finish_turns: codex_finish,
+    // A Codex call carries the duration its rollout records (`execution.duration`).
+    time_call: None,
 };
 
 /// **Layer 1 — Codex tokenize.** Map Codex's `response_item` line shapes to the canonical

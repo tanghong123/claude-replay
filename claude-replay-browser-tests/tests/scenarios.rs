@@ -9602,9 +9602,12 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                     .and_then(|c| c.last().cloned())
                     .unwrap_or_default()
             };
+            // #s993: a Claude call's chip ends with its time, from its record's timestamp to its
+            // result's: one second for the blocked and the failed call, none for the declined
+            // one, whose call and result share a second.
             assert_eq!(
                 last(&blocked),
-                serde_json::json!({ "c": "fail", "x": "blocked" }),
+                serde_json::json!({ "c": "fail", "x": "blocked · 1s" }),
                 "a call a hook stopped says blocked, as a failure: {blocked:?}"
             );
             assert_eq!(
@@ -9614,13 +9617,13 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
             );
             assert_eq!(
                 last(&failed),
-                serde_json::json!({ "c": "fail", "x": "failed" }),
+                serde_json::json!({ "c": "fail", "x": "failed · 1s" }),
                 "a call that ran and failed still says failed: {failed:?}"
             );
         }
         Surface::AppShell => {
             // The pill carries every chip (a line count first), the word already among them, so
-            // it is not said twice.
+            // it is not said twice; since #s993 a Claude call's time follows it.
             let pill = blocked["pill"].as_str().unwrap_or("");
             assert_eq!(
                 blocked["state"].as_str(),
@@ -9628,8 +9631,8 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                 "a call a hook stopped is a failure: {blocked:?}"
             );
             assert!(
-                pill.ends_with("blocked") && !pill.contains("failed"),
-                "…that says blocked, once: {blocked:?}"
+                pill.ends_with("blocked · 1s") && !pill.contains("failed"),
+                "…that says blocked, once, and its time: {blocked:?}"
             );
             let said = declined["pill"].as_str().unwrap_or("");
             assert!(
@@ -9643,9 +9646,10 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                 Some("failed"),
                 "a call that ran and failed is a failure: {failed:?}"
             );
+            let said = failed["pill"].as_str().unwrap_or("");
             assert!(
-                !failed["pill"].as_str().unwrap_or("").contains("blocked"),
-                "…and never says blocked: {failed:?}"
+                !said.contains("blocked") && said.ends_with("1s"),
+                "…and never says blocked, and says its time: {failed:?}"
             );
         }
     }
@@ -9875,14 +9879,15 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
                     .and_then(|c| c.last().cloned())
                     .unwrap_or_default()
             };
+            // #s993: each Claude call's chip ends with its time, one second here.
             assert_eq!(
                 last(&stopped),
-                serde_json::json!({ "c": "fail", "x": "cancelled" }),
+                serde_json::json!({ "c": "fail", "x": "cancelled · 1s" }),
                 "a call the person stopped while it ran says cancelled: {stopped:?}"
             );
             assert_eq!(
                 last(&failed),
-                serde_json::json!({ "c": "fail", "x": "failed" }),
+                serde_json::json!({ "c": "fail", "x": "failed · 1s" }),
                 "a call that ran and failed still says failed: {failed:?}"
             );
         }
@@ -9890,7 +9895,7 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
             let said = stopped["pill"].as_str().unwrap_or("");
             assert!(
                 stopped["state"] == "failed"
-                    && said.ends_with("cancelled")
+                    && said.ends_with("cancelled · 1s")
                     && !said.contains("failed"),
                 "a call the person stopped while it ran says cancelled, once: {stopped:?}"
             );
@@ -26224,10 +26229,12 @@ fn scenario_a_failed_send_is_marked_failed(
         );
         settle();
     }
+    // #s993: a Claude call's failure chip ends with its time, from its record's timestamp to its
+    // result's (`failed · 1s` here).
     let heads = probe(
         tab,
         match surface {
-            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && c.textContent === 'failed') }; }).filter(h => /PROBE-S805/.test(h.head))",
+            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && /^failed( · |$)/.test(c.textContent)) }; }).filter(h => /PROBE-S805/.test(h.head))",
             Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ head: (r.querySelector('.renderer-head') || {}).textContent || '', failed: r.dataset.state === 'failed' })).filter(h => /PROBE-S805/.test(h.head))",
         },
     );
