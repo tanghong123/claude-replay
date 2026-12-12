@@ -457,8 +457,8 @@ export class Viewport extends VirtualWindow {
   }
 
   /** Where a jump LANDS its target: 18px under the scroller's top, unless something sticky sits
-   *  there — the turn bar (#123) declares its own height as the scroller's `scroll-padding-top`,
-   *  so a jumped-to record does not arrive behind it. The spy's line sits just below this (#199),
+   *  there — the turn bar (#123) has the scroller declare a `scroll-padding-top` below it (52px
+   *  under a bar about 31px tall), so a jumped-to record does not arrive behind it. The spy's line sits just below this (#199),
    *  as the classic page's does, so a turn the reader jumped to is the turn the spy names. */
   get landing() {
     return parseFloat(getComputedStyle(this.scroller).scrollPaddingTop) || 18;
@@ -467,6 +467,20 @@ export class Viewport extends VirtualWindow {
   /** #s977: a unit folded under the reader (collapse-all) lands where a jump lands one. */
   headLine() {
     return this.landing;
+  }
+
+  /** #s986: the band the turn bar covers, out of the reader's sight: the bottom it has where it
+   *  sticks (its sticky `top` and its height, about 31px), while it is drawn (a phone hides it, and
+   *  lands at 12px under no bar). Not the `landing` the transcript declares as its
+   *  `scroll-padding-top` (52px): that leaves a gap below the bar for a landed record, and a head
+   *  in the gap is in plain sight (the review of d4f13eb3). Whether the bar is drawn, never whether
+   *  it is lit: it lights from the turn the engine's position is in, and a band that followed it
+   *  would move the anchor that lights it. It keeps its space when off, so its height is the same
+   *  lit or not. */
+  coveredBand() {
+    const bar = this.scroller.querySelector(":scope > .turn-stickybar");
+    const height = bar ? bar.getBoundingClientRect().height : 0;
+    return height > 0 ? (parseFloat(getComputedStyle(bar).top) || 0) + height : 0;
   }
 
   /** Where a jump lands record `recordIndex` of unit `index` (#s759): at `landing`, and inside a
