@@ -2020,6 +2020,410 @@ fn classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_t
     );
 }
 
+// ── scenario: a search step judges and lands inside the visible band (#s1001) ─────────────────
+//
+// The visible band is the part of the window the reader sees, in rect coordinates: from the top
+// bar's top plus `visualViewport.offsetTop`, for the visual viewport's height. Headless Chrome
+// measures rects from the LAYOUT viewport's top, as Chrome zoomed in by a pinch does, so a shadowed
+// `offsetTop` moves the band down the page while the bar stays at 0. iOS with its keyboard up
+// measures rects from the visible part's top instead (the bar at −186); the band rule is the same
+// one, but no headless case can shift Chrome's rects to show it.
+
+/// Shadow the visual viewport as a phone's keyboard (or a pinch) leaves it: `height` px tall,
+/// starting `offset_top` px below the layout viewport's top.
+fn shadow_visual_viewport(tab: &headless_chrome::Tab, height: i64, offset_top: i64) {
+    eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return {height}; }} }}); Object.defineProperty(visualViewport, 'offsetTop', {{ configurable: true, get: function () {{ return {offset_top}; }} }}); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; }})()"));
+}
+
+/// A classic-page mark and the band around it: the current hit (`which` = "cur") or the mounted
+/// mark whose paragraph names `which`. `bandTop`..`bandFoot` is the visible band; `gap` is the
+/// page's distance from its end (the engine's own bound, as the #s996 case reads it).
+fn band_hit(tab: &headless_chrome::Tab, which: &str) -> serde_json::Value {
+    const JS: &str = "(function(){ var want = __WHICH__; var m = want === 'cur' ? document.querySelector('#stream mark.hl.cur') : [...document.querySelectorAll('#stream mark.hl')].find(function (x) { return x.parentElement.textContent.indexOf(want) >= 0; }); if (!m) return 'none'; var r = m.getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(), v = visualViewport, s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(b.bottom), bandTop: Math.round(b.top + v.offsetTop), bandFoot: Math.round(b.top + v.offsetTop + Math.min(v.height, innerHeight)), scale: Math.round(v.scale * 100) / 100, gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q'), inner: innerHeight }); })()";
+    let js = JS.replace("__WHICH__", &format!("{which:?}"));
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+}
+
+fn num(v: &serde_json::Value, k: &str) -> i64 {
+    v[k].as_i64().unwrap_or(-1)
+}
+
+/// Whether a `band_hit` reading has its mark wholly inside the visible band.
+fn inside_band(v: &serde_json::Value) -> bool {
+    num(v, "top") >= num(v, "bandTop") && num(v, "bottom") <= num(v, "bandFoot")
+}
+
+/// Step to the previous hit the way the classic box offers it: Shift+Enter.
+fn search_prev_classic(tab: &headless_chrome::Tab) {
+    eval(tab, "(function(){ var q = document.getElementById('q'); q.focus(); q.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, bubbles: true, cancelable: true})); return 'ok'; })()");
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+/// Twelve turns, then two hits in consecutive exchanges ("needle alpha", then "needle bravo"), then
+/// a dozen more: with the keyboard up both fit on the screen at once.
+fn keyboard_close_hits_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 59u64;
+    let mut pair = |ask: &str, answer: &str| {
+        transcript += &user_at(ask, &now_minus(at));
+        transcript += &assistant_at(answer, &now_minus(at - 1));
+        at -= 2;
+    };
+    pair("the first one", "needle alpha is here.");
+    pair("the second one", "needle bravo is here.");
+    for k in 0..12 {
+        pair(
+            &format!("filler {k}"),
+            &"plain words after the hits. ".repeat(6),
+        );
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 26,
+    }
+}
+
+/// A step onto a mounted hit hidden ABOVE the visible band moves it into the band (#s1001). The
+/// step's "already on screen" took its top bound from the top bar's bottom, and its foot from the
+/// visual viewport's height, so with the band starting lower down the page (iOS with its keyboard
+/// up reports `offsetTop` 186) a hit between the bar and the band's top counted as in view and was
+/// left there. Here two steps land "needle alpha" and "needle bravo" with the keyboard leaving
+/// 376px from the top; then the band moves 186px down, leaving bravo inside it and alpha above it,
+/// and a step back onto alpha must bring alpha into the band.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_search_step_moves_a_hit_from_above_the_visible_band() {
+    let _serial = serial();
+    let fx = keyboard_close_hits_fixture("scenario-search-band-above-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    for want in ["needle alpha", "needle bravo"] {
+        harness::search_next(tab, Surface::Classic);
+        settle();
+        let landed = band_hit(tab, "cur");
+        assert_eq!(landed["text"], want, "the step lands {want}: {landed}");
+        assert!(
+            inside_band(&landed),
+            "setup: the step lands {want} inside the band ({landed})"
+        );
+    }
+    shadow_visual_viewport(tab, 376, 186);
+    settle();
+    let (alpha, bravo) = (band_hit(tab, "needle alpha"), band_hit(tab, "needle bravo"));
+    assert!(
+        num(&alpha, "top") >= num(&alpha, "bar") + 8
+            && num(&alpha, "bottom") <= 376 - 8
+            && num(&alpha, "top") < num(&alpha, "bandTop"),
+        "setup: \"needle alpha\" between the bar and the band's top, where the old test called it \
+         in view: {alpha} (bravo {bravo})"
+    );
+    assert!(
+        inside_band(&bravo),
+        "setup: the current hit \"needle bravo\" inside the moved band: {bravo} (alpha {alpha})"
+    );
+    search_prev_classic(tab);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step back lands the first hit: {landed}"
+    );
+    assert!(
+        inside_band(&landed),
+        "the step left \"needle alpha\" above the visible band: its mark at {}..{}, the band {}..{} \
+         ({landed})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "bandTop"),
+        num(&landed, "bandFoot")
+    );
+}
+
+/// Zoomed in by a pinch, a search step lands its hit inside the visible band (#s1001). Chrome
+/// measures rects from the layout viewport's top, and the zoomed-in visible part starts
+/// `offsetTop` below it; the landing line was `GOTO_Y` (120) from the layout top, above a band
+/// that starts lower, so the hit landed where the reader cannot see it. The zoom is Chrome's own,
+/// a synthesized pinch anchored low on the screen (`Input.synthesizePinchGesture` from the
+/// platform's default source: from touch it left the scale at 1 in headless Chrome), measured to
+/// leave the scale at 2 and the visible part 422px below the layout viewport's top.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_zoomed_search_step_lands_inside_the_visible_band() {
+    use headless_chrome::protocol::cdp::Input::{GestureSourceType, SynthesizePinchGesture};
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-zoom-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    tab.call_method(SynthesizePinchGesture {
+        x: 195.0,
+        y: 760.0,
+        scale_factor: 2.0,
+        relative_speed: None,
+        gesture_source_Type: Some(GestureSourceType::Default),
+    })
+    .expect("a pinch");
+    settle();
+    let view = eval(
+        tab,
+        "JSON.stringify({ scale: visualViewport.scale, offsetTop: visualViewport.offsetTop, height: visualViewport.height, inner: innerHeight })",
+    );
+    let view: serde_json::Value =
+        serde_json::from_str(view.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        view["scale"].as_f64().unwrap_or(1.0) > 1.5
+            && view["offsetTop"].as_f64().unwrap_or(0.0) > 160.0,
+        "setup: the pinch zooms in with the visible part's top below the landing line: {view}"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step lands the first hit: {landed}"
+    );
+    assert!(
+        inside_band(&landed),
+        "zoomed in, the step landed \"needle alpha\" outside the visible band: its mark at {}..{}, \
+         the band {}..{} ({landed}; the view after the pinch {view})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "bandTop"),
+        num(&landed, "bandFoot")
+    );
+}
+
+/// A current hit under the keyboard is not where the reader is (#s1001). The step's "the reader is
+/// still at the current hit" test read `innerHeight`, which iOS keeps at the whole window with the
+/// keyboard up, so a current hit the reader had scrolled down under the keyboard counted as on
+/// screen and the next step went on from it, past what the reader sees. Here the step lands
+/// "needle alpha", the reader scrolls up until it sits under a keyboard that leaves 376px, and the
+/// next step must enter from the band, at alpha, rather than go on to "needle bravo".
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_keyboard() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-current-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let alpha = band_hit(tab, "cur");
+    assert_eq!(
+        alpha["text"], "needle alpha",
+        "the first step lands the first hit: {alpha}"
+    );
+    harness::scroll_by(tab, Surface::Classic, -350);
+    settle();
+    let under = band_hit(tab, "cur");
+    assert!(
+        num(&under, "top") > num(&under, "bandFoot")
+            && num(&under, "bottom") <= num(&under, "inner") - 8,
+        "setup: the current hit \"needle alpha\" under the keyboard, inside innerHeight: {under}"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step went on from a current hit hidden under the keyboard instead of entering where \
+         the reader is: {landed} (before the step {under})"
+    );
+    assert!(
+        inside_band(&landed),
+        "the step lands \"needle alpha\" inside the band: {landed}"
+    );
+}
+
+/// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4);
+/// with the top bar's 78px that is room for a line, and a search step lands its hit there, keeping
+/// the keyboard up (#s1001). The landing line was `GOTO_Y` (120), whose line runs past the band's
+/// foot, under the keyboard.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-sideways-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)));
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 126, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step lands the first hit: {landed}"
+    );
+    assert!(
+        num(&landed, "gap") > 1,
+        "setup: the hit lands mid-page, not at the page's end: {landed}"
+    );
+    assert!(
+        inside_band(&landed) && num(&landed, "top") >= num(&landed, "bar"),
+        "held sideways the step landed \"needle alpha\" outside the 126px band, or under the bar: \
+         its mark at {}..{}, the band {}..{} ({landed})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "bandTop"),
+        num(&landed, "bandFoot")
+    );
+    assert_eq!(
+        landed["focused"], true,
+        "a band that holds the hit keeps the keyboard up: the search field lost focus ({landed})"
+    );
+}
+
+/// Held sideways in Safari the keyboard leaves about 16px of the page (#s287), under the top bar:
+/// no landing can show a hit there, so a search step puts the keyboard down by blurring the search
+/// field, mid-page as at the session's end (#s1001, the rule of #s996 and of the app shell's
+/// `noLineAboveFindPill`). The hit lands on the landing line, where it shows once the keyboard is
+/// down. Each step used to move the page and leave the hit under the keyboard.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_above_it() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-sideways-safari-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 292)));
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 16, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step lands the first hit: {landed}"
+    );
+    assert!(
+        num(&landed, "gap") > 1,
+        "setup: the hit lands mid-page, not at the page's end: {landed}"
+    );
+    assert!(
+        num(&landed, "top") >= num(&landed, "bar") && num(&landed, "bottom") <= num(&landed, "inner"),
+        "the hit lands in the window below the bar, where it shows with the keyboard down: {landed}"
+    );
+    assert_eq!(
+        landed["focused"], false,
+        "the step left the keyboard up over a 16px band that shows no hit: the search field kept \
+         focus ({landed})"
+    );
+}
+
+/// The app shell's twin of the #s1000 case (#s1001): with the keyboard up the find pill rides it,
+/// and a step onto a hit mounted under the pill or the keyboard lifts it above the pill
+/// (`searchFloor`). The keyboard is a shadowed `visualViewport.height` of 376px (an iPhone 17 Pro
+/// upright), as in the classic case.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-keyboard-app");
+    let page = open_phone(Surface::AppShell, &fx, 3991, "");
+    let tab = &page.tab;
+    settle();
+    let at = eval(tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()");
+    let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+    assert_eq!(at.len(), 2, "the search box's centre: {at:?}");
+    tab.click_point(headless_chrome::browser::tab::point::Point { x: at[0], y: at[1] })
+        .expect("a tap on the search box");
+    harness::until(
+        tab,
+        "document.querySelector('.header-searchbox').classList.contains('phone-open')",
+        "a tap on the search to open the find pill",
+        Duration::from_secs(5),
+        "document.querySelector('.header-searchbox').className",
+    );
+    let kb = 376;
+    eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return {kb}; }} }}); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; }})()"));
+    harness::until(
+        tab,
+        &format!("(function(){{ var d = document.getElementById('phoneDock').getBoundingClientRect(); return Math.abs(d.bottom - ({kb} - 8)) <= 1; }})()"),
+        "the find pill resting just above the keyboard",
+        Duration::from_secs(5),
+        "document.getElementById('phoneDock').getBoundingClientRect().bottom",
+    );
+    eval(tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
+    harness::until(
+        tab,
+        "/^2\\b/.test(document.getElementById('transcriptSearchCount').textContent)",
+        "the query to count its two hits",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    settle();
+    // A mark and the pill: the current one, or the mounted one in the record that names `which`.
+    let mark = |which: &str| -> serde_json::Value {
+        const JS: &str = "(function(){ var want = __WHICH__; var m = want === 'cur' ? document.querySelector('.virtual-window mark.search-mark.current') : [...document.querySelectorAll('.virtual-window mark.search-mark')].find(function (x) { var b = x.closest('[data-block-index]'); return b && b.textContent.indexOf(want) >= 0; }); if (!m) return 'none'; var r = m.getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(), t = document.querySelector('.sv-session-main>.transcript').getBoundingClientRect(); return JSON.stringify({ text: (m.closest('[data-block-index]').textContent.match(/needle \\w+/) || [''])[0], top: Math.round(r.top), bottom: Math.round(r.bottom), dock: Math.round(d.top), view: Math.round(t.top), inner: innerHeight, focused: document.activeElement === document.getElementById('transcriptSearchInput') }); })()";
+        let js = JS.replace("__WHICH__", &format!("{which:?}"));
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    let step = |want: &str| -> serde_json::Value {
+        eval(tab, "document.getElementById('findNext').click(); 'ok'");
+        harness::until(
+            tab,
+            &format!("(function(){{ var m = document.querySelector('.virtual-window mark.search-mark.current'); var b = m && m.closest('[data-block-index]'); return !!b && b.textContent.indexOf('{want}') >= 0; }})()"),
+            &format!("the step to land on {want}"),
+            Duration::from_secs(5),
+            "(document.querySelector('.virtual-window mark.search-mark.current') || {}).outerHTML",
+        );
+        settle();
+        mark("cur")
+    };
+    let alpha = step("needle alpha");
+    assert!(
+        num(&alpha, "top") >= num(&alpha, "view") && num(&alpha, "bottom") <= num(&alpha, "dock"),
+        "the first step lands \"needle alpha\" above the find pill: {alpha}"
+    );
+    let bravo = mark("needle bravo");
+    assert!(
+        num(&bravo, "top") >= num(&bravo, "dock") && num(&bravo, "bottom") <= num(&bravo, "inner") - 8,
+        "setup: \"needle bravo\" mounted under the find pill or the keyboard, above innerHeight - 8: \
+         {bravo} (alpha {alpha})"
+    );
+    let landed = step("needle bravo");
+    assert!(
+        num(&landed, "top") >= num(&landed, "view")
+            && num(&landed, "bottom") <= num(&landed, "dock"),
+        "the step left \"needle bravo\" under the find pill or the keyboard: {landed}"
+    );
+}
+
 /// A fixture whose tail holds a slash command whose output carries terminal styling — the dim
 /// pair Claude Code really writes around `/compact`'s line (#130).
 fn fixture_styled_command(name: &str) -> Fixture {
