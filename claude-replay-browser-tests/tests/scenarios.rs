@@ -1817,10 +1817,17 @@ fn app_shell_keeps_a_search_hit_at_the_end_through_growth() {
 /// Twelve turns, then two hits an exchange apart ("needle alpha", then "needle bravo" below a
 /// paragraph of filler), then a dozen more exchanges, so the page has room to lift either hit.
 fn keyboard_search_fixture(name: &str) -> Fixture {
+    keyboard_search_fixture_after(name, 12)
+}
+
+/// `keyboard_search_fixture` with `after` exchanges after the hits: enough of them put the hits'
+/// records outside the window the page mounts at its end.
+fn keyboard_search_fixture_after(name: &str, after: usize) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
-    let mut at = 59u64;
+    // Two seconds an exchange, the last one 31s ago.
+    let mut at = 31 + 2 * (after as u64 + 2);
     let mut pair = |ask: &str, answer: &str| {
         transcript += &user_at(ask, &now_minus(at));
         transcript += &assistant_at(answer, &now_minus(at - 1));
@@ -1831,7 +1838,7 @@ fn keyboard_search_fixture(name: &str) -> Fixture {
         "the second one",
         &format!("{}needle bravo is here.", "plain words. ".repeat(40)),
     );
-    for k in 0..12 {
+    for k in 0..after {
         pair(
             &format!("filler {k}"),
             &"plain words after the hits. ".repeat(6),
@@ -1841,7 +1848,7 @@ fn keyboard_search_fixture(name: &str) -> Fixture {
     Fixture {
         base,
         path,
-        turns: 26,
+        turns: 14 + after as u32,
     }
 }
 
@@ -2498,6 +2505,90 @@ fn classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_a
         landed["focused"], false,
         "the step left the keyboard up over a 16px band that shows no hit: the search field kept \
          focus ({landed})"
+    );
+}
+
+/// Held sideways as a Home Screen app with the keyboard up, a search step from the session's end
+/// onto a hit whose record the page has not mounted lands it in sight (#s1027). The step jumps to
+/// the record first, then lands the hit on the landing line. In walk24 on an iPhone 17 Pro, the
+/// landing line read right after a 9808px jump came to 9922 (9899 before #s1017), so the placement
+/// asked for −8387 and was clamped to 0, and the hit sat at 1541, far below the window. Both numbers
+/// fit the fixed top bar's box read about 9802px down: iOS had not yet moved the bar with the page.
+/// That is inferred from the one reading; when iOS moves it, and whether the keyboard matters, is
+/// not measured. Mid-page the hit was mounted and nothing jumped. The stand-in gives the bar's box a
+/// lag: it moves with a script scroll until the page hears the scroll.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_from_the_end_sideways_as_a_home_screen_app_lands_its_hit_in_sight() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-search-band-from-end-classic", 60);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 126, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    let before = band_hit(tab, "needle alpha");
+    let at_end = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return Math.round(end - s.scrollTop); })()",
+    );
+    assert!(
+        before.is_null() && at_end.as_i64().unwrap_or(-1) <= 1,
+        "setup: the page at its end ({at_end} from it) with \"needle alpha\"'s record not mounted \
+         ({before})"
+    );
+    // The stand-in: the top bar's box keeps the offset the page last heard a scroll at while a
+    // script scrolls it, as iOS's seemed to in walk24. The page hears a scroll after the script's
+    // task, so the lag lasts the whole step.
+    eval(
+        tab,
+        "(function(){ var bar = document.getElementById('topbar'), s = document.scrollingElement || document.documentElement, real = Element.prototype.getBoundingClientRect; window.__barAt = s.scrollTop; window.__barLag = 0; window.addEventListener('scroll', function () { window.__barAt = s.scrollTop; }, true); bar.getBoundingClientRect = function () { var r = real.call(bar), d = window.__barAt - s.scrollTop; if (Math.abs(d) > Math.abs(window.__barLag)) window.__barLag = Math.round(d); return new DOMRect(r.x, r.y + d, r.width, r.height); }; return 'ok'; })()",
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    // Where the step left the page, and the most the bar's box lagged while it ran.
+    let page_at = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement; return JSON.stringify({ top: Math.round(s.scrollTop), height: s.scrollHeight, barLag: window.__barLag }); })()",
+    );
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step from the end left no current mark on \"needle alpha\" in the window the page \
+         mounts: the page at {page_at} ({landed})"
+    );
+    let turn = eval(
+        tab,
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(); return JSON.stringify({ top: Math.round(t.top), bottom: Math.round(t.bottom) }); })()",
+    );
+    let turn: serde_json::Value =
+        serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        num(&landed, "top") >= num(&turn, "bottom").max(num(&landed, "bar"))
+            && num(&landed, "bottom") <= num(&landed, "inner"),
+        "from the end the step left \"needle alpha\" out of sight: its mark at {}..{}, the bars' \
+         bottom {}, the window {} tall ({landed}; the turn bar {turn}; the page at {page_at})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&turn, "bottom").max(num(&landed, "bar")),
+        num(&landed, "inner")
+    );
+    assert_eq!(
+        landed["focused"], false,
+        "the step left the keyboard up over a band the bars leave no line in ({landed})"
+    );
+    let lag = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement, at = s.scrollTop; s.scrollTop = at + 1000; var t = document.getElementById('topbar').getBoundingClientRect().top; s.scrollTop = at; return Math.round(t); })()",
+    );
+    assert!(
+        lag.as_i64().unwrap_or(0) < -900,
+        "setup: the stand-in lags the bar's box behind a script scroll ({lag} after 1000px down)"
     );
 }
 
