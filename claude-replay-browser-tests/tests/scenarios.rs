@@ -4840,6 +4840,12 @@ fn app_shell_keeps_the_tail_through_a_resize() {
 /// left the reader 2,000px above the tail. Here the move is one pixel, written in the same task as
 /// the width change and the resize both pages remeasure on, so neither page hears it first, and
 /// the column is halved, so the records above the reader grow by far more than one record.
+///
+/// The record is read where the reader's sight begins, at the edge of the band a bar over the
+/// view's top covers (#s986), not at the view's own top. A width change keeps the line at the
+/// band's edge (#s1003), and the record at the view's top may lie under the bar, out of sight: on
+/// CI's runners the classic page's record there ended under its bars, and the halved column took it
+/// above the view while the line below the bars held.
 fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -4853,7 +4859,7 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     settle();
     std::thread::sleep(Duration::from_millis(600));
     settle();
-    let (before, before_top) = harness::view_anchor_index(tab, surface);
+    let (before, before_top, band) = record_at_the_bands_edge(tab, surface);
     assert!(
         before >= 0 && !at_tail(tab, surface),
         "{surface:?}: the reader rests in the middle of the session (record {before})"
@@ -4907,7 +4913,7 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
             "the halved view is still a desktop's, not the phone reader"
         );
     }
-    let (after, after_top) = harness::view_anchor_index(tab, surface);
+    let (after, after_top, band_after) = record_at_the_bands_edge(tab, surface);
     let states = eval(
         tab,
         "(function(){ var h = window.__viewportHistory; if (!h) return null; \
@@ -4916,9 +4922,41 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     );
     assert_eq!(
         after, before,
-        "{surface:?}: the record at the top before the width change ({before} at {before_top:.0}px) \
-         is still there after it, not {after} at {after_top:.0}px; {did}; the engine's last states: {states}"
+        "{surface:?}: the record at the band's edge before the width change ({before} at \
+         {before_top:.0}px, under a {band:.0}px band) is still there after it, not {after} at \
+         {after_top:.0}px (band {band_after:.0}px); {did}; the engine's last states: {states}"
     );
+}
+
+/// The record the reader's sight begins in, how far below the view's top it starts, and the band:
+/// as `harness::view_anchor_index`, but read from the edge of the band a bar over the view's top
+/// covers (`covered_band_js`, #s986) rather than from the view's own top.
+fn record_at_the_bands_edge(tab: &headless_chrome::Tab, surface: Surface) -> (i64, f64, f64) {
+    let band = covered_band_js(surface);
+    let js = match surface {
+        Surface::Classic => format!(
+            "(function(){{ var band = {band}; for (var e of document.querySelectorAll('#stream [data-idx]')) {{ \
+               var r = e.getBoundingClientRect(); if (r.bottom > band + 1) return JSON.stringify({{ i: Number(e.dataset.idx), top: r.top, band: band }}); }} \
+               return JSON.stringify({{ i: -1, top: 0, band: band }}); }})()"
+        ),
+        Surface::AppShell => format!(
+            "(function(){{ var band = {band}; var s = document.querySelector('.transcript'); \
+               var view = s.getBoundingClientRect().top, edge = view + band, hit = null; \
+               for (var e of document.querySelectorAll('.virtual-window > [data-unit-from]')) {{ var r = e.getBoundingClientRect(); if (r.bottom > edge + 1) {{ hit = e; break; }} }} \
+               if (!hit) return JSON.stringify({{ i: -1, top: 0, band: band }}); \
+               for (;;) {{ var inner = null; for (var c of hit.querySelectorAll('[data-block-index]')) {{ var rc = c.getBoundingClientRect(); \
+                 if (rc.bottom > edge + 1 && rc.height > 0) {{ inner = c; break; }} }} if (!inner) break; hit = inner; }} \
+               var rh = hit.getBoundingClientRect(); \
+               return JSON.stringify({{ i: Number(hit.dataset.blockIndex != null ? hit.dataset.blockIndex : hit.dataset.unitFrom), top: rh.top - view, band: band }}); }})()"
+        ),
+    };
+    let v: serde_json::Value = serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}"))
+        .unwrap_or(serde_json::Value::Null);
+    (
+        v["i"].as_i64().unwrap_or(-1),
+        v["top"].as_f64().unwrap_or(0.0),
+        v["band"].as_f64().unwrap_or(0.0),
+    )
 }
 
 #[test]
