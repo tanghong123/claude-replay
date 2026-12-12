@@ -146,7 +146,9 @@ Three things are the reader's, and only the reader's:
   foot), so only the fingers tell a pinch from a scroll to the end. Two fingers make the gesture a
   pinch (a touch event with two touches, or iOS's `gesturestart`); a first finger down, a key or a
   wheel starts another gesture, and the next one-finger scroll to the end acquires it. A follower's
-  pinch is judged as any other move of theirs.
+  pinch is judged by where it leaves the view, within the hold, whichever way it moves (#s995):
+  zooming back out at the end moves the offset up with the view's bottom held on the document's end,
+  and against the acquire slack an `innerHeight` a frame behind would let go.
 
 ### 1.7 The position
 

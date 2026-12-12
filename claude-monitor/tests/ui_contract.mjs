@@ -4396,6 +4396,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(vw.following, false, "a zoomed follower's move up from the furthest end lets go, as at scale 1 (#s995)");
   }
   {
+    // …and so does a move up of 30px, inside the hold, with no pinch: only a pinch's move is judged
+    // within the hold (the zoom out below), a finger's move up still against the acquire slack.
+    const { vw, finger } = zoomed(396, { following: true, pinching: false, wrote: sh - 396, recentWrites: [{ top: sh - 396, at: performance.now() - 3000 }] });
+    finger(sh - 396);
+    finger(sh - 396 - 30);
+    assert.equal(vw.following, false, "a zoomed follower's finger moving up 30px lets go: the hold is a pinch's alone (#s995)");
+  }
+  {
     // …and a follower who zooms in away from the end (a spread high on the screen: the view's bottom
     // leaves the document's end, 300px short) lets go too, so the next turn leaves the view where the
     // reader zoomed. Read against the box's end, 18px past it, the follower kept following, and the

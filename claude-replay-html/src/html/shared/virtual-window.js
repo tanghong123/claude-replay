@@ -2750,16 +2750,17 @@ class VirtualWindow {
 
   /** The end the gaps, the tail and the follow verdicts read (#s987): the frame's furthest offset
    *  where that comes before the box's (`scrollHeight - clientHeight`) or where the frame is zoomed
-   *  in, and the box's otherwise. On iOS
-   *  with Safari's bars collapsed the document scrolls by the taller window (754 against the box's
+   *  in, and the box's otherwise. On iOS with Safari's bars collapsed the document scrolls by the
+   *  taller window (754 against the box's
    *  714 upright, 402 against 292 sideways), so the box's end is one no scroll reaches: read against
    *  it, the true end showed a gap of the bars' height, the page stopped following there and offered
    *  the jump again, which went to the same place. Zoomed in (`zoomedIn`, #s995) the furthest offset
    *  is the end too, though it lies past the box's: the document scrolls by the visual viewport's
    *  height there, and the box's end left the follower's view short of the document's end by what
    *  the zoom hides (511px at 3.714 on an iPhone 17 Pro), so each turn moved the view by that much.
-   *  With the keyboard up (#s767) the box's end still decides, as it did: `innerHeight` there follows
-   *  the finger through a drag (714, 640, 464, 279 in one), and following there was found whole. */
+   *  At scale 1 with the keyboard up (#s767) the box's end still decides, as it did: `innerHeight`
+   *  there follows the finger through a drag (714, 640, 464, 279 in one), and following there was
+   *  found whole. Zoomed in with the keyboard up, the zoom decides: the furthest end. */
   endTop() {
     const far = this.furthestTop();
     if (this.frame.zoomedIn && this.frame.zoomedIn()) return far;
@@ -2865,7 +2866,8 @@ class VirtualWindow {
     // Nor does a pinch acquire it, wherever it leaves the offset (`pinching`): with the fingers at the
     // foot of the screen the zoomed view stays on the document's end, and the walk's spread there read
     // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
-    // the end; a follower's pinch is judged as any other move of theirs.
+    // the end; a follower's pinch is judged by where it leaves the view, within the hold, whichever way
+    // it moves (`up`, #s995).
     const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
     if (verdict === "follow" || verdict === "unfollow") {
