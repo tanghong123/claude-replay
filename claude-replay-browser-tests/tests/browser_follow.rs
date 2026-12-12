@@ -19640,6 +19640,119 @@ fn the_app_shell_counts_the_blocked_sessions() {
     );
 }
 
+const FAILED_F: &str = "eeeeeeee-0000-4000-8000-0000000000f1"; // idle · failed
+const FAILED_D: &str = "eeeeeeee-0000-4000-8000-0000000000d2"; // idle · done
+const FAILED_OPEN: &str = "eeeeeeee-0000-4000-8000-0000000000a3"; // the session the page opens
+
+/// #s1024: a session whose last turn failed is never marked with the green "New result" mark,
+/// which reads as success. The shortest transcript that ends in a failed turn: a prompt, the
+/// reply begun, then the API error record Claude Code writes in its place (`isApiErrorMessage`,
+/// model `<synthetic>`, `stop_sequence`), under a live agent process. With no reply begun the
+/// prompt stays the last word and the session reads as starting, not failed. Beside it, as the
+/// control, a session whose turn ended with an answer. The page opens a third session, since
+/// opening one marks it read, so neither row under test has been read. The failed row's mark is
+/// the danger mark, saying "Turn failed"; the answered row's is still "New result". On the old
+/// code the failed row drew "New result" too: `denoteState` knew the error, stall and exit
+/// reasons but not `failed`.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_marks_a_failed_turn_as_a_failure_not_a_new_result() {
+    let _serial = serial();
+    let base = base("appshell-failed-mark");
+    let stores = Stores::new(&base);
+    let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
+    let api_error = format!(
+        "{{\"type\":\"assistant\",\"cwd\":\"/r\",\"timestamp\":\"{}\",\"isApiErrorMessage\":true,\"error\":\"overloaded\",\"message\":{{\"id\":\"msg_s1024\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"stop_reason\":\"stop_sequence\",\"usage\":{{\"input_tokens\":0,\"output_tokens\":0}},\"content\":[{{\"type\":\"text\",\"text\":\"API Error: 529 overloaded in this fixture.\"}}]}}}}\n",
+        t(2)
+    );
+    let f = stores.claude_session(
+        FAILED_F,
+        &format!(
+            "{}{}{}",
+            harness::user_at("count the petrels", &t(0)),
+            harness::history::assistant_phased_at("Counting the petrels.", &t(1), false),
+            api_error
+        ),
+    );
+    let d = stores.claude_session(
+        FAILED_D,
+        &format!(
+            "{}{}",
+            harness::user_at("count the gulls", &t(0)),
+            harness::history::assistant_phased_at("Twelve gulls.", &t(1), true)
+        ),
+    );
+    let old = |i: u64| harness::rfc3339_secs_ago(1800 - i);
+    stores.claude_session(
+        FAILED_OPEN,
+        &format!(
+            "{}{}",
+            harness::user_at("count the terns", &old(0)),
+            harness::history::assistant_phased_at("Nine terns.", &old(1), true)
+        ),
+    );
+    let _agents = [fake_agent(FAILED_F, &f), fake_agent(FAILED_D, &d)];
+    let monitor = Monitor::spawn(Kind::V1, 3942, &base, Some(&stores), false);
+    let port = monitor.port;
+    let (_browser, tab) = harness::chrome_tab();
+    tab.navigate_to(&format!(
+        "http://127.0.0.1:{port}/?ui=app&session={FAILED_OPEN}"
+    ))
+    .unwrap();
+    tab.wait_until_navigated().unwrap();
+    // Each row's verdict from the monitor, and the mark its tree row draws: `{ <last id char>:
+    // [agentState, stateReason, mark class, mark label] }`, plus `blocked`, the filter's Blocked
+    // count. That count is worked out from the page's OWN rows (`needsPerson`), so it reads 1 only
+    // once the page's last poll carried the failed verdict, on the old code as on the new: the
+    // monitor's answer alone can be ahead of the page, whose tree then still draws the mark of
+    // the verdict before. Read after two frames, so the tree that poll wrote is the one read.
+    let read = "new Promise(function (k) { requestAnimationFrame(function () { requestAnimationFrame(k); }); }).then(function () { return fetch('/api/sessions', {cache: 'no-store'}); }).then(function (r) { return r.json(); }).then(function (j) { var out = {}; (j.groups || []).forEach(function (g) { (g.rows || []).forEach(function (r) { var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out[r.id.slice(-1)] = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }); }); var c = document.querySelector('#sessionFilter [data-bucket-count=\"blocked\"]'); out.blocked = c ? Number(c.textContent) : -1; return JSON.stringify(out); })";
+    let settled = |v: &serde_json::Value| {
+        v["1"][1].as_str() == Some("failed")
+            && v["2"][1].as_str() == Some("done")
+            && v["blocked"].as_i64() == Some(1)
+    };
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut rows = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        let raw = eval(&tab, read, true);
+        rows = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
+        if settled(&rows) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+    drop(monitor);
+    assert_eq!(
+        rows["blocked"].as_i64(),
+        Some(1),
+        "the page's own rows hold the failed verdict: its Blocked count is the failed row alone: {rows}"
+    );
+    let s = |k: &str, i: usize| rows[k][i].as_str().unwrap_or("").to_string();
+    assert_eq!(
+        (s("1", 0), s("1", 1)),
+        ("idle".into(), "failed".into()),
+        "the transcript that ends in an API error reads idle · failed: {rows}"
+    );
+    assert_eq!(
+        (s("2", 0), s("2", 1)),
+        ("idle".into(), "done".into()),
+        "the control ended with an answer: {rows}"
+    );
+    assert_eq!(
+        (s("1", 2), s("1", 3)),
+        ("session-state danger".into(), "Turn failed".into()),
+        "a failed turn's row carries the danger mark and says so, never the green New result: {rows}"
+    );
+    assert_eq!(
+        (s("2", 2), s("2", 3)),
+        ("session-state unread".into(), "New result".into()),
+        "an answered turn nobody has read is still a New result: {rows}"
+    );
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The filter sheet as the reader sees it: each checkbox's `aria-checked` and count, whether
 /// the sheet is open, the glyph's lit state and its shown/total, the attention button's press.
 const BUCKET_SHEET_JS: &str = "(function () { var s = document.getElementById('sessionFilter'); if (!s) return null; var o = {}; s.querySelectorAll('[data-bucket],[data-include-hidden]').forEach(function (b) { o[b.dataset.bucket || 'hidden'] = [b.getAttribute('aria-checked'), (b.querySelector('.scope-count') || {}).textContent]; }); o.open = !s.hidden; o.lit = document.getElementById('filterBtn').classList.contains('on'); o.title = document.getElementById('filterBtn').title; return o; })()";

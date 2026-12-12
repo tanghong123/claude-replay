@@ -2043,6 +2043,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(denoteState({ agentState: "wait", stateReason: "question", stateConfidence: "inferred" }), { label: "Awaiting an answer", tone: "wait inferred" });
   assert.deepEqual(denoteState({ agentState: "idle", stateReason: "ended-question" }), { label: "Awaiting reply", tone: "attention" });
   assert.deepEqual(denoteState({ agentState: "idle", stateReason: "exited-mid-work" }), { label: "Exited abnormally", tone: "danger" });
+  assert.deepEqual(denoteState({ agentState: "idle", stateReason: "failed", activityTs: 10 }, 5), { label: "Turn failed", tone: "danger" }, "#s1024: a turn the API killed is a failure, never the green New result");
+  // #s1024: no reason in the blocked bucket is ever drawn as a New result, whatever the read mark.
+  for (const reason of REASONS.filter(r => REASON_BUCKETS[r] === "blocked")) {
+    const tone = denoteState({ agentState: "idle", stateReason: reason, activityTs: 10 }, 5)?.tone;
+    assert.ok(tone && tone !== "unread", `a blocked row (${reason}) is marked, and not as a New result: ${tone}`);
+  }
   assert.deepEqual(denoteState({ agentState: "idle", stateReason: "exited", activityTs: 10 }, 5), { label: "New result", tone: "unread" });
   assert.equal(denoteState({ agentState: "idle", stateReason: "exited", activityTs: 10 }, 10), null, "read rows carry no marker");
   for (const source of [appSource, listSource]) assert.match(source, /from "\.\/shared\/state-labels\.js"/, "the shell imports the shared table");

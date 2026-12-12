@@ -137,7 +137,11 @@ function denoteState(row, lastRead = 0) {
   if (s.state === "busy") return { label: STATE_LABELS.busy, tone: "busy" };
   if (s.state === "wait") return { label: s.label, tone: `wait${row.stateConfidence === "inferred" ? " inferred" : ""}` };
   if (["question", "ended-question"].includes(s.reason)) return { label: "Awaiting reply", tone: "attention" };
-  if (["error", "stalled", "exited-mid-work"].includes(s.reason)) return { label: s.label, tone: "danger" };
+  // Every other row that needs a person (a failed tool or turn, a stall, an exit mid-work) is
+  // marked as the danger it is. The test is the blocked bucket's own (`needsPerson`), not a list
+  // of reasons: a list of its own once left out `failed`, and a turn the API killed drew the
+  // green "New result" mark, which reads as success (#s1024).
+  if (needsPerson(row)) return { label: s.label, tone: "danger" };
   if ((row.activityTs || 0) > Number(lastRead || 0)) return { label: "New result", tone: "unread" };
   return null;
 }

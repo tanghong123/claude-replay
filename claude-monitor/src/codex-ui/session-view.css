@@ -467,12 +467,12 @@
 :where(#sessionView) .state-dot.wait{background:var(--attention)}
 :where(#sessionView) .state-dot.idle.done{background:var(--success)}
 :where(#sessionView) .state-dot.idle.question,:where(#sessionView) .state-dot.idle.ended-question{background:transparent;color:var(--attention);box-shadow:inset 0 0 0 1.3px currentColor}
-:where(#sessionView) .state-dot.idle.error,:where(#sessionView) .state-dot.idle.stalled,:where(#sessionView) .state-dot.idle.exited-mid-work{background:var(--danger)}
+:where(#sessionView) .state-dot.idle.error,:where(#sessionView) .state-dot.idle.failed,:where(#sessionView) .state-dot.idle.stalled,:where(#sessionView) .state-dot.idle.exited-mid-work{background:var(--danger)}
 @keyframes sv-primary-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--primary) 28%,transparent)}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
 :where(#sessionView) .status-chip.busy{color:var(--primary)}
 :where(#sessionView) .status-chip.wait,:where(#sessionView) .status-chip.question,:where(#sessionView) .status-chip.ended-question{color:var(--attention)}
 :where(#sessionView) .status-chip.idle.done,:where(#sessionView) .status-chip.idle.exited{color:var(--sub)}
-:where(#sessionView) .status-chip.idle.error,:where(#sessionView) .status-chip.idle.stalled,:where(#sessionView) .status-chip.idle.exited-mid-work{color:var(--danger)}
+:where(#sessionView) .status-chip.idle.error,:where(#sessionView) .status-chip.idle.failed,:where(#sessionView) .status-chip.idle.stalled,:where(#sessionView) .status-chip.idle.exited-mid-work{color:var(--danger)}
 :where(#sessionView) .status-chip.unread{color:var(--success)}
 :where(#sessionView) .turn.user .body{background:var(--prompt-bg);color:#2f3b50;box-shadow:inset 0 0 0 1px rgba(70,112,164,.07)}
 :where(#sessionView) .inline-code{background:#f0f2f8;color:#4c566f}
