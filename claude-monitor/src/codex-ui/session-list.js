@@ -29,11 +29,14 @@ export function waitsOnPerson(row) {
   return s.state === "wait" || WAITS_ON_PERSON.has(s.reason);
 }
 
-/** #s1018: when the row's wait began, in its monitor's epoch seconds: its `stateSince`, the moment
- *  its verdict was published, else its last activity. */
+/** #s1018: when the row's wait began, in its monitor's epoch seconds: the later of its `stateSince`,
+ *  the moment its verdict was published, and its last activity. The verdict alone misses a new
+ *  wait the tracker never saw begin: a turn that ended on a question, answered elsewhere, and a
+ *  next turn that ended on another reads the same verdict, unpublished again, and only its last
+ *  write is new (the #s1018 review). */
 export function waitBegan(row) {
   const since = Date.parse(row?.stateSince || "") / 1000;
-  return Number.isFinite(since) ? since : Number(row?.activityTs) || 0;
+  return Math.max(Number.isFinite(since) ? since : 0, Number(row?.activityTs) || 0);
 }
 
 /** #s1018: whether the person has seen the row's wait, so it lights no head (its row keeps its dot):
@@ -43,7 +46,8 @@ export function waitBegan(row) {
  *  I think herdr already does this"). A new wait begins later than either, and lights it again. */
 export function waitSeen(row, read = 0) {
   const at = Number(read) || 0;
-  return row?.herdrSeen === true || (at > 0 && at >= waitBegan(row));
+  const inHerdr = row?.herdrSeen === true && displayState(row).state !== "wait";
+  return inHerdr || (at > 0 && at >= waitBegan(row));
 }
 
 /** The rows an arranged section or sub-head draws (#s387's nodes, `{ row, children }`), its nested

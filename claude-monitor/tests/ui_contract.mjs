@@ -1594,6 +1594,12 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   assert.equal(waitSeen({ ...waiting, stateSince: null, activityTs: 0 }, 0), false, "no times and no read mark is not seen");
   const later = { ...waiting, stateSince: "2026-12-12T11:00:00Z" };
   assert.equal(waitSeen(later, began), false, "a new wait lights it again");
+  // The #s1018 review: the next turn ends on another question with no new verdict published (the
+  // tracker never saw it busy), so only its last write is new; that is when its wait began.
+  const again = { ...waiting, activityTs: began + 30 };
+  assert.equal(waitBegan(again), began + 30, "the later of the verdict and the last write");
+  assert.equal(waitSeen(again, began), false, "a wait the tracker never saw begin still lights it again");
+  assert.equal(waitSeen(row("dialog", "wait", "permission", { herdrSeen: true }), 0), false, "herdr's seen bit never clears a dialog");
   assert.equal(needsYou([waiting, row("p", "wait", "permission")], r => waitSeen(r, r.id === "w" ? began : 0)).count, 1, "a seen wait leaves the count, an unseen one stays");
   assert.equal(needsYou([waiting], () => true), null, "every wait seen: nothing");
   for (const none of [[], undefined, [row("tool", "busy", "tool"), row("done", "idle", "done")], [null]]) assert.equal(needsYou(none), null, `nothing at 0: ${JSON.stringify(none)}`);
@@ -1627,7 +1633,7 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   // #s1018: seen is the session open now, or opened since its wait began, or seen in herdr; the read
   // mark a choice writes reaches the wait's start, and follows a wait that begins while it is open.
   assert.match(listSource, /function headSeen\(row\) \{ return row\.id === indexState\.selected \|\| waitSeen\(row, indexState\.read\[row\.id\]\); \}/, "the open session, or one the reader has seen");
-  assert.match(fnOf("take"), /indexState\.read\[id\] = Math\.max\(Number\(row\.activityTs\) \|\| 0, waitBegan\(row\)\) \|\| Date\.now\(\) \/ 1000;/, "a choice reads up to the wait's start");
+  assert.match(fnOf("take"), /indexState\.read\[id\] = waitBegan\(row\) \|\| Date\.now\(\) \/ 1000;/, "a choice reads up to the wait's start");
   assert.match(fnOf("renderTree"), /if \(open && waitsOnPerson\(open\) && waitBegan\(open\) > Number\(indexState\.read\[open\.id\] \|\| 0\)\) \{ indexState\.read\[open\.id\] = waitBegan\(open\); persist\(\); \}/, "a wait that begins while its session is open is read there, written only when it moves");
   assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the count's words, then by what it does");
   // #s1015: a red dot, no pill of words (Hong: "just showing a red-dot on the parent folders"): the

@@ -4565,6 +4565,10 @@ fn a_seen_wait_lights_no_head_and_a_new_wait_lights_it_again() {
         eval(&tab, &format!("window.__list.select({id:?}); 'ok'"));
     };
 
+    // The tracker publishes a wait's verdict just after its last write.
+    serve(&format!(
+        "row({SEEN_WAIT:?}).stateSince = new Date((row({SEEN_WAIT:?}).activityTs + 10) * 1000).toISOString()"
+    ));
     needs_are(
         serde_json::json!({ "a:claude": "2 needs you", terns: "1 needs you", petrels: "1 needs you", skuas: null }),
         "a permission and an unseen turn's question light their heads; a question seen in herdr and a failure do not",
@@ -4579,12 +4583,13 @@ fn a_seen_wait_lights_no_head_and_a_new_wait_lights_it_again() {
         serde_json::json!({ "a:claude": "1 needs you", terns: null, petrels: "1 needs you", skuas: null }),
         "opened since its wait began, it stays dark once the reader moves on",
     );
+    // The review's case: the next turn's wait, with no new verdict published, has only a later write.
     serve(&format!(
-        "row({SEEN_WAIT:?}).stateSince = new Date(Date.now() + 60000).toISOString()"
+        "row({SEEN_WAIT:?}).activityTs = Math.floor(Date.now() / 1000) + 30"
     ));
     needs_are(
         serde_json::json!({ "a:claude": "2 needs you", terns: "1 needs you", petrels: "1 needs you", skuas: null }),
-        "a new wait lights it again",
+        "a new wait lights it again, dated by its last write",
     );
     serve(&format!("row({SEEN_OWED:?}).herdrSeen = true"));
     needs_are(

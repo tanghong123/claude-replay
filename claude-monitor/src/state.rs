@@ -215,8 +215,12 @@ impl StateTracker {
                             &p.pane == pane && p.session.as_deref() == Some(f.sid.as_str())
                         })
                     })
-                    .map(|p| p.status.clone()),
+                    .map(|p| (p.status.clone(), p.focused)),
                 _ => None,
+            };
+            let (herdr_status, herdr_focused) = match herdr_status {
+                Some((status, focused)) => (Some(status), focused),
+                None => (None, false),
             };
             let (verdict, by_herdr) = if !interesting {
                 (
@@ -351,12 +355,14 @@ impl StateTracker {
                 staged.by_herdr = by_herdr;
                 // #s1018: herdr's seen bit, for a finished turn herdr decided. A wait the
                 // derivation observed is never herdr's to clear: herdr disagreeing about it
-                // decided nothing (`herdr_decides`).
+                // decided nothing (`herdr_decides`). A turn that finishes in the pane herdr has
+                // focused reads `idle` at once, whoever is looking (the #s1018 review), so `idle`
+                // counts as seen only once the focus has moved away: the person was there to move it.
                 staged.herdr_seen = match herdr_status.as_deref() {
                     Some(status @ ("idle" | "done"))
                         if by_herdr && verdict.state == AgentState::Idle =>
                     {
-                        Some(status == "idle")
+                        Some(status == "idle" && !herdr_focused)
                     }
                     _ => None,
                 };
@@ -1391,6 +1397,7 @@ mod tests {
             pane: pane.into(),
             session: Some(session.into()),
             status: status.into(),
+            focused: false,
         }
     }
 
@@ -1608,15 +1615,23 @@ mod tests {
 
     /// #s1018: for a finished turn herdr decided, herdr's seen bit is kept: `done` until the pane is
     /// focused, then `idle`, and `done` again after the next turn ends. A turn still working, or a
-    /// wait, carries none: herdr's seen state speaks of a finished turn only.
+    /// wait, carries none: herdr's seen state speaks of a finished turn only. `idle` in the pane
+    /// herdr has focused is not seen yet (a turn that finishes there reads `idle` at once, whoever
+    /// is looking); the focus moving away makes it seen.
     #[test]
     fn herdr_says_whether_a_finished_turn_was_seen() {
         let (root, t) = herdr_world("herdr-seen");
-        let status = Arc::new(Mutex::new("done"));
+        let status = Arc::new(Mutex::new(("done", false)));
         let said = status.clone();
         let mut tr = StateTracker {
             herdr: HerdrReader::timed(
-                Arc::new(move |_: &str| Ok(vec![pane("w1:p1", "s1", *said.lock().unwrap())])),
+                Arc::new(move |_: &str| {
+                    let (status, focused) = *said.lock().unwrap();
+                    Ok(vec![crate::control::HerdrPane {
+                        focused,
+                        ..pane("w1:p1", "s1", status)
+                    }])
+                }),
                 ms(30),
                 std::time::Duration::from_secs(10),
                 std::time::Duration::from_secs(10),
@@ -1625,18 +1640,28 @@ mod tests {
         };
         assert!(heard(&tr.herdr, "/s/herdr.sock", |_| true).is_some());
         let rows = [in_pane("s1", &t, "w1:p1")];
-        for (now, seen) in [
-            ("done", Some(false)),
-            ("idle", Some(true)),
-            ("working", None),
-            ("blocked", None),
-            ("done", Some(false)),
+        for (now, focused, seen) in [
+            ("done", false, Some(false)),
+            ("idle", false, Some(true)),
+            ("working", true, None),
+            ("blocked", false, None),
+            ("done", false, Some(false)),
+            ("idle", true, Some(false)),
+            ("idle", false, Some(true)),
         ] {
-            *status.lock().unwrap() = now;
-            assert!(heard(&tr.herdr, "/s/herdr.sock", |a| a.panes[0].status == now).is_some());
+            *status.lock().unwrap() = (now, focused);
+            assert!(
+                heard(&tr.herdr, "/s/herdr.sock", |a| a.panes[0].status == now
+                    && a.panes[0].focused == focused)
+                .is_some()
+            );
             tr.tick(&root, &rows);
             tr.tick(&root, &rows);
-            assert_eq!(tr.herdr_seen("s1"), seen, "herdr says {now}");
+            assert_eq!(
+                tr.herdr_seen("s1"),
+                seen,
+                "herdr says {now}, focused {focused}"
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }

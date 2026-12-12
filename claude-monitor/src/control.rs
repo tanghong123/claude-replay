@@ -1100,6 +1100,10 @@ pub struct HerdrPane {
     pub pane: String,
     pub session: Option<String>,
     pub status: String,
+    /// The pane is the one herdr has focused (`focused`, #s1018): a turn that finishes there reads
+    /// `idle` at once, whether or not anyone is looking, so its `idle` proves nothing until the
+    /// focus moves away.
+    pub focused: bool,
 }
 
 /// The panes of a `herdr agent list` reply (`result.agents[]`, measured on herdr 0.9.5); an entry
@@ -1124,6 +1128,7 @@ pub fn parse_herdr_agent_list(reply: &str) -> Vec<HerdrPane> {
                     .and_then(|s| s.as_str())
                     .map(str::to_string),
                 status: a.get("agent_status")?.as_str()?.to_string(),
+                focused: a.get("focused").and_then(|f| f.as_bool()) == Some(true),
             })
         })
         .collect()
@@ -3050,8 +3055,8 @@ mod tests {
         let reply = format!(
             r#"{{"id":"cli:agent:list","result":{{"type":"agent_list","agents":[
                 {{"agent":"claude","agent_session":{{"agent":"claude","kind":"id","source":"herdr:claude","value":"{SID}"}},
-                  "agent_status":"working","pane_id":"wD:p1","cwd":"/w","interactive_ready":true}},
-                {{"agent":"codex","agent_status":"idle","pane_id":"w2:p1"}},
+                  "agent_status":"working","pane_id":"wD:p1","cwd":"/w","interactive_ready":true,"focused":true}},
+                {{"agent":"codex","agent_status":"idle","pane_id":"w2:p1","focused":false}},
                 {{"agent":"claude","agent_status":"blocked"}},
                 {{"agent":"claude","pane_id":"w3:p1"}}
             ]}}}}"#
@@ -3063,11 +3068,13 @@ mod tests {
                     pane: "wD:p1".into(),
                     session: Some(SID.into()),
                     status: "working".into(),
+                    focused: true,
                 },
                 HerdrPane {
                     pane: "w2:p1".into(),
                     session: None,
                     status: "idle".into(),
+                    focused: false,
                 },
             ]
         );

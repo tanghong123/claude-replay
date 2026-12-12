@@ -1458,11 +1458,12 @@ tree.innerHTML = `<div class="no-results">${SCANNING_TEXT}</div>`; treeWritten =
 railMarks.innerHTML = ""; railWritten = null;
 
 /** The list's half of choosing a session: it is the selection, read, remembered and drawn. The read
- *  mark is its last activity, or the moment its wait began when that is later (#s1018), both in its
- *  monitor's seconds, so a wait read now lights no head when the reader moves on. */
+ *  mark is its last activity, or the moment its verdict was published when that is later
+ *  (`waitBegan`, #s1018), both in its monitor's seconds, so a wait read now lights no head when
+ *  the reader moves on. */
 function take(id) {
   indexState.selected = id; indexState.selectedWasRow = indexState.rows.has(id);
-  const row = selectedRow(); if (row) { indexState.read[id] = Math.max(Number(row.activityTs) || 0, waitBegan(row)) || Date.now() / 1000; persist(); }
+  const row = selectedRow(); if (row) { indexState.read[id] = waitBegan(row) || Date.now() / 1000; persist(); }
   renderTree();
 }
 /** The reader chose a session in the list: the list tells the host, which takes it as the
