@@ -7062,6 +7062,182 @@ fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
     scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a late event at the offset before a clamp is no follow (#s1013) ──────────────────
+
+/// #s1013, from the iPhone walk of #s1004's fix: after a tap on a block's own A− shrank the page, the
+/// engine heard the clamp onto the end as its own, and then iOS sent one more scroll event, 16ms
+/// later, that read the offset from before the clamp: 16px past the new end, as the page springs
+/// back (5 of 5 walks, the next event back at the clamp). Read as the reader's move inside the
+/// tap's input window, it switched following on. Chrome does not sit past the end, so the case
+/// reports that event as iOS did: from a listener on the clamp's own scroll event, the scroller's
+/// `scrollTop` reads the old offset for one event, then the real one again. The engine's trace says
+/// the stand-in came while the tap's input window was open, or it proves nothing.
+fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    let focus = "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()";
+    let wraps = match surface {
+        Surface::Classic => "document.body.classList.contains('wrap-code')",
+        Surface::AppShell => {
+            "document.getElementById('sessionView').classList.contains('wrap-code')"
+        }
+    };
+    if eval(tab, wraps).as_bool() != Some(true) {
+        if surface == Surface::AppShell {
+            eval(tab, focus);
+        }
+        key(tab, "w", false);
+        settle();
+    }
+    assert_eq!(
+        eval(tab, wraps).as_bool(),
+        Some(true),
+        "the page wraps long lines"
+    );
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let (pane, minus, target) = match surface {
+        Surface::Classic => (".codewrap", ".ms-dn", "window"),
+        Surface::AppShell => (
+            "[data-codebox]",
+            ".code-size-down",
+            "document.querySelector('.transcript')",
+        ),
+    };
+    // 20px short of the end, by a wheel, so the reader is not following.
+    harness::wheel_scroll(
+        tab,
+        scroller,
+        "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
+    );
+    settle();
+    settle();
+    let parked = probe(
+        tab,
+        &format!(
+            "(function(){{ var sc = {scroller}, root = {root}; \
+             var code = [...root.querySelectorAll('*')].filter(function (e) {{ var t = e.textContent || ''; return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0 && ![...e.children].some(function (c) {{ var u = c.textContent || ''; return u.indexOf('WRAP_FIRST') >= 0 && u.indexOf('WRAP_LAST') >= 0; }}); }})[0]; \
+             if (!code) return {{ err: 'the pane is not mounted' }}; \
+             var btn = code.closest('{pane}') && code.closest('{pane}').querySelector('{minus}'); \
+             if (!btn) return {{ err: 'the pane has no minus button' }}; \
+             var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
+             return {{ top: sc.scrollTop, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()",
+            root = surface.turns_root()
+        ),
+    );
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        parked["err"].is_null()
+            && (f(&parked, "below") - 20.0).abs() <= 2.0
+            && parked["clickable"].as_bool() == Some(true)
+            && !is_following(tab, surface),
+        "parked 20px short of the end, not following, the pane's minus button in view: {parked}"
+    );
+    // The stand-in, armed before the click: the clamp's own scroll event (the real offset above where
+    // the reader was) schedules the late one at the old offset 16ms on, and the real offset again 16ms
+    // after that, as the walk's traces show.
+    let armed = eval(
+        tab,
+        &format!(
+            "(function(){{ var sc = {scroller}, target = {target}, from = {from}; \
+             var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'); \
+             window.__band = null; window.__late = {{ from: from }}; \
+             Object.defineProperty(sc, 'scrollTop', {{ configurable: true, \
+               get: function () {{ return window.__band != null ? window.__band : desc.get.call(this); }}, \
+               set: function (v) {{ desc.set.call(this, v); }} }}); \
+             var heard = function () {{ \
+               var real = desc.get.call(sc); \
+               if (real >= from - 1) return; \
+               target.removeEventListener('scroll', heard); \
+               window.__late.clamp = real; \
+               setTimeout(function () {{ \
+                 window.__band = from; window.__late.at = performance.now(); target.dispatchEvent(new Event('scroll')); window.__band = null; \
+                 setTimeout(function () {{ target.dispatchEvent(new Event('scroll')); window.__late.back = desc.get.call(sc); }}, 16); \
+               }}, 16); \
+             }}; \
+             target.addEventListener('scroll', heard, {{ passive: true }}); \
+             return 'armed'; }})()",
+            from = f(&parked, "top")
+        ),
+    );
+    assert_eq!(armed.as_str(), Some("armed"), "the stand-in is armed");
+    harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
+    settle();
+    settle();
+    let late = probe(tab, "window.__late");
+    let rows = eval(
+        tab,
+        "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(rows.as_str().unwrap_or("[]")).unwrap_or_default();
+    assert!(
+        late["at"].is_number() && late["back"].is_number(),
+        "the clamp's own scroll event came and the stand-in ran: {late}; {rows:?}"
+    );
+    let clamp = f(&late, "clamp");
+    let from = f(&late, "from");
+    let own = rows.iter().position(|r| {
+        r["event"] == "scroll:own" && (r["top"].as_f64().unwrap_or(f64::NAN) - clamp).abs() <= 1.0
+    });
+    // After the clamp's own event: the wheel that parked the reader was heard at the same offset.
+    let stand_in = own.and_then(|o| {
+        rows[o + 1..]
+            .iter()
+            .position(|r| {
+                (r["event"] == "scroll" || r["event"] == "scroll:echo")
+                    && (r["top"].as_f64().unwrap_or(f64::NAN) - from).abs() <= 1.0
+            })
+            .map(|s| o + 1 + s)
+    });
+    assert!(
+        stand_in.is_some_and(|s| rows[s]["event"] == "scroll:echo" || rows[s]["user"] == true),
+        "the engine heard the clamp as its own, then the late event at the old offset inside the tap's input window, or this proves nothing: {late}; {rows:?}"
+    );
+    for moment in ["at once", "a moment later"] {
+        assert!(
+            !is_following(tab, surface),
+            "{moment}: the late event at the offset before the clamp is no move of the reader's, still not following: {late}; {rows:?}"
+        );
+        settle();
+        settle();
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_late_event_at_the_offset_before_a_clamp_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-late-clamp-event-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_late_event_at_the_offset_before_a_clamp_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-late-clamp-event-app");
+    let page = open_with(Surface::AppShell, &fx, 3992, "trace=viewport");
+    scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+    );
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
