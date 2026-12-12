@@ -1467,6 +1467,14 @@ class VirtualWindow {
     this.recentWrites = [];
   }
 
+  /** Take `top` as an offset the engine wrote, so the scroll event reporting it is heard as its own
+   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). */
+  ownOffset(top) {
+    this.wrote = top;
+    this.recentWrites = [{ top, at: performance.now() }];
+    this.latestHeard = false;
+  }
+
   /** Is `top` the browser still on its way to the engine's latest instant write, by an earlier one
    *  (#s568, `ECHO_MS`)? Only while that write is what the engine believes, no scroll event has
    *  reported it, it was made under `ECHO_MS` before `at` (an event's own stamp, or now), and `top` is
@@ -2353,6 +2361,12 @@ class VirtualWindow {
       // transaction read the clamp as a move nobody heard and held the new session's tail for an
       // event that came a second later on a lazy tab (`confirmFollow`, #s431).
       if (shown && !this.count) this.knowOffset();
+      // The browser's clamp as the page was laid out shorter (`across`, no move of the reader's) that
+      // the placement left where it is: the scroll event reporting it comes after this transaction,
+      // inside the input window of the key or tap that changed the layout, and read as the reader's
+      // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
+      // end). The transaction placed the reader at that offset, so its event is the engine's own.
+      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
