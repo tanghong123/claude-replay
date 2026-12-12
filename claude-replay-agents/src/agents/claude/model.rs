@@ -2683,9 +2683,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // names another session than its `sessionId` is priced there and timed there, never
             // here (the monitor had priced the copies in both sessions and summed them per
             // project). The record is still drawn. `forkedFrom`, written beside it on a fork or
-            // branch, was met on a branch and is in this census (#s854) under the three record
-            // types measured carrying it — `attachment`, `user` and `system`, not this one, so a
-            // copy marker on a REPLY would still report. That the client writes it on a fork as
+            // branch, was met on a branch and is in this census (#s854), on `attachment`, `user`
+            // and `system` first and, since #s1005, on this type too, measured on copied replies
+            // (below). That the client writes it on a fork as
             // well as a branch, read from its code here, is also why `fork_origin` may ask it
             // before the `derived-from` entries: on a plain fork the two name the same session.
             // REVISIT: (1) a value naming a session the transcript does not derive from (no
@@ -2694,6 +2694,27 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // record type; (4) a copy whose `sessionId` is not rewritten (equal to the key), which
             // the fold would count here again.
             "requestSessionId",
+            // #s1005 (first met on a record of client 2.1.345): the `/branch` copy marker of #s854
+            // (its first measurement is on `attachment`), now on copied replies too, the same
+            // `{sessionId, messageUuid}`. Measured 2026-12-12 on denali over every main-session
+            // transcript: 10 branch transcripts in 9 projects carry it, each opening with a
+            // history-suppression record (cause `fork_inherit`), all ten parents on that box; 9 of
+            // them carry it on replies, 1,627 assistant records, and the 10th only on other copies.
+            // On all 1,627 `requestSessionId` is present and names the same session as
+            // `forkedFrom.sessionId`, and the record's `sessionId` is rewritten to the branch; no
+            // reply the branch made itself carries either. A copy keeps the parent's record whole,
+            // its `version` included, so the version a scan meets first is the copied record's, not
+            // the release that began copying replies. Whether the 2.1.337 branch of #s854 (17
+            // copies, no reply among them) had no reply to copy or came from a client that copied
+            // none is unmeasured. Unread: `copied_reply` in the metrics fold already prices each
+            // of these replies in the parent through `requestSessionId` (#s683), and the head probe
+            // (`discover::fork_origin`) reads the key on a record of any type. REVISIT: (1) a reply
+            // carrying it with no `requestSessionId` (nor `session_id`), or with the two naming
+            // different sessions: the fold would price the copy here as well as in the parent, so
+            // `copied_reply` would need to read this key; (2) a reply whose `sessionId` equals
+            // `forkedFrom.sessionId`, a copy left unrewritten; (3) the key on a reply the branch
+            // made itself, its message id absent from the parent.
+            "forkedFrom",
             // #s922 (client 2.1.339): `true` on the reply that closes a turn the client opened
             // by itself, when the agent had nothing to say. Measured 2026-12-08: 95 records in 8
             // main sessions on hong-devserver, 187 in 6 on denali; none on a sub-agent record,
@@ -2742,7 +2763,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // such record inside the 64 KB head, which on a branch is the only name of the parent
             // in reach, since its `derived-from` records sit past it. `messageUuid` is unread.
             // REVISIT if it ever names a session other than the one the record's `derived-from`
-            // calls its branch parent, or if a fork's records carry it too.
+            // calls its branch parent, or if a fork's records carry it too. #s1005 met it on
+            // copied replies as well (the `assistant` arm), in branch transcripts only, so the
+            // question of a fork stands.
             "forkedFrom",
         ],
     ),
@@ -13390,11 +13413,12 @@ mod tests {
         );
     }
 
-    /// #s854: the `forkedFrom` copy marker client 2.1.337's `/branch` writes is known on each
-    /// record type measured carrying it — `user`, `system` and `attachment` — and a key the census
-    /// does not hold beside it still is. Removing `forkedFrom` from any of those three arms turns
-    /// this red, which was checked by doing it rather than claimed. The made-up keys are named for
-    /// this case alone, since the report is process-global and other cases filter it.
+    /// #s854, #s1005: the `forkedFrom` copy marker client 2.1.337's `/branch` writes is known on
+    /// each record type measured carrying it — `user`, `system` and `attachment`, and a copied
+    /// reply (`assistant`, beside the `requestSessionId` naming the same parent) — and a key the
+    /// census does not hold beside it still is. Removing `forkedFrom` from any of those four arms
+    /// turns this red, which was checked by doing it rather than claimed. The made-up keys are
+    /// named for this case alone, since the report is process-global and other cases filter it.
     #[test]
     fn a_branch_copy_marker_is_known() {
         unknown_watch_keys(true);
@@ -13402,6 +13426,7 @@ mod tests {
 {"type":"user","version":"2.1.337","sessionId":"s-s854k","uuid":"u1","timestamp":"2026-12-05T01:00:01.000Z","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pu1"},"aKeyBesideForkedFromUserS854":1,"message":{"role":"user","content":"look"}}
 {"type":"system","version":"2.1.337","sessionId":"s-s854k","uuid":"c1","subtype":"compact_boundary","isMeta":false,"level":"info","timestamp":"2026-12-05T01:00:02.000Z","content":"x","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pc1"},"aKeyBesideForkedFromSystemS854":1}
 {"type":"attachment","version":"2.1.337","sessionId":"s-s854k","uuid":"t1","timestamp":"2026-12-05T01:00:03.000Z","attachment":{"type":"remote_session_change"},"forkedFrom":{"sessionId":"p-s854k","messageUuid":"pt1"},"aKeyBesideForkedFromAttachmentS854":1}
+{"type":"assistant","version":"2.1.345","sessionId":"s-s854k","uuid":"a1","timestamp":"2026-12-05T01:00:04.000Z","requestSessionId":"p-s854k","forkedFrom":{"sessionId":"p-s854k","messageUuid":"pa1"},"aKeyBesideForkedFromAssistantS1005":1,"message":{"id":"msg_pa1","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"text","text":"Seen."}]}}
 "##;
         parse(jsonl);
         let mut mine: Vec<String> = unknown_shapes()
@@ -13413,6 +13438,7 @@ mod tests {
         assert_eq!(
             mine,
             vec![
+                "assistant.aKeyBesideForkedFromAssistantS1005".to_string(),
                 "attachment.aKeyBesideForkedFromAttachmentS854".to_string(),
                 "system.aKeyBesideForkedFromSystemS854".to_string(),
                 "user.aKeyBesideForkedFromUserS854".to_string(),
