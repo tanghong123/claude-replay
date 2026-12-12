@@ -6505,6 +6505,271 @@ fn app_shell_wrap_reaches_every_rendering() {
     scenario_wrap_reaches_every_rendering(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
+
+/// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
+/// marked `AFTER_CODE_MARK`, and turns before and after, so the pane can be parked with only its
+/// foot at the scroller's top.
+fn code_size_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(6, Shape::default());
+    transcript += &user_at("write the gauge script", &now_minus(300));
+    transcript += &write_tool_at("t-code", "/tmp/gauge.py", 160, &now_minus(290));
+    transcript += &assistant_at(
+        "AFTER_CODE_MARK the script is written. It reads the gauge, rounds to whole numbers and logs each reading with its time, so a later check can compare them.",
+        &now_minus(280),
+    );
+    for k in 0..6u64 {
+        transcript += &user_at(
+            &format!("and the reading after {k} more minutes?"),
+            &now_minus(270 - k * 20),
+        );
+        transcript += &assistant_at(
+            "Still twelve. The needle has not moved past the next mark, and the log keeps whole numbers, so twelve is what goes in again; the trend over the last hour is flat.",
+            &now_minus(265 - k * 20),
+        );
+    }
+    // Near the end, a Read of 160 lines in a group of its own, as the walk's was, and its reply.
+    transcript += &user_at("read the readings log", &now_minus(140));
+    transcript += &read_tool_at("t-read", "/tmp/readings.log", &now_minus(135));
+    transcript += &tool_result_lines("t-read", 160, &now_minus(130));
+    transcript += &assistant_at(
+        "AFTER_READ_MARK the log holds 160 readings, every one of them twelve.",
+        &now_minus(125),
+    );
+    for k in 0..3u64 {
+        transcript += &user_at(&format!("and now, {k}?"), &now_minus(120 - k * 10));
+        transcript += &assistant_at("Twelve.", &now_minus(115 - k * 10));
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 18,
+    }
+}
+
+/// #s982, seen in the #s977 walk on an iPhone and on a desktop: with a long code pane parked so
+/// only its foot was in view, the code-size minus key shrank the pane from its bottom by 160px and
+/// the text below it, what the reader was reading, went 160px up and out of sight; plus left the
+/// page at the moved spot. The reader keeps what they read in place across a code-size step: the
+/// reply after the pane keeps its line, both ways and across the pane's own minus; a reader halfway
+/// down the code keeps the same code line at the top; and near the session's end, where the browser
+/// pulls the offset back as the page loses height, the reply after a Read's output keeps its line.
+fn scenario_a_code_size_step_keeps_the_reader_in_place(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Every fold open and every capped output whole, so the pane is its full height.
+    for _ in 0..2 {
+        match surface {
+            Surface::Classic => {
+                eval(tab, "(function(){ document.querySelectorAll('#stream .fold').forEach(function (f) { if (f.dataset.open === '0') { var h = f.querySelector('.fold-h'); if (h) h.click(); } }); document.querySelectorAll('#stream .morebtn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+            Surface::AppShell => {
+                eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(function (b) { b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); }); document.querySelectorAll('.cap-more-btn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+        }
+        settle();
+    }
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    // The scroller's top as the engine reads it (the document's is 0; the classic top bar lies
+    // over it, as it does for the engine), the pane (the deepest element holding its first and
+    // last lines) and the reply after it.
+    // `below` is what the scroller can still go down by.
+    let measure_for = |first: &str, last: &str, mark: &str| -> String {
+        format!(
+            "(function(){{ var sc = {scroller}, root = {root}; var vt = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top; \
+             var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+             var code = deepest(function (t) {{ return t.indexOf({first:?}) >= 0 && t.indexOf({last:?}) >= 0; }}); \
+             var mark = deepest(function (t) {{ return t.indexOf({mark:?}) >= 0; }}); \
+             if (!code || !mark) return {{ err: 'not mounted', code: !!code, mark: !!mark }}; \
+             window.__codePane = code; \
+             var c = code.getBoundingClientRect(), m = mark.getBoundingClientRect(); \
+             return {{ top: sc.scrollTop, codeTop: c.top - vt, codeH: c.height, mark: m.top - vt, size: getComputedStyle(code).fontSize, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, client: sc.clientHeight }}; }})()"
+        )
+    };
+    let measure = measure_for("SENTINEL_", "print(160)", "AFTER_CODE_MARK");
+    let at_with = |js: &str, what: &str| -> serde_json::Value {
+        let m = probe(tab, js);
+        assert!(
+            m["err"].is_null(),
+            "{what}: the pane and the reply are mounted: {m}"
+        );
+        m
+    };
+    let at = |what: &str| at_with(&measure, what);
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    let step = |k: &str| {
+        if surface == Surface::AppShell {
+            eval(tab, "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()");
+        }
+        key(tab, k, false);
+        settle();
+        settle();
+    };
+    // Parked with the pane's foot alone in view: the reply 40px below the scroller's top.
+    let m = at("before parking");
+    let to = f(&m, "top") + f(&m, "mark") - 40.0;
+    harness::wheel_scroll(tab, scroller, &format!("s.scrollTop = {to}"));
+    settle();
+    settle();
+    let parked = at("parked");
+    assert!(
+        (f(&parked, "mark") - 40.0).abs() <= 2.0
+            && f(&parked, "codeTop") < -1000.0
+            && f(&parked, "codeTop") + f(&parked, "codeH") > -60.0,
+        "parked with the pane's foot alone in view and the reply 40px down: {parked}"
+    );
+    step("-");
+    let smaller = at("after minus");
+    assert!(
+        smaller["size"] != parked["size"],
+        "the minus key makes the code smaller: {parked} then {smaller}"
+    );
+    // On the classic page the code's lines take less height with it, which is what moved the
+    // reader. The app shell's keep their pitch (measured: 3549px at 12px and at 11.5px), so there
+    // nothing below the pane moves, and it is held to the same lines.
+    if surface == Surface::Classic {
+        assert!(
+            f(&smaller, "codeH") < f(&parked, "codeH") - 40.0,
+            "on the classic page the pane gets shorter, or this proves nothing: {parked} then {smaller}"
+        );
+    }
+    assert!(
+        (f(&smaller, "mark") - f(&parked, "mark")).abs() <= 3.0,
+        "the reply below the pane keeps its line as the code gets smaller: {parked} then {smaller}"
+    );
+    step("+");
+    let back = at("after plus");
+    assert!(
+        (f(&back, "codeH") - f(&parked, "codeH")).abs() <= 2.0,
+        "the plus key brings the code back to its size: {parked} then {back}"
+    );
+    assert!(
+        (f(&back, "mark") - f(&parked, "mark")).abs() <= 3.0,
+        "and the reply keeps its line as it grows again: {parked} then {back}"
+    );
+    // A reader halfway down the code: the code line at the top stays the line at the top.
+    let to = f(&back, "top") + f(&back, "codeTop") + f(&back, "codeH") / 2.0;
+    harness::wheel_scroll(tab, scroller, &format!("s.scrollTop = {to}"));
+    settle();
+    settle();
+    let inside = at("halfway down the code");
+    let line_at_top = |m: &serde_json::Value| -f(m, "codeTop") / (f(m, "codeH") / 160.0);
+    step("-");
+    let inside_smaller = at("halfway down, after minus");
+    assert!(
+        (line_at_top(&inside_smaller) - line_at_top(&inside)).abs() <= 1.5,
+        "a reader halfway down the code keeps its line at the top as the code gets smaller: line {:.1} then {:.1}: {inside} then {inside_smaller}",
+        line_at_top(&inside),
+        line_at_top(&inside_smaller)
+    );
+    // The pane's own minus, on its foot: parked at the foot again, the reply keeps its line.
+    let m = at("before parking at the foot again");
+    let to = f(&m, "top") + f(&m, "mark") - 40.0;
+    harness::wheel_scroll(tab, scroller, &format!("s.scrollTop = {to}"));
+    settle();
+    settle();
+    let foot = at("parked at the foot again");
+    let minus = match surface {
+        Surface::Classic => ".ms-dn",
+        Surface::AppShell => "[data-code-size=\"-1\"]",
+    };
+    let clicked = eval(tab, &format!("(function(){{ var root = {root}; for (var e = window.__codePane; e && e !== root; e = e.parentElement) {{ var b = e.querySelector({minus:?}); if (b) {{ b.click(); return 'clicked'; }} }} return 'no minus'; }})()"));
+    assert_eq!(
+        clicked.as_str().unwrap_or(""),
+        "clicked",
+        "the pane's own minus is found"
+    );
+    settle();
+    settle();
+    let own = at("after the pane's own minus");
+    if surface == Surface::Classic {
+        assert!(
+            f(&own, "codeH") < f(&foot, "codeH") - 40.0,
+            "on the classic page the pane's own minus makes it shorter, or this proves nothing: {foot} then {own}"
+        );
+    }
+    assert!(
+        (f(&own, "mark") - f(&foot, "mark")).abs() <= 3.0,
+        "the reply below the pane keeps its line as the pane's own minus makes it smaller: {foot} then {own}"
+    );
+    // Near the session's end, a Read's output (a row in its group, as the walk's was), with 30px
+    // left below the view: the page loses more than that as the pane shrinks, so the browser pulls
+    // the offset back before the engine hears the step, and that move is not the reader's. The
+    // window's height is fitted to leave the 30px with the reply 40px down.
+    let read = measure_for("line 3", "line 160", "AFTER_READ_MARK");
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    for _ in 0..4 {
+        let m = at_with(&read, "fitting the window");
+        let parked_at = f(&m, "top") + f(&m, "mark") - 40.0;
+        let delta = f(&m, "scrollH") - parked_at - 30.0 - f(&m, "client");
+        if delta.abs() < 2.0 {
+            break;
+        }
+        let win = probe(tab, "({ w: outerWidth, h: outerHeight })");
+        harness::resize(
+            tab,
+            win["w"].as_f64().unwrap_or(1280.0),
+            win["h"].as_f64().unwrap_or(900.0) + delta,
+        );
+        settle();
+    }
+    let m = at_with(&read, "the window fitted");
+    let to = f(&m, "top") + f(&m, "mark") - 40.0;
+    harness::wheel_scroll(tab, scroller, &format!("s.scrollTop = {to}"));
+    settle();
+    settle();
+    let end = at_with(&read, "parked near the end");
+    assert!(
+        (f(&end, "mark") - 40.0).abs() <= 2.0
+            && f(&end, "below") > 5.0
+            && f(&end, "below") < 100.0
+            && f(&end, "codeTop") < -1000.0
+            && !is_following(tab, surface),
+        "parked near the end with the Read's foot alone in view, the reply 40px down, under 100px below the view, not following: {end}"
+    );
+    step("-");
+    let end_smaller = at_with(&read, "near the end, after minus");
+    if surface == Surface::Classic {
+        assert!(
+            f(&end_smaller, "codeH") < f(&end, "codeH") - f(&end, "below") - 20.0,
+            "on the classic page the Read's pane loses more than the room below the view, or this proves nothing: {end} then {end_smaller}"
+        );
+    }
+    assert!(
+        (f(&end_smaller, "mark") - f(&end, "mark")).abs() <= 3.0,
+        "near the end the reply keeps its line though the browser pulled the offset back: {end} then {end_smaller}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_code_size_step_keeps_the_reader_in_place() {
+    let _serial = serial();
+    let fx = code_size_fixture("scenario-code-size-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_code_size_step_keeps_the_reader_in_place(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_code_size_step_keeps_the_reader_in_place() {
+    let _serial = serial();
+    let fx = code_size_fixture("scenario-code-size-app");
+    let page = open(Surface::AppShell, &fx, 2982);
+    scenario_a_code_size_step_keeps_the_reader_in_place(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: the spot controls hold their own slot (#162) ──────────────────────────────────
 
 /// Rule from three owner reports: the anchor and the raw toggle must sit IN their row, never on

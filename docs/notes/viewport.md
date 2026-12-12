@@ -166,3 +166,22 @@ read 24 and 21 (`harness::renderer_activity`) — so headless frame production i
 and the stall is that laziness at the scale of a walk. No page-side watchdog exists for it;
 `until` ends a timed-out wait with `harness::renderer_verdict`, two samples verbatim, so the
 renderer is read before the engine. The owner asked that it not be chased further.
+**A code-size step keeps what the reader reads in place** (#s982). `P` holds the record that
+straddles the scroller's top by the line it sat at, which a change of height elsewhere in the
+record must not move. A code size changes the height of the record's own lines, though: parked with
+a 3000px pane's foot alone in view, the minus key shrank the pane by 120px, its top kept its line
+3000px above the view, and the reply below it went from 40px to −81px, out of sight. After the
+reader's step (the keys, `setMono`, or a block's own A− A+, `stepBlockSize`), the classic page calls
+the engine's `sizeStepped`, which measures at once with `rescale`: the share of the record above the
+view is kept at its new height, as for a width change (`rescaled`, #s913), since a pane's lines take
+height in proportion to the size. Wrapping and a text size keep the line as before, as they do not
+reflow a record in proportion. The scaling is exact when the pane is the whole row; with other text
+in the row it is off by at most what the step changed. The step is also a fresh layout (`relaid`):
+near a session's end the browser pulls the offset back as the page loses height, and a size key is
+no move of the reader's, so that pull is not added to the placement (added, it carried the reply
+90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
+across a size step (3549px at 12px and at 11.5px), so nothing moves there; long lines that wrap anew
+at the new size were not measured. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
+its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
+reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
+the reply after a Read's output.

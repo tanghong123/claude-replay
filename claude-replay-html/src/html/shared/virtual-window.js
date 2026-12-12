@@ -1709,6 +1709,20 @@ class VirtualWindow {
     this.transact("measure", { spontaneous: true, measure: true });
   }
 
+  /** The page changed a code size (#s982): the page-wide one, or one block's. The DOM has already
+   *  moved, as for the observer's own measure, which this runs at once rather than a frame later,
+   *  with the reader's share of the record they are inside kept at its new height (`rescaled`, as
+   *  for a width change): a pane's lines take height in proportion to the size. Held by its top as
+   *  before, a pane whose foot alone was on screen kept a line 3000px above the view, and the
+   *  minus key carried the reply below it 160px up and out of sight. The page was laid out anew
+   *  (`relaid`, as a remeasure is): near the end, the browser pulls the offset back as the page
+   *  loses height, and the size keys are no move of the reader's (`inputMovesView`), so that pull is
+   *  not added to the placement. Added, it carried the reply 90px down with 30px below the view. */
+  sizeStepped() {
+    if (!this.laidOut()) { this.wasHidden = true; return; }
+    this.transact("measure", { spontaneous: true, measure: true, rescale: true, relaid: true });
+  }
+
   /** Whether the scroller has a box (#s464). A host can hide the view, and a hidden scroller lays
    *  nothing out: each item reads as its margins alone and the offset as 0. Measured, the sums would
    *  learn margins for heights and `P` would be read at the top, so the reader shown the view again
@@ -2184,10 +2198,11 @@ class VirtualWindow {
         quiet = !this.measureMounted();
       }
       // In a column whose width is not the one `P` was read at, the reader's share of the record they
-      // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. Only a
-      // width change: wrapping or a text size does not reflow a record in proportion, and there the
+      // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
+      // is after a code-size step (`rescale`, #s982): a pane's lines take height in proportion to the
+      // size. Not for wrapping or a text size, which do not reflow a record in proportion: there the
       // row keeps its line as before.
-      if (shown && !returning && p0 && p0.source === "anchor" && p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5) p0 = this.rescaled(p0);
+      if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);

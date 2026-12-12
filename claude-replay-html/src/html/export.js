@@ -2910,7 +2910,9 @@
     root.style.setProperty("--code-size", ms + "px");
     refreshCode();
   }
-  function setMono(v) { applyMono(v); saveReading(); }
+  // The reader's step, not a load's: what they were reading keeps its place as the code's lines
+  // take more or less height (#s982, `sizeStepped`).
+  function setMono(v) { applyMono(v); saveReading(); vw.sizeStepped(); }
   // #173 Wrap is a RULE now, not a selector list styled imperatively: one class on the body
   // (the `following` idiom) and the stylesheet decides what it reaches — every `pre` in the
   // stream (pasted art in a user turn included, the deliberate behaviour the `.raw` note
@@ -2984,6 +2986,7 @@
     var next = shared.clampSize(sizeOf(o) + d);
     if (next === ms) delete o.size; else o.size = next;
     codeSettled(node);
+    vw.sizeStepped();
   }
   function toggleBlockWrap(node) {
     var o = codeOverride(node);
