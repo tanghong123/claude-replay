@@ -516,6 +516,9 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     let mut user_seen = false;
     let mut user_since_answer = false;
     let mut at_open = (false, false);
+    // #s1025: a failure came after the last word that opened a turn (the person's, a notice's,
+    // another session's), before the agent said anything.
+    let mut failed_since_word = false;
     let mut opens = opens.into_iter().peekable();
     for (at, m) in msgs.iter().enumerate() {
         while opens.next_if(|&o| o <= at).is_some() {
@@ -551,6 +554,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 saw_conversation = true;
                 user_seen = true;
                 user_since_answer = true;
+                failed_since_word = false;
                 at_open = (pulse.last_failure, pulse.last_tool_error);
             }
             // #s754: a notice asks the agent to act, so the agent answers it as a prompt. Neither
@@ -559,6 +563,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             Message::AccountNotice { .. } | Message::PeerText { .. } => {
                 last_user = true;
                 saw_conversation = true;
+                failed_since_word = false;
             }
             Message::AssistantText(t) | Message::AssistantCutOff(t) => {
                 last_user = false;
@@ -608,6 +613,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
             }
             | Message::RefusedError { .. } => {
                 pulse.last_failure = true;
+                failed_since_word = true;
             }
             Message::ToolResult { is_error, .. } => {
                 pulse.last_tool_error = *is_error == Some(true);
@@ -637,9 +643,16 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
         }
     }
     pulse.queued_prompt = queue.iter().any(|(_, typed)| *typed);
+    // #s1025: a request that failed before the agent said a word leaves the opening word as the
+    // last one, so the session read as starting, and as stalled ten minutes on, never as failed.
+    // When the last line with an opinion ENDED the turn (Claude's API error record, which says
+    // `stop_sequence`), the turn is over: it ended in that failure. Over 1,879 of this machine's
+    // transcripts, 54 of 98 API errors came before any reply, and 4 transcripts end on one. A
+    // failure the turn carried on from is not this shape: its last line is a later one.
+    let failed_before_reply = last_user && failed_since_word && ended == Some(true);
     pulse.last = if !saw_conversation {
         TailLast::Unknown
-    } else if last_user {
+    } else if last_user && !failed_before_reply {
         TailLast::User
     } else if ended == Some(true) {
         TailLast::AssistantEnded

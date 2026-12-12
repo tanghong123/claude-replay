@@ -1691,6 +1691,42 @@ fn tail_pulse_reads_an_api_error_naming_a_stopped_reply_as_a_failure() {
     assert_eq!(p.last, TailLast::AssistantEnded);
 }
 
+/// #s1025: a request that failed before the agent said a word. Claude Code writes its API error
+/// record in the reply's place, `stop_sequence`, right after the prompt: the turn is over, and it
+/// ended in that failure. Before, the prompt stayed the last word and the session read as
+/// starting, then as stalled, never as failed. Over 1,879 transcripts on one machine, 54 of 98 API
+/// errors came before any reply. A prompt after the error opens the next turn, and prose after it
+/// means the turn carried on. #s470's shapes, whose error names a stopped reply (`refusal`), keep
+/// their reading (the test above).
+#[test]
+fn tail_pulse_reads_an_api_error_before_any_reply_as_a_failed_turn() {
+    use claude_replay_engine::state::{tail_pulse, TailLast};
+    const PROMPT: &str = r#"{"type":"user","version":"2.1.340","sessionId":"s-s1025","uuid":"u1","timestamp":"2026-12-12T10:00:00Z","message":{"role":"user","content":"count the petrel nests"}}"#;
+    const ERROR: &str = r#"{"type":"assistant","version":"2.1.340","sessionId":"s-s1025","uuid":"a1","timestamp":"2026-12-12T10:00:02Z","isApiErrorMessage":true,"error":"overloaded","message":{"id":"msg_s1025e","role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: 529 overloaded in this fixture."}]}}"#;
+    const AGAIN: &str = r#"{"type":"user","version":"2.1.340","sessionId":"s-s1025","uuid":"u2","timestamp":"2026-12-12T10:01:00Z","message":{"role":"user","content":"try again"}}"#;
+    const PROSE: &str = r#"{"type":"assistant","version":"2.1.340","sessionId":"s-s1025","uuid":"a2","timestamp":"2026-12-12T10:00:09Z","message":{"id":"msg_s1025b","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"Forty nests."}]}}"#;
+    let file = |lines: &[&str]| tmp1(&(lines.join("\n") + "\n"));
+
+    let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, ERROR]));
+    assert!(p.last_failure, "the request failed");
+    assert_eq!(
+        p.last,
+        TailLast::AssistantEnded,
+        "and the turn is over: it ended in the failure, so derive_state reads it as Failed"
+    );
+
+    let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, ERROR, AGAIN]));
+    assert_eq!(
+        p.last,
+        TailLast::User,
+        "a prompt after it opens the next turn"
+    );
+
+    let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, ERROR, PROSE]));
+    assert!(!p.last_failure, "prose after it carried the turn on");
+    assert_eq!(p.last, TailLast::AssistantEnded);
+}
+
 /// #s499: the reply Claude Code writes in the agent's place (its `<synthetic>` placeholder) is
 /// drawn as a client note now, and the state signals read it exactly as they read it when it
 /// folded to the agent's prose: the turn's last word, ended (`stop_sequence`), its text the final

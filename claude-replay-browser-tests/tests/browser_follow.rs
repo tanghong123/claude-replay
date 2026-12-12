@@ -19756,6 +19756,83 @@ fn the_app_shell_marks_a_failed_turn_as_a_failure_not_a_new_result() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+const FIRST_FAILED: &str = "eeeeeeee-0000-4000-8000-0000000000f4"; // idle · failed, no reply begun
+const FIRST_OPEN: &str = "eeeeeeee-0000-4000-8000-0000000000a5"; // the session the page opens
+
+/// #s1025: a request that failed before the agent said a word reads as a failed turn. The
+/// transcript is the prompt, then Claude Code's API error record in the reply's place
+/// (`isApiErrorMessage`, model `<synthetic>`, `stop_sequence`), under a live agent process. On the
+/// old code the prompt stayed the last word: the row read busy · starting with the running mark,
+/// and stalled ten minutes on, never failed. The page opens another session, since opening one
+/// marks it read.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_app_shell_reads_a_request_that_failed_before_any_reply_as_a_failed_turn() {
+    let _serial = serial();
+    let base = base("appshell-first-request-failed");
+    let stores = Stores::new(&base);
+    let t = |i: u64| harness::rfc3339_secs_ago(120 - i);
+    let api_error = format!(
+        "{{\"type\":\"assistant\",\"cwd\":\"/r\",\"timestamp\":\"{}\",\"isApiErrorMessage\":true,\"error\":\"overloaded\",\"message\":{{\"id\":\"msg_s1025\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"stop_reason\":\"stop_sequence\",\"usage\":{{\"input_tokens\":0,\"output_tokens\":0}},\"content\":[{{\"type\":\"text\",\"text\":\"API Error: 529 overloaded in this fixture.\"}}]}}}}\n",
+        t(1)
+    );
+    let f = stores.claude_session(
+        FIRST_FAILED,
+        &format!(
+            "{}{}",
+            harness::user_at("count the petrels", &t(0)),
+            api_error
+        ),
+    );
+    let old = |i: u64| harness::rfc3339_secs_ago(1800 - i);
+    stores.claude_session(
+        FIRST_OPEN,
+        &format!(
+            "{}{}",
+            harness::user_at("count the terns", &old(0)),
+            harness::history::assistant_phased_at("Nine terns.", &old(1), true)
+        ),
+    );
+    let _agents = [fake_agent(FIRST_FAILED, &f)];
+    let monitor = Monitor::spawn(Kind::V1, 3944, &base, Some(&stores), false);
+    let port = monitor.port;
+    let (_browser, tab) = harness::chrome_tab();
+    tab.navigate_to(&format!(
+        "http://127.0.0.1:{port}/?ui=app&session={FIRST_OPEN}"
+    ))
+    .unwrap();
+    tab.wait_until_navigated().unwrap();
+    // The failed row's verdict from the monitor and the mark the page draws for it, after two
+    // frames: `[agentState, stateReason, mark class, mark label]`. Settled once the page draws a
+    // mark that is not the running one: on the old code the row stays busy · starting, so the
+    // case runs to its deadline and fails on the verdict.
+    let read = format!("new Promise(function (k) {{ requestAnimationFrame(function () {{ requestAnimationFrame(k); }}); }}).then(function () {{ return fetch('/api/sessions', {{cache: 'no-store'}}); }}).then(function (r) {{ return r.json(); }}).then(function (j) {{ var out = ['', '', '', '']; (j.groups || []).forEach(function (g) {{ (g.rows || []).forEach(function (r) {{ if (r.id !== '{FIRST_FAILED}') return; var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }}); }}); return JSON.stringify(out); }})");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut row = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        let raw = eval(&tab, &read, true);
+        row = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
+        if row[1].as_str() == Some("failed") && row[2].as_str() == Some("session-state danger") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+    drop(monitor);
+    let s = |i: usize| row[i].as_str().unwrap_or("").to_string();
+    assert_eq!(
+        (s(0), s(1)),
+        ("idle".into(), "failed".into()),
+        "a request that failed before any reply ends the turn in that failure: {row}"
+    );
+    assert_eq!(
+        (s(2), s(3)),
+        ("session-state danger".into(), "Turn failed".into()),
+        "and its row carries the danger mark: {row}"
+    );
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The filter sheet as the reader sees it: each checkbox's `aria-checked` and count, whether
 /// the sheet is open, the glyph's lit state and its shown/total, the attention button's press.
 const BUCKET_SHEET_JS: &str = "(function () { var s = document.getElementById('sessionFilter'); if (!s) return null; var o = {}; s.querySelectorAll('[data-bucket],[data-include-hidden]').forEach(function (b) { o[b.dataset.bucket || 'hidden'] = [b.getAttribute('aria-checked'), (b.querySelector('.scope-count') || {}).textContent]; }); o.open = !s.hidden; o.lit = document.getElementById('filterBtn').classList.contains('on'); o.title = document.getElementById('filterBtn').title; return o; })()";
