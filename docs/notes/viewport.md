@@ -211,9 +211,9 @@ follower's move up is held to the 2px acquire slack, so an `innerHeight` a frame
 go; the pinch is judged within the hold instead (the review's finding; before, the gap read against
 the box's end was below zero and the rubber band carried it). So is a pinch a transaction meets
 before its scroll event (`confirmFollow`, #s1028): the walk's 0.25s zoom out from 3.7 read 130px up
-and 43px short of the end there, and let go, though the scroll handler would have kept it. With the keyboard up the box's end
-still decides: `innerHeight` follows the finger there through a drag (714, 640, 464, 279 in the
-walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
+and 43px short of the end there, and let go, though the scroll handler would have kept it.
+With the keyboard up the box's end still decides: `innerHeight` follows the finger there through a
+drag (714, 640, 464, 279 in the walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
 zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end
 decides, unwalked. It all rests on the offset reaching `maxTop` wherever `innerHeight` is shorter
 than the box, as iOS's Safari does; a desktop's pinch zoom keeps `innerHeight` the window's, so its

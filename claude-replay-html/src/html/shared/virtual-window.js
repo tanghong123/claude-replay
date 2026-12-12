@@ -1511,7 +1511,7 @@ class VirtualWindow {
     const gap = this.gapToBottom();
     if (!this.readerOwnsPosition()) {
       if (!this.unheard) this.unheard = { at: performance.now() };
-      this.trace("follow:unheard", { verdict: "wait", belief, top: Math.round(top), gap: Math.round(gap) });
+      this.trace("follow:unheard", { verdict: "wait", belief, pinch: this.pinching, top: Math.round(top), gap: Math.round(gap) });
       return;
     }
     // A transaction can meet the rubber band's spring-back before its event does (a turn that landed
