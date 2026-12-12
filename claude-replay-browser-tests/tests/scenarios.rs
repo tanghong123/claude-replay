@@ -12616,7 +12616,10 @@ fn app_shell_collapse_all_after_reopening_inside_a_nested_record() {
 ///   pick, a growth in this one moves nothing the engine holds, and the case would pass while
 ///   measuring nothing. That gap is ~10px on the classic page (`.uturn { margin: 0 0 10px }`) and
 ///   the whole `.process-surface` headbar on the app shell, so the target is SEARCHED for, from
-///   50px down, and the precondition asserts the pick really did land inside this record.
+///   50px down, and the precondition asserts the pick really did land inside this record. The edge
+///   is where the reader's view starts, below what covers the scroller's top (#s986, `coveredBand`:
+///   the classic page's top bar and stuck turn bar, the app shell's turn bar). A head under the bars
+///   is one the reader cannot see, and the engine rightly holds the child they can.
 ///
 /// · NO LIVE DELTA GROWS A HEAD, on either page. The classic page pushes a thinking's `blocks`
 ///   part BEFORE its `think` text (`html_export/mod.rs`), so the only thing above the first nested
@@ -12706,17 +12709,20 @@ fn scenario_a_growth_in_a_visible_records_head_holds_it(
     // PICKS — the mounted item, then the first laid-out `[data-block-index]` row inside it — and
     // deliberately NOT the descend loop: replicating the thing under test would make the
     // precondition tautological with the assertion.
+    // The picks start where the reader's view does: below what covers the scroller's top (#s986,
+    // `coveredBand`: the classic page's top bar and stuck turn bar, the app shell's turn bar).
+    let band_js = covered_band_js(surface);
     let geom_js = format!(
-        "(function(){{ var vt = {vt_js}; var R = {rec_js}; var mount = {mount_js}; \
+        "(function(){{ var vt = {vt_js}; var band = {band_js}; var edge = vt + band; var R = {rec_js}; var mount = {mount_js}; \
          if (!R || !mount) return {{ err: 'record or mount gone' }}; \
          var head = R.querySelector('{head_sel}'); if (!head) return {{ err: 'no head' }}; \
          var kids = R.querySelectorAll('{kids_sel}'); var item = null; \
          for (var i = 0; i < mount.children.length; i++) {{ var c = mount.children[i]; \
-             if (c.getBoundingClientRect().bottom > vt + 1) {{ item = c; break; }} }} \
+             if (c.getBoundingClientRect().bottom > edge + 1) {{ item = c; break; }} }} \
          var row = null; \
          if (item) {{ var rows = item.querySelectorAll('[data-block-index]'); \
              for (var j = 0; j < rows.length; j++) {{ var rr = rows[j].getBoundingClientRect(); \
-                 if (rr.height > 0 && rr.bottom > vt + 1) {{ row = rows[j]; break; }} }} }} \
+                 if (rr.height > 0 && rr.bottom > edge + 1) {{ row = rows[j]; break; }} }} }} \
          var hr = head.getBoundingClientRect(); var rb = R.getBoundingClientRect(); \
          var k0 = kids.length ? kids[0].getBoundingClientRect() : null; var laid = 0; \
          for (var m = 0; m < kids.length; m++) if (kids[m].getBoundingClientRect().height > 0) laid++; \
@@ -12728,7 +12734,7 @@ fn scenario_a_growth_in_a_visible_records_head_holds_it(
                    rowInsideRecord: !!row && (row === R || R.contains(row)), \
                    rowIsRecord: !!row && row === R, \
                    rowTop: row ? Math.round(row.getBoundingClientRect().top - vt) : null, \
-                   vh: Math.round({vh_js}) }}; }})()"
+                   band: Math.round(band), vh: Math.round({vh_js}) }}; }})()"
     );
     let seen = harness::probe(tab, &geom_js);
     assert!(
@@ -12763,20 +12769,22 @@ fn scenario_a_growth_in_a_visible_records_head_holds_it(
         // top of the ladder merely travelling and judge only the small targets. So each target
         // gets its own bounded approach, and P5 is read once the head is actually AT it.
         for _ in 0..8 {
+            // The target is below the band, where the reader sees the head (#s986).
+            let to = parked["band"].as_f64().unwrap_or(0.0) + target;
             let t = parked["headTop"].as_f64().unwrap_or(0.0);
-            if (t - target).abs() <= 3.0 {
+            if (t - to).abs() <= 3.0 {
                 break;
             }
-            // dy = t - target, because scrolling by dy changes an element's top by -dy. The sign
+            // dy = t - to, because scrolling by dy changes an element's top by -dy. The sign
             // is the opposite of the instinct: a NEGATIVE dy scrolls UP and RAISES the top.
             // Backwards, it walks the reader to the tail, re-acquires the pin and freezes the
             // measurement at a constant — two byte-identical results were the tell last time.
-            scroll_by(tab, surface, ((t - target) as i64).clamp(-900, 900));
+            scroll_by(tab, surface, ((t - to) as i64).clamp(-900, 900));
             settle();
             parked = harness::probe(tab, &geom_js);
         }
         let top = parked["headTop"].as_f64().unwrap_or(-1.0);
-        if top > 2.0
+        if top > parked["band"].as_f64().unwrap_or(f64::MAX) + 2.0
             && parked["itemHoldsRecord"].as_bool() == Some(true)
             && parked["rowInsideRecord"].as_bool() == Some(true)
         {
@@ -12785,12 +12793,13 @@ fn scenario_a_growth_in_a_visible_records_head_holds_it(
         }
     }
     assert!(
-        achieved > 2.0,
-        "{surface:?}: the reader is parked ON the record — its own top INSIDE the viewport, and \
-         the row the engine anchors to inside it too. `firstVisible` takes the first element whose \
-         BOTTOM is past the viewport top, so a record is only that pick within one inter-record \
-         gap of the edge; parked further down, the STRADDLING record above it is the pick and a \
-         growth in this one moves nothing the engine holds. Last seen: {parked}"
+        achieved > parked["band"].as_f64().unwrap_or(f64::MAX) + 2.0,
+        "{surface:?}: the reader is parked ON the record — its own top INSIDE the viewport, below \
+         the bars over its top (#s986), and the row the engine anchors to inside it too. \
+         `firstVisible` takes the first element whose BOTTOM is past the view's seen top, so a \
+         record is only that pick within one inter-record gap of the edge; parked further down, the \
+         STRADDLING record above it is the pick and a growth in this one moves nothing the engine \
+         holds. Last seen: {parked}"
     );
     assert!(
         achieved < parked["vh"].as_f64().unwrap_or(0.0) / 2.0,
