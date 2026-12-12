@@ -945,8 +945,9 @@ class VirtualWindow {
   /** How far below the view's top a bar the page lays over its scroller covers it (#s986): nothing
    *  by default. What lies under the bar is out of the reader's sight, so it is no anchor
    *  (`captureDomAnchor`) and a record folded to end there has folded under the reader (`held`).
-   *  The classic page's fixed top bar reaches its bottom edge; the app shell's turn bar declares
-   *  its band as the transcript's `scroll-padding-top`. A page reads it from its layout, never from
+   *  The classic page's fixed top bar reaches its bottom edge, and its turn bar the bottom it has
+   *  where it sticks; the app shell's turn bar too, about 31px, above its 52px landing line. A page
+   *  reads it from its layout, never from
    *  anything the engine's own position decides: a band that moved with the position would move
    *  the anchor that moved it. Not the same as `headLine`, which lies below the band: a record
    *  between the bar and the line is in sight. */

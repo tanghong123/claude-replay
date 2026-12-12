@@ -457,8 +457,8 @@ export class Viewport extends VirtualWindow {
   }
 
   /** Where a jump LANDS its target: 18px under the scroller's top, unless something sticky sits
-   *  there — the turn bar (#123) declares its own height as the scroller's `scroll-padding-top`,
-   *  so a jumped-to record does not arrive behind it. The spy's line sits just below this (#199),
+   *  there — the turn bar (#123) has the scroller declare a `scroll-padding-top` below it (52px
+   *  under a bar about 31px tall), so a jumped-to record does not arrive behind it. The spy's line sits just below this (#199),
    *  as the classic page's does, so a turn the reader jumped to is the turn the spy names. */
   get landing() {
     return parseFloat(getComputedStyle(this.scroller).scrollPaddingTop) || 18;
