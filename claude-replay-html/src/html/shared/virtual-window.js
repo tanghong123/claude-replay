@@ -297,6 +297,11 @@ const UNHEARD_MS = 2000;
  *  for some) must hold nothing past it. */
 const ECHO_MS = 120;
 
+/** #s1028, `documentFrame`'s `maxTop`: the most a window can be wider than its box for a scrollbar
+ *  (a classic one is 15 to 17px). Wider than that, the window is zoomed out below 1, as Safari's
+ *  fast pinch out leaves it for a quarter second with its `scale` held at 1. */
+const SCROLLBAR_ROOM = 24;
+
 /** #340, a page's touch glide (`touchGlide`, #s947): how long the view must go without a scroll
  *  event before it may be still, and how far apart the two reads that confirm it are. A fling on
  *  iOS goes on for seconds after the finger lifts with no input behind it, only scroll events, and
@@ -3267,11 +3272,16 @@ function documentFrame() {
     // (the window no wider than the box: iOS, Android), the browser's bars collapsed. Where a
     // scrollbar does take room the box decides at scale 1 whatever the visual viewport says: Chrome's
     // holds no scrollbar (box 742, visual viewport 742, `innerHeight` 757), and one that held it
-    // would put the end a scrollbar short of the true one, with the gap reading none.
+    // would put the end a scrollbar short of the true one, with the gap reading none. A window wider
+    // than the box by more than a scrollbar takes is zoomed out, whatever its scale says (#s1028):
+    // Safari's fast pinch out overshoots below 1 with `scale` held at 1, the visual viewport 986 where
+    // the box is 714 and the window wider with it; read as a scrollbar's room, the end was the box's,
+    // 90px above the offset the view showed the document's end from, and the follower let go there.
     maxTop: () => {
       const box = el().clientHeight, inner = window.innerHeight || 0, vv = window.visualViewport;
-      const roomless = !(window.innerWidth > el().clientWidth + 1);
-      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || roomless) ? Math.ceil(vv.height) : box;
+      const wider = (window.innerWidth || 0) - el().clientWidth;
+      const scrollbar = wider > 1 && wider <= SCROLLBAR_ROOM;
+      const seen = vv && vv.height > box + 1 && (vv.scale < 1 || !scrollbar) ? Math.ceil(vv.height) : box;
       return Math.max(0, el().scrollHeight - (inner > 0 ? Math.min(inner, seen) : seen));
     },
     // Zoomed in by the reader's pinch (#s995): the visual viewport's scale over 1. There the document
