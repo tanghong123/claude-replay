@@ -844,6 +844,32 @@ mod tests {
         );
     }
 
+    /// #s993 (Hong's choice on #s994): a Claude call carries `ms` as a Codex call does, its time
+    /// read from its record's timestamp and its result record's; a success adds no `status`.
+    #[test]
+    fn a_claude_call_carries_ms_from_its_result() {
+        let p = tmp("call-time.jsonl");
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"rename the tern field"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:12:34.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e1","content":"The file /w/tern.rs has been updated."}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:12:35.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Renamed."}]}}"#,
+        ];
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+        let mut buf = Vec::new();
+        write_block_stream(&s, &mut buf).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let edit = String::from_utf8(buf)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|v| v["name"] == "Edit")
+            .expect("the edit's line");
+        assert_eq!(edit["ms"], 754_250, "{edit}");
+        assert!(edit.get("status").is_none(), "{edit}");
+    }
+
     /// The execution facts: `status`/`exit`/`ms` from [`ToolExecution`], names stable and
     /// lowercase, `ms` a plain integer — nothing re-inferred from output text.
     #[test]
