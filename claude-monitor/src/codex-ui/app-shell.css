@@ -315,11 +315,12 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .tree-row.project .tree-machine{margin-left:6px}
 .tree-machine.tree-machine-stale{color:var(--amber)}
 .tree-row.machine-stale{opacity:.55}
-.tree-needs{flex:none;margin-left:auto;height:18px;padding:0 7px;border:0;border-radius:9px;background:var(--amber-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--amber) 38%,transparent);color:var(--ink);font:600 10.5px/18px var(--sans);letter-spacing:0;text-transform:none;white-space:nowrap}
-button.tree-needs{cursor:pointer}
+.tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,#e34d5e)}
+.tree-needs:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+button.tree-needs{width:24px;height:24px;margin:-3px 0 -3px auto;cursor:pointer}
 button.tree-needs:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media(hover:hover){
-button.tree-needs:hover{background:color-mix(in srgb,var(--amber) 24%,var(--amber-bg))}
+button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
 }
 :is(#collapseBtn,#expandBtn)[data-flat]{display:none}
 .sidebar>:where(.session-list)>.arrange-strip{width:var(--sidebar);min-width:var(--sidebar);box-sizing:border-box;padding:2px 12px 6px;flex:none}
@@ -393,7 +394,7 @@ button.tree-needs:hover{background:color-mix(in srgb,var(--amber) 24%,var(--ambe
 :where(#app.app-drawer) .drawer-handle:hover{background:var(--hover)}
 }
 @media(pointer:coarse){
-button.tree-needs{height:44px;min-width:44px;margin:-13px 0 -13px auto;border-top:13px solid transparent;border-bottom:13px solid transparent;border-radius:9px/22px;background-clip:padding-box}
+button.tree-needs{width:44px;height:44px;margin:-13px 0 -13px auto}
 }
 :root:where(:has(#app.app-drawer)){--sidebar:min(86vw,360px)}
 #app:where(.app-drawer)>.sidebar{right:auto;width:min(86vw,360px);background:var(--side);box-shadow:1px 0 0 var(--line),14px 0 36px -20px rgba(20,26,40,.5)}

@@ -3001,6 +3001,7 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             continue;
         };
         let by_herdr = tracker.by_herdr(sid);
+        let herdr_seen = tracker.herdr_seen(sid);
         if let Some((verdict, since)) = tracker.current(sid) {
             row["agentState"] = serde_json::to_value(verdict.state).unwrap_or(Value::Null);
             row["stateReason"] = json!(verdict.reason.as_str());
@@ -3010,6 +3011,10 @@ fn annotate_agent_state(root: &mut Value, tracker: &crate::state::StateTracker) 
             row["stateSince"] = json!(since);
             // #s238: herdr's own status decided it, or the monitor derived it.
             row["stateSource"] = json!(if by_herdr { "herdr" } else { "derived" });
+            // #s1018: herdr reads the finished turn's pane as seen, or not yet; absent otherwise.
+            if let Some(seen) = herdr_seen {
+                row["herdrSeen"] = json!(seen);
+            }
             // #s298: a dialog the reader can answer from the page — a Claude session in a herdr
             // pane the monitor may type into (`sendsImages` says exactly that), waiting on a
             // question, a permission or a plan that herdr or the client itself saw, never a guess.
@@ -10838,6 +10843,30 @@ n/Users/x/proj
             let row = &root["groups"][0]["rows"][i];
             assert_eq!(row["dialog"].as_str(), *want, "{sid}: {row}");
         }
+    }
+
+    /// #s1018: a row says whether herdr reads its finished turn as seen (`herdrSeen`), and says
+    /// nothing where herdr has no seen bit for it.
+    #[test]
+    fn a_row_carries_herdrs_seen_bit_for_a_finished_turn() {
+        use claude_replay_core::state::{AgentState, Confidence, StateReason, Verdict};
+        let ended = Verdict {
+            state: AgentState::Idle,
+            reason: StateReason::EndedQuestion,
+            detail: String::new(),
+            confidence: Confidence::Observed,
+        };
+        let mut tracker = crate::state::StateTracker::default();
+        tracker.publish_seen("seen", ended.clone(), Some(true));
+        tracker.publish_seen("unseen", ended.clone(), Some(false));
+        tracker.publish_seen("none", ended, None);
+        let mut root =
+            json!({"groups": [{"rows": [{"id": "seen"}, {"id": "unseen"}, {"id": "none"}]}]});
+        annotate_agent_state(&mut root, &tracker);
+        let rows = &root["groups"][0]["rows"];
+        assert_eq!(rows[0]["herdrSeen"], true, "{}", rows[0]);
+        assert_eq!(rows[1]["herdrSeen"], false, "{}", rows[1]);
+        assert!(rows[2].get("herdrSeen").is_none(), "{}", rows[2]);
     }
 
     /// #s234's review: only the flags a launch passes name a session for a grant to follow — never

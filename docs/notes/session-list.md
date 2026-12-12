@@ -99,23 +99,53 @@ stop the asking for good.
 says it only with its dot's colour and, on hover, its words, so someone scanning the list, or who
 cannot tell the colours apart, could not see who waits; the rows and the dot stay as they were).
 An agent's head, a project's (the rail's flyout's too), a machine's (Group by machine) and an arranged
-section's, its sub-heads and its "Not in …" head end with `3 needs you`, counted by `needsPerson`
+section's, its sub-heads and its "Not in …" head end with a red dot named `3 needs you`, counted by `needsPerson`
 (`needsYou` in `session-list.js`), the Blocked filter's own test, never a second count; nothing at 0.
 It counts the rows the head groups as the list shows them: under the filter and the hides, folded or
 not, behind "Show more" or a fork's chip or not, so a row the filter leaves out counts under no head
 (a head with no row in view is not drawn at all, so counting those would cover some and miss others).
 Where the filter governs the rows under a head the count is a button (`data-needs-person`, named
-`3 needs you — show the Blocked sessions`, its name starting with the words it shows) that sets the Blocked filter alone through `setBuckets`, the
+`3 needs you — show the Blocked sessions`, so a voice user who reads its title says it) that sets the Blocked filter alone through `setBuckets`, the
 path the sheet's checkboxes take (remembered, the sheet and the glyph painted from it), answered in
 `tree.onclick` before the head's own toggle, so the head neither folds nor opens; Enter keeps the
 focus on it. An arranged section lists what the app lists whatever the filter says (#s387), so there
-it is plain words, and so it is for a host that switched the filter off. Grouped by state, a
+it is an image (`role="img"`) of the same dot, and so it is for a host that switched the filter off. Grouped by state, a
 sub-head carries none: Blocked's would repeat its name, and no top-level row under Active or Idle
 needs a person (a side session nested under one is grouped with its starter, uncounted there; the
 section's head counts it). The
 flat list by activity has no heads, so no count. It is written in the head's markup, so the tree's
 one compare keeps a refresh whose count did not change from writing anything. It never shrinks: the
 head's name gives way first (an agent's name is a span, `.agent-label-name`, for it), and on a touch
-screen it is a 44px target whose clear border takes the finger around the 18px pill
+screen it is a 44px target around the dot
 (`each_head_counts_its_sessions_that_need_you_and_its_count_shows_them`). The list's words are
 English, with no i18n.
+
+**The count is a red dot, not words** (#s1015, Hong, 2026-12-12: "I don't think we need a verbose
+'xx needs you' badge, I am thinking just showing a red-dot on the parent folders (the agent name,
+and the folder)"). The dot is 7px in an 18px box, the red of a row's own alert dot (`--state-error`).
+Its words, "3 needs you", stay as its name and its hover title, so a screen reader and a pointer
+still hear how many. The kit case reads the count from the name and fails on any words drawn.
+
+**The dot counts only waits Hong has not seen** (#s1018, Hong on #s1016, 2026-12-12: "first
+options 1 and 2 are needed; secondly, it would be great if we could auto-clear the flag without me
+having to open the session. I think herdr already does this"). Only a wait on the person lights a
+head (`waitsOnPerson` in `session-list.js`: a permission, a question, a plan's approval, a turn that
+ended with a question). A failure, a stall or an exit mid-work keeps its red on its own row, and the
+Blocked filter still lists it. A wait he has seen lights no head (`waitSeen`), and its row keeps its
+dot. It counts as seen when the session is open now, or he opened it since the wait began, or herdr
+reads its pane as seen. A wait began at the later of the row's `stateSince` and its last activity
+(`waitBegan`): the verdict alone misses a next turn that ended on another question with no new
+verdict published, and a write inside a wait (a quiet turn's notice) lights the heads again too.
+Choosing a session reads it up to that moment, and a wait that begins while the session is open is
+read there, so its heads stay dark when he moves on. A new wait begins later and lights them again
+(`a_seen_wait_lights_no_head_and_a_new_wait_lights_it_again`). The read mark lives in this
+browser's storage, so opening a session on the phone does not clear the desktop's dot. The dot's
+button still shows the whole Blocked filter, so the list it opens holds the failures and the seen
+waits too. herdr reports a finished agent `done` until its pane is focused, then `idle`
+(`herdr --skill`: "explicit focus commands mark the target seen"). The tracker keeps that bit for a
+finished turn herdr decided (`StateTracker::herdr_seen`), and the row carries it as `herdrSeen`,
+absent for a wait and for a session herdr did not decide; the page never lets it clear a wait. A
+turn that finishes in the pane herdr has focused reads `idle` at once, whether or not anyone is
+looking, so `idle` there is not seen until the focus moves away (`HerdrPane::focused`).
+Measured on denali on 2026-12-12: 8 panes read `done` and 4 `idle` after a completion. herdr's own
+TUI keeps its Done badge per client, so its badge and the CLI's answer can differ.
