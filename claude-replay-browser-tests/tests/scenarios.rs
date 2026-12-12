@@ -6506,6 +6506,254 @@ fn app_shell_a_code_size_step_keeps_the_reader_in_place() {
     scenario_a_code_size_step_keeps_the_reader_in_place(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a wrap step keeps what the reader reads in place (#s985) ──────────────────────────
+
+/// A Write of 80 lines, its first line `WRAP_FIRST_LINE` and its last `WRAP_LAST_LINE`: `row_2` to
+/// `row_40` short, `row_41` to `row_79` some 250 characters long, so wrapping changes only the
+/// second half, and a reader's share of the pane is not the line they read. The reply after it is
+/// marked `AFTER_WRAP_MARK`, with turns before and after, so the pane can be parked with only its
+/// foot in sight.
+fn wrap_step_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(6, Shape::default());
+    transcript += &user_at("write the long report", &now_minus(300));
+    let words = "the gauge read twelve again and the log keeps whole numbers ".repeat(4);
+    let mut content = String::from("WRAP_FIRST_LINE = 1\\n");
+    for k in 2..80 {
+        if k <= 40 {
+            content.push_str(&format!("row_{k} = {k}\\n"));
+        } else {
+            content.push_str(&format!("row_{k} = '{words}'\\n"));
+        }
+    }
+    content.push_str("WRAP_LAST_LINE = 80\\n");
+    transcript += &format!(
+        "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t-wrap\",\"name\":\"Write\",\"input\":{{\"file_path\":\"/tmp/report.py\",\"content\":\"{content}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"t-wrap\",\"content\":\"Wrote 80 lines to /tmp/report.py\"}}]}},\"timestamp\":\"{ts}\"}}\n",
+        ts = now_minus(290)
+    );
+    transcript += &assistant_at(
+        "AFTER_WRAP_MARK the report is written. Every row reads twelve, and the log keeps whole numbers, so a later check can compare them.",
+        &now_minus(280),
+    );
+    for k in 0..8u64 {
+        transcript += &user_at(
+            &format!("and the reading after {k} more minutes?"),
+            &now_minus(270 - k * 20),
+        );
+        transcript += &assistant_at(
+            "Still twelve. The needle has not moved past the next mark, and the log keeps whole numbers, so twelve is what goes in again; the trend over the last hour is flat.",
+            &now_minus(265 - k * 20),
+        );
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 16,
+    }
+}
+
+/// #s985, found while fixing #s982: with a long pane parked so only its foot is in sight, a step
+/// that changes the pane's height out of proportion moved the reply below it, what the reader was
+/// reading, by the whole change (measured on the app shell: wrapping took the pane from 1774px to
+/// 5111px and the reply 3337px down), as the code-size step did before #s982. The wrap key (`w`),
+/// the pane's own wrap control, and a code-size step over lines that wrap: across each, the first
+/// code line in sight below the bars keeps its line, so the reply moves only by what the lines in
+/// sight gained. Parked mid-pane too, where a reader's share of the pane is not their line (its
+/// first half is short lines, which wrapping leaves alone).
+fn scenario_a_wrap_step_keeps_the_reader_in_place(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // Every fold open and every capped output whole, so the pane is its full height.
+    for _ in 0..2 {
+        match surface {
+            Surface::Classic => {
+                eval(tab, "(function(){ document.querySelectorAll('#stream .fold').forEach(function (f) { if (f.dataset.open === '0') { var h = f.querySelector('.fold-h'); if (h) h.click(); } }); document.querySelectorAll('#stream .morebtn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+            Surface::AppShell => {
+                eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(function (b) { b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); }); document.querySelectorAll('.cap-more-btn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+        }
+        settle();
+    }
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    let band_js = covered_band_js(surface);
+    // The scroller's top as the engine reads it (the document's is 0) and the bars over it; the pane
+    // (the deepest element holding its first and last lines), its code lines and the reply after
+    // it; the first line that begins in sight below the bars, and where the line `name` is.
+    let measure = |name: &str| {
+        format!(
+            "(function(){{ var sc = {scroller}, root = {root}; var vt = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top; var band = {band_js}; \
+             var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+             var code = deepest(function (t) {{ return t.indexOf('WRAP_FIRST_LINE') >= 0 && t.indexOf('WRAP_LAST_LINE') >= 0; }}); \
+             var mark = deepest(function (t) {{ return t.indexOf('AFTER_WRAP_MARK') >= 0; }}); \
+             if (!code || !mark) return {{ err: 'not mounted', code: !!code, mark: !!mark }}; \
+             window.__wrapPane = code; \
+             var lines = [...code.querySelectorAll('.nrow, .line')]; \
+             var nameOf = function (l) {{ var m = (l.textContent || '').match(/row_[0-9]+|WRAP_FIRST_LINE|WRAP_LAST_LINE/); return m ? m[0] : null; }}; \
+             var first = lines.find(function (l) {{ var r = l.getBoundingClientRect(); return r.height > 0 && r.top >= vt + band - 0.5; }}); \
+             var named = lines.find(function (l) {{ return nameOf(l) === {name:?}; }}); \
+             var c = code.getBoundingClientRect(), m = mark.getBoundingClientRect(); \
+             return {{ top: sc.scrollTop, band: band, client: sc.clientHeight, lines: lines.length, codeTop: c.top - vt, codeH: c.height, codeEnd: c.bottom - vt, mark: m.top - vt, \
+             size: lines.length ? getComputedStyle(lines[0]).fontSize : null, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, \
+             first: first ? nameOf(first) : null, firstTop: first ? first.getBoundingClientRect().top - vt : null, named: named ? named.getBoundingClientRect().top - vt : null }}; }})()"
+        )
+    };
+    let at = |what: &str, name: &str| -> serde_json::Value {
+        let m = probe(tab, &measure(name));
+        assert!(
+            m["err"].is_null() && m["lines"].as_u64().unwrap_or(0) >= 80,
+            "{what}: the pane, its 80 code lines and the reply are mounted: {m}"
+        );
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    let scroll_by = |dy: f64| {
+        harness::wheel_scroll(
+            tab,
+            scroller,
+            &format!("s.scrollTop = s.scrollTop + ({dy})"),
+        );
+        settle();
+        settle();
+    };
+    let focus = || {
+        if surface == Surface::AppShell {
+            eval(tab, "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()");
+        }
+    };
+    let step = |k: &str| {
+        focus();
+        key(tab, k, false);
+        settle();
+        settle();
+    };
+    // The pane's foot in sight: its last lines just below the bars, a line beginning there, and the
+    // reply below them, with room below so nothing is pulled back at the end.
+    let park_foot = |what: &str| -> serde_json::Value {
+        let m = at(what, "");
+        scroll_by(f(&m, "codeEnd") - f(&m, "band") - 60.0);
+        let p = at(what, "");
+        assert!(
+            (f(&p, "codeEnd") - f(&p, "band") - 60.0).abs() <= 3.0
+                && f(&p, "codeTop") < -600.0
+                && p["first"].as_str().is_some()
+                && f(&p, "mark") > f(&p, "band")
+                && f(&p, "mark") < f(&p, "client") / 2.0
+                && f(&p, "below") > 300.0,
+            "{what}: parked with the pane's foot alone in sight below the bars, a code line beginning there, the reply below, and room below: {p}"
+        );
+        p
+    };
+    // A line of the pane's long half just below the bars, the first line in sight, and the pane
+    // going on below it.
+    let park_line = |what: &str, name: &str| -> serde_json::Value {
+        let m = at(what, name);
+        scroll_by(f(&m, "named") - f(&m, "band") - 4.0);
+        let p = at(what, name);
+        assert!(
+            (f(&p, "named") - f(&p, "band") - 4.0).abs() <= 3.0
+                && p["first"].as_str() == Some(name)
+                && f(&p, "codeTop") < -300.0
+                && f(&p, "codeEnd") > f(&p, "named") + 200.0,
+            "{what}: parked with {name} the first line in sight, just below the bars, the pane going on well below it: {p}"
+        );
+        p
+    };
+    // Across a step, the pane's height changed (or this proves nothing), and the line that was first
+    // in sight keeps its line.
+    let held = |before: &serde_json::Value, what: &str, change: f64| -> serde_json::Value {
+        let name = before["first"].as_str().unwrap_or("").to_string();
+        let after = at(what, &name);
+        assert!(
+            (f(&after, "codeH") - f(before, "codeH")).abs() > change,
+            "{what}: the pane's height changes by more than {change}px, or this proves nothing: {before} then {after}"
+        );
+        assert!(
+            (f(&after, "named") - f(before, "firstTop")).abs() <= 3.0,
+            "{what}: {name}, the first code line in sight, keeps its line: {before} then {after}"
+        );
+        after
+    };
+    // The wrap key with the pane's foot in sight: the reply after it stays in sight too.
+    let p = park_foot("the foot in sight");
+    step("w");
+    let a = held(&p, "the wrap key, the foot in sight", 200.0);
+    assert!(
+        f(&a, "mark") > f(&a, "band") && f(&a, "mark") < f(&a, "client"),
+        "the wrap key, the foot in sight: the reply after the pane stays in sight: {p} then {a}"
+    );
+    // Whether that wrapped the lines (the app shell starts unwrapped) or let them scroll (the classic
+    // page starts wrapped).
+    let wrapped_first = f(&a, "codeH") > f(&p, "codeH");
+    // The wrap key back, mid-pane, where the share of the pane above the view is not the line.
+    let p = park_line("mid-pane", "row_60");
+    step("w");
+    held(&p, "the wrap key again, mid-pane", 200.0);
+    if wrapped_first {
+        let p = park_line("mid-pane, to wrap", "row_60");
+        step("w");
+        held(&p, "the wrap key, mid-pane, to wrap", 200.0);
+    }
+    // Wrapped: a code-size step over lines that wrap anew at the new size. On the app shell only:
+    // the classic page's size step keeps #s982's share of the record, and which line it holds below
+    // the bars is #s1003's (measured here: the first line in sight moved 6.75px, 150.75 to 144).
+    if surface == Surface::AppShell {
+        let p = park_foot("wrapped, the foot in sight");
+        step("-");
+        let a = held(
+            &p,
+            "the minus key over wrapped lines, the foot in sight",
+            40.0,
+        );
+        assert!(
+            a["size"] != p["size"],
+            "the minus key makes the code smaller: {p} then {a}"
+        );
+        step("+");
+    }
+    // The pane's own wrap control, with its foot in sight.
+    let p = park_foot("the foot in sight, for the pane's own control");
+    let control = match surface {
+        Surface::Classic => ".ms-wrap",
+        Surface::AppShell => "[data-code-wrap]",
+    };
+    let clicked = eval(tab, &format!("(function(){{ var root = {root}; for (var e = window.__wrapPane; e && e !== root; e = e.parentElement) {{ var b = e.querySelector({control:?}); if (b) {{ b.click(); return 'clicked'; }} }} return 'no control'; }})()"));
+    assert_eq!(
+        clicked.as_str().unwrap_or(""),
+        "clicked",
+        "the pane's own wrap control is found"
+    );
+    settle();
+    settle();
+    held(&p, "the pane's own wrap control, the foot in sight", 200.0);
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_wrap_step_keeps_the_reader_in_place() {
+    let _serial = serial();
+    let fx = wrap_step_fixture("scenario-wrap-step-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wrap_step_keeps_the_reader_in_place(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_wrap_step_keeps_the_reader_in_place() {
+    let _serial = serial();
+    let fx = wrap_step_fixture("scenario-wrap-step-app");
+    let page = open(Surface::AppShell, &fx, 3029);
+    scenario_a_wrap_step_keeps_the_reader_in_place(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: the spot controls hold their own slot (#162) ──────────────────────────────────
 
 /// Rule from three owner reports: the anchor and the raw toggle must sit IN their row, never on
