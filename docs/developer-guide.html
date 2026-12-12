@@ -830,7 +830,9 @@ claude_replay_html::dump_all_html(&args, &transcript_path)?;  <span class="c">//
         with tool-name normalization onto the canonical vocabulary — this is what makes the
         shared summaries/folding classify your agent correctly — <code>join_result</code>,
         <code>keep_orphan</code>, <code>finish_turns</code>: <code>coalesce_spans</code> for
-        Claude-style grouping, or identity). Model it on <code>agents/codex/model.rs</code>
+        Claude-style grouping, or identity), plus the optional <code>time_call</code>
+        (<code>None</code> when your calls carry a time of their own, as Codex's do; Claude's
+        records the interval between a call's timestamp and its result's, #s993). Model it on <code>agents/codex/model.rs</code>
         (the simpler one); import only from <code>claude_replay_engine::seam</code> — the
         audited adapter contract, enforced by <code>agents_import_only_the_seam</code> (#87).
         Everything else about parsing — the fold, back-patching, turn grouping, the queue
