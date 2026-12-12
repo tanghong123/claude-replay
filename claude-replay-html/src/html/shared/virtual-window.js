@@ -896,7 +896,10 @@ class VirtualWindow {
    *  holds as any change does. */
   noteReflow() {
     if (!this.laidOut()) return null;
-    const viewportTop = this.frame.viewportTop(), seenFrom = viewportTop + this.band();
+    // Judged at the latest write while the browser echoes an earlier one (#s568), as `captureDomAnchor`
+    // judges what is in sight.
+    const lag = this.frame.scrollTop() - this.readTop();
+    const viewportTop = this.frame.viewportTop() - lag, seenFrom = viewportTop + this.band();
     const viewportBottom = viewportTop + this.frame.clientHeight();
     const lines = this.lineSelector();
     const candidates = lines ? `[data-block-index], ${lines}` : "[data-block-index]";
@@ -2317,7 +2320,7 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      const drift = across && !this.movedByReader(p0) ? 0 : moved;
+      let drift = across && !this.movedByReader(p0) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -2379,7 +2382,11 @@ class VirtualWindow {
       // size. Not for wrapping or a text size, which do not reflow a record in proportion: there the
       // row keeps its line as before, unless the step noted what the reader could see before the page
       // moved (`reflow`, #s985): then that keeps its line.
-      if (shown && !returning && p0 && p0.source === "anchor" && options.reflow) p0 = this.relined(p0, options.reflow);
+      // The note was read where the reader is now, before the page moved: what they scrolled since `P`
+      // was read is in it already, and added again as drift it moved them twice (the review of
+      // 7e2ca0ef).
+      const relined = shown && !returning && p0 && p0.source === "anchor" && options.reflow ? this.relined(p0, options.reflow) : null;
+      if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
       else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.

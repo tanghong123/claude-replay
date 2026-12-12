@@ -6718,6 +6718,29 @@ fn scenario_a_wrap_step_keeps_the_reader_in_place(
             "the minus key makes the code smaller: {p} then {a}"
         );
         step("+");
+        // The pane's own minus, which rebuilds the pane (`rerender`), then its own plus back.
+        let own = |what: &str, control: &str| {
+            let clicked = eval(tab, &format!("(function(){{ var root = {root}; for (var e = window.__wrapPane; e && e !== root; e = e.parentElement) {{ var b = e.querySelector({control:?}); if (b) {{ b.click(); return 'clicked'; }} }} return 'no control'; }})()"));
+            assert_eq!(
+                clicked.as_str().unwrap_or(""),
+                "clicked",
+                "{what}: the pane's own control is found"
+            );
+            settle();
+            settle();
+        };
+        let p = park_foot("wrapped, the foot in sight, for the pane's own minus");
+        own("the pane's own minus", "[data-code-size=\"-1\"]");
+        let a = held(
+            &p,
+            "the pane's own minus over wrapped lines, the foot in sight",
+            40.0,
+        );
+        assert!(
+            a["size"] != p["size"],
+            "the pane's own minus makes its code smaller: {p} then {a}"
+        );
+        own("the pane's own plus", "[data-code-size=\"1\"]");
     }
     // The pane's own wrap control, with its foot in sight.
     let p = park_foot("the foot in sight, for the pane's own control");
