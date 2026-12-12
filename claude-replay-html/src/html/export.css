@@ -1165,8 +1165,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* Chrome's hit test gives a box a tap up to 0.75px above its top edge, so the second row's took
      the first row's last pixel even fitted to its row (on whole pixels too). The first row lies
      above the second, and its own box covers its band: the line between them is exact. Its menu
-     keeps its place (`.qscopewrap` holds it) and still opens over the second row. */
-  #topbar .tbrow:first-child { position: relative; z-index: 1; }
+     keeps its place (`.qscopewrap` holds it) and still opens over the second row. It lies at 2, above
+     the Filter button's ‹ › ✕ below (1): its stacking context holds that menu at the row's level, and
+     at 1, later in the page, the steps lay over the open menu and took its taps (#s983). */
+  #topbar .tbrow:first-child { position: relative; z-index: 2; }
   /* The Filter button's ‹ › ✕ act on their own (export.js), so they lie above its box. */
   #btn-tools > .tf-prev, #btn-tools > .tf-next, #btn-tools > .tf-x { position: relative; z-index: 1; }
   /* #s976: the jump to the bottom is a control at the bottom right, what arrived counted on its
