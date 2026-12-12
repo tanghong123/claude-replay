@@ -180,6 +180,14 @@ steps; the page lost 31px). Where the placement leaves the offset at such a clam
 takes it as an offset the engine wrote (`ownOffset`), so its event is heard as the engine's own
 (`ownScroll`). `classic_page_a_code_size_steps_clamp_onto_the_end_is_no_follow` holds it, and its
 app-shell twin, where the lines keep their pitch, holds following off across the same steps.
+On the app shell a block's own A− A+ re-rendered the window inside the transaction (#s1011), so the
+clamp came after the transaction had read the offset and `ownOffset` never ran: with wrapping on, a
+pane of long lines 20px short of the end lost a row or two at each A− clicked with a real mouse, and
+following came on every time. A size step alone is now written on the mounted block
+(`setCodeOverride`, as `codeRows` writes it) and heard through `sizeStepped`, as the classic page's
+`stepBlockSize` is; a wrap toggle still re-renders. The page-wide keys still remeasure, which left
+following off there already. `…_a_blocks_own_size_step_onto_the_end_is_no_follow` holds the key and
+two clicks, on both pages, each step asserted to take more off the page than lay below the view.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
@@ -210,8 +218,9 @@ in the row it is off by at most what the step changed. The step is also a fresh 
 near a session's end the browser pulls the offset back as the page loses height, and a size key is
 no move of the reader's, so that pull is not added to the placement (added, it carried the reply
 90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
-across a size step (3549px at 12px and at 11.5px), so nothing moves there; long lines that wrap anew
-at the new size were not measured. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
+across a size step (3549px at 12px and at 11.5px), so nothing moves there. Long lines that wrap anew
+do lose rows: a block's own A− A+ go through `sizeStepped` there too since #s1011, while the
+page-wide keys still remeasure. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.

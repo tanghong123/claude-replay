@@ -3360,6 +3360,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // as per-block. It now sets an override for the block it belongs to, keyed by record.
   assert.match(viewSrc, /codeSize: \(key, delta\) => setCodeOverride\(key, \{ size: clampSize\(effectiveCode\(key\)\.size \+ delta \* SIZE_STEP\) \}\)/, "the bar drives THIS BLOCK's size");
   assert.match(viewSrc, /codeWrap: key => setCodeOverride\(key, \{ wrap: !effectiveCode\(key\)\.wrap \}\)/, "the bar drives THIS BLOCK's wrapping");
+  // #s1011: re-rendered inside a transaction, a block's A− near the end let the browser's pull onto
+  // the end reach the engine as the reader's move, and following came on.
+  assert.match(viewSrc, /if \(after\.wrap === before\.wrap\) \{[\s\S]*?lines\.style\.setProperty\("--code-size", `\$\{size\}px`\);[\s\S]*?paintCodeBars\(\);\n    viewport\.sizeStepped\(\);\n    return;\n  \}/, "…a size step alone is written on the mounted block and heard as a size step, as the classic page's is (#s1011)");
   console.log("#115 code pane cases passed");
 }
 
