@@ -2027,7 +2027,8 @@ fn classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_t
 // measures rects from the LAYOUT viewport's top, as Chrome zoomed in by a pinch does, so a shadowed
 // `offsetTop` moves the band down the page while the bar stays at 0. iOS with its keyboard up
 // measures rects from the visible part's top instead (the bar at −186); the band rule is the same
-// one, but no headless case can shift Chrome's rects to show it.
+// one. Chrome's content rects cannot be shifted headless, so the case for that geometry moves the
+// bar, the one rect the band reads.
 
 /// Shadow the visual viewport as a phone's keyboard (or a pinch) leaves it: `height` px tall,
 /// starting `offset_top` px below the layout viewport's top.
@@ -2142,6 +2143,72 @@ fn classic_page_a_phone_search_step_moves_a_hit_from_above_the_visible_band() {
     assert!(
         inside_band(&landed),
         "the step left \"needle alpha\" above the visible band: its mark at {}..{}, the band {}..{} \
+         ({landed})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "bandTop"),
+        num(&landed, "bandFoot")
+    );
+}
+
+/// The iOS geometry of a keyboard that is up (#s1001): rects measured from the visible part's top,
+/// so the fixed top bar reads −186 (an iPhone 17 Pro upright, the visible part 376px at offsetTop
+/// 186). Chrome's content rects cannot be shifted headless, but the band reads only the bar's rect
+/// and `offsetTop`: the bar is moved to −186 and `offsetTop` shadowed at 186, so the band is 0..376,
+/// while the old top bound, the bar's bottom plus 8, sat at −100. Two steps land "needle alpha" and
+/// "needle bravo", the reader scrolls until alpha sits just above the screen's top with bravo still
+/// on screen, and a step back onto alpha must bring it into the band: the old test counted a hit at
+/// −30 in view and left it there.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_phone_search_step_moves_a_hit_hidden_above_the_screen_with_the_bar_off_it() {
+    let _serial = serial();
+    let fx = keyboard_close_hits_fixture("scenario-search-band-ios-bar-classic");
+    let page = open_phone(Surface::Classic, &fx, 0, "");
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    for want in ["needle alpha", "needle bravo"] {
+        harness::search_next(tab, Surface::Classic);
+        settle();
+        let landed = band_hit(tab, "cur");
+        assert_eq!(landed["text"], want, "the step lands {want}: {landed}");
+    }
+    eval(
+        tab,
+        "(function(){ document.getElementById('topbar').style.top = '-186px'; return 'ok'; })()",
+    );
+    shadow_visual_viewport(tab, 376, 186);
+    let alpha = band_hit(tab, "needle alpha");
+    harness::scroll_by(tab, Surface::Classic, num(&alpha, "top") + 30);
+    settle();
+    let (alpha, bravo) = (band_hit(tab, "needle alpha"), band_hit(tab, "needle bravo"));
+    assert!(
+        num(&alpha, "bandTop") == 0
+            && num(&alpha, "top") >= num(&alpha, "bar") + 8
+            && num(&alpha, "bottom") < 0,
+        "setup: the band at 0, \"needle alpha\" above it and below the bar's bottom plus 8, where \
+         the old test called it in view: {alpha} (bravo {bravo})"
+    );
+    assert!(
+        inside_band(&bravo),
+        "setup: the current hit \"needle bravo\" inside the band: {bravo} (alpha {alpha})"
+    );
+    search_prev_classic(tab);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step back lands the first hit: {landed}"
+    );
+    assert!(
+        inside_band(&landed),
+        "the step left \"needle alpha\" above the screen: its mark at {}..{}, the band {}..{} \
          ({landed})",
         num(&landed, "top"),
         num(&landed, "bottom"),
