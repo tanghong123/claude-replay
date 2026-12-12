@@ -621,8 +621,9 @@ the tail waited for good, #s431), and while it lasts:
 - **the estimate and the tail wait** (`readerOwnsPosition` includes the glide);
 - once still, **one write settles the debt** (`settleDebt`, a `settle` transaction) and `rest` runs what
   waited. A command's destination, a smooth write and the tail are written as ever. Since #s947 the
-  classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), while
-  the app shell keeps its own copy in `Viewport`; on the classic page it is held by
+  classic page has the same glide, from the engine itself (`touchGlide`, `listenForGlides`), and
+  since #s984 the app shell asks the engine for it too, in place of its own copy in `Viewport`, whose
+  test is whether a finger landed in the transcript; on the classic page it is held by
   `a_phone_slow_drag_into_estimated_units_moves_the_classic_page_by_the_finger_alone` (its
   first-unit check by `a_phone_slow_drag_keeps_the_classic_page_first_unit`, #s961). There the
   frame is the window, which hears every touch, so `touchGlide` is the page's test of a touch's
@@ -637,8 +638,10 @@ the tail waited for good, #s431), and while it lasts:
   same test, put once to each finger where it lands, decides which fingers the glide counts (#s960):
   a finger resting on the turn list held a glide another finger had begun on the transcript until it
   lifted too, long after the view was still
-  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`). Both
-  glides time stillness with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
+  (`a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide`); on the app shell
+  a thumb resting on the session list did the same until #s984
+  (`a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_glide`). Stillness is
+  timed with the engine's `GLIDE_STILL_MS` and `GLIDE_STILL_READ_MS`. On the app
   shell the glide is held by `a_phone_fling_over_under_estimated_answers_does_not_jitter`
   and `sandbox_phone_jitter_app_replays` (the owner's export: 76 engine writes into glides and 8 glides
   with a turn against them on 1.344.0, none after).
