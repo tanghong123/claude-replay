@@ -614,7 +614,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v132: #s971 — a Claude native `TaskCreate` result (`toolUseResult` `{"task":{"id","subject"}}`)
 /// is not read for `taskq` output, whose create line it matches word for word. A v131 fold holds
 /// every native task twice, as `<n>` and as queue task `q<n>`.
-pub const FOLD_VERSION: u16 = 132;
+///
+/// v133: #s993 — a Claude call carries its time (`ToolExecution::duration`), read from its
+/// record's timestamp and its result record's (`Shaping::time_call`). A v132 fold holds no time on
+/// any Claude call.
+pub const FOLD_VERSION: u16 = 133;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
