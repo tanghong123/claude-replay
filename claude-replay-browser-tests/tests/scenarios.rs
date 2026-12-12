@@ -2326,8 +2326,8 @@ fn classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_k
 }
 
 /// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4).
-/// Mid-page the turn bar is lit and stuck under the top bar, down to about 109px (#s986), which
-/// leaves about 17px above the keyboard: no line fits there, so a search step puts the keyboard
+/// Mid-page the turn bar is lit and stuck under the top bar, down to 111px (#s986), which leaves
+/// 15px above the keyboard: no line fits there, so a search step puts the keyboard
 /// down and lands its hit below the turn bar, where it shows once the keyboard is down (#s1017, the
 /// rule of #s1008). #s1001's band counted the top bar alone. It saw room for a line between 78 and
 /// 126, landed the hit at about 97px, under the lit turn bar, and kept the keyboard up. Before
@@ -2387,6 +2387,75 @@ fn classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_dow
         landed["focused"], false,
         "the step left the keyboard up over a band the lit turn bar leaves no line in: the search \
          field kept focus ({landed}; the turn bar {turn})"
+    );
+}
+
+/// A band that holds a line, but not one at `GOTO_Y` below its top, lands the hit a third of the
+/// way down its comfortable part (#s1023), as the app shell's `landOnCurrentMark` places a match.
+/// Since #s1017 counted the turn bar, a band whose top is the layout viewport's never comes to it:
+/// one that holds a line below the bars, which reach 111px, holds one at 120 too, to within a
+/// pixel. A view zoomed in far does, its top lower down the page: here 120px of it, 40px down,
+/// shadowed at scale 1 as the band's other cases are (the landing line reads no scale). The bars
+/// cover its top 71px and leave 33px for a line, from 119 to 152, and `GOTO_Y`'s line, at 160,
+/// would run past its foot.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_zoomed_in_far_lands_a_third_of_the_way_down_the_band() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-third-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 120, 40);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step lands the first hit: {landed}"
+    );
+    assert!(
+        num(&landed, "gap") > 1,
+        "setup: the hit lands mid-page, not at the page's end: {landed}"
+    );
+    let turn = eval(
+        tab,
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(); return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(b.bottom) }); })()",
+    );
+    let turn: serde_json::Value =
+        serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
+    // The comfortable band as `visibleBand` has it: 8px inside the band, below the bars.
+    let ctop = num(&landed, "bandTop").max(num(&turn, "bottom")) as f64 + 8.0;
+    let cfoot = num(&landed, "bandFoot") as f64 - 8.0;
+    let h = ((num(&landed, "bottom") - num(&landed, "top")) as f64).min(24.0);
+    let space = cfoot - ctop;
+    assert!(
+        (num(&turn, "top") - num(&turn, "bar")).abs() <= 1
+            && num(&turn, "bottom") > num(&landed, "bandTop") + 8
+            && space >= 24.0
+            && num(&landed, "bandTop") as f64 + 120.0 + h > cfoot,
+        "setup: the turn bar stuck under the top bar covers the band's top, the band holds a line \
+         below it ({ctop}..{cfoot}), and the line at GOTO_Y below the band's top would run past its \
+         foot: {turn} ({landed})"
+    );
+    let third = ctop + (space / 3.0).min(space - h);
+    assert!(
+        (num(&landed, "top") as f64 - third).abs() <= 1.5 && num(&landed, "bottom") as f64 <= cfoot,
+        "zoomed in far, the step landed \"needle alpha\" at {}..{}, not a third of the way down the \
+         band's comfortable part ({ctop}..{cfoot}, the line at {third}) ({landed}; the turn bar \
+         {turn})",
+        num(&landed, "top"),
+        num(&landed, "bottom")
+    );
+    assert_eq!(
+        landed["focused"], true,
+        "the step put the keyboard down over a band that holds a line ({landed})"
     );
 }
 
