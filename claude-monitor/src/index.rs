@@ -7255,6 +7255,62 @@ mod tests {
         assert!(session_ref(&procs[0].argv).is_some() && session_ref(&procs[1].argv).is_none());
     }
 
+    /// #s1014: the Codex app's server (`codex app-server`, the daemon's `--managed-daemon` server
+    /// and its `daemon pid-update-loop`) is a helper, never a directory candidate. Its folder is
+    /// wherever the daemon first started (`~/code/codex_test` on both denali and diablo, measured
+    /// 2026-12-12), so sharing it says nothing of any session. On diablo the server, started on
+    /// 2026-12-11, was linked by folder to a Codex CLI session idle since 2026-12-04, so its
+    /// one unanswered prompt read as stalled, a live process gone quiet, and that session lit
+    /// Hong's "needs you" for a week. A thread the server runs still links through the rollout
+    /// it holds open, as any Codex process's does, and as a helper it has no pane.
+    #[test]
+    fn the_codex_app_server_is_never_a_directory_candidate() {
+        let mut procs = parse_ps(
+            "  201 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server --listen unix:// --analytics-default-enabled --managed-daemon\n\
+             202 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server daemon pid-update-loop\n",
+        );
+        assert!(procs.iter().all(|p| p.exe_base == "codex"));
+        apply_tty(&mut procs, "  201 ??\n  202 ??\n", 0);
+        apply_lsof(
+            &mut procs,
+            "p201\nfcwd\nn/Users/x/code/codex_test\nf9\nn/Users/x/.codex/sessions/2026/12/11/rollout-app.jsonl\np202\nfcwd\nn/Users/x/code/codex_test\n",
+        );
+        let by_folder = |procs: &[Proc]| {
+            link(
+                procs,
+                "rollout-cli",
+                Agent::CODEX,
+                Path::new("/Users/x/.codex/sessions/2026/12/04/rollout-cli.jsonl"),
+                Some("/Users/x/code/codex_test"),
+                DirectoryMatch::Unclaimed(&HashSet::new()),
+                &|_| true,
+            )
+        };
+        assert!(
+            by_folder(&procs).is_none(),
+            "the app's server and its loop sit in the session's folder, and run no CLI session there"
+        );
+        // The thread whose rollout the server holds open is still its own, with no pane.
+        let l = link(
+            &procs,
+            "rollout-app",
+            Agent::CODEX,
+            Path::new("/Users/x/.codex/sessions/2026/12/11/rollout-app.jsonl"),
+            Some("/Users/x/code/codex_test"),
+            DirectoryMatch::Unclaimed(&HashSet::new()),
+            &|_| true,
+        )
+        .expect("the open rollout links the server's own thread");
+        assert!(l.confirmed);
+        assert_eq!(l.pid, 201);
+        assert_eq!(l.terminal.kind(), "detached");
+        // The control: an interactive codex in that folder is still matched by it.
+        procs[1].argv = "/opt/homebrew/bin/codex".into();
+        let l = by_folder(&procs).expect("an interactive codex in the folder");
+        assert_eq!(l.pid, 202);
+        assert!(l.confirmed, "alone in its folder once the server is no candidate (#269)");
+    }
+
     /// #s205: the probe's `lsof` resolves no names. Without `-n -P` it looked up every network
     /// socket of every agent process, and one app's 23 connections held the session list on
     /// "Scanning…" for 30 s a pass; the probe reads only `cwd` and `.jsonl` paths.
