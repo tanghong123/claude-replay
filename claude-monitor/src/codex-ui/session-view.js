@@ -3928,6 +3928,7 @@ function setCodeOverride(key, patch) {
   // came after the transaction had read the offset, its scroll event fell in the click's input
   // window, and with wrapping on, 20px short of the end, every A− switched following on.
   if (after.wrap === before.wrap) {
+    const reflow = after.wrap ? viewport.noteReflow() : null;
     const size = codeOverride(key)?.size;
     for (const lines of viewport.window.querySelectorAll("[data-code-record]")) {
       if (lines.dataset.codeRecord !== key) continue;
@@ -3935,7 +3936,7 @@ function setCodeOverride(key, patch) {
       else lines.style.removeProperty("--code-size");
     }
     paintCodeBars();
-    viewport.sizeStepped();
+    viewport.sizeStepped({ reflow });
     return;
   }
   // The override rides the MARKUP (view-model's `codeRows`), so re-rendering the mounted window

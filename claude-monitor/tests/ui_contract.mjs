@@ -3397,7 +3397,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /codeWrap: key => setCodeOverride\(key, \{ wrap: !effectiveCode\(key\)\.wrap \}\)/, "the bar drives THIS BLOCK's wrapping");
   // #s1011: re-rendered inside a transaction, a block's A− near the end let the browser's pull onto
   // the end reach the engine as the reader's move, and following came on.
-  assert.match(viewSrc, /if \(after\.wrap === before\.wrap\) \{[\s\S]*?lines\.style\.setProperty\("--code-size", `\$\{size\}px`\);[\s\S]*?paintCodeBars\(\);\n    viewport\.sizeStepped\(\);\n    return;\n  \}/, "…a size step alone is written on the mounted block and heard as a size step, as the classic page's is (#s1011)");
+  assert.match(viewSrc, /if \(after\.wrap === before\.wrap\) \{[\s\S]*?lines\.style\.setProperty\("--code-size", `\$\{size\}px`\);[\s\S]*?paintCodeBars\(\);\n    viewport\.sizeStepped\(\{ reflow \}\);\n    return;\n  \}/, "…a size step alone is written on the mounted block and heard as a size step, as the classic page's is (#s1011)");
+  // #s985 meets #s1011: over wrapped lines that size step reflows the block, so it notes the first
+  // line in sight before the page moves, and the step keeps that line.
+  assert.match(viewSrc, /if \(after\.wrap === before\.wrap\) \{\n    const reflow = after\.wrap \? viewport\.noteReflow\(\) : null;/, "…a block's own size step over wrapped lines notes the first line in sight (#s985)");
   console.log("#115 code pane cases passed");
 }
 
