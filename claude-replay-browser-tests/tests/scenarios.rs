@@ -12561,6 +12561,9 @@ fn classic_page_collapse_all_folds_the_first_record_to_end_under_the_bar() {
     );
 }
 
+/// The app shell's twin is parity coverage: it passed before #s986's fix too (the red run of
+/// 52e7ba5f). The flip it guards is the classic page's, whose turn bar comes unstuck as the record
+/// folds and takes its part of the band with it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_collapse_all_folds_the_first_record_to_end_under_the_bar() {
