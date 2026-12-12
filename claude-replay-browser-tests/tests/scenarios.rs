@@ -6174,6 +6174,201 @@ fn app_shell_a_code_size_steps_clamp_onto_the_end_is_no_follow() {
     scenario_a_code_size_steps_clamp_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a block's own size step onto the end is no follow (#s1011) ────────────────────────
+
+/// A `Write` of `n` long lines of words, of many lengths (90 to 389 characters, none twice in 300),
+/// so that with wrapping on some of them take a row fewer at each step down, whatever the runner's
+/// font. The first line starts `WRAP_FIRST` and the last `WRAP_LAST`.
+fn long_lines_write_at(id: &str, path: &str, n: usize, ts: &str) -> String {
+    const WORDS: [&str; 8] = [
+        "gauge", "reading", "logged", "minute", "needle", "rounded", "mark", "hour",
+    ];
+    let mut content = String::new();
+    for k in 0..n {
+        let len = 90 + (k * 37) % 300;
+        let mut line = String::from(match k {
+            0 => "WRAP_FIRST",
+            _ if k + 1 == n => "WRAP_LAST",
+            _ => "line",
+        });
+        let mut w = k;
+        while line.len() < len {
+            line.push(' ');
+            line.push_str(WORDS[w % WORDS.len()]);
+            w += 3;
+        }
+        content.push_str(&line);
+        content.push_str("\\n");
+    }
+    format!(
+        "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Write\",\"input\":{{\"file_path\":\"{path}\",\"content\":\"{content}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"Wrote {n} lines to {path}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+    )
+}
+
+/// A session that ends with a pane of 40 long lines and one reply after it, with turns enough
+/// before it for the classic page to open.
+fn wrapped_code_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(14, Shape::default());
+    transcript += &user_at("how is the gauge read?", &now_minus(120));
+    transcript += &assistant_at(
+        "BEFORE_CODE_MARK The gauge is read once a minute, and the notes below say how.",
+        &now_minus(110),
+    );
+    transcript += &user_at("write the notes", &now_minus(100));
+    transcript += &long_lines_write_at("t-wrap-end", "/tmp/gauge_notes.py", 40, &now_minus(90));
+    transcript += &assistant_at("AFTER_CODE_MARK Written.", &now_minus(80));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 16,
+    }
+}
+
+/// #s1011, from the review of #s1004: with wrapping on, a pane of long lines takes fewer rows at a
+/// smaller size. A reader not following, 20px short of the end, clicks the pane's own A− with a real
+/// mouse: the page loses more than lay below the view, and the browser pulls the offset onto the
+/// end. The click made the next scroll events the reader's (`markIntent`), and on the app shell,
+/// which never called `sizeStepped`, the pull switched following on at every step. The page-wide
+/// minus key, held here too, left following off there already.
+fn scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    let focus = "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()";
+    // The two pages default differently: the classic page wraps out of the box, the shell does not.
+    let wraps = match surface {
+        Surface::Classic => "document.body.classList.contains('wrap-code')",
+        Surface::AppShell => {
+            "document.getElementById('sessionView').classList.contains('wrap-code')"
+        }
+    };
+    if eval(tab, wraps).as_bool() != Some(true) {
+        if surface == Surface::AppShell {
+            eval(tab, focus);
+        }
+        key(tab, "w", false);
+        settle();
+    }
+    assert_eq!(
+        eval(tab, wraps).as_bool(),
+        Some(true),
+        "the page wraps long lines"
+    );
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    let (pane, minus) = match surface {
+        Surface::Classic => (".codewrap", ".ms-dn"),
+        Surface::AppShell => ("[data-codebox]", ".code-size-down"),
+    };
+    let measure = format!(
+        "(function(){{ var sc = {scroller}, root = {root}; \
+         var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+         var code = deepest(function (t) {{ return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0; }}); \
+         if (!code) return {{ err: 'the pane is not mounted' }}; \
+         var box = code.closest('{pane}'), btn = box && box.querySelector('{minus}'); \
+         if (!btn) return {{ err: 'the pane has no minus button' }}; \
+         var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
+         return {{ top: sc.scrollTop, size: getComputedStyle(code).fontSize, codeH: code.getBoundingClientRect().height, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, client: sc.clientHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()"
+    );
+    let trail = "JSON.stringify(window.__viewportHistory ? { states: window.__viewportHistory.states.slice(-6).map(function (x) { return [x.cause, x.following, Math.round(x.top)]; }), actions: window.__viewportHistory.actions.slice(-3) } : null)";
+    let at = |what: &str| -> serde_json::Value {
+        let m = probe(tab, &measure);
+        assert!(m["err"].is_null(), "{what}: {m}");
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    // 20px short of the end, by a wheel, so the reader is not following.
+    let park = |what: &str| -> serde_json::Value {
+        harness::wheel_scroll(
+            tab,
+            scroller,
+            "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
+        );
+        settle();
+        settle();
+        let parked = at(what);
+        assert!(
+            (f(&parked, "below") - 20.0).abs() <= 2.0 && !is_following(tab, surface),
+            "{what}: 20px short of the end, not following: {parked}"
+        );
+        parked
+    };
+    // Each step must take more off the page than lay below the view, so the browser pulls the
+    // offset onto the end, or the case proves nothing.
+    let shrank = |what: &str, before: &serde_json::Value, after: &serde_json::Value| {
+        assert!(
+            after["size"] != before["size"]
+                && f(before, "scrollH") - f(after, "scrollH") > f(before, "below") + 10.0,
+            "{what}: the code gets smaller and the page loses more than lay below the view: {before} then {after}"
+        );
+    };
+    let still_off = |what: &str, before: &serde_json::Value, after: &serde_json::Value| {
+        for moment in ["at once", "a moment later"] {
+            assert!(
+                !is_following(tab, surface),
+                "{what}, {moment}: the pull onto the end is no move of the reader's, still not following: {before} then {after}; {}",
+                eval(tab, trail)
+            );
+            settle();
+            settle();
+        }
+    };
+    // The page-wide minus key.
+    let parked = park("parked for the key");
+    if surface == Surface::AppShell {
+        eval(tab, focus);
+    }
+    key(tab, "-", false);
+    settle();
+    settle();
+    let smaller = at("after the minus key");
+    shrank("the minus key", &parked, &smaller);
+    still_off("the minus key", &parked, &smaller);
+    // The pane's own A−, clicked with a real mouse, twice.
+    for step in ["the first A−", "the second A−"] {
+        let parked = park(&format!("parked for {step}"));
+        assert!(
+            parked["clickable"].as_bool() == Some(true),
+            "{step}: the pane's minus button is in view and nothing covers it: {parked}"
+        );
+        harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
+        settle();
+        settle();
+        let smaller = at(&format!("after {step}"));
+        shrank(step, &parked, &smaller);
+        still_off(step, &parked, &smaller);
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_blocks_own_size_step_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-block-size-end-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-block-size-end-app");
+    let page = open(Surface::AppShell, &fx, 3991);
+    scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
