@@ -5055,6 +5055,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     const still = engineAt();
     still.ownOffset(8485, 8485.5);
     assert.equal(still.clampedFrom, null, "an offset that did not move under a pixel leaves nothing to echo (#s1013)");
+    // #s1020: a write the engine starts itself inside the echo window, with no input to forget the
+    // offset from before the clamp first, while the browser still reports that offset. `readTop` took
+    // the engine's write in its place, and a smooth write is a range, so it returned an object.
+    {
+      let top = 8501;
+      const H = 400, height = 8485 + H;
+      const frame = {
+        scrollTop: () => top, scrollHeight: () => height, clientHeight: () => H, viewportTop: () => 0,
+        scrollTo: (y, smooth) => { if (!smooth) top = Math.max(0, Math.min(y, height - H)); },
+      };
+      const at = (fields = {}) => Object.assign(engineAt(), { frame, lastWrite: null, padDebt: 0, offsetOf: () => 5000 }, fields);
+      const glide = at();
+      glide.ownOffset(8485, 8501);
+      assert.equal(glide.readTop(), 8485, "setup: the browser still reports the offset from before the clamp, read as the clamp (#s1013)");
+      glide.place({ source: "anchor", key: "b1", index: 1, top: 0 }, 0, true);
+      assert.ok(glide.inFlight(), "setup: the engine's own smooth write is under way inside the echo window");
+      assert.equal(typeof glide.readTop(), "number", "the offset is a number while the engine's smooth write travels, never the write's range (#s1020)");
+      assert.equal(glide.clampEcho(8501), false, "…and a smooth write forgets the offset from before the clamp, as it forgets the instant writes before it (#s1020)");
+      glide.wrote = { from: 8501, to: 5000, last: 8501 };
+      glide.clampedFrom = { top: 8501, at: performance.now() };
+      assert.equal(glide.clampEcho(8501), false, "an echo of the clamp is matched only against an instant write (#s1020)");
+      // An instant write keeps it, as it keeps the writes before it: the browser may still report the
+      // old offset, and it reads as the engine's latest write, a number.
+      top = 8501;
+      const jump = at();
+      jump.ownOffset(8485, 8501);
+      jump.place({ source: "anchor", key: "b1", index: 1, top: 0 });
+      assert.equal(jump.wrote, 5000, "setup: the engine's instant write landed");
+      top = 8501;
+      assert.equal(jump.readTop(), 5000, "an instant write inside the window keeps the offset from before the clamp an echo, read as the latest write (#s1020)");
+    }
     assert.match(engine, /this\.ownOffset\(startTop, startTop - moved\);/, "the transaction gives the offset from before the clamp, where P was read (#s1013)");
     assert.match(engine, /return this\.echoOf\(top\) \|\| this\.clampEcho\(top\) \? this\.wrote : top;/, "…and a transaction that reads during the echo takes the clamp (#s1013)");
   }
