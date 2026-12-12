@@ -21,9 +21,57 @@ impl Drop for RestartScratch {
     }
 }
 
+/// A restart test killed outright never drops its scratch, which can hold a copy of the test binary
+/// (#s1012). So the first fixture in a test process removes every `cr-restart-<pid>-…` folder of
+/// this user's whose test process is gone. A pid that still runs keeps its folder, whoever runs it:
+/// this process, a parallel test binary, or another process that took the number.
+fn sweep_dead_restart_scratch(parent: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("cr-restart-"))
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+        else {
+            continue;
+        };
+        if pid <= 0 || pid_runs(pid) {
+            continue;
+        }
+        let path = entry.path();
+        // Only a real folder of this user's: never a link, never another account's.
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() } => {}
+            _ => continue,
+        }
+        if let Err(error) = std::fs::remove_dir_all(&path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Remove a dead test's restart fixture {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+/// Whether a process with this pid runs: `kill(pid, 0)` fails with ESRCH only for one that is gone
+/// (EPERM is one that runs as another user).
+fn pid_runs(pid: libc::pid_t) -> bool {
+    let sent = unsafe { libc::kill(pid, 0) };
+    sent == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
 // Use a short, private path: workspace scratch paths can exceed sockaddr_un.sun_path.
 fn restart_fixture() -> (RestartScratch, Arc<NativeRuntime>) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    SWEPT.call_once(|| sweep_dead_restart_scratch(Path::new("/tmp")));
     let root = PathBuf::from("/tmp").join(format!(
         "cr-restart-{}-{}-{}",
         std::process::id(),
@@ -50,6 +98,47 @@ fn restart_fixture() -> (RestartScratch, Arc<NativeRuntime>) {
     })
     .unwrap();
     (RestartScratch(root), runtime)
+}
+
+#[test]
+fn a_dead_tests_restart_scratch_is_swept_and_a_live_ones_kept() {
+    let parent = std::env::temp_dir().join(format!(
+        "cr-restart-sweep-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let outside = parent.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("kept"), b"synthetic").unwrap();
+    let dead = {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    let folder = |name: String| {
+        let path = parent.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("copied-test-binary"), b"synthetic").unwrap();
+        path
+    };
+    let of_the_dead = folder(format!("cr-restart-{dead}-1-0"));
+    let of_this_test = folder(format!("cr-restart-{}-1-0", std::process::id()));
+    let not_a_pid = folder("cr-restart-x-1-0".into());
+    let link = parent.join(format!("cr-restart-{dead}-2-0"));
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    sweep_dead_restart_scratch(&parent);
+    assert!(!of_the_dead.exists(), "a dead test's scratch is removed");
+    assert!(of_this_test.exists(), "a running test's scratch is kept");
+    assert!(not_a_pid.exists(), "a folder that names no pid is kept");
+    assert!(
+        std::fs::symlink_metadata(&link).is_ok() && outside.join("kept").exists(),
+        "a link is never followed or removed"
+    );
+    std::fs::remove_dir_all(&parent).unwrap();
 }
 
 #[test]
