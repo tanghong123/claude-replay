@@ -483,6 +483,8 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     let mut msgs: Vec<Message> = Vec::new();
     let mut opens: Vec<usize> = Vec::new();
     let mut prev_ended = true;
+    // #s1025: where the messages of the last line with an opinion on the turn begin.
+    let mut opinion_from = 0usize;
     for line in &lines {
         let body = line.trim_end();
         if body.is_empty() {
@@ -493,6 +495,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 opens.push(msgs.len());
             }
             prev_ended = e;
+            opinion_from = msgs.len();
         }
         match pre.process(body) {
             PreprocessedLine::Ignore => continue,
@@ -517,8 +520,9 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     let mut user_since_answer = false;
     let mut at_open = (false, false);
     // #s1025: a failure came after the last word that opened a turn (the person's, a notice's,
-    // another session's), before the agent said anything.
+    // another session's), before the agent said anything, and where that word is.
     let mut failed_since_word = false;
+    let mut word_at = 0usize;
     let mut opens = opens.into_iter().peekable();
     for (at, m) in msgs.iter().enumerate() {
         while opens.next_if(|&o| o <= at).is_some() {
@@ -555,6 +559,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 user_seen = true;
                 user_since_answer = true;
                 failed_since_word = false;
+                word_at = at;
                 at_open = (pulse.last_failure, pulse.last_tool_error);
             }
             // #s754: a notice asks the agent to act, so the agent answers it as a prompt. Neither
@@ -564,6 +569,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
                 last_user = true;
                 saw_conversation = true;
                 failed_since_word = false;
+                word_at = at;
             }
             Message::AssistantText(t) | Message::AssistantCutOff(t) => {
                 last_user = false;
@@ -648,8 +654,17 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     // When the last line with an opinion ENDED the turn (Claude's API error record, which says
     // `stop_sequence`), the turn is over: it ended in that failure. Over 1,879 of this machine's
     // transcripts, 54 of 98 API errors came before any reply, and 4 transcripts end on one. A
-    // failure the turn carried on from is not this shape: its last line is a later one.
-    let failed_before_reply = last_user && failed_since_word && ended == Some(true);
+    // failure the turn carried on from is not this shape: its last line is a later one. The line
+    // that ended the turn has to come after the word: an earlier turn's answer says the turn
+    // ended too, and a word on a line with no opinion (a queued prompt's pickup), then a retry
+    // note, is a request still in flight.
+    let failed_before_reply =
+        last_user && failed_since_word && ended == Some(true) && opinion_from > word_at;
+    if failed_before_reply {
+        // The failed turn said nothing, so an earlier turn's answer is not its line: the row's
+        // detail would show it in place of the failure.
+        pulse.final_text = None;
+    }
     pulse.last = if !saw_conversation {
         TailLast::Unknown
     } else if last_user && !failed_before_reply {
@@ -662,6 +677,7 @@ fn pulse_within(adapter: &dyn TranscriptAdapter, path: &Path, window: u64) -> Op
     // Further back only for an ended turn, whose line the card shows, and only when no person's
     // word in the window stands between the quiet run and an older answer.
     let answer_further_back = quiet_seen
+        && !failed_before_reply
         && !user_seen
         && pulse.final_text.is_none()
         && pulse.last == TailLast::AssistantEnded;

@@ -1725,6 +1725,25 @@ fn tail_pulse_reads_an_api_error_before_any_reply_as_a_failed_turn() {
     let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, ERROR, PROSE]));
     assert!(!p.last_failure, "prose after it carried the turn on");
     assert_eq!(p.last, TailLast::AssistantEnded);
+
+    // An earlier turn's answer is not the failed turn's line: the row's detail would show it in
+    // place of the failure.
+    let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, PROSE, AGAIN, ERROR]));
+    assert!(p.last_failure);
+    assert_eq!(p.last, TailLast::AssistantEnded);
+    assert_eq!(p.final_text, None, "the failed turn said nothing");
+
+    // A word on a line with no opinion on the turn (another session's message, picked up from the
+    // queue), then a retry note: the last line that ended a turn is the earlier answer, so the
+    // request is still in flight.
+    const PICKUP: &str = r#"{"type":"attachment","sessionId":"s-s1025","timestamp":"2026-12-12T10:01:00Z","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"peer","name":"skua-HD","from":"uds:/tmp/skua.sock","body":"and the terns"},"prompt":"and the terns"}}"#;
+    const RETRY: &str = r#"{"type":"system","subtype":"api_error","sessionId":"s-s1025","timestamp":"2026-12-12T10:01:05Z","retryAttempt":1,"maxRetries":10,"error":{"message":"overloaded","status":529,"isNetworkDown":false}}"#;
+    let p = tail_pulse(&ClaudeAdapter, &file(&[PROMPT, PROSE, PICKUP, RETRY]));
+    assert_eq!(
+        p.last,
+        TailLast::User,
+        "a retry after a picked-up prompt is a request still in flight"
+    );
 }
 
 /// #s499: the reply Claude Code writes in the agent's place (its `<synthetic>` placeholder) is
