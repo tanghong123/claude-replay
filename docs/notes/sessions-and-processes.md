@@ -12,7 +12,10 @@ exactly one known session starts with it) and never by a substring — a backgro
 path carries its session's uuid, and `argv.contains(sid)` once "confirmed" a session onto that
 `bash`, detached, while the agent sat in a pane; among processes naming one session the
 best-HOSTED wins, so the pane's client beats the engine; helpers (`daemon`, `bg-pty-host`,
-`bg-spare`) are never directory candidates and read as detached whatever pane they inherited; and
+`bg-spare`, and the Codex app's `codex app-server`, #s1014) are never directory candidates and read
+as detached whatever pane they inherited (the app's server sits wherever its daemon first started,
+`~/code/codex_test` on two boxes, and on diablo it kept a Codex CLI session a week idle reading
+stalled, so lighting "needs you"; a thread it runs links by the rollout it holds open); and
 **a lone agent process in a session's directory is paired, confirmed** — the owner's rule
 (2026-09-23), amending the probe's "never a cwd guess": with one process there is one pane, and the
 label self-corrects on the next append. Two processes in one directory stay a pick (`ambig`). A

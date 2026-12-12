@@ -3882,13 +3882,21 @@ fn attach_ref(args: &[&str]) -> Option<SessionRef> {
 /// one does name a session (the engine, by `--session-id`) it links for LIVENESS only, with a
 /// terminal of Detached — a headless daemon session reading "finished" would be offered a
 /// resume, which forks a session that is in fact running.
+///
+/// The Codex app's server is one too (#s1014): `codex app-server --listen … --managed-daemon` and
+/// its `codex app-server daemon pid-update-loop`, run from `~/.codex/packages/app-server-daemon/`.
+/// It hosts no UI, and its folder is wherever the daemon first started, so a folder it shares with
+/// a session says nothing: on diablo it kept a Codex CLI session a week idle reading stalled. A
+/// thread it runs links through the rollout it holds open.
 fn is_helper(argv: &str) -> bool {
     let mut toks = argv.split_whitespace();
     let _exe = toks.next();
-    matches!(toks.next(), Some("daemon" | "bg-pty-host" | "bg-spare"))
-        || argv
-            .split_whitespace()
-            .any(|t| t == "--bg-pty-host" || t == "--bg-spare")
+    matches!(
+        toks.next(),
+        Some("daemon" | "bg-pty-host" | "bg-spare" | "app-server")
+    ) || argv
+        .split_whitespace()
+        .any(|t| t == "--bg-pty-host" || t == "--bg-spare")
 }
 
 /// Whether the ARGV reads as a one-shot run, `claude -p` / `--print` (#s50): a `-p` anywhere in it,
@@ -7308,7 +7316,10 @@ mod tests {
         procs[1].argv = "/opt/homebrew/bin/codex".into();
         let l = by_folder(&procs).expect("an interactive codex in the folder");
         assert_eq!(l.pid, 202);
-        assert!(l.confirmed, "alone in its folder once the server is no candidate (#269)");
+        assert!(
+            l.confirmed,
+            "alone in its folder once the server is no candidate (#269)"
+        );
     }
 
     /// #s205: the probe's `lsof` resolves no names. Without `-n -P` it looked up every network
