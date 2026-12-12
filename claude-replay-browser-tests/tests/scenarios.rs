@@ -2325,13 +2325,18 @@ fn classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_k
     );
 }
 
-/// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4);
-/// with the top bar's 78px that is room for a line, and a search step lands its hit there, keeping
-/// the keyboard up (#s1001). The landing line was `GOTO_Y` (120), whose line runs past the band's
-/// foot, under the keyboard.
+/// Held sideways as a Home Screen app the keyboard leaves 126px (#s287, measured on iOS 26.4).
+/// Mid-page the turn bar is lit and stuck under the top bar, down to 111px (#s986), which leaves
+/// 15px above the keyboard: no line fits there, so a search step puts the keyboard
+/// down and lands its hit below the turn bar, where it shows once the keyboard is down (#s1017, the
+/// rule of #s1008). #s1001's band counted the top bar alone. It saw room for a line between 78 and
+/// 126, landed the hit at about 97px, under the lit turn bar, and kept the keyboard up. Before
+/// #s1001 the landing line was `GOTO_Y` (120), whose line ran past the band's foot, under the
+/// keyboard.
 #[test]
 #[ignore = "needs a local Chrome"]
-fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard() {
+fn classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_down_under_the_lit_turn_bar(
+) {
     let _serial = serial();
     let fx = keyboard_search_fixture("scenario-search-band-sideways-classic");
     let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
@@ -2355,18 +2360,102 @@ fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_t
         num(&landed, "gap") > 1,
         "setup: the hit lands mid-page, not at the page's end: {landed}"
     );
+    let turn = eval(
+        tab,
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(); return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(b.bottom) }); })()",
+    );
+    let turn: serde_json::Value =
+        serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
     assert!(
-        inside_band(&landed) && num(&landed, "top") >= num(&landed, "bar"),
-        "held sideways the step landed \"needle alpha\" outside the 126px band, or under the bar: \
-         its mark at {}..{}, the band {}..{} ({landed})",
+        turn["on"] == true
+            && (num(&turn, "top") - num(&turn, "bar")).abs() <= 1
+            && num(&turn, "bottom") > num(&turn, "bar") + 20
+            && num(&turn, "bottom") + 8 + 24 > num(&landed, "bandFoot") - 8,
+        "setup: the turn bar is lit and stuck under the top bar, leaving no line above the \
+         keyboard: {turn} ({landed})"
+    );
+    assert!(
+        num(&landed, "top") >= num(&turn, "bottom")
+            && num(&landed, "bottom") <= num(&landed, "inner"),
+        "held sideways the step landed \"needle alpha\" under the lit turn bar: its mark at {}..{}, \
+         the turn bar's bottom {} ({landed}; the turn bar {turn})",
         num(&landed, "top"),
         num(&landed, "bottom"),
-        num(&landed, "bandTop"),
-        num(&landed, "bandFoot")
+        num(&turn, "bottom")
+    );
+    assert_eq!(
+        landed["focused"], false,
+        "the step left the keyboard up over a band the lit turn bar leaves no line in: the search \
+         field kept focus ({landed}; the turn bar {turn})"
+    );
+}
+
+/// A band that holds a line, but not one at `GOTO_Y` below its top, lands the hit a third of the
+/// way down its comfortable part (#s1023), as the app shell's `landOnCurrentMark` places a match.
+/// Since #s1017 counted the turn bar, a band whose top is the layout viewport's never comes to it:
+/// one that holds a line below the bars, which reach 111px, holds one at 120 too, to within a
+/// pixel. A view zoomed in far does, its top lower down the page: here 120px of it, 40px down,
+/// shadowed at scale 1 as the band's other cases are (the landing line reads no scale). The bars
+/// cover its top 71px and leave 33px for a line, from 119 to 152, and `GOTO_Y`'s line, at 160,
+/// would run past its foot.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_zoomed_in_far_lands_a_third_of_the_way_down_the_band() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture("scenario-search-band-third-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 120, 40);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    let landed = band_hit(tab, "cur");
+    assert_eq!(
+        landed["text"], "needle alpha",
+        "the step lands the first hit: {landed}"
+    );
+    assert!(
+        num(&landed, "gap") > 1,
+        "setup: the hit lands mid-page, not at the page's end: {landed}"
+    );
+    let turn = eval(
+        tab,
+        "(function(){ var t = document.getElementById('stickybar').getBoundingClientRect(), b = document.getElementById('topbar').getBoundingClientRect(); return JSON.stringify({ on: document.getElementById('stickybar').classList.contains('on'), top: Math.round(t.top), bottom: Math.round(t.bottom), bar: Math.round(b.bottom) }); })()",
+    );
+    let turn: serde_json::Value =
+        serde_json::from_str(turn.as_str().unwrap_or("{}")).unwrap_or_default();
+    // The comfortable band as `visibleBand` has it: 8px inside the band, below the bars.
+    let ctop = num(&landed, "bandTop").max(num(&turn, "bottom")) as f64 + 8.0;
+    let cfoot = num(&landed, "bandFoot") as f64 - 8.0;
+    let h = ((num(&landed, "bottom") - num(&landed, "top")) as f64).min(24.0);
+    let space = cfoot - ctop;
+    assert!(
+        (num(&turn, "top") - num(&turn, "bar")).abs() <= 1
+            && num(&turn, "bottom") > num(&landed, "bandTop") + 8
+            && space >= 24.0
+            && num(&landed, "bandTop") as f64 + 120.0 + h > cfoot,
+        "setup: the turn bar stuck under the top bar covers the band's top, the band holds a line \
+         below it ({ctop}..{cfoot}), and the line at GOTO_Y below the band's top would run past its \
+         foot: {turn} ({landed})"
+    );
+    let third = ctop + (space / 3.0).min(space - h);
+    assert!(
+        (num(&landed, "top") as f64 - third).abs() <= 1.5 && num(&landed, "bottom") as f64 <= cfoot,
+        "zoomed in far, the step landed \"needle alpha\" at {}..{}, not a third of the way down the \
+         band's comfortable part ({ctop}..{cfoot}, the line at {third}) ({landed}; the turn bar \
+         {turn})",
+        num(&landed, "top"),
+        num(&landed, "bottom")
     );
     assert_eq!(
         landed["focused"], true,
-        "a band that holds the hit keeps the keyboard up: the search field lost focus ({landed})"
+        "the step put the keyboard down over a band that holds a line ({landed})"
     );
 }
 
@@ -4820,6 +4909,12 @@ fn app_shell_keeps_the_tail_through_a_resize() {
 /// left the reader 2,000px above the tail. Here the move is one pixel, written in the same task as
 /// the width change and the resize both pages remeasure on, so neither page hears it first, and
 /// the column is halved, so the records above the reader grow by far more than one record.
+///
+/// The record is read where the reader's sight begins, at the edge of the band a bar over the
+/// view's top covers (#s986), not at the view's own top. A width change keeps the line at the
+/// band's edge (#s1003), and the record at the view's top may lie under the bar, out of sight: on
+/// CI's runners the classic page's record there ended under its bars, and the halved column took it
+/// above the view while the line below the bars held.
 fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -4833,7 +4928,7 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     settle();
     std::thread::sleep(Duration::from_millis(600));
     settle();
-    let (before, before_top) = harness::view_anchor_index(tab, surface);
+    let (before, before_top, band) = record_at_the_bands_edge(tab, surface);
     assert!(
         before >= 0 && !at_tail(tab, surface),
         "{surface:?}: the reader rests in the middle of the session (record {before})"
@@ -4887,7 +4982,7 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
             "the halved view is still a desktop's, not the phone reader"
         );
     }
-    let (after, after_top) = harness::view_anchor_index(tab, surface);
+    let (after, after_top, band_after) = record_at_the_bands_edge(tab, surface);
     let states = eval(
         tab,
         "(function(){ var h = window.__viewportHistory; if (!h) return null; \
@@ -4896,9 +4991,41 @@ fn scenario_a_width_change_after_an_unheard_move_keeps_the_readers_record(
     );
     assert_eq!(
         after, before,
-        "{surface:?}: the record at the top before the width change ({before} at {before_top:.0}px) \
-         is still there after it, not {after} at {after_top:.0}px; {did}; the engine's last states: {states}"
+        "{surface:?}: the record at the band's edge before the width change ({before} at \
+         {before_top:.0}px, under a {band:.0}px band) is still there after it, not {after} at \
+         {after_top:.0}px (band {band_after:.0}px); {did}; the engine's last states: {states}"
     );
+}
+
+/// The record the reader's sight begins in, how far below the view's top it starts, and the band:
+/// as `harness::view_anchor_index`, but read from the edge of the band a bar over the view's top
+/// covers (`covered_band_js`, #s986) rather than from the view's own top.
+fn record_at_the_bands_edge(tab: &headless_chrome::Tab, surface: Surface) -> (i64, f64, f64) {
+    let band = covered_band_js(surface);
+    let js = match surface {
+        Surface::Classic => format!(
+            "(function(){{ var band = {band}; for (var e of document.querySelectorAll('#stream [data-idx]')) {{ \
+               var r = e.getBoundingClientRect(); if (r.bottom > band + 1) return JSON.stringify({{ i: Number(e.dataset.idx), top: r.top, band: band }}); }} \
+               return JSON.stringify({{ i: -1, top: 0, band: band }}); }})()"
+        ),
+        Surface::AppShell => format!(
+            "(function(){{ var band = {band}; var s = document.querySelector('.transcript'); \
+               var view = s.getBoundingClientRect().top, edge = view + band, hit = null; \
+               for (var e of document.querySelectorAll('.virtual-window > [data-unit-from]')) {{ var r = e.getBoundingClientRect(); if (r.bottom > edge + 1) {{ hit = e; break; }} }} \
+               if (!hit) return JSON.stringify({{ i: -1, top: 0, band: band }}); \
+               for (;;) {{ var inner = null; for (var c of hit.querySelectorAll('[data-block-index]')) {{ var rc = c.getBoundingClientRect(); \
+                 if (rc.bottom > edge + 1 && rc.height > 0) {{ inner = c; break; }} }} if (!inner) break; hit = inner; }} \
+               var rh = hit.getBoundingClientRect(); \
+               return JSON.stringify({{ i: Number(hit.dataset.blockIndex != null ? hit.dataset.blockIndex : hit.dataset.unitFrom), top: rh.top - view, band: band }}); }})()"
+        ),
+    };
+    let v: serde_json::Value = serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}"))
+        .unwrap_or(serde_json::Value::Null);
+    (
+        v["i"].as_i64().unwrap_or(-1),
+        v["top"].as_f64().unwrap_or(0.0),
+        v["band"].as_f64().unwrap_or(0.0),
+    )
 }
 
 #[test]
@@ -6867,6 +6994,391 @@ fn app_shell_a_code_size_steps_clamp_onto_the_end_is_no_follow() {
     scenario_a_code_size_steps_clamp_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a block's own size step onto the end is no follow (#s1011) ────────────────────────
+
+/// A `Write` of `n` long lines of words, of many lengths (90 to 389 characters, none twice in 300),
+/// so that with wrapping on some of them take a row fewer at each step down, whatever the runner's
+/// font. The first line starts `WRAP_FIRST` and the last `WRAP_LAST`.
+fn long_lines_write_at(id: &str, path: &str, n: usize, ts: &str) -> String {
+    const WORDS: [&str; 8] = [
+        "gauge", "reading", "logged", "minute", "needle", "rounded", "mark", "hour",
+    ];
+    let mut content = String::new();
+    for k in 0..n {
+        let len = 90 + (k * 37) % 300;
+        let mut line = String::from(match k {
+            0 => "WRAP_FIRST",
+            _ if k + 1 == n => "WRAP_LAST",
+            _ => "line",
+        });
+        let mut w = k;
+        while line.len() < len {
+            line.push(' ');
+            line.push_str(WORDS[w % WORDS.len()]);
+            w += 3;
+        }
+        content.push_str(&line);
+        content.push_str("\\n");
+    }
+    format!(
+        "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Write\",\"input\":{{\"file_path\":\"{path}\",\"content\":\"{content}\"}}}}]}},\"timestamp\":\"{ts}\"}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"Wrote {n} lines to {path}\"}}]}},\"timestamp\":\"{ts}\"}}\n"
+    )
+}
+
+/// A session that ends with a pane of 40 long lines and one reply after it, with turns enough
+/// before it for the classic page to open.
+fn wrapped_code_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(14, Shape::default());
+    transcript += &user_at("how is the gauge read?", &now_minus(120));
+    transcript += &assistant_at(
+        "BEFORE_CODE_MARK The gauge is read once a minute, and the notes below say how.",
+        &now_minus(110),
+    );
+    transcript += &user_at("write the notes", &now_minus(100));
+    transcript += &long_lines_write_at("t-wrap-end", "/tmp/gauge_notes.py", 40, &now_minus(90));
+    transcript += &assistant_at("AFTER_CODE_MARK Written.", &now_minus(80));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 16,
+    }
+}
+
+/// #s1011, from the review of #s1004: with wrapping on, a pane of long lines takes fewer rows at a
+/// smaller size. A reader not following, 20px short of the end, clicks the pane's own A− with a real
+/// mouse: the page loses more than lay below the view, and the browser pulls the offset onto the
+/// end. The click made the next scroll events the reader's (`markIntent`), and on the app shell,
+/// which never called `sizeStepped`, the pull switched following on at every step. The page-wide
+/// minus key, held here too, left following off there already.
+fn scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    let focus = "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()";
+    // The two pages default differently: the classic page wraps out of the box, the shell does not.
+    let wraps = match surface {
+        Surface::Classic => "document.body.classList.contains('wrap-code')",
+        Surface::AppShell => {
+            "document.getElementById('sessionView').classList.contains('wrap-code')"
+        }
+    };
+    if eval(tab, wraps).as_bool() != Some(true) {
+        if surface == Surface::AppShell {
+            eval(tab, focus);
+        }
+        key(tab, "w", false);
+        settle();
+    }
+    assert_eq!(
+        eval(tab, wraps).as_bool(),
+        Some(true),
+        "the page wraps long lines"
+    );
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    let (pane, minus) = match surface {
+        Surface::Classic => (".codewrap", ".ms-dn"),
+        Surface::AppShell => ("[data-codebox]", ".code-size-down"),
+    };
+    let measure = format!(
+        "(function(){{ var sc = {scroller}, root = {root}; \
+         var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+         var code = deepest(function (t) {{ return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0; }}); \
+         if (!code) return {{ err: 'the pane is not mounted' }}; \
+         var box = code.closest('{pane}'), btn = box && box.querySelector('{minus}'); \
+         if (!btn) return {{ err: 'the pane has no minus button' }}; \
+         var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
+         return {{ top: sc.scrollTop, size: getComputedStyle(code).fontSize, codeH: code.getBoundingClientRect().height, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, client: sc.clientHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()"
+    );
+    let trail = "JSON.stringify(window.__viewportHistory ? { states: window.__viewportHistory.states.slice(-6).map(function (x) { return [x.cause, x.following, Math.round(x.top)]; }), actions: window.__viewportHistory.actions.slice(-3) } : null)";
+    let at = |what: &str| -> serde_json::Value {
+        let m = probe(tab, &measure);
+        assert!(m["err"].is_null(), "{what}: {m}");
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    // 20px short of the end, by a wheel, so the reader is not following.
+    let park = |what: &str| -> serde_json::Value {
+        harness::wheel_scroll(
+            tab,
+            scroller,
+            "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
+        );
+        settle();
+        settle();
+        let parked = at(what);
+        assert!(
+            (f(&parked, "below") - 20.0).abs() <= 2.0 && !is_following(tab, surface),
+            "{what}: 20px short of the end, not following: {parked}"
+        );
+        parked
+    };
+    // Each step must take more off the page than lay below the view, so the browser pulls the
+    // offset onto the end, or the case proves nothing.
+    let shrank = |what: &str, before: &serde_json::Value, after: &serde_json::Value| {
+        assert!(
+            after["size"] != before["size"]
+                && f(before, "scrollH") - f(after, "scrollH") > f(before, "below") + 10.0,
+            "{what}: the code gets smaller and the page loses more than lay below the view: {before} then {after}"
+        );
+    };
+    let still_off = |what: &str, before: &serde_json::Value, after: &serde_json::Value| {
+        for moment in ["at once", "a moment later"] {
+            assert!(
+                !is_following(tab, surface),
+                "{what}, {moment}: the pull onto the end is no move of the reader's, still not following: {before} then {after}; {}",
+                eval(tab, trail)
+            );
+            settle();
+            settle();
+        }
+    };
+    // The page-wide minus key.
+    let parked = park("parked for the key");
+    if surface == Surface::AppShell {
+        eval(tab, focus);
+    }
+    key(tab, "-", false);
+    settle();
+    settle();
+    let smaller = at("after the minus key");
+    shrank("the minus key", &parked, &smaller);
+    still_off("the minus key", &parked, &smaller);
+    // The pane's own A−, clicked with a real mouse, twice.
+    for step in ["the first A−", "the second A−"] {
+        let parked = park(&format!("parked for {step}"));
+        assert!(
+            parked["clickable"].as_bool() == Some(true),
+            "{step}: the pane's minus button is in view and nothing covers it: {parked}"
+        );
+        harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
+        settle();
+        settle();
+        let smaller = at(&format!("after {step}"));
+        shrank(step, &parked, &smaller);
+        still_off(step, &parked, &smaller);
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_blocks_own_size_step_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-block-size-end-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-block-size-end-app");
+    let page = open(Surface::AppShell, &fx, 3991);
+    scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: a late event at the offset before a clamp is no follow (#s1013) ──────────────────
+
+/// #s1013, from the iPhone walk of #s1004's fix: after a tap on a block's own A− shrank the page, the
+/// engine heard the clamp onto the end as its own, and then iOS sent one more scroll event, 16ms
+/// later, that read the offset from before the clamp: 16px past the new end, as the page springs
+/// back (5 of 5 walks, the next event back at the clamp). Read as the reader's move inside the
+/// tap's input window, it switched following on. Chrome does not sit past the end, so the case
+/// reports that event as iOS did: from a listener on the clamp's own scroll event, the scroller's
+/// `scrollTop` reads the old offset for one event, then the real one again. The engine's trace says
+/// the stand-in came while the tap's input window was open, or it proves nothing.
+fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    let focus = "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()";
+    let wraps = match surface {
+        Surface::Classic => "document.body.classList.contains('wrap-code')",
+        Surface::AppShell => {
+            "document.getElementById('sessionView').classList.contains('wrap-code')"
+        }
+    };
+    if eval(tab, wraps).as_bool() != Some(true) {
+        if surface == Surface::AppShell {
+            eval(tab, focus);
+        }
+        key(tab, "w", false);
+        settle();
+    }
+    assert_eq!(
+        eval(tab, wraps).as_bool(),
+        Some(true),
+        "the page wraps long lines"
+    );
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let (pane, minus, target) = match surface {
+        Surface::Classic => (".codewrap", ".ms-dn", "window"),
+        Surface::AppShell => (
+            "[data-codebox]",
+            ".code-size-down",
+            "document.querySelector('.transcript')",
+        ),
+    };
+    // 20px short of the end, by a wheel, so the reader is not following.
+    harness::wheel_scroll(
+        tab,
+        scroller,
+        "s.scrollTop = s.scrollHeight - s.clientHeight - 20",
+    );
+    settle();
+    settle();
+    let parked = probe(
+        tab,
+        &format!(
+            "(function(){{ var sc = {scroller}, root = {root}; \
+             var code = [...root.querySelectorAll('*')].filter(function (e) {{ var t = e.textContent || ''; return t.indexOf('WRAP_FIRST') >= 0 && t.indexOf('WRAP_LAST') >= 0 && ![...e.children].some(function (c) {{ var u = c.textContent || ''; return u.indexOf('WRAP_FIRST') >= 0 && u.indexOf('WRAP_LAST') >= 0; }}); }})[0]; \
+             if (!code) return {{ err: 'the pane is not mounted' }}; \
+             var btn = code.closest('{pane}') && code.closest('{pane}').querySelector('{minus}'); \
+             if (!btn) return {{ err: 'the pane has no minus button' }}; \
+             var b = btn.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); \
+             return {{ top: sc.scrollTop, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, x: x, y: y, clickable: !!hit && hit.closest('{minus}') === btn }}; }})()",
+            root = surface.turns_root()
+        ),
+    );
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        parked["err"].is_null()
+            && (f(&parked, "below") - 20.0).abs() <= 2.0
+            && parked["clickable"].as_bool() == Some(true)
+            && !is_following(tab, surface),
+        "parked 20px short of the end, not following, the pane's minus button in view: {parked}"
+    );
+    // The stand-in, armed before the click: the clamp's own scroll event (the real offset above where
+    // the reader was) is followed by the late one at the old offset, then the real offset again 16ms
+    // on, as the walk's traces show. The late one goes out as soon as the engine has heard the
+    // clamp's (a microtask), not 16ms on as on the device: the echo window is 120ms from the clamp's
+    // transaction, and a runner that delays a frame took a timer past it, failing the case as if the
+    // fix were missing (#s1020). The trace's clock checks it came inside the window.
+    let armed = eval(
+        tab,
+        &format!(
+            "(function(){{ var sc = {scroller}, target = {target}, from = {from}; \
+             var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'); \
+             window.__band = null; window.__late = {{ from: from }}; \
+             Object.defineProperty(sc, 'scrollTop', {{ configurable: true, \
+               get: function () {{ return window.__band != null ? window.__band : desc.get.call(this); }}, \
+               set: function (v) {{ desc.set.call(this, v); }} }}); \
+             var heard = function () {{ \
+               var real = desc.get.call(sc); \
+               if (real >= from - 1) return; \
+               target.removeEventListener('scroll', heard); \
+               window.__late.clamp = real; \
+               queueMicrotask(function () {{ \
+                 window.__band = from; window.__late.at = Math.round(performance.now()); target.dispatchEvent(new Event('scroll')); window.__band = null; \
+                 setTimeout(function () {{ target.dispatchEvent(new Event('scroll')); window.__late.back = desc.get.call(sc); }}, 16); \
+               }}); \
+             }}; \
+             target.addEventListener('scroll', heard, {{ passive: true }}); \
+             return 'armed'; }})()",
+            from = f(&parked, "top")
+        ),
+    );
+    assert_eq!(armed.as_str(), Some("armed"), "the stand-in is armed");
+    harness::mouse_click(tab, f(&parked, "x"), f(&parked, "y"));
+    settle();
+    settle();
+    let late = probe(tab, "window.__late");
+    let rows = eval(
+        tab,
+        "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, t: e.t, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(rows.as_str().unwrap_or("[]")).unwrap_or_default();
+    assert!(
+        late["at"].is_number() && late["back"].is_number(),
+        "the clamp's own scroll event came and the stand-in ran: {late}; {rows:?}"
+    );
+    let clamp = f(&late, "clamp");
+    let from = f(&late, "from");
+    let own = rows.iter().position(|r| {
+        r["event"] == "scroll:own" && (r["top"].as_f64().unwrap_or(f64::NAN) - clamp).abs() <= 1.0
+    });
+    // After the clamp's own event: the wheel that parked the reader was heard at the same offset.
+    let stand_in = own.and_then(|o| {
+        rows[o + 1..]
+            .iter()
+            .position(|r| {
+                (r["event"] == "scroll" || r["event"] == "scroll:echo")
+                    && (r["top"].as_f64().unwrap_or(f64::NAN) - from).abs() <= 1.0
+            })
+            .map(|s| o + 1 + s)
+    });
+    assert!(
+        stand_in.is_some_and(|s| rows[s]["event"] == "scroll:echo" || rows[s]["user"] == true),
+        "the engine heard the clamp as its own, then the late event at the old offset inside the tap's input window, or this proves nothing: {late}; {rows:?}"
+    );
+    // The transaction that took the clamp as its own is the last `measure` before the clamp's event;
+    // the engine hears an echo for 120ms from it.
+    let marked = own.and_then(|o| rows[..o].iter().rev().find(|r| r["event"] == "measure"));
+    let waited = marked.map_or(f64::NAN, |m| {
+        f(&late, "at") - m["t"].as_f64().unwrap_or(f64::NAN)
+    });
+    assert!(
+        waited < 100.0,
+        "setup: the stand-in's late event came {waited}ms after the clamp's transaction, near or past the \
+         engine's 120ms echo window: the runner delayed it, so this run proves nothing: {late}; {rows:?}"
+    );
+    for moment in ["at once", "a moment later"] {
+        assert!(
+            !is_following(tab, surface),
+            "{moment}: the late event at the offset before the clamp is no move of the reader's, still not following: {late}; {rows:?}"
+        );
+        settle();
+        settle();
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_late_event_at_the_offset_before_a_clamp_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-late-clamp-event-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_late_event_at_the_offset_before_a_clamp_is_no_follow() {
+    let _serial = serial();
+    let fx = wrapped_code_end_fixture("scenario-late-clamp-event-app");
+    let page = open_with(Surface::AppShell, &fx, 3992, "trace=viewport");
+    scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+    );
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
@@ -7349,7 +7861,8 @@ fn scenario_a_wrap_step_keeps_the_reader_in_place(
             "the minus key makes the code smaller: {p} then {a}"
         );
         step("+");
-        // The pane's own minus, which rebuilds the pane (`rerender`), then its own plus back.
+        // The pane's own minus, then its own plus back: a size step on the classic page, and on the
+        // app shell `sizeStepped` with the note of the first line in sight (#s1011, #s985).
         let own = |what: &str, control: &str| {
             let clicked = eval(tab, &format!("(function(){{ var root = {root}; for (var e = window.__wrapPane; e && e !== root; e = e.parentElement) {{ var b = e.querySelector({control:?}); if (b) {{ b.click(); return 'clicked'; }} }} return 'no control'; }})()"));
             assert_eq!(
@@ -7406,6 +7919,149 @@ fn app_shell_a_wrap_step_keeps_the_reader_in_place() {
     let fx = wrap_step_fixture("scenario-wrap-step-app");
     let page = open(Surface::AppShell, &fx, 3029);
     scenario_a_wrap_step_keeps_the_reader_in_place(&page.tab, Surface::AppShell, &fx);
+}
+
+/// #s1003, from the #s982 walk (iPhone 17 Pro, the classic page): the step kept the share of the
+/// pane above the view's own top, which lies under the classic page's top bar and the turn bar
+/// stuck under it. So the code line just below the bars, the first one the reader can read, moved
+/// by the bars' height times the change, and the reply below a pane whose foot was in view by the
+/// foot's height times it (a 3008px Read losing 160px moved it 4, 11 and 19px). The share kept is
+/// the one above the band's edge, where the anchor is picked (#s986): the code line just below the
+/// bars keeps its place, for a reader halfway down the code and for one at its foot; the reply
+/// after a foot in view moves by what the pane's lines in sight lost, and no more; and with the foot
+/// under the bars the reply is what holds the reader and keeps its line. Two steps each way, so
+/// the bars' share of the change is well clear of the rounding. The classic page only: the app
+/// shell's code keeps its pitch across a size step (#s982), so nothing there moves.
+fn scenario_a_code_size_step_holds_the_line_below_the_bars(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    let band_js = covered_band_js(surface);
+    // The band's edge, the pane (the deepest element holding its first and last lines) and the
+    // reply after it, each from the scroller's top as the engine reads it.
+    let measure = format!(
+        "(function(){{ var sc = {scroller}, root = {root}; var vt = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top; var band = {band_js}; \
+         var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+         var code = deepest(function (t) {{ return t.indexOf('SENTINEL_') >= 0 && t.indexOf('print(160)') >= 0; }}); \
+         var mark = deepest(function (t) {{ return t.indexOf('AFTER_CODE_MARK') >= 0; }}); \
+         if (!code || !mark) return {{ err: 'not mounted', code: !!code, mark: !!mark }}; \
+         var c = code.getBoundingClientRect(), m = mark.getBoundingClientRect(); \
+         return {{ top: sc.scrollTop, band: band, codeTop: c.top - vt, codeH: c.height, foot: c.bottom - vt, mark: m.top - vt, size: getComputedStyle(code).fontSize, client: sc.clientHeight }}; }})()"
+    );
+    let at = |what: &str| -> serde_json::Value {
+        let m = probe(tab, &measure);
+        assert!(
+            m["err"].is_null(),
+            "{what}: the pane and the reply are mounted: {m}"
+        );
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    let steps = |k: &str| {
+        for _ in 0..2 {
+            key(tab, k, false);
+            settle();
+            settle();
+        }
+    };
+    let park = |to: f64| {
+        harness::wheel_scroll(tab, scroller, &format!("s.scrollTop = {to}"));
+        settle();
+        settle();
+    };
+    // How far the code line that sat at the band's edge in `a` is from it in `b`: the pane's lines
+    // take height in proportion to the size, so that line is as far into the pane as it was, scaled.
+    let off = |a: &serde_json::Value, b: &serde_json::Value| {
+        (f(b, "band") - f(b, "codeTop"))
+            - (f(a, "band") - f(a, "codeTop")) * f(b, "codeH") / f(a, "codeH")
+    };
+    let m = at("before parking");
+    let band = f(&m, "band");
+    assert!(
+        band >= 60.0,
+        "the classic page's bars cover the view's top, or this proves nothing: {m}"
+    );
+    // A reader halfway down the code, its foot below the view.
+    park(f(&m, "top") + f(&m, "codeTop") + f(&m, "codeH") / 2.0 - band);
+    let inside = at("halfway down the code");
+    assert!(
+        f(&inside, "codeTop") < band - 1000.0 && f(&inside, "foot") > f(&inside, "client"),
+        "parked with the band's edge halfway down the code and its foot below the view: {inside}"
+    );
+    steps("-");
+    let smaller = at("halfway down, after two minus steps");
+    assert!(
+        smaller["size"] != inside["size"] && f(&smaller, "codeH") < f(&inside, "codeH") - 150.0,
+        "two minus steps make the code smaller and the pane shorter, or this proves nothing: {inside} then {smaller}"
+    );
+    assert!(
+        off(&inside, &smaller).abs() <= 3.0,
+        "a reader halfway down the code keeps the code line just below the bars in place: off by {:.1}px: {inside} then {smaller}",
+        off(&inside, &smaller)
+    );
+    steps("+");
+    let back = at("halfway down, after two plus steps");
+    assert!(
+        (f(&back, "codeH") - f(&inside, "codeH")).abs() <= 2.0,
+        "two plus steps bring the code back to its size: {inside} then {back}"
+    );
+    assert!(
+        off(&smaller, &back).abs() <= 3.0,
+        "and the line keeps its place as the code grows again: off by {:.1}px: {smaller} then {back}",
+        off(&smaller, &back)
+    );
+    // The pane's foot 150px below the band's edge, the reply after it.
+    park(f(&back, "top") + f(&back, "foot") - band - 150.0);
+    let foot = at("the foot in view");
+    assert!(
+        (f(&foot, "foot") - band - 150.0).abs() <= 2.0
+            && f(&foot, "mark") > f(&foot, "foot")
+            && f(&foot, "mark") < f(&foot, "client"),
+        "parked with the pane's foot 150px below the bars and the reply in view: {foot}"
+    );
+    steps("-");
+    let foot_smaller = at("the foot in view, after two minus steps");
+    assert!(
+        off(&foot, &foot_smaller).abs() <= 3.0,
+        "with the pane's foot in view the code line just below the bars keeps its place: off by {:.1}px: {foot} then {foot_smaller}",
+        off(&foot, &foot_smaller)
+    );
+    let lost = (f(&foot, "foot") - band) * (1.0 - f(&foot_smaller, "codeH") / f(&foot, "codeH"));
+    assert!(
+        (f(&foot_smaller, "mark") - f(&foot, "mark")).abs() <= lost + 3.0,
+        "and the reply rises by what the pane's lines in sight lost ({lost:.1}px), no more: {foot} then {foot_smaller}"
+    );
+    steps("+");
+    // The pane's foot under the bars, the reply just below them: the reply holds the reader.
+    let m = at("before parking with the foot under the bars");
+    park(f(&m, "top") + f(&m, "foot") - (band - 13.0));
+    let under = at("the foot under the bars");
+    assert!(
+        f(&under, "foot") < band && f(&under, "foot") > band - 20.0 && f(&under, "mark") > band,
+        "parked with the pane's foot just under the bars and the reply below them: {under}"
+    );
+    steps("-");
+    let under_smaller = at("the foot under the bars, after two minus steps");
+    assert!(
+        (f(&under_smaller, "mark") - f(&under, "mark")).abs() <= 2.0,
+        "with the pane's foot under the bars the reply keeps its line: {under} then {under_smaller}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_code_size_step_holds_the_line_below_the_bars() {
+    let _serial = serial();
+    let fx = code_size_fixture("scenario-code-size-band-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_code_size_step_holds_the_line_below_the_bars(&page.tab, Surface::Classic, &fx);
 }
 
 // ── scenario: the spot controls hold their own slot (#162) ──────────────────────────────────
