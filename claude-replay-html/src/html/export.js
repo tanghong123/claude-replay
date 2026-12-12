@@ -3800,6 +3800,24 @@
   // is: a truncate that never emits that index again leaves it held, and a later record there that
   // holds a hit is current. A step or a new search supersedes it.
   var heldHit = null; // {rec, mark, marked}
+  // A phone's keyboard can hide a hit no landing can lift (#s996). Mid-page the landing brings the
+  // hit above the keyboard (#s1000), but in the session's last lines the page is already at its end,
+  // and iOS keeps `innerHeight` at the whole window until the reader drags, so the page cannot scroll
+  // any further: measured on an iPhone 17 Pro upright, the last hit sat 197px under the keyboard.
+  // There the step puts the keyboard down, by blurring the search field, and the hit shows (the
+  // owner's choice on #s999). Only then: with a keyboard up (a visual viewport shorter than
+  // `innerHeight`, at no pinch zoom, which shortens it too), with the field focused, and with the
+  // mark's foot below the visible part. The landing's instant write is made inside `goTo`, so the
+  // rect read after it is where the hit rests; rects are measured from the visible part's top. The
+  // app shell's Return does the same where no line shows above its find pill (`noLineAboveFindPill`).
+  function keyboardDownIfHiddenAtEnd(m) {
+    var vv = window.visualViewport;
+    if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;
+    if (document.activeElement !== q) return;
+    if (m.getBoundingClientRect().bottom <= vv.height) return;
+    if (vw.furthestTop() - vw.frame.scrollTop() > 1) return;
+    q.blur();
+  }
   function stepHit(dir) {
     if (!hitRecs.length) return;
     heldHit = null;
@@ -3910,6 +3928,7 @@
     } else if (el) {
       goTo(el, true, !!had, "drop"); // mark-less hit record: land on it, never skip it
     }
+    if (m) keyboardDownIfHiddenAtEnd(m); // #s996: the landing has been written
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
