@@ -189,7 +189,10 @@ the page says so with `rescale`), since a pane's lines take height in proportion
 by its line, a pane whose foot alone was in view kept its top 3000px above the view and the reply
 below it went out of sight. It is a fresh layout too (`relaid`), so a clamp near the end, which no
 input of the reader's made, is not added to the placement. A remeasure at the same width (wrapping, a text size) does not
-reflow a record in proportion and keeps the row's line as before. One that
+reflow a record in proportion and keeps the row's line as before, unless the page noted what the
+reader could see before it moved (#s985, `noteReflow`, the transaction's `reflow`): then the first
+thing that begins in sight below the band, a code line where one does, keeps its line (`relined`).
+A wrap step and the app shell's size step take that note. One that
 reports a change that already moved the DOM never re-reads `P` either (the view it would
 read has already moved). Reading it per scroll EVENT would be a rect per mounted child per event,
 the cost #98 avoided by reading once per scroll batch; leaving it un-read until a transaction needs
@@ -531,7 +534,8 @@ transact(cause, { mutate, range, measure, position, spontaneous, relaid, tail, c
                                // estimate there and the mount took it back out)
   mount(range(P0)) | measure() // pads first (I6), then the DOM, then the measure
   if mutate and mount: updatePads()   // what a mount that kept its range left unwritten
-  if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
+  if reflow: P0 = relined(P0, reflow)   // the first line in sight before the step keeps its line (#s985)
+  else if width changed since P0 or rescale: P0 = rescaled(P0)   // its share above the view at the row's height now (#s913; a code-size step, #s982)
   placed = P0.tail ? (commanded || resting ? place(tail) : defer("tail"))   // #165
                    : place(P0, drift)                                        // I2, I7
   if placed && viewport shows unmounted territory: mount(rangeForScroll()); place again   // #191

@@ -4632,7 +4632,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.match(classicSrc, /if \(!w \|\| !vw\.lastWidth \|\| Math\.abs\(w - vw\.lastWidth\) < 1\) return;\n      vw\.remeasure\(\{ widthOnly: true \}\);/, "the classic page's column observer is width-only, with no step of its own");
     assert.doesNotMatch(classicSrc, /> 0\.01/, "the classic page keeps no copy of the engine's step");
     assert.match(viewSrc, /paneLaidOutWidth = width;\n(?:  \/\/.*\n)*  viewport\.remeasure\(\{ widthOnly: true \}\);\n\};/, "the pane's layout is width-only");
-    assert.match(viewSrc, /if \(layoutChanged\) \{ viewport\.remeasure\(\); paneLaidOutWidth = laidOutWidth\(\); \}/, "a reading change is not: its text size relearns the heights");
+    assert.match(viewSrc, /if \(layoutChanged\) \{ viewport\.remeasure\(\{ reflow \}\); paneLaidOutWidth = laidOutWidth\(\); \}/, "a reading change is not: its text size relearns the heights (and a wrap or size step holds what was in sight, #s985)");
     assert.equal((viewSrc.match(/remeasure\(\{ widthOnly: true \}\)/g) || []).length, 1, "nothing else in the view remeasures width-only, the tool filter included");
   }
   assert.match(vpSrc, /this\.state\.heights\.set\(key, Math\.max\(ESTIMATE, height \* ratio\)\)/, "…never under the floor an estimate must be (rule 5)");
@@ -5108,6 +5108,30 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual(pick(item(30, null, 9), { ...atNine, height: 90 }, barred), ["item", 9], "…and so does one that lost less than lay above the band's edge (#s986)");
     assert.deepEqual(pick(item(30, null, 120), { ...atNine, top: 120 }, barred), ["item", 120], "…and one landed on the line below the bar is never judged folded (#s986)");
   }
+  {
+    // #s985: a step that reflows code holds the first thing that begins in sight below the band. A
+    // pane (row "2") straddles the view's top under a 78px bar; of its lines, the fourth is the first
+    // to begin below the bar, at 80.
+    const rect = (top, height) => () => ({ top, bottom: top + height, height });
+    let tops = [-100, -80, -60, 80, 100];
+    const pane = { dataset: { blockIndex: "2" }, matches: sel => sel === "[data-block-index]", getBoundingClientRect: () => rect(-2000, tops[4] + 2020)(), querySelectorAll: () => lines };
+    const lines = tops.map((_, i) => ({ matches: () => false, closest: () => pane, getBoundingClientRect: () => rect(tops[i], 20)() }));
+    const unit = { dataset: { unitKey: "k", unitIndex: "4" }, getBoundingClientRect: () => rect(-2100, tops[4] + 2400)(), querySelectorAll: () => [pane, ...lines], querySelector: () => pane, contains: el => el === pane };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), { mount: { children: [unit] }, frame: { viewportTop: () => 0, clientHeight: () => 800 }, coveredBand: () => 78, lineSelector: () => ".line" });
+    const note = vw.noteReflow();
+    assert.deepEqual(note, { key: "k", index: 4, block: "2", line: 3, sat: 80 }, "a reflow step notes the first code line that begins below the bar, by its record, row and number (#s985)");
+    // Wrapping: every line above it took three rows, so it sits 3000px lower in its pane, which has
+    // not moved. Held, the pane goes up by as much and the line keeps its 80.
+    tops = [-100, -80, -60, 3080, 3140];
+    const p0 = { source: "anchor", key: "k", index: 4, top: -2100, height: 2400, block: "2", blockTop: -2000, blockHeight: 2100, itemTop: -2100, at: 4000, fallback: null };
+    const held = vw.relined(p0, note);
+    assert.deepEqual([held.block, held.blockTop, held.blockHeight, held.top, "itemTop" in held], ["2", -5000, 5160, -5100, false], "…and holds that line on its line once the pane has moved: its row is placed by it (#s985)");
+    assert.equal(vw.relined({ ...p0, commanded: true }, note).blockTop, -2000, "…but a landing in force keeps its own line (#s985)");
+    assert.equal(vw.relined(p0, { ...note, line: 9 }).blockTop, -2000, "…and a line that is gone leaves the anchor as it was (#s985)");
+    // Nothing begins in sight: the pane fills the view below the bar.
+    tops = [-100, -80, -60, 900, 920];
+    assert.equal(vw.noteReflow(), null, "where nothing begins in sight there is no note, and the step holds as any change does (#s985)");
+  }
   assert.match(engine, /const row = this\.heldRow\(item, position\);\n\s*if \(row\) \{\n\s*const blockTop = scale\(/, "the width rescale scales the row `heldRow` answers (#s977)");
   assert.match(engine, /const \{ element, sat \} = this\.held\(item, p0\);\n\s*const row = element === item \? null : element;/, "…and I7 measures what the placement held, never a hidden row's zero rect (#s977)");
   assert.match(engine, /const want = sat - drift;/, "…against where the placement held it (#s977)");
@@ -5217,7 +5241,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(options\.place === false \|\| options\.position === null\) return null;\n(?:.*\n){0,3}?\s*if \(this\.following\) return options\.tail === false \? null : TAIL;\n\s*if \(!this\.count \|\| this\.dragging\) return null;/, "the tail is P0 before the count is asked: a records change that fills an empty page while following starts from the tail");
   assert.doesNotMatch(engine, /options\.refresh|refresh: |, refresh[,)]|forceIndex|reconcile\(lo, hi|\bclearWindow\(/, "the `refresh` option, `forceIndex`, the page-facing reconcile and clearWindow are gone");
   assert.match(engine, /mountRange\(lo, hi, dirtyFrom = Infinity, p0 = null\) \{/, "mountRange takes the dirty index and P0 only");
-  assert.match(engine, /rerender\(\) \{\n\s*if \(!this\.count\) return;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0 \}\);/, "rerender keeps the window and rebuilds everything mounted");
+  assert.match(engine, /rerender\(options = \{\}\) \{\n\s*if \(!this\.count\) return;\n\s*const reflow = options\.reflow \? this\.noteReflow\(\) : null;\n\s*this\.transact\("render", \{ range: p0 => p0 && p0\.source === "tail" \? this\.rangeAtEnd\(\) : \{ lo: this\.lo, hi: this\.hi \}, dirtyFrom: 0, reflow \}\);/, "rerender keeps the window and rebuilds everything mounted (a reflow noted first, #s985)");
   assert.match(engine, /if \(options\.decide === false\) \{ if \(this\.following !== wasFollowing\) this\.following = wasFollowing; this\.scheduleRemember\(\); return; \}/, "a landing another command refines does not decide the pin");
   // The tail's window is the END's screenful plus overscan above it (I11 for the tail), never a
   // landing's shape around the last record: no engine path mounts the tail through rangeAround.

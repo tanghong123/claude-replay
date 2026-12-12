@@ -3922,8 +3922,9 @@ function setCodeOverride(key, patch) {
   // is what applies it: `render` rebuilds every mounted unit from the current state, measures
   // them and holds the reader's anchor — the same call a fold uses, and for the same reason.
   // Not `remeasure`, which throws away the height of every unit in the session: what changed
-  // here is one block, and one block is what the mount pass re-measures.
-  viewport.rerender();
+  // here is one block, and one block is what the mount pass re-measures. It reflows that block's
+  // code, so the rebuild holds what the reader could see before it (#s985).
+  viewport.rerender({ reflow: true });
 }
 /** The per-pane code bars show what THEIR OWN block reads at (#115, #173); fresh panes are
  *  painted here, and so is every pane when the baseline underneath them moves. */
@@ -3951,6 +3952,10 @@ function applyReading() {
   // position from estimates. The first application has no `readingApplied` and so still
   // measures, as it always did.
   const layoutChanged = !readingApplied || ["size", "wrap", "wide", "rawUser"].some(key => readingApplied[key] !== prefs[key]);
+  // #s985: wrapping, or a size at which long lines wrap anew, reflows a pane out of proportion to
+  // anything measured, so what the reader can see is noted before the page moves, and keeps its line.
+  // Not for the width or the raw view, whose own rules hold the reader.
+  const reflow = readingApplied && (readingApplied.size !== prefs.size || readingApplied.wrap !== !!prefs.wrap) ? viewport.noteReflow() : null;
   readingApplied = { size: prefs.size, wrap: !!prefs.wrap, wide: !!prefs.wide, rawUser: !!prefs.rawUser };
   // #109: the raw-text preference is the renderer's business — mirror it and re-render the
   // mounted turns when it changes (the first application, before any session, renders nothing).
@@ -3966,7 +3971,7 @@ function applyReading() {
   // for the blocks that have no override of their own (#173).
   paintCodeBars();
   // The reading measure moves the engine's width too, so the width laid out is this one from here.
-  if (layoutChanged) { viewport.remeasure(); paneLaidOutWidth = laidOutWidth(); }
+  if (layoutChanged) { viewport.remeasure({ reflow }); paneLaidOutWidth = laidOutWidth(); }
 }
 function setReading(patch) { uiState.reading = { ...uiState.reading, ...patch, size: clampSize(patch.size ?? uiState.reading.size) }; uiState.readingChosen = true; persist(); applyReading(); }
 readingSection.onclick = event => {
