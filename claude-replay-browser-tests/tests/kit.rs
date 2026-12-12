@@ -3952,7 +3952,9 @@ try {
   if (railed) options.place = (part, node) => document.getElementById(part === "marks" || part === "rail-filter" ? "hostRail" : "hostHead").append(node);
   const list = window.__list = mountSessionList(element, options);
   new MutationObserver(records => { host.writes += records.length; }).observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
-  const head = h => { const c = h.querySelector(":scope > .tree-needs"); return { key: h.dataset.toggle, expanded: h.getAttribute("aria-expanded"), needs: c ? c.textContent : null, tag: c ? c.localName : null, name: c ? c.getAttribute("aria-label") : null }; };
+  // #s1015: the mark is a dot; its count is the words of its name, and words drawn come back marked.
+  const said = c => c.textContent ? "drawn: " + c.textContent : (c.getAttribute("aria-label") || "").split(" — ")[0];
+  const head = h => { const c = h.querySelector(":scope > .tree-needs"); return { key: h.dataset.toggle, expanded: h.getAttribute("aria-expanded"), needs: c ? said(c) : null, tag: c ? c.localName : null, name: c ? c.getAttribute("aria-label") : null }; };
   window.__heads = () => Array.from(element.querySelectorAll("#tree [data-toggle]")).map(head);
   window.__needs = () => Object.fromEntries(window.__heads().map(h => [h.key, h.needs]));
   window.__rows = () => Array.from(element.querySelectorAll("#tree .tree-row.session")).map(r => r.dataset.session).sort();
@@ -4265,7 +4267,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
     assert_eq!(
         arranged,
         serde_json::json!([
-            { "key": "L:claude-app:recents", "expanded": "true", "needs": "4 needs you", "tag": "span", "name": null },
+            { "key": "L:claude-app:recents", "expanded": "true", "needs": "4 needs you", "tag": "span", "name": "4 needs you" },
             { "key": "L:claude-app:rest", "expanded": "false", "needs": "1 needs you", "tag": "button", "name": "1 needs you — show the Blocked sessions" },
         ]),
         "a section the filter does not narrow says its count; the rest, under the filter, offers it, counting only what it lists: not the question the app placed, nor the hidden failure"
@@ -4336,7 +4338,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         &format!("!document.getElementById('railFlyout').hidden && !!document.querySelector({flyout_terns:?})"),
         "Claude's flyout with its projects' counts",
     );
-    let flyout = "(function () { var f = document.getElementById('railFlyout'); return { open: !f.hidden, heads: Array.from(f.querySelectorAll('[data-toggle]')).map(function (h) { var c = h.querySelector(':scope > .tree-needs'); return [h.dataset.toggle, h.getAttribute('aria-expanded'), c ? c.textContent : null, c ? c.getAttribute('aria-label') : null]; }), buckets: window.__filter().buckets, focused: f.contains(document.activeElement) && document.activeElement.matches('.tree-needs') ? document.activeElement.parentElement.dataset.toggle : null }; })()";
+    let flyout = "(function () { var f = document.getElementById('railFlyout'); return { open: !f.hidden, heads: Array.from(f.querySelectorAll('[data-toggle]')).map(function (h) { var c = h.querySelector(':scope > .tree-needs'); return [h.dataset.toggle, h.getAttribute('aria-expanded'), c ? (c.textContent ? 'drawn: ' + c.textContent : (c.getAttribute('aria-label') || '').split(' — ')[0]) : null, c ? c.getAttribute('aria-label') : null]; }), buckets: window.__filter().buckets, focused: f.contains(document.activeElement) && document.activeElement.matches('.tree-needs') ? document.activeElement.parentElement.dataset.toggle : null }; })()";
     assert_eq!(
         harness::probe(&tab, flyout),
         serde_json::json!({
@@ -4388,11 +4390,12 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         "Enter kept the flyout open and the focus on the count: {after_enter}"
     );
 
-    // A phone: the count a 44px target, whole and on the head's one line; the head's name cut.
+    // A phone: the count a 44px target, a red dot with no words (#s1015: the red of a row's alert
+    // dot, `--state-error`, light), on the head's one line; the head's name cut.
     harness::phone(&tab, 390, 844);
     open("");
-    let fit = "(function (key, nameSel) { var h = document.querySelector('#tree [data-toggle=\"' + key + '\"]'), t = h.querySelector(nameSel), c = h.querySelector(':scope > .tree-needs'); var hr = h.getBoundingClientRect(), tr = t.getBoundingClientRect(), cr = c.getBoundingClientRect(); var mid = function (r) { return (r.top + r.bottom) / 2; }; return { coarse: matchMedia('(pointer:coarse)').matches, cut: t.scrollWidth > t.clientWidth, whole: c.scrollWidth <= c.clientWidth + 1 && c.textContent === c.innerText, after: cr.left >= tr.right - 1, within: cr.right <= hr.right + 0.5, oneLine: Math.abs(mid(tr) - mid(cr)) < 2 && hr.height < 50, target: cr.height >= 44 && cr.width >= 44, hit: document.elementFromPoint((cr.left + cr.right) / 2, mid(cr)) === c }; })";
-    let want_fit = |cut: bool| serde_json::json!({ "coarse": true, "cut": cut, "whole": true, "after": true, "within": true, "oneLine": true, "target": true, "hit": true });
+    let fit = "(function (key, nameSel) { var h = document.querySelector('#tree [data-toggle=\"' + key + '\"]'), t = h.querySelector(nameSel), c = h.querySelector(':scope > .tree-needs'); var hr = h.getBoundingClientRect(), tr = t.getBoundingClientRect(), cr = c.getBoundingClientRect(); var mid = function (r) { return (r.top + r.bottom) / 2; }; return { coarse: matchMedia('(pointer:coarse)').matches, cut: t.scrollWidth > t.clientWidth, dot: (function () { var d = getComputedStyle(c, '::before'); return c.textContent === '' && d.width === '7px' && d.height === '7px' && d.borderRadius === '50%' ? d.backgroundColor : 'no dot'; })(), after: cr.left >= tr.right - 1, within: cr.right <= hr.right + 0.5, oneLine: Math.abs(mid(tr) - mid(cr)) < 2 && hr.height < 50, target: cr.height >= 44 && cr.width >= 44, hit: document.elementFromPoint((cr.left + cr.right) / 2, mid(cr)) === c }; })";
+    let want_fit = |cut: bool| serde_json::json!({ "coarse": true, "cut": cut, "dot": "rgb(227, 77, 94)", "after": true, "within": true, "oneLine": true, "target": true, "hit": true });
     assert_eq!(
         harness::probe(&tab, &format!("{fit}({long:?}, '.tree-title')")),
         want_fit(true),

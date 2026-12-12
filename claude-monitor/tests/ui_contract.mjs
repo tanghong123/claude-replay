@@ -1605,7 +1605,12 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   // count did not change from writing anything), and an arranged section's in plain words.
   const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
   assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
-  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the words it shows (WCAG 2.5.3), then by what it does");
+  assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the count's words, then by what it does");
+  // #s1015: a red dot, no pill of words (Hong: "just showing a red-dot on the parent folders"): the
+  // button and the arranged section's image draw nothing inside, and the words are their names.
+  assert.match(fnOf("needsCountHtml"), /show only the Blocked sessions`\)\}"><\/button>`;/, "the button draws a dot, no words (#s1015)");
+  assert.match(fnOf("needsCountHtml"), /<span class="tree-needs" role="img" aria-label="\$\{escapeText\(needs\.text\)\}" title="\$\{escapeText\(needs\.label\)\}"><\/span>/, "the image is named by the words it no longer shows (#s1015)");
+  assert.doesNotMatch(fnOf("needsCountHtml"), />\$\{escapeText\(needs\.text\)\}</, "no head writes the count's words as text (#s1015)");
   assert.match(listSource, /^const agentRows = agent => agent\.projects\.flatMap\(project => project\.rows\);$/m, "an agent's, a machine's and the rest's rows are the ones in view (`rows`), never every session (`sessions`)");
   assert.match(fnOf("needsCountHtml"), /function needsCountHtml\(rows, actionable = shows\("filter"\)\)/, "a button only while the filter is shown");
   assert.match(fnOf("agentHeadHtml"), /needsCountHtml\(agentRows\(agent\)\)/, "an agent's head counts its projects' rows in view");
