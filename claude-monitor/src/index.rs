@@ -3883,20 +3883,23 @@ fn attach_ref(args: &[&str]) -> Option<SessionRef> {
 /// terminal of Detached — a headless daemon session reading "finished" would be offered a
 /// resume, which forks a session that is in fact running.
 ///
-/// The Codex app's server is one too (#s1014): `codex app-server --listen … --managed-daemon` and
-/// its `codex app-server daemon pid-update-loop`, run from `~/.codex/packages/app-server-daemon/`.
-/// It hosts no UI, and its folder is wherever the daemon first started, so a folder it shares with
-/// a session says nothing: on diablo it kept a Codex CLI session a week idle reading stalled. A
-/// thread it runs links through the rollout it holds open.
+/// Any `codex app-server` is one too (#s1014): the Codex app's `codex app-server --listen …
+/// --managed-daemon` and its `codex app-server daemon pid-update-loop`, run from
+/// `~/.codex/packages/app-server-daemon/`, an editor extension's stdio server, and the one this
+/// monitor's own runtime starts. None hosts a UI, and the app's sits in whatever folder its daemon
+/// first started in, so a folder it shares with a session says nothing: on diablo it kept a Codex
+/// CLI session a week idle reading stalled. A thread a server runs links through the rollout it
+/// holds open. Read only for the `codex` program, after its options (`codex_subcommand`), so a
+/// prompt that begins with the word never makes another agent's process a helper.
 fn is_helper(argv: &str) -> bool {
     let mut toks = argv.split_whitespace();
-    let _exe = toks.next();
-    matches!(
-        toks.next(),
-        Some("daemon" | "bg-pty-host" | "bg-spare" | "app-server")
-    ) || argv
-        .split_whitespace()
-        .any(|t| t == "--bg-pty-host" || t == "--bg-spare")
+    let exe = toks.next();
+    matches!(toks.next(), Some("daemon" | "bg-pty-host" | "bg-spare"))
+        || argv
+            .split_whitespace()
+            .any(|t| t == "--bg-pty-host" || t == "--bg-spare")
+        || (exe.and_then(|e| e.rsplit('/').next()) == Some("codex")
+            && codex_subcommand(argv) == Some("app-server"))
 }
 
 /// Whether the ARGV reads as a one-shot run, `claude -p` / `--print` (#s50): a `-p` anywhere in it,
@@ -3958,20 +3961,24 @@ const CODEX_VALUE_OPTIONS: &[&str] = &[
 /// prompt that begins with "review" or "e", or holds the word "exec", reads as headless too: the safe
 /// way, which costs that session its pane link and never sends into another agent's pane.
 fn codex_headless(argv: &str) -> bool {
-    let mut toks = argv.split_whitespace().skip(1);
-    let mut subcommand = None;
-    while let Some(t) = toks.next() {
-        if t.starts_with('-') {
-            if CODEX_VALUE_OPTIONS.contains(&t) {
-                toks.next();
-            }
-            continue;
-        }
-        subcommand = Some(t);
-        break;
-    }
-    matches!(subcommand, Some("exec" | "e" | "review"))
+    matches!(codex_subcommand(argv), Some("exec" | "e" | "review"))
         || argv.split_whitespace().skip(1).any(|t| t == "exec")
+}
+
+/// A `codex` argv's subcommand: its first word after the executable that is not an option, past
+/// the value of each option that takes one (`CODEX_VALUE_OPTIONS`), so `codex -c k=v exec` is an
+/// `exec`. `None` when only options follow, as for an interactive start.
+fn codex_subcommand(argv: &str) -> Option<&str> {
+    let mut toks = argv.split_whitespace().skip(1);
+    while let Some(t) = toks.next() {
+        if !t.starts_with('-') {
+            return Some(t);
+        }
+        if CODEX_VALUE_OPTIONS.contains(&t) {
+            toks.next();
+        }
+    }
+    None
 }
 
 /// Read the record Claude Code keeps for each of its processes, `<claude home>/sessions/<pid>.json`
@@ -7270,19 +7277,46 @@ mod tests {
     /// 2026-12-11, was linked by folder to a Codex CLI session idle since 2026-12-04, so its
     /// one unanswered prompt read as stalled, a live process gone quiet, and that session lit
     /// Hong's "needs you" for a week. A thread the server runs still links through the rollout
-    /// it holds open, as any Codex process's does, and as a helper it has no pane.
+    /// it holds open, as any Codex process's does, and as a helper it has no pane, whatever pane
+    /// it inherited. Any `codex app-server` is one, after Codex's options too; a Claude prompt that
+    /// begins with the word is not.
     #[test]
     fn the_codex_app_server_is_never_a_directory_candidate() {
-        let mut procs = parse_ps(
-            "  201 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server --listen unix:// --analytics-default-enabled --managed-daemon\n\
-             202 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server daemon pid-update-loop\n",
-        );
+        let probe = |extra: &str| {
+            let mut procs = parse_ps(&format!(
+                "  201 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server --listen unix:// --analytics-default-enabled --managed-daemon\n\
+                 202 /Users/x/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex app-server daemon pid-update-loop\n\
+                 203 /opt/homebrew/bin/codex -c model=o3 app-server\n{extra}"
+            ));
+            apply_tty(
+                &mut procs,
+                "  201 ??\n  202 ??\n  203 ??\n  204 ttys004\n",
+                0,
+            );
+            // The server inherited a pane from whatever started its daemon.
+            apply_env(
+                &mut procs,
+                "  201 codex TERM=xterm TMUX=/tmp/tmux-501/default,89,0 TMUX_PANE=%3\n",
+            );
+            in_tmux(&mut procs);
+            apply_lsof(
+                &mut procs,
+                "p201\nfcwd\nn/Users/x/code/codex_test\nf9\nn/Users/x/.codex/sessions/2026/12/11/rollout-app.jsonl\np202\nfcwd\nn/Users/x/code/codex_test\np203\nfcwd\nn/Users/x/code/codex_test\np204\nfcwd\nn/Users/x/code/codex_test\n",
+            );
+            procs
+        };
+        let procs = probe("");
         assert!(procs.iter().all(|p| p.exe_base == "codex"));
-        apply_tty(&mut procs, "  201 ??\n  202 ??\n", 0);
-        apply_lsof(
-            &mut procs,
-            "p201\nfcwd\nn/Users/x/code/codex_test\nf9\nn/Users/x/.codex/sessions/2026/12/11/rollout-app.jsonl\np202\nfcwd\nn/Users/x/code/codex_test\n",
+        assert_eq!(
+            procs[0].pane.as_deref(),
+            Some("%3"),
+            "the inherited pane is read"
         );
+        assert!(procs.iter().all(|p| is_helper(&p.argv)));
+        assert!(!is_helper(
+            "/Users/x/.local/bin/claude app-server is down, look"
+        ));
+        assert!(!is_helper("/opt/homebrew/bin/codex fix the app-server"));
         let by_folder = |procs: &[Proc]| {
             link(
                 procs,
@@ -7296,7 +7330,7 @@ mod tests {
         };
         assert!(
             by_folder(&procs).is_none(),
-            "the app's server and its loop sit in the session's folder, and run no CLI session there"
+            "the servers and the loop sit in the session's folder, and run no CLI session there"
         );
         // The thread whose rollout the server holds open is still its own, with no pane.
         let l = link(
@@ -7311,11 +7345,15 @@ mod tests {
         .expect("the open rollout links the server's own thread");
         assert!(l.confirmed);
         assert_eq!(l.pid, 201);
-        assert_eq!(l.terminal.kind(), "detached");
+        assert_eq!(
+            l.terminal.kind(),
+            "detached",
+            "a helper's pane is the one it inherited"
+        );
         // The control: an interactive codex in that folder is still matched by it.
-        procs[1].argv = "/opt/homebrew/bin/codex".into();
+        let procs = probe("  204 /opt/homebrew/bin/codex\n");
         let l = by_folder(&procs).expect("an interactive codex in the folder");
-        assert_eq!(l.pid, 202);
+        assert_eq!(l.pid, 204);
         assert!(
             l.confirmed,
             "alone in its folder once the server is no candidate (#269)"
