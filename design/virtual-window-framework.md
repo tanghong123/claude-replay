@@ -167,8 +167,10 @@ column's width the record the reader is inside reflows too, so the pixels of it 
 other text: a `P` read from the page records its row's height (and its item's), and the transaction
 places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
 begins above the view, and never a model position, which records no height). A command's landing
-takes its item's height once placed (`readLanding`, #s979), so a landing held by its item is scaled
-too; its row takes none, so a landing held by a row keeps the row's line.
+takes its item's height once placed (`readLanding`, #s979), and its row's where a row holds it
+(#s1002), so a landing is scaled too. Held on its row's top line, a search hit revealed 2800px into a
+long Read output rose 110px as a smaller code size shrank the lines above it. The share kept is the
+one above the view's top, so the hit itself moves by its own line's share of the change.
 Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
 and the next record took the top. A code-size step rescales the same way (#s982, `sizeStepped`:
 the page says so with `rescale`), since a pane's lines take height in proportion to the size; held

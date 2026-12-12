@@ -830,10 +830,12 @@ class VirtualWindow {
    *  the height it was read at to the one it has now. Only above the view: a row that begins on
    *  screen keeps its line. A landing is scaled too once placed (`readLanding`, #s979): the share of
    *  its item above the view is where the reader is in it, whether they scrolled there or a restore
-   *  put them there. A landing held by a row keeps its line, as a revealed hit should: the row takes
-   *  no height, and the `top` its item lands at once the row is gone is that line, not a share of the
-   *  item. A position read at the new layout, or one with no height (a landing not yet placed, a
-   *  model position), is returned as it is. */
+   *  put them there. A landing held by a row takes the row's height too (#s1002), so the share of the
+   *  row above the view is kept as well: a search hit revealed 2800px into a long Read output, held
+   *  on the row's top line, rose 110px as a smaller code size shrank the lines above it. The `top` its
+   *  item lands at once the row is gone is that row's line, not a share of the item, and is kept. A
+   *  position read at the new layout, or one with no height (a landing not yet placed, a model
+   *  position), is returned as it is. */
   rescaled(position) {
     if (position.source !== "anchor") return position;
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
@@ -1170,7 +1172,9 @@ class VirtualWindow {
    *  the line, then collapse-all, shows its record's head on that line. Moved to the item's own top
    *  instead, the head went above the line by the row's offset, under the classic page's bar or
    *  past the view's top (the review of #s979). Once the row is gone and the item holds the landing
-   *  at `top`, that is the item's top, and `itemTop` is dropped.
+   *  at `top`, that is the item's top, and `itemTop` is dropped. It takes the row's height as well
+   *  (`blockHeight`, #s1002), so a code-size step or a width change keeps the row's share above the
+   *  view (`rescaled`), as it does for a reader who scrolled there.
    *
    *  Before #s979 a landing had no height, and one above the view stayed there when collapse-all
    *  folded its record: a session reopened inside a record, then collapse-all, left the record's
@@ -1185,8 +1189,11 @@ class VirtualWindow {
     const item = [...this.mount.children].find(child => child.dataset.unitKey === position.key);
     const { element, sat } = this.held(item, position);
     const rect = item.getBoundingClientRect();
-    if (element !== item) position.itemTop = position.blockTop - (element.getBoundingClientRect().top - rect.top);
-    else {
+    if (element !== item) {
+      const row = element.getBoundingClientRect();
+      position.itemTop = position.blockTop - (row.top - rect.top);
+      position.blockHeight = row.height;
+    } else {
       position.itemTop = null;
       if (sat !== position.top) {
         position.top = sat; position.block = null; position.blockTop = 0;

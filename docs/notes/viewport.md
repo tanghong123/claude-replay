@@ -185,3 +185,10 @@ at the new size were not measured. `classic_page_a_code_size_step_keeps_the_read
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.
+A search hit landed deep in a long output is a landing held by the output's row, and the first step
+after it scales that row's share too (#s1002): `readLanding` gives a held landing its row's height
+(`blockHeight`), as it gives it its item's (#s979). Without it the row's top kept its line 2710px
+above the view, and the hit on line 150 of 160 rose from 120px to 9px with one minus key. The share
+kept is the one above the view's top, so the hit still moves by its own line's share of the change,
+about 5px at the page's line; keeping the line below the bars instead is #s1003.
+`classic_page_a_code_size_step_after_a_search_landing_keeps_the_hit` and its twin hold it.
