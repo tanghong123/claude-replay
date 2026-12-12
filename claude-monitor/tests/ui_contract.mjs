@@ -4093,7 +4093,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
-  assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and any other event ends it (#s524)");
+  assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), clamp: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and so is the offset from before a clamp the engine took as its own (#s1013); any other event ends it (#s524)");
   assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
@@ -5034,7 +5034,30 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /const ECHO_MS = 120;/, "the echo window is sized from the iPad's measure (#s568)");
   assert.match(engine, /this\.recentWrites = this\.recentWrites\.filter\(write => now - write\.at < ECHO_MS\);\n\s*this\.recentWrites\.push\(\{ top: this\.wrote, at: now \}\);\n\s*this\.latestHeard = false;/, "each instant write is kept for the echo window, and the newest is not yet heard (#s568)");
   assert.match(engine, /if \(Math\.abs\(top - wrote\) > 1\) return false;\n\s*this\.latestHeard = true;/, "the newest write's own event closes the echo window (#s568)");
-  assert.match(engine, /forgetWrites\(\) \{\n\s*this\.wrote = null;\n\s*this\.recentWrites = \[\];\n\s*\}/, "forgetting the write forgets the writes it could echo (#s568)");
+  assert.match(engine, /forgetWrites\(\) \{\n\s*this\.wrote = null;\n\s*this\.recentWrites = \[\];\n\s*this\.clampedFrom = null;\n\s*\}/, "forgetting the write forgets the writes it could echo (#s568), and the offset from before a clamp it took as its own (#s1013)");
+  // #s1013: after a clamp the engine took as its own, iOS reported the offset from before it once more,
+  // 16ms on and past the new end. That offset, and only it, is an echo while ECHO_MS lasts, never in a
+  // drag, and not once the writes are forgotten (any input, or an event that is no echo).
+  {
+    const engineAt = () => Object.assign(Object.create(VirtualWindow.prototype), { dragging: false, recentWrites: [], latestHeard: false, wrote: null, clampedFrom: null });
+    const vw = engineAt();
+    vw.ownOffset(8485, 8501);
+    const t0 = vw.clampedFrom.at;
+    assert.equal(vw.wrote, 8485, "the clamp is the engine's own offset (#s1004)");
+    assert.ok(vw.clampEcho(8501, t0 + 16) && vw.clampEcho(8500.5, t0 + 16), "an event at the offset before the clamp, 16ms on, is an echo (#s1013)");
+    assert.ok(!vw.clampEcho(8493, t0 + 16) && !vw.clampEcho(8485, t0 + 16), "…an event anywhere else is not (#s1013)");
+    assert.ok(!vw.clampEcho(8501, t0 + 121), "…nor one stamped after ECHO_MS (#s1013)");
+    vw.dragging = true;
+    assert.ok(!vw.clampEcho(8501, t0 + 16), "…nor one in a drag (#s1013)");
+    vw.dragging = false;
+    vw.forgetWrites();
+    assert.ok(!vw.clampEcho(8501, t0 + 16), "…nor one after the writes are forgotten (#s1013)");
+    const still = engineAt();
+    still.ownOffset(8485, 8485.5);
+    assert.equal(still.clampedFrom, null, "an offset that did not move under a pixel leaves nothing to echo (#s1013)");
+    assert.match(engine, /this\.ownOffset\(startTop, startTop - moved\);/, "the transaction gives the offset from before the clamp, where P was read (#s1013)");
+    assert.match(engine, /return this\.echoOf\(top\) \|\| this\.clampEcho\(top\) \? this\.wrote : top;/, "…and a transaction that reads during the echo takes the clamp (#s1013)");
+  }
   assert.doesNotMatch(engine.replace(/forgetWrites\(\) \{\n\s*this\.wrote = null;/, "").replace(/^\s*this\.wrote = null;\n\s*\/\/ The instant writes made within/m, ""), /this\.wrote = null;/, "every reset of the write goes through forgetWrites (#s568)");
   assert.match(engine, /if \(this\.echoOf\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo"/, "onScroll ignores an echo, stamped by the event's own time (#s568)");
   for (const read of ["const startTop = this.readTop();", "this.position.at !== this.readTop() && !this.inFlight()", "held.at = this.inFlight() ? this.wrote.to : this.readTop();", "p.at !== this.readTop()) v(\"I1\"", "const current = this.inFlight() ? this.wrote.to : this.readTop();"])
@@ -5459,7 +5482,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(last && last\.until != null && last\.kind === kind && \(last\.key == null \? null : last\.key\) === key && t - last\.until <= HISTORY_COALESCE_MS\) \{/, "…coalesced per gesture");
   assert.match(engine, /const key = kind === "key" \? \(event\.key === " " \? "Space" : String\(event\.key\)\.length > 1 \? String\(event\.key\) : "char"\) : null;/, "a key is named only when it is not a character — the history carries no content");
   assert.match(engine, /if \(event\.type === "keydown" && event\.target && \(\/\^\(INPUT\|TEXTAREA\)\$\/\.test\(event\.target\.tagName\) \|\| event\.target\.isContentEditable\)\) return;/, "…and a key in a field or an editable element is not the reader's input at all");
-  assert.match(engine, /const top = this\.frame\.scrollTop\(\);\n(?:\s*\/\/.*\n)*\s*if \(this\.echoOf\(top, [^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.echoesAfterInput\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;\n(?:\s*\/\/.*\n)*\s*const waited = this\.unheard;\n\s*if \(this\.unheard\) \{ this\.unheard = null; if \(this\.pendingTail \|\| this\.estimatesPending\) this\.armRest\(\); \}\n(?:\s*\/\/.*\n)*\s*if \(!\(waited && waited\.held\) && this\.ownScroll\(top\)\) \{/, "the scroll handler's one read is kept as the engine's belief of the offset, and every event it hears ends a wait for a late one before the own-write test (#s481), which the event a held follower waited for skips: it is the move's, at the offset the hold wrote (#s431)");
+  assert.match(engine, /const top = this\.frame\.scrollTop\(\);\n(?:\s*\/\/.*\n)*\s*if \(this\.echoOf\(top, [^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.echoesAfterInput\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;\n(?:\s*\/\/.*\n)*\s*const waited = this\.unheard;\n\s*if \(this\.unheard\) \{ this\.unheard = null; if \(this\.pendingTail \|\| this\.estimatesPending\) this\.armRest\(\); \}\n(?:\s*\/\/.*\n)*\s*if \(!\(waited && waited\.held\) && this\.ownScroll\(top\)\) \{/, "the scroll handler's one read is kept as the engine's belief of the offset, and every event it hears ends a wait for a late one before the own-write test (#s481), which the event a held follower waited for skips: it is the move's, at the offset the hold wrote (#s431)");
   assert.match(engine, /if \(p && p\.at != null\) return Math\.round\(p\.at\);\n\s*if \(typeof this\.wrote === "number"\) return Math\.round\(this\.wrote\);/, "…after P's own offset and what the engine last wrote");
   assert.match(engine, /if \(options\.intent\) this\.markIntent\(\);\n(?:\s*\/\/.*\n)*\s*this\.record\("actions", \{ kind: cause, index:/, "a commanded move is an action with its target");
   assert.match(engine, /this\.record\("actions", \{ kind: "follow", intent: !!options\.intent \}\);/, "…and so is the end");
