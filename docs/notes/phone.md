@@ -319,15 +319,35 @@ nothing drawn moves. The same case holds it: at each control's centre, 2px insid
 bottom, and at every pixel of a gap of 6px or less to the next control (the rows' gaps are 3 and
 4px), a tap hits one of them.
 
-Two nits from the land13 walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
+**The classic page's jump to the bottom on a phone** (#s976): scrolled up while messages arrived,
+its "↓ N new messages" pill, 140px wide at the foot's centre, covered part of a prompt's title in the
+land13 walk. On a phone it is a control at the bottom right, the count of what arrived on its
+corner, beside the prose column, so only the blocks' edges, their `#`, a prompt's time and `{}` and a
+wide code line's last letters pass under it, as the app shell's jump is a 44px control on a phone
+too. Its box takes a finger's 44 points and draws a 28px disc at its right, through a box nobody
+sees, as the top bar's controls do (#s987): in the land14 walk a full line of the prose column in
+wide capitals reached 363px of a 402px screen upright and 711 sideways, 11px under a 44px disc. A
+line that fills the column reaches its content edge, 34px in from the screen's (`main`'s 24px and a
+block's 10px), so the disc, 4px in and 28px wide, starts 2px past it at any width; the count moves
+in to stay on the screen. A tap on a line's end under the box's hidden 16px goes to the jump, a link
+there included. The
+control came back once a tap on it reached the end with Safari's bars collapsed (#s987, the engine's
+`endTop`; land14 had taken it out). Its words give way and its `aria-label`
+keeps them; its text reads as before (`paintBadge` puts the count and the words in spans), and a
+desktop draws the pill as it was (`a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript`).
+The following-live chip shares the corner, but the control is on only while the page does not
+follow, when the chip draws nothing, so no rule hides it (#s983). The rule that did
+(`#newbadge.on ~ #livechip`) could never be seen: across tall turns arriving while the page
+followed, and scrolls to the top with no input that the follow rule healed, the two were never on
+together, in 656 frames or at any change of either class. The same case holds that: while the page
+follows its tall arrivals, the control is never on.
+
+Two more nits from that walk were decided, not changed (#s976). With raw `{}` on and wrapping off,
 a monospace line scrolls sideways and iOS draws no scroll bar, so it reads as cut mid-word; that is
 the mode's design, and an ellipsis would hide text that scrolls. Wrapping is on by default, where
 nothing is cut at 402px; only the `w` key turns it off (no touch switch), and the choice is stored,
 so a walk that pressed `w` once carries it into later steps. Sideways with the keyboard up, Safari's
-own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured. The
-"↓ N new messages" pill, which covered part of a prompt's title in that walk, keeps its place for
-now: a 44px control at the bottom right was tried, and on an iPhone a tap on it stopped short of the end as
-Safari's bars collapsed under it (#s987).
+own accessory and tab bars hide most of the search field: that is Safari, as #s287 measured.
 
 **A code block's foot on a phone** (#s958, after #s8): the expander keeps its count and drops its
 range, and never cuts its words. Where the expander and the bar's four 44px targets do not fit one

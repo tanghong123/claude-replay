@@ -27147,6 +27147,253 @@ fn a_classic_meta_record_that_changes_tasks_and_the_runtime_writes_just_those() 
     drop(server);
 }
 
+/// #s976, seen on an iPhone 17 Pro in the land13 walk: scrolled up while messages arrived, the
+/// classic page's "↓ N new messages" pill, 140px wide at the screen's foot, covered part of a
+/// prompt's title. On a phone it is a control at the bottom right, beside the prose column, where
+/// only the blocks' edges, their `#`, a prompt's time and `{}` and the last characters of a wide
+/// code line pass: it covers no line of a prompt or an answer at any of five places in the session,
+/// what it draws starts past the column's edge upright and sideways (#s987: an iPhone's full line
+/// reached 11px under a 44px disc), its box takes a finger's 44 points, it still counts what
+/// arrived, the "following live" chip is not drawn under it, and a finger on the part of its box it
+/// does not draw goes to the bottom. A desktop window keeps the pill with its words, centred.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
+    let _serial = serial();
+    const SID: &str = "39760000-0000-4000-8000-000000000976";
+    let base = harness::base("classic-phone-jump");
+    let src = base.join(format!("{SID}.jsonl"));
+    let mut t = String::new();
+    for turn in 1..=10u32 {
+        let ago = u64::from(40 - turn) * 60;
+        t += &harness::user_at(
+            &format!("## Question {turn}: where should the gauge be read when the needle sits between two marks on the dial\\n\\nRead the gauge and tell me what it says, then log it."),
+            &harness::rfc3339_secs_ago(ago),
+        );
+        // A word too long for a line breaks where the line ends (`overflow-wrap`), so its first line
+        // runs to the column's content edge, as a full line of prose does (#s987).
+        t += &harness::assistant_at(
+            &format!("The gauge reads twelve. The needle sits a little past the twelve mark, so the reading is twelve and a fraction; the log keeps whole numbers, so twelve is what goes in. The previous reading was eleven, so it rose by one since the last check.\\n\\n{}", "i".repeat(400)),
+            &harness::rfc3339_secs_ago(ago - 20),
+        );
+    }
+    std::fs::write(&src, t).unwrap();
+    let args = Args {
+        no_cache: true,
+        ..Default::default()
+    };
+    let server = start_server(&args, std::slice::from_ref(&src)).expect("server starts");
+    let url = server.url_for_root(0).expect("hosted");
+    let load = |tab: &headless_chrome::Tab| {
+        tab.navigate_to(&url).unwrap();
+        tab.wait_until_navigated().unwrap();
+        harness::until(
+            tab,
+            "document.querySelectorAll('#stream [data-unit-key]').length > 0 && document.body.classList.contains('following')",
+            "the session drawn at its tail",
+            Duration::from_secs(30),
+            "document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    // The reader scrolls to the top, and a turn arrives in one write: the pill counts its three
+    // records.
+    let arrive = |tab: &headless_chrome::Tab, n: u32| {
+        harness::wheel_scroll(tab, "window", "window.scrollTo(0, 0)");
+        std::thread::sleep(Duration::from_millis(500));
+        let turn = harness::user_at(
+            &format!("## Question {n}: and now?"),
+            &harness::rfc3339_secs_ago(6),
+        ) + &harness::assistant_at(
+            "One more reading: still twelve.",
+            &harness::rfc3339_secs_ago(5),
+        ) + &harness::assistant_at("And again: twelve.", &harness::rfc3339_secs_ago(4));
+        harness::append(&src, &turn);
+        harness::until(
+            tab,
+            "document.getElementById('newbadge').classList.contains('on') && document.getElementById('newbadge').textContent === '↓ 3 new messages'",
+            "the pill to count what arrived",
+            Duration::from_secs(20),
+            "document.getElementById('newbadge').textContent + ' | ' + document.body.className",
+        );
+        std::thread::sleep(Duration::from_millis(400));
+    };
+    // The pill (and its count, where drawn apart), and every line of a prompt's or an answer's
+    // text it lies over; the chip's opacity; the pill's drawn words.
+    let measure = r#"(function(){
+        var b = document.getElementById('newbadge'), boxes = [b.getBoundingClientRect()];
+        var n = b.querySelector('.nb-n'), nr = n ? n.getBoundingClientRect() : null;
+        if (nr && nr.width) boxes.push(nr);
+        var hits = [], reach = 0;
+        document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (root) {
+            var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), t;
+            while ((t = w.nextNode())) {
+                if (!t.textContent.trim() || t.parentElement.closest('.alink, .adot, .ts, .rawbtn, .caret')) continue;
+                var rg = document.createRange(); rg.selectNodeContents(t);
+                [...rg.getClientRects()].forEach(function (r) {
+                    if (!r.width) return;
+                    reach = Math.max(reach, r.right);
+                    boxes.forEach(function (q) {
+                        if (r.right > q.left + 0.5 && r.left < q.right - 0.5 && r.bottom > q.top + 0.5 && r.top < q.bottom - 0.5) hits.push(t.textContent.trim().slice(0, 30) + ' @' + Math.round(r.left) + '-' + Math.round(r.right));
+                    });
+                });
+            }
+        });
+        var r = b.getBoundingClientRect(), chip = document.getElementById('livechip');
+        // #s987: the prose column's right content edge, which no line of a prompt or an answer
+        // passes, and how far the lines mounted now really reach; and a finger's 44 points ending at
+        // the drawn control's right and centred on it, every point of which is the control's.
+        var edge = 0;
+        document.querySelectorAll('#stream .uturn-md, #stream .ablock').forEach(function (e) {
+            var q = e.getBoundingClientRect(), cs = getComputedStyle(e);
+            if (q.width) edge = Math.max(edge, q.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth));
+        });
+        var miss = 0, tried = 0, cy = r.top + r.height / 2;
+        for (var px = r.right - 43.5; px < r.right; px += 3.5) for (var py = cy - 21.5; py < cy + 22; py += 3.5) {
+            tried++; var at = document.elementFromPoint(px, py); if (!at || !b.contains(at)) miss++;
+        }
+        return { on: b.classList.contains('on'), w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: cy,
+            edge: Math.round(edge * 10) / 10, reach: Math.round(reach * 10) / 10, tapTried: tried, tapMiss: miss, spare: r.left - 8,
+            text: b.textContent, words: b.innerText, count: n ? n.textContent : null, countDrawn: !!(nr && nr.width > 0 && nr.right <= innerWidth && nr.top >= 0),
+            chip: parseFloat(getComputedStyle(chip).opacity), covers: hits.slice(0, 6), sy: Math.round(scrollY), vw: innerWidth, mid: document.documentElement.clientWidth / 2 };
+    })()"#;
+    {
+        let (_browser, tab) = harness::chrome_tab();
+        harness::phone(&tab, 402, 874);
+        load(&tab);
+        // #s983: the control is on only while the page does not follow, so the following-live chip
+        // in the same corner never needs hiding under it. Read at every scroll the following page
+        // makes, at every change of either class, and at the end, through tall turns arriving while
+        // the page follows. Scroll events, not frames: headless frames are lazy (#204), and the
+        // crate's frame audit counts every frame callback.
+        harness::eval(&tab, "(function(){ var b = document.getElementById('newbadge'); var s = window.__bothOn = { scrolls: 0, both: [] }; \
+            var check = function (kind) { if (document.body.classList.contains('following') && b.classList.contains('on') && s.both.length < 4) s.both.push({ kind: kind, sy: Math.round(scrollY), text: b.textContent }); }; \
+            addEventListener('scroll', function () { s.scrolls++; check('scroll'); }, { passive: true }); \
+            var mo = new MutationObserver(function () { check('class'); }); mo.observe(document.body, { attributes: true, attributeFilter: ['class'] }); mo.observe(b, { attributes: true, attributeFilter: ['class'] }); return 'ok'; })()");
+        let long =
+            "The gauge reads twelve again, and the needle has not moved past the next mark. "
+                .repeat(12);
+        for n in 0..3u32 {
+            harness::append(
+                &src,
+                &(harness::user_at(
+                    &format!("## Question {n}: and still?"),
+                    &harness::rfc3339_secs_ago(8),
+                ) + &harness::assistant_at(
+                    &format!("{long}\\n\\n{long}"),
+                    &harness::rfc3339_secs_ago(7),
+                )),
+            );
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        let seen = harness::probe(&tab, "(function(){ return { seen: window.__bothOn, following: document.body.classList.contains('following'), on: document.getElementById('newbadge').classList.contains('on') }; })()");
+        assert!(
+            seen["following"] == true
+                && seen["on"] == false
+                && seen["seen"]["scrolls"].as_u64().unwrap_or(0) > 0
+                && seen["seen"]["both"]
+                    .as_array()
+                    .is_some_and(|b| b.is_empty()),
+            "while the page follows its tall arrivals, the jump control is never on: {seen}"
+        );
+        arrive(&tab, 11);
+        for k in 0..5u32 {
+            harness::wheel_scroll(
+                &tab,
+                "window",
+                &format!("window.scrollTo(0, (document.scrollingElement.scrollHeight - innerHeight) * {k} / 5)"),
+            );
+            std::thread::sleep(Duration::from_millis(500));
+            let m = harness::probe(&tab, measure);
+            let at = format!("402×874 at {k}/5 of the page: {m}");
+            assert!(m["on"] == true, "scrolled up, the pill is on: {at}");
+            assert!(
+                m["tapTried"].as_u64().unwrap_or(0) > 100 && m["tapMiss"] == 0,
+                "on a phone the jump takes a finger's 44 points: {at}"
+            );
+            assert!(
+                m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                    && m["edge"].as_f64().unwrap_or(0.0) > 300.0
+                    && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                    && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
+                "what it draws starts past the prose column's edge, which a line mounted now reaches \
+                 to within a letter and never passes (#s987): {at}"
+            );
+            assert!(
+                m["covers"].as_array().is_some_and(|c| c.is_empty()),
+                "on a phone the jump covers no line of a prompt or an answer: {at}"
+            );
+            assert!(
+                m["text"].as_str() == Some("↓ 3 new messages")
+                    && m["count"].as_str() == Some("3")
+                    && m["countDrawn"] == true,
+                "it still counts what arrived, drawn on the screen, and reads as before: {at}"
+            );
+            assert!(
+                m["chip"].as_f64().unwrap_or(1.0) == 0.0,
+                "the following-live chip is not drawn under it: {at}"
+            );
+        }
+        // Held sideways too: the walk's full line reached 711 of 874 there (#s987).
+        // Laid out again at each turn of the phone before it is read: the window at its new width,
+        // the control at its right.
+        let laid_out = |tab: &headless_chrome::Tab, w: u32| {
+            harness::until(
+                tab,
+                &format!("innerWidth === {w} && document.documentElement.clientWidth === {w} && document.getElementById('newbadge').getBoundingClientRect().right > {w} - 40"),
+                "the page laid out at the phone's new width",
+                Duration::from_secs(10),
+                "innerWidth + ' ' + document.documentElement.clientWidth + ' ' + document.getElementById('newbadge').getBoundingClientRect().right",
+            );
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        harness::phone(&tab, 874, 402);
+        laid_out(&tab, 874);
+        let m = harness::probe(&tab, measure);
+        assert!(
+            m["on"] == true
+                && m["tapMiss"] == 0
+                && m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
+                && m["edge"].as_f64().unwrap_or(0.0) > 600.0
+                && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
+            "held sideways, it takes a finger's 44 points and draws nothing over the prose column, \
+             which a line mounted now reaches to within a letter and never passes: {m}"
+        );
+        harness::phone(&tab, 402, 874);
+        laid_out(&tab, 402);
+        // A finger on the part of its box nobody sees, left of what it draws.
+        let m = harness::probe(&tab, measure);
+        assert!(m["on"] == true, "back upright, the pill is still on: {m}");
+        harness::finger_tap(
+            &tab,
+            m["spare"].as_f64().unwrap_or(0.0),
+            m["y"].as_f64().unwrap_or(0.0),
+        );
+        harness::until(
+            &tab,
+            "!document.getElementById('newbadge').classList.contains('on') && document.scrollingElement.scrollHeight - innerHeight - scrollY < 4",
+            "a finger on the jump to go to the bottom",
+            Duration::from_secs(10),
+            "document.getElementById('newbadge').className + ' | ' + Math.round(document.scrollingElement.scrollHeight - innerHeight - scrollY)",
+        );
+    }
+    {
+        // A desktop window keeps the pill as it was: centred at the foot, its words drawn.
+        let (_browser, tab) = harness::chrome_tab();
+        harness::resize(&tab, 1280.0, 900.0);
+        load(&tab);
+        arrive(&tab, 12);
+        let m = harness::probe(&tab, measure);
+        assert!(
+            m["words"].as_str() == Some("↓ 3 new messages")
+                && (m["x"].as_f64().unwrap_or(0.0) - m["mid"].as_f64().unwrap_or(0.0)).abs() < 2.0,
+            "a desktop's pill draws its words, centred: {m}"
+        );
+    }
+    drop(server);
+}
+
 /// #342, the owner (iPhone, with a screenshot): "It stopped at the end (turn 141), but the turn badge
 /// said 8. After a while, the badge shows the right counts." A tail-first open draws the last few
 /// turns first; their NUMBERS are true from the first moment, and the phone's Turns icon counted

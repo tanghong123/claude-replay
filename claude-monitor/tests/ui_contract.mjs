@@ -4543,26 +4543,37 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   }
   // iOS scrolls the document by `innerHeight`, measured on iOS 27 at each hold: zoomed out below 1
   // (a page wider than the phone pinched back) 723 where the box is 714; zoomed in 237 where it is
-  // 292; the keyboard up sideways 223 (its visual viewport 3). A desktop's `innerHeight` holds a
-  // horizontal scrollbar the box does not. The box's height stays the frame's `clientHeight`, so the
-  // gaps and the follow verdicts read as before.
+  // 292; the keyboard up sideways 223 (its visual viewport 3); and with Safari's bars collapsed, 754
+  // where the box is 714 upright, 402 where it is 292 sideways (iPhone 17 Pro, #s987). A desktop's
+  // `innerHeight` holds a horizontal scrollbar the box does not, and Chrome's visual viewport does not
+  // (on the build box: box 742, visual viewport 742, `innerHeight` 757, the end the box's), so a
+  // visual viewport taller than the box is the window's own height. Where a scrollbar takes room (the
+  // window wider than the box, `bars` below) the box decides at scale 1 whatever the visual viewport
+  // says: a browser whose visual viewport held the scrollbar (a review's worry, #s767, unmeasured)
+  // would otherwise end the document a scrollbar short. The box's height stays the frame's
+  // `clientHeight`; the end the verdicts read is the nearer of the two (`endTop`, below).
   const savedDocument = globalThis.document, savedWindow = globalThis.window;
   try {
-    const page = { clientHeight: 714, scrollHeight: 179024, scrollTop: 178301 };
+    const page = { clientHeight: 714, clientWidth: 402, scrollHeight: 179024, scrollTop: 178301 };
     globalThis.document = { scrollingElement: page, documentElement: page };
-    for (const [box, seen, scale, inner, by, what] of [
+    for (const [box, seen, scale, inner, by, what, bars = false] of [
       [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1"],
+      [714, 722.67, 0.988, 723, 723, "iOS zoomed out below 1, its window wider than the box", true],
       [292, 237, 1.231, 237, 237, "iOS zoomed in"],
       [292, 3, 1.231, 223, 223, "iOS with the keyboard up, sideways"],
-      [714, 714, 1, 714, 714, "a desktop"],
-      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar"],
-      [714, 729, 1, 729, 714, "a visual viewport that holds the scrollbar, unzoomed"],
+      [714, 754, 1, 754, 754, "iOS with Safari's bars collapsed, upright (#s987)"],
+      [292, 402, 1, 402, 402, "iOS with Safari's bars collapsed, sideways (#s987)"],
+      [714, 714, 1, 714, 714, "iOS with Safari's bars shown"],
+      [714, 714, 1, 714, 714, "a desktop", true],
+      [714, 714, 1, 729, 714, "a desktop with a horizontal scrollbar", true],
+      [742, 742, 1, 757, 742, "Chrome with a horizontal scrollbar, measured (#s987)", true],
+      [714, 729, 1, 729, 714, "a visual viewport that holds the scrollbar where scrollbars take room", true],
       [714, 714.6, 0.999, 715, 714, "a fraction over the box"],
       [714, null, 1, 714, 714, "no visual viewport"],
       [714, 714, 1, 0, 714, "no innerHeight"],
     ]) {
       page.clientHeight = box;
-      globalThis.window = Object.assign({ innerHeight: inner }, seen == null ? {} : { visualViewport: { height: seen, scale } });
+      globalThis.window = Object.assign({ innerHeight: inner, innerWidth: bars ? 417 : 402 }, seen == null ? {} : { visualViewport: { height: seen, scale } });
       assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
       assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
     }
@@ -4571,6 +4582,43 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     globalThis.window = savedWindow;
   }
   console.log("#s767 a write never goes past the end cases passed");
+  // The end the verdicts read (#s987), on the iPhone's numbers: the bars collapsed upright, the
+  // document 71141 tall, the box 714, the window 754. The jump wrote the box's end, 70427; iOS stopped
+  // at 70387, its own, and the engine read a gap of 40 there, so the page stopped following and
+  // offered the jump again. Sideways, 45815 tall, 292 against 402: a gap of 110.
+  for (const [sh, box, inner, what] of [[71141, 714, 754, "upright"], [45815, 292, 402, "sideways"]]) {
+    let at = sh - inner;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => sh, clientHeight: () => box, viewportTop: () => 0, maxTop: () => sh - inner },
+    });
+    assert.equal(vw.gapToBottom(), 0, `at the true end the gap is none, ${what} (#s987)`);
+    assert.equal(vw.offsetOf({ source: "tail" }), sh - inner, `…and the tail is placed there, not at the box's end, ${what}`);
+    assert.equal(vw.endTop(), sh - inner, `…which is the end the verdicts read, ${what}`);
+    at = sh - inner - 30;
+    assert.equal(vw.gapToBottom(), 30, `above it the gap is the distance to it, ${what}`);
+  }
+  // Where the frame's end lies past the box's (#s767: iOS zoomed in, 237 against 292; the keyboard up
+  // sideways, 223), the box's end still decides, as it did.
+  for (const [inner, what] of [[237, "zoomed in"], [223, "the keyboard up"]]) {
+    const at = 179024 - 292;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => 179024, clientHeight: () => 292, viewportTop: () => 0, maxTop: () => 179024 - inner },
+    });
+    assert.equal(vw.gapToBottom(), 0, `at the box's end the gap is none, as before, iOS ${what}`);
+    assert.equal(vw.offsetOf({ source: "tail" }), 179024 - 292, `…and the tail is the box's end, as before, iOS ${what}`);
+  }
+  // An element frame's end is its box's, as it was; a page shorter than its box reads below zero, as it did.
+  {
+    let sh = 2000;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => 0, scrollHeight: () => sh, clientHeight: () => 400, viewportTop: () => 0, maxTop: () => Math.max(0, sh - 400) },
+    });
+    assert.equal(vw.gapToBottom(), 1600, "an element's gap is its box's, as before");
+    sh = 300;
+    assert.equal(vw.gapToBottom(), -100, "…and a page shorter than its box reads below zero, as before");
+    assert.equal(vw.offsetOf({ source: "tail" }), 0, "…its tail at the top");
+  }
+  console.log("#s987 the end the verdicts read cases passed");
 }
 
 // #132 steps 3-4: the reader owns the position while they are moving it, and a width change

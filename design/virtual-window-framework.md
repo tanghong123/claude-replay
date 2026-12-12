@@ -894,9 +894,18 @@ either way is the browser's own rounding of where that end is (iOS kept 178288 o
 178289), so nothing is written there. `maxTop` is `scrollHeight − clientHeight` on an
 element, but the document on iOS scrolls by `innerHeight`, measured on iOS 27: zoomed out below 1
 723px against the box's 714 (a write at the box's end went 9px past it), zoomed in 237 against
-292, and with the keyboard up sideways 223. A desktop's `innerHeight` holds a horizontal scrollbar
-the box does not, so the box's height, or the visual viewport's where that is taller, bounds it.
-`clientHeight` stays the box's, so the gaps, the tail and the follow verdicts read as they did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
+292, with the keyboard up sideways 223, and with Safari's bars collapsed 754 against 714 upright
+and 402 against 292 sideways (#s987). A desktop's `innerHeight` holds a horizontal scrollbar the box
+does not, so the box's height bounds it, or the visual viewport's where that is taller by more than
+a pixel: zoomed out below 1, or where no scrollbar takes room (the window no wider than the box), the
+browser's bars collapsed. Where one does take room the box decides at scale 1: Chrome's visual
+viewport holds no scrollbar (one on the document: box 742, visual viewport 742, `innerHeight` 757),
+and one that did would end the document a scrollbar short.
+`clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read the nearer
+of the two ends, `endTop()`: the box's, or the frame's where iOS ends the document first (#s987: with
+the bars collapsed the box's end lay 40px past any scroll, the page read a gap of 40 at the true end,
+stopped following and offered the jump to the end again). Where the frame's end lies past the box's
+(zoomed in, the keyboard up) the box's still decides, as it did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
 or the assignment; the frames' `scrollBy` goes, so the frame has one write and the "one
 `frame.scrollTo(` site" pin means what it says. The inventory also covers the write forms a grep for
 `scrollTo`/`scrollBy`/`scrollTop =` misses: `.scroll(`, `location.hash =` (the browser scrolls the

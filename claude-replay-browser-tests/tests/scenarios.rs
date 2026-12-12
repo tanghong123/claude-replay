@@ -508,21 +508,35 @@ fn open_with(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
 }
 
 fn open_page(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    open_page_as(surface, fx, port, extra, None)
+    open_page_as(surface, fx, port, extra, None, false)
+}
+
+/// `open`, with scrollbars that take room (`harness::classic_scrollbars`) from the first load: a
+/// Mac draws overlay scrollbars, which take none, so a case about the room they take would test
+/// nothing there.
+fn open_with_scrollbars(surface: Surface, fx: &Fixture, port: u16) -> Opened {
+    let opened = open_page_as(surface, fx, port, "", None, true);
+    watch_for_settle(&opened.tab);
+    opened
 }
 
 /// `open_page` on a phone of `phone`'s width and height, emulated before the first load: the app
-/// shell decides its phone layout (and stores its outline default) as it opens.
+/// shell decides its phone layout (and stores its outline default) as it opens. `scrollbars` gives
+/// the page scrollbars that take room, installed before its own scripts run.
 fn open_page_as(
     surface: Surface,
     fx: &Fixture,
     port: u16,
     extra: &str,
     phone: Option<(u32, u32)>,
+    scrollbars: bool,
 ) -> Opened {
     let (browser, tab) = harness::chrome_tab();
     if let Some((w, h)) = phone {
         harness::phone(&tab, w, h);
+    }
+    if scrollbars {
+        harness::classic_scrollbars(&tab);
     }
     harness::track_idle(&tab);
     match surface {
@@ -1336,7 +1350,7 @@ fn scenario_the_control_to_the_top_on_a_desktop(
 
 /// A page opened on an upright phone (390 by 844), emulated before its first load.
 fn open_phone(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)));
+    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)), false);
     watch_for_settle(&opened.tab);
     opened
 }
@@ -28405,4 +28419,68 @@ fn answer_speed_queue_dequeue_replaces_stale_card() {
             "no stale-card exception or resync loop"
         );
     }
+}
+
+// ── scenario: the document's end where scrollbars take room (#s987) ───────────────────────────
+
+/// The classic page's end as the engine reads it and as the browser lets the document go: the gap by
+/// the box, the window's and the visual viewport's heights, whether the page follows and whether the
+/// jump to the end is offered.
+const CLASSIC_END: &str = "(function(){ var s = document.scrollingElement || document.documentElement, b = document.getElementById('newbadge'); return { gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), box: s.clientHeight, inner: innerHeight, seen: visualViewport ? Math.round(visualViewport.height) : null, top: Math.round(s.scrollTop), following: document.body.classList.contains('following'), offered: !!b && b.classList.contains('on') }; })()";
+
+/// #s987's guard where scrollbars take room. The document frame reads a visual viewport taller than
+/// the box as the window's own height (iOS with Safari's bars collapsed scrolls the document by it),
+/// but only where no scrollbar takes room, and Chrome's visual viewport holds none where
+/// `innerHeight` does. With a horizontal scrollbar on the document the jump to the end must reach
+/// the box's end, the true one here, and the page follow: an end read from the window's height
+/// would sit the bar's height short of the true one and the jump would stop there (a mutant that
+/// ends the document by `innerHeight` fails here). The scrollbars are Linux's on every machine, as a
+/// Mac's overlay ones take no room.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
+    let _serial = serial();
+    let fx = fixture("scenario-document-end-scrollbar", 30);
+    let page = open_with_scrollbars(Surface::Classic, &fx, 0);
+    let tab = &page.tab;
+    harness::eval(tab, "(function(){ var d = document.createElement('div'); d.style.cssText = 'width:4000px;height:1px'; document.body.appendChild(d); return 1; })()");
+    settle();
+    let wide = probe(tab, CLASSIC_END);
+    let width = probe(tab, "(function(){ return { innerW: innerWidth, boxW: (document.scrollingElement || document.documentElement).clientWidth }; })()");
+    assert!(
+        wide["inner"].as_f64().unwrap_or(0.0) > wide["box"].as_f64().unwrap_or(f64::NAN) + 4.0
+            && wide["seen"] == wide["box"]
+            && width["innerW"].as_f64().unwrap_or(0.0) > width["boxW"].as_f64().unwrap_or(f64::NAN) + 1.0,
+        "the premise: the document's scrollbars take room (the window wider than the box), its horizontal one in the window's height and not in the box's or the visual viewport's: {wide} {width}"
+    );
+    scroll_by(tab, Surface::Classic, -2400);
+    settle();
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.offered && !e.following && e.gap > 600; }})()"),
+        "the reader up the session, the jump to the end offered",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    let at = probe(tab, "(function(){ var r = document.getElementById('newbadge').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+    tab.click_point(headless_chrome::browser::tab::point::Point {
+        x: at["x"].as_f64().unwrap_or(0.0),
+        y: at["y"].as_f64().unwrap_or(0.0),
+    })
+    .expect("a press on the jump to the end");
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.gap <= 1 && e.following && !e.offered; }})()"),
+        "the jump at the true end, the page following",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    settle();
+    let end = probe(tab, CLASSIC_END);
+    assert!(
+        end["gap"].as_f64().unwrap_or(f64::NAN) <= 1.0
+            && end["following"] == true
+            && end["offered"] == false,
+        "the page stays at the true end, following: {end}"
+    );
 }
