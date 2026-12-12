@@ -1407,10 +1407,16 @@ class VirtualWindow {
    *  event is compared against (#156). Public, because a page can move the view on the reader's
    *  behalf where no input event of its own fires — the classic page's drag-select auto-scroll
    *  runs on a 16ms timer while the pointer rests in the band, and without this stamp the engine
-   *  reads each of those scrolls as displacement and, while pinned, heals it straight back. */
+   *  reads each of those scrolls as displacement and, while pinned, heals it straight back.
+   *
+   *  The window a later scroll event is read in runs from the input's stamp or from when the page
+   *  heard it, whichever is later (#s1030). Behind a busy main thread an input is heard well after
+   *  its stamp, and what it scrolls once heard (a key's own scroll, a page's handler) is stamped
+   *  then: read against the input's own stamp, a touch heard 300ms late made a scroll up from the
+   *  followed end that read as no move of the reader's, healed back to the end once they rested. */
   markIntent(stamp, moves = true) {
     this.lastUserInput = performance.now();
-    this.lastInputStamp = stamp || performance.now();
+    this.lastInputStamp = Math.max(stamp || 0, this.lastUserInput);
     if (moves) this.lastMoveInput = this.lastUserInput;
     // The reader touched something: whatever the engine last wrote, the next scroll event is theirs,
     // and a landing they asked for is theirs to leave (§4.10). Where it last put the offset stays its

@@ -1422,6 +1422,17 @@ fn touch_event(
     kind: headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption,
     fingers: &[(f64, f64, f64)],
 ) {
+    touch_event_stamped(tab, kind, fingers, None);
+}
+
+/// `touch_event` with the event's own stamp `ago` before now: the page hears the touch as one that
+/// waited that long behind a busy main thread (#s1030).
+fn touch_event_stamped(
+    tab: &headless_chrome::Tab,
+    kind: headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption,
+    fingers: &[(f64, f64, f64)],
+    ago: Option<Duration>,
+) {
     use headless_chrome::protocol::cdp::Input::{
         DispatchTouchEvent, DispatchTouchEventTypeOption as Kind, TouchPoint,
     };
@@ -1444,11 +1455,17 @@ fn touch_event(
             id: Some(id),
         })
         .collect();
+    let timestamp = ago.map(|ago| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is past the epoch");
+        now.saturating_sub(ago).as_secs_f64()
+    });
     tab.call_method(DispatchTouchEvent {
         Type: kind,
         touch_points,
         modifiers: None,
-        timestamp: None,
+        timestamp,
     })
     .expect("a touch event");
 }
@@ -1457,7 +1474,9 @@ fn touch_event(
 /// `kind` touch event that carries `fingers` touches. The scroll is made inside the input's own
 /// dispatch, so no round trip to the browser sits between the reader's input and the scroll its
 /// gesture makes, and a slow runner cannot push the scroll out of the intent window (300ms on the
-/// classic page): the case is read the same on every machine.
+/// classic page): the case is read the same on every machine. The window runs from when the page
+/// hears the input (#s1030): a runner that delivers the touch well after its stamp, as CI's once
+/// did, read the scroll as no move of the reader's before then.
 fn scroll_on_next_touch(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -1597,6 +1616,83 @@ fn app_shell_a_pinch_at_the_end_does_not_follow() {
     let fx = fixture("scenario-pinch-end-app", 12);
     let page = open_phone(Surface::AppShell, &fx, 3989, "trace=viewport");
     scenario_a_pinch_at_the_end_does_not_follow(&page.tab, Surface::AppShell);
+}
+
+// ── scenario: a scroll up the page hears late leaves the end (#s1030) ──────────────────────────
+
+/// How long the touch waits, by its own stamp, before the page hears it: past the 300ms intent window.
+const HEARD_LATE: Duration = Duration::from_millis(600);
+
+/// #s1030: a touch the page hears late, behind a busy main thread, still makes the next scroll the
+/// reader's. On CI the pinch case's first step, one finger's scroll up from the followed end, stayed
+/// following and was put back at the end once the reader rested: the touch's own stamp was over the
+/// 300ms intent window older than the scroll it made, so the scroll read as no move of the reader's,
+/// to be healed. The scroll a touch or a key makes comes once the page has heard it (a key's own
+/// scroll, a page's handler, the case's), so the window runs from then. The touch here carries a stamp
+/// `HEARD_LATE` old, as a busy runner or a slow phone delivers it, and scrolls up 400px as it lands.
+fn scenario_a_scroll_up_heard_late_leaves_the_end(tab: &headless_chrome::Tab, surface: Surface) {
+    use headless_chrome::protocol::cdp::Input::DispatchTouchEventTypeOption as Kind;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(is_following(tab, surface), "{surface:?}: the open follows the end");
+    eval(
+        tab,
+        "(function(){ addEventListener('touchstart', function h(e) { removeEventListener('touchstart', h, true); window.__heardLate = Math.round(performance.now() - e.timeStamp); }, true); return 'ok'; })()",
+    );
+    scroll_on_next_touch(
+        tab,
+        surface,
+        "touchstart",
+        1,
+        "s.scrollHeight - s.clientHeight - 400",
+    );
+    touch_event_stamped(tab, Kind::TouchStart, &[(195.0, 420.0, 0.0)], Some(HEARD_LATE));
+    touch_event(tab, Kind::TouchEnd, &[]);
+    settle();
+    // Past the intent window, where a tail that waited for rest is placed.
+    std::thread::sleep(Duration::from_millis(700));
+    settle();
+    let late = eval(tab, "window.__heardLate").as_i64().unwrap_or(-1);
+    assert!(
+        late >= 400,
+        "{surface:?}: the page hears the touch late by its own stamp (heard {late}ms after it)"
+    );
+    let gap = eval(
+        tab,
+        &format!(
+            "(function(){{ var s = {}; return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); }})()",
+            surface.scroller()
+        ),
+    )
+    .as_i64()
+    .unwrap_or(-1);
+    assert!(
+        !is_following(tab, surface) && gap >= 300,
+        "{surface:?}: a scroll up the page heard {late}ms late leaves the end and stays where it went \
+         (following {}, {gap}px above the end): {}",
+        is_following(tab, surface),
+        scroll_trace(tab, 12)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_scroll_up_heard_late_leaves_the_end() {
+    let _serial = serial();
+    let fx = fixture("scenario-heard-late-classic", 12);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
+    let _serial = serial();
+    let fx = fixture("scenario-heard-late-app", 12);
+    let page = open_phone(Surface::AppShell, &fx, 3990, "trace=viewport");
+    scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::AppShell);
 }
 
 // ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────

@@ -186,6 +186,14 @@ steps; the page lost 31px). Where the placement leaves the offset at such a clam
 takes it as an offset the engine wrote (`ownOffset`), so its event is heard as the engine's own
 (`ownScroll`). `classic_page_a_code_size_steps_clamp_onto_the_end_is_no_follow` holds it, and its
 app-shell twin, where the lines keep their pitch, holds following off across the same steps.
+**An input heard late still owns the scroll it makes (#s1030).** The 300ms window runs from the
+input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
+thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a
+page's handler) is stamped then. On CI the pinch case's first step, a scroll up from the followed end
+made in the touch's handler, came 300ms past the touch's stamp: it read as no move of the reader's
+(`heal`), the tail waited for rest, and the reader was put back at the end. The scroll event's own
+stamp is still what is read against the window (#156: a scroll handler that runs late).
+`a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
