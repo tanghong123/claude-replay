@@ -508,21 +508,35 @@ fn open_with(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
 }
 
 fn open_page(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    open_page_as(surface, fx, port, extra, None)
+    open_page_as(surface, fx, port, extra, None, false)
+}
+
+/// `open`, with scrollbars that take room (`harness::classic_scrollbars`) from the first load: a
+/// Mac draws overlay scrollbars, which take none, so a case about the room they take would test
+/// nothing there.
+fn open_with_scrollbars(surface: Surface, fx: &Fixture, port: u16) -> Opened {
+    let opened = open_page_as(surface, fx, port, "", None, true);
+    watch_for_settle(&opened.tab);
+    opened
 }
 
 /// `open_page` on a phone of `phone`'s width and height, emulated before the first load: the app
-/// shell decides its phone layout (and stores its outline default) as it opens.
+/// shell decides its phone layout (and stores its outline default) as it opens. `scrollbars` gives
+/// the page scrollbars that take room, installed before its own scripts run.
 fn open_page_as(
     surface: Surface,
     fx: &Fixture,
     port: u16,
     extra: &str,
     phone: Option<(u32, u32)>,
+    scrollbars: bool,
 ) -> Opened {
     let (browser, tab) = harness::chrome_tab();
     if let Some((w, h)) = phone {
         harness::phone(&tab, w, h);
+    }
+    if scrollbars {
+        harness::classic_scrollbars(&tab);
     }
     harness::track_idle(&tab);
     match surface {
@@ -1318,7 +1332,7 @@ fn scenario_the_control_to_the_top_on_a_desktop(
 
 /// A page opened on an upright phone (390 by 844), emulated before its first load.
 fn open_phone(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)));
+    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)), false);
     watch_for_settle(&opened.tab);
     opened
 }
@@ -27029,13 +27043,14 @@ const CLASSIC_END: &str = "(function(){ var s = document.scrollingElement || doc
 /// `innerHeight` does. With a horizontal scrollbar on the document the jump to the end must reach
 /// the box's end, the true one here, and the page follow: an end read from the window's height
 /// would sit the bar's height short of the true one and the jump would stop there (a mutant that
-/// ends the document by `innerHeight` fails here).
+/// ends the document by `innerHeight` fails here). The scrollbars are Linux's on every machine, as a
+/// Mac's overlay ones take no room.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
     let _serial = serial();
     let fx = fixture("scenario-document-end-scrollbar", 30);
-    let page = open(Surface::Classic, &fx, 0);
+    let page = open_with_scrollbars(Surface::Classic, &fx, 0);
     let tab = &page.tab;
     harness::eval(tab, "(function(){ var d = document.createElement('div'); d.style.cssText = 'width:4000px;height:1px'; document.body.appendChild(d); return 1; })()");
     settle();
