@@ -169,6 +169,20 @@ inside the pinch's first two-finger `touchmove`, so the scroll is read against t
 runner. Two walk lessons: a rig's spread can keep its first finger's stale `timeStamp`, so the page
 does not count it as the reader's (10 of 21 there); and rects are relative to the visual viewport,
 so a pinch's focal point can leave a hit off screen while the page holds it exactly.
+**Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
+had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
+714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns
+later the view sat 511px short of the document's end and every turn moved it by what the zoom hid
+(296 to 513px over the runs). `endTop` now answers the furthest offset where the frame says it is
+zoomed in (`documentFrame`'s `zoomedIn`, the visual viewport's scale over 1). So the tail is placed
+at the document's end, a follower's move up from it lets go as at scale 1 (read against the box's
+end it was the rubber band and kept following), and a follower's spread away from the end lets go,
+so the next turn leaves the view where the reader zoomed. A spread at the foot keeps the view on
+the document's end and keeps following. With the keyboard up the box's end still decides:
+`innerHeight` follows the finger there through a drag (714, 640, 464, 279 in the walk's run d), and
+following there was found whole. A desktop's pinch zoom keeps `innerHeight` the window's, so its end
+stays the box's, and an element frame has no `zoomedIn`. Headless Chrome cannot zoom, so the node
+contract holds it with the walk's numbers and the Simulator walk accepts it.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is

@@ -135,8 +135,10 @@ Three things are the reader's, and only the reader's:
   the box's end (#s989): zoomed in on iOS the document scrolls past the box's end, and a spread at the
   end of a session moved the offset 119px past it while the visual viewport stayed 80px short of the
   document's end (iPhone 17 Pro, 1.79). Read against the box's end, the finger that spread acquired
-  the end and the next turn carried a search hit held there off the top. A follower's gaps still read
-  the box's end, which the tail writes, and so do the commanded moves above (a turn step, a jump).
+  the end and the next turn carried a search hit held there off the top. A follower's gaps, which the
+  tail writes, and the commanded moves above (a turn step, a jump) read `endTop()`: zoomed in, that is
+  the furthest end too (#s995), so the tail keeps a follower on the document's end; with the keyboard
+  up it is the box's.
   Nor does a PINCH acquire the end, wherever it leaves the offset (`pinching`, `pinchAfter`, #s989):
   with the fingers at the foot of the screen the zoomed view stays on the document's end, and the
   Simulator walk's spread there read 1px short of the furthest end on its first scroll (scale 1.057).
@@ -904,8 +906,11 @@ and one that did would end the document a scrollbar short.
 `clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read the nearer
 of the two ends, `endTop()`: the box's, or the frame's where iOS ends the document first (#s987: with
 the bars collapsed the box's end lay 40px past any scroll, the page read a gap of 40 at the true end,
-stopped following and offered the jump to the end again). Where the frame's end lies past the box's
-(zoomed in, the keyboard up) the box's still decides, as it did. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
+stopped following and offered the jump to the end again). Where the frame's end lies past the box's,
+zoomed in (the frame's `zoomedIn`, the visual viewport's scale over 1) the frame's end decides too
+(#s995: at 3.714 the box's end left a follower 511px short of the document's end, and each turn moved
+the view by that much); with the keyboard up the box's still decides, as it did, since `innerHeight`
+there follows the finger through a drag. `frame.scrollTo(y, smooth)` is the one seam: `el.scrollTo({top, behavior: "smooth"})`
 or the assignment; the frames' `scrollBy` goes, so the frame has one write and the "one
 `frame.scrollTo(` site" pin means what it says. The inventory also covers the write forms a grep for
 `scrollTo`/`scrollBy`/`scrollTop =` misses: `.scroll(`, `location.hash =` (the browser scrolls the
