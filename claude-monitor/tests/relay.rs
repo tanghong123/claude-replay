@@ -57,6 +57,14 @@ fn write_script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// remote-run's tag, when this test runs under it (#s1006). remote-run stops what a run leaves behind
+/// by its process group, then by this tag in a process's environment. A stand-in started with a
+/// cleared environment keeps the tag, so a test killed before its guards run leaves nothing on the
+/// build box: `script` gives the pane's agent a session of its own, outside the run's group.
+fn remote_run_tag() -> Option<(&'static str, std::ffi::OsString)> {
+    std::env::var_os("REMOTE_RUN_TAG").map(|tag| ("REMOTE_RUN_TAG", tag))
+}
+
 /// A system binary copied under another name, signed again on macOS so it runs.
 fn copy_binary(from: &str, to: &Path) {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -224,6 +232,7 @@ impl World {
         }
         let mux = mux
             .env_clear()
+            .envs(remote_run_tag())
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", dir.join("home"))
             .env("HERDR_PANE_ID", "w1:p2")
@@ -332,6 +341,7 @@ impl World {
             .arg("--bg-spare")
             .arg(self.dir.join("spare.claim.sock"))
             .env_clear()
+            .envs(remote_run_tag())
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.dir.join("home"))
             .env("HERDR_PANE_ID", "w1:p2")
