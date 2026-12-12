@@ -533,6 +533,9 @@ class VirtualWindow {
     this.recentWrites = [];
     this.latestHeard = false;
     this.echoAfterInput = null;
+    // Where the offset stood before a clamp the engine took as its own (`ownOffset`, `{ top, at }`),
+    // which iOS may report once more after the clamp's own event (#s1013, `clampEcho`); null otherwise.
+    this.clampedFrom = null;
     // The end as it stood while a scroll event last read the view PAST it (a touch pulling past the
     // end, a fling's bounce), the lowest such end of that stretch; null otherwise. A move up that stays
     // at or below it is the rubber band springing back, not the reader leaving the end (#s524): a turn
@@ -1387,14 +1390,34 @@ class VirtualWindow {
   forgetWrites() {
     this.wrote = null;
     this.recentWrites = [];
+    this.clampedFrom = null;
   }
 
   /** Take `top` as an offset the engine wrote, so the scroll event reporting it is heard as its own
-   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). */
-  ownOffset(top) {
+   *  (`ownScroll`): a clamp a relayout made that the transaction kept (#s1004, `transact`). `from` is
+   *  where the offset stood before the clamp, which iOS may report once more (#s1013, `clampEcho`). */
+  ownOffset(top, from = null) {
+    const now = performance.now();
     this.wrote = top;
-    this.recentWrites = [{ top, at: performance.now() }];
+    this.recentWrites = [{ top, at: now }];
     this.latestHeard = false;
+    this.clampedFrom = from != null && Math.abs(from - top) > 1 ? { top: from, at: now } : null;
+  }
+
+  /** Is `top` iOS reporting the offset from before a clamp the engine took as its own (`ownOffset`,
+   *  #s1013)? A tap on a block's A− near the end shrank the page, the browser clamped the offset onto
+   *  the end, and the engine heard the clamp's event as its own; then Safari sent one more event, 16ms
+   *  later, reading the offset from before the clamp, 16px past the new end, as the page sprang back,
+   *  and the next one was at the clamp again (the iPhone walk's traces, 5 of 5). Read as the reader's
+   *  inside the tap's input window, that event acquired the end. Only at that offset, within `ECHO_MS`
+   *  of the clamp on the event's stamp and on the handler's clock, and never in a drag. Any input
+   *  since forgets it (`markIntent`), and so does an event that is no echo (`onScroll`): a reader who
+   *  scrolls or pulls past the end is heard as before. */
+  clampEcho(top, at = performance.now()) {
+    const clamp = this.clampedFrom;
+    if (!clamp || this.dragging) return false;
+    if (at - clamp.at > ECHO_MS || performance.now() - clamp.at > ECHO_MS) return false;
+    return Math.abs(top - clamp.top) <= 1;
   }
 
   /** Is `top` the browser still on its way to the engine's latest instant write, by an earlier one
@@ -1414,10 +1437,11 @@ class VirtualWindow {
   }
 
   /** The offset as the reader's position counts it: the engine's latest instant write while the
-   *  browser echoes an earlier one (#s568), else the offset as it is. */
+   *  browser echoes an earlier one (#s568) or the offset from before a clamp it took as its own
+   *  (#s1013), else the offset as it is. */
   readTop() {
     const top = this.frame.scrollTop();
-    return this.echoOf(top) ? this.wrote : top;
+    return this.echoOf(top) || this.clampEcho(top) ? this.wrote : top;
   }
 
   /** Is a scroll event at `top` the engine's own? An instant write is one offset; a smooth one is
@@ -2287,8 +2311,9 @@ class VirtualWindow {
       // the placement left where it is: the scroll event reporting it comes after this transaction,
       // inside the input window of the key or tap that changed the layout, and read as the reader's
       // it acquired the end for a reader not following (#s1004: a code-size step 20px short of the
-      // end). The transaction placed the reader at that offset, so its event is the engine's own.
-      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop);
+      // end). The transaction placed the reader at that offset, so its event is the engine's own. Where
+      // the offset stood before the clamp goes with it: iOS may report that once more (#s1013).
+      if (shown && across && !drift && this.wrote == null && Math.abs(this.frame.scrollTop() - startTop) <= 1) this.ownOffset(startTop, startTop - moved);
       this.syncPosition(placed === "placed" && !drift && !smooth ? p0 : null);
       if (shown) this.check(cause, p0, placed, mounted, drift, following0);
       if (returning) this.wasHidden = false;
@@ -2728,6 +2753,12 @@ class VirtualWindow {
     // what comes after it is the reader's.
     if (this.echoesAfterInput(top, event && event.timeStamp ? event.timeStamp : performance.now())) {
       this.trace("scroll:echo", { top: Math.round(top), afterInput: true });
+      return;
+    }
+    // The offset from before a clamp the engine took as its own, reported once more after the clamp's
+    // own event (#s1013, `clampEcho`): nothing to classify and no belief to move.
+    if (this.clampEcho(top, event && event.timeStamp ? event.timeStamp : performance.now())) {
+      this.trace("scroll:echo", { top: Math.round(top), clamp: true });
       return;
     }
     this.echoAfterInput = null;

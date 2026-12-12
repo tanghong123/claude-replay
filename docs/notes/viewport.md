@@ -188,6 +188,17 @@ following came on every time. A size step alone is now written on the mounted bl
 `stepBlockSize` is; a wrap toggle still re-renders. The page-wide keys still remeasure, which left
 following off there already. `…_a_blocks_own_size_step_onto_the_end_is_no_follow` holds the key and
 two clicks, on both pages, each step asserted to take more off the page than lay below the view.
+On an iPhone the clamp's own event is not the last (#s1013, the walk of land21 in Safari): after a
+tap on a block's A−, the engine heard the clamp as its own, then one more event 16ms later read the
+offset from before the clamp, 16px past the new end as the page sprang back, and the next was at the
+clamp again, 5 of 5. Read as the reader's inside the tap's window, it acquired the end. The size keys
+showed no such event. `ownOffset` keeps where the offset stood before the clamp, and an event there,
+within `ECHO_MS` of the clamp and before any input, is an echo (`clampEcho`, trace `scroll:echo` with
+`clamp`), as is the offset a transaction reads then (`readTop`). Chrome does not sit past the end,
+so `…_a_late_event_at_the_offset_before_a_clamp_is_no_follow` reports that event as iOS did: on the
+clamp's own scroll event a listener makes the scroller's `scrollTop` read the old offset for one
+event, then the real one again, and the case asserts from the trace that the event came inside the
+click's input window. It stands in for the device; the walk is the check.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
