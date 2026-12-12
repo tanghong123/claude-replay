@@ -3918,6 +3918,23 @@ function setCodeOverride(key, patch) {
   // and re-anchor the reader for no visible reason — #173's other half, in miniature.
   const after = effectiveCode(key);
   if (after.size === before.size && after.wrap === before.wrap) return;
+  // A size step alone is written on the mounted block, as the markup writes it, and then heard as
+  // the classic page hears its own (`stepBlockSize`): the engine's `sizeStepped` keeps the reader's
+  // share of the record at its new height, and takes the browser's pull onto the end as the page
+  // got shorter for no move of theirs (#s1011). Re-rendered inside a transaction instead, the pull
+  // came after the transaction had read the offset, its scroll event fell in the click's input
+  // window, and with wrapping on, 20px short of the end, every A− switched following on.
+  if (after.wrap === before.wrap) {
+    const size = codeOverride(key)?.size;
+    for (const lines of viewport.window.querySelectorAll("[data-code-record]")) {
+      if (lines.dataset.codeRecord !== key) continue;
+      if (Number.isFinite(size)) lines.style.setProperty("--code-size", `${size}px`);
+      else lines.style.removeProperty("--code-size");
+    }
+    paintCodeBars();
+    viewport.sizeStepped();
+    return;
+  }
   // The override rides the MARKUP (view-model's `codeRows`), so re-rendering the mounted window
   // is what applies it: `render` rebuilds every mounted unit from the current state, measures
   // them and holds the reader's anchor — the same call a fold uses, and for the same reason.
