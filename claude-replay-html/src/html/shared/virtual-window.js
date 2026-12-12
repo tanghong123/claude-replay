@@ -833,8 +833,9 @@ class VirtualWindow {
    *  put them there. A landing held by a row takes the row's height too (#s1002), so the share of the
    *  row above the view is kept as well: a search hit revealed 2800px into a long Read output, held
    *  on the row's top line, rose 110px as a smaller code size shrank the lines above it. The `top` its
-   *  item lands at once the row is gone is that row's line, not a share of the item, and is kept. A
-   *  position read at the new layout, or one with no height (a landing not yet placed, a model
+   *  item lands at once the row is gone is that row's line, not a share of the item, and is kept
+   *  while `itemTop` stands; once `readLanding` reads the item as holding it, that is the item's own
+   *  top and is scaled as any. A position read at the new layout, or one with no height (a landing not yet placed, a model
    *  position), is returned as it is. */
   rescaled(position) {
     if (position.source !== "anchor") return position;

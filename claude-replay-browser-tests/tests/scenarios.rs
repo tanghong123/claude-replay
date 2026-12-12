@@ -6805,9 +6805,9 @@ fn search_size_fixture(name: &str) -> Fixture {
 }
 
 /// #s1002, from the review of #s982: a search hit landed deep in a long Read output is held by the
-/// output's row, whose top sits some 2800px above the view, and that landing took no height. The
+/// output's row, whose top sits some 2700px above the view, and that landing took no height. The
 /// minus key that follows releases the hold, and the code-size step kept the row's top on its
-/// line, so the hit rose by what the lines above it lost (about 140px on the classic page). The
+/// line, so the hit rose by what the lines above it lost (from 120px to 9px on the classic page). The
 /// landing now takes its row's height once placed, and the step keeps the share of the row above
 /// the view, as it does for a place the reader scrolled to. The hit then moves by its own line's
 /// share of the change, `line × (1 − now/then)`, a few pixels at the page's line: keeping the line
