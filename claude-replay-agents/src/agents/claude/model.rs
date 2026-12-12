@@ -10560,6 +10560,183 @@ mod tests {
         );
     }
 
+    /// #s993 (Hong's choice on #s994): every Claude call carries its time, read from its record's
+    /// `timestamp` and its result record's, wall-clock (a wait for a permission prompt included),
+    /// as a Codex call carries the duration its rollout records. Held on the streaming path and
+    /// on the frozen reference alike. Each case's calls are Bash commands named by their command.
+    #[test]
+    fn a_claude_call_carries_its_time_from_its_result() {
+        fn timed(jsonl: &str) -> Vec<(String, Option<ToolDuration>)> {
+            fn walk(blocks: &[Block], out: &mut Vec<(String, Option<ToolDuration>)>) {
+                for b in blocks {
+                    match b {
+                        Block::ToolUse {
+                            target, execution, ..
+                        } => out.push((target.clone(), execution.and_then(|e| e.duration))),
+                        Block::Thinking { tools, .. } => walk(tools, out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut streamed = Vec::new();
+            walk(
+                &replay(&tokenize(jsonl.lines()), &mut Vec::new(), &CLAUDE_SHAPING),
+                &mut streamed,
+            );
+            let mut reference = Vec::new();
+            walk(&parse_main(jsonl.lines(), &mut Vec::new()), &mut reference);
+            assert_eq!(streamed, reference, "both paths agree for:\n{jsonl}");
+            streamed
+        }
+        let call = |id: &str, at: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": "Bash",
+                "input": {"command": id}}]}})
+            .to_string()
+        };
+        let result = |id: &str, at: &str| {
+            serde_json::json!({"type": "user", "timestamp": at, "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}})
+            .to_string()
+        };
+        let secs = |secs: u64, nanos: u32| Some(ToolDuration { secs, nanos });
+        let prompt = r#"{"type":"user","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"count the terns"}}"#;
+
+        // A call and its result 754 s apart, and one 1.2 s apart (whole milliseconds, not the
+        // float difference of two epoch times).
+        let lines = [
+            prompt.to_string(),
+            call("long", "2026-12-11T10:00:00.000Z"),
+            result("long", "2026-12-11T10:12:34.000Z"),
+            call("short", "2026-12-11T10:13:00.300Z"),
+            result("short", "2026-12-11T10:13:01.500Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("long".to_string(), secs(754, 0)),
+                ("short".to_string(), secs(1, 200_000_000)),
+            ]
+        );
+
+        // Parallel calls: one reply's calls are written one record each, and each pairs with its
+        // own result, whatever order the results come back in.
+        let lines = [
+            prompt.to_string(),
+            call("p1", "2026-12-11T10:00:00.000Z"),
+            call("p2", "2026-12-11T10:00:00.100Z"),
+            result("p2", "2026-12-11T10:00:03.100Z"),
+            result("p1", "2026-12-11T10:00:05.250Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("p1".to_string(), secs(5, 250_000_000)),
+                ("p2".to_string(), secs(3, 0)),
+            ]
+        );
+
+        // The client's request log repeats a call's id, with no timestamp: it pairs nothing and
+        // changes nothing.
+        let blob_call = r#"{"type":"api-request-blob","sessionId":"s","hash":"h1","message":{"role":"assistant","content":[{"type":"tool_use","id":"long","name":"Bash","input":{"command":"long"}}]}}"#;
+        let blob_result = r#"{"type":"api-request-blob","sessionId":"s","hash":"h2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"long","content":"ok"}]}}"#;
+        let lines = [
+            prompt.to_string(),
+            call("long", "2026-12-11T10:00:00.000Z"),
+            blob_call.to_string(),
+            blob_result.to_string(),
+            result("long", "2026-12-11T10:12:34.000Z"),
+            blob_call.to_string(),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![("long".to_string(), secs(754, 0))]
+        );
+
+        // No time: a call with no result yet, a result stamped before its call, a result with no
+        // timestamp, and a call and result in one record (a server-side consult's is so written,
+        // and a zero interval says nothing).
+        let untimed = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"bare","content":"ok"}]}}"#;
+        let lines = [
+            prompt.to_string(),
+            call("back", "2026-12-11T10:00:10.000Z"),
+            result("back", "2026-12-11T10:00:05.000Z"),
+            call("bare", "2026-12-11T10:00:20.000Z"),
+            untimed.to_string(),
+            call("same", "2026-12-11T10:00:30.000Z"),
+            result("same", "2026-12-11T10:00:30.000Z"),
+            call("open", "2026-12-11T10:00:40.000Z"),
+        ];
+        assert_eq!(
+            timed(&lines.join("\n")),
+            vec![
+                ("back".to_string(), None),
+                ("bare".to_string(), None),
+                ("same".to_string(), None),
+                ("open".to_string(), None),
+            ]
+        );
+        let consult = r#"{"type":"assistant","timestamp":"2026-12-11T10:00:50.000Z","message":{"role":"assistant","content":[{"type":"server_tool_use","id":"srv_1","name":"advisor","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv_1","content":{"type":"advisor_redacted_result","encrypted_content":"AAAA"}}]}}"#;
+        let blocks = replay(
+            &tokenize([prompt, consult].into_iter()),
+            &mut Vec::new(),
+            &CLAUDE_SHAPING,
+        );
+        let mut consults = Vec::new();
+        for b in &blocks {
+            match b {
+                Block::ToolUse { execution, .. } => consults.push(*execution),
+                Block::Thinking { tools, .. } => {
+                    for t in tools {
+                        if let Block::ToolUse { execution, .. } = t {
+                            consults.push(*execution);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(consults, vec![None], "{blocks:?}");
+    }
+
+    /// #s993: the time is Claude's alone. The QoderWork family reads Claude's format but was not
+    /// part of the choice, so a call of theirs carries no time from its timestamps.
+    #[test]
+    fn the_qoderwork_family_s_calls_carry_no_time_from_their_timestamps() {
+        let jsonl = concat!(
+            r#"{"type":"user","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#,
+            "\n",
+            r#"{"type":"user","timestamp":"2026-12-11T10:12:34.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"The file /w/tern.rs has been updated."}]}}"#,
+            "\n",
+        );
+        let edit = |adapter: &dyn TranscriptAdapter| {
+            replay(&tokenize(jsonl.lines()), &mut Vec::new(), adapter.shaping())
+                .into_iter()
+                .find_map(|b| match b {
+                    Block::ToolUse { execution, .. } => Some(execution),
+                    _ => None,
+                })
+                .expect("the edit")
+        };
+        assert_eq!(
+            edit(&crate::adapters::ClaudeAdapter).and_then(|e| e.duration),
+            Some(ToolDuration {
+                secs: 754,
+                nanos: 0
+            }),
+            "Claude's own"
+        );
+        for family in [
+            &crate::adapters::QoderAdapter as &dyn TranscriptAdapter,
+            &crate::adapters::QoderWorkAdapter,
+            &crate::adapters::QwenworkAdapter,
+        ] {
+            assert_eq!(edit(family), None, "{:?}'s", family.agent());
+        }
+    }
+
     /// #s805 (Hong's choice on #s804): a SendMessage whose result says `success: false` is a
     /// failed call, though its tool_result is not marked `is_error`: from the record's
     /// `toolUseResult`, or from the receipt JSON its text is when there is none, the 2.1.333
