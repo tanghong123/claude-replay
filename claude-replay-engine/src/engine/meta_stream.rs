@@ -619,7 +619,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// (client 2.1.345), the text the model was sent, draws that text on its result line, and inside
 /// a withdrawn or stopped reply's mark, in place of its `content` (Hong's choice on #s998). A v132
 /// fold draws `content`, one sentence short on the nudge after a background task's update.
-pub const FOLD_VERSION: u16 = 133;
+///
+/// v134: #s993 — a Claude call carries its time (`ToolExecution::duration`), read from its
+/// record's timestamp and its result record's (`Shaping::time_call`). A v133 fold holds no time on
+/// any Claude call.
+pub const FOLD_VERSION: u16 = 134;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
