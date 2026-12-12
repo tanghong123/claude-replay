@@ -880,6 +880,83 @@ class VirtualWindow {
     return top === position.top ? position : { ...position, top };
   }
 
+  /** What a code line is on this page (#s985): a selector for one row of a code pane, or none. */
+  lineSelector() {
+    return null;
+  }
+
+  /** Before a step that reflows code out of proportion to what the engine read (#s985): wrapping
+   *  long lines, or a code size at which they wrap anew. The page takes this note before it moves,
+   *  and the step's transaction holds what it names (`relined`): the first thing that begins in
+   *  sight below the band, a code line where one does (`lineSelector`), else a row or the item.
+   *  Held by its top, as any other change holds it, the record straddling the view's top kept a
+   *  line far above the view where it was, and all it gained or lost below that line moved what
+   *  the reader saw: wrapping a pane whose foot alone was on screen carried the reply below it
+   *  3337px down. Null where nothing begins in sight (one record fills the view): the step then
+   *  holds as any change does. */
+  noteReflow() {
+    if (!this.laidOut()) return null;
+    // Judged at the latest write while the browser echoes an earlier one (#s568), as `captureDomAnchor`
+    // judges what is in sight.
+    const lag = this.frame.scrollTop() - this.readTop();
+    const viewportTop = this.frame.viewportTop() - lag, seenFrom = viewportTop + this.band();
+    const viewportBottom = viewportTop + this.frame.clientHeight();
+    const lines = this.lineSelector();
+    const candidates = lines ? `[data-block-index], ${lines}` : "[data-block-index]";
+    // What begins in sight: a hidden element has no geometry and is passed over.
+    const begins = rect => rect.height > 0 && rect.top >= seenFrom - 0.5 && rect.top < viewportBottom;
+    for (const item of this.mount.children) {
+      const rect = item.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom <= seenFrom) continue;
+      if (rect.top >= viewportBottom) return null;
+      const key = item.dataset.unitKey, index = Number(item.dataset.unitIndex);
+      if (begins(rect)) return { key, index, block: null, line: -1, sat: rect.top - viewportTop };
+      // The item straddles the band's edge: what inside it begins in sight, in document order.
+      for (const element of item.querySelectorAll(candidates)) {
+        const at = element.getBoundingClientRect();
+        if (at.height > 0 && at.top >= viewportBottom) return null;
+        if (!begins(at)) continue;
+        const isRow = element.matches("[data-block-index]");
+        const row = isRow ? element : element.closest("[data-block-index]");
+        const holder = row && row !== item && item.contains(row) ? row : item;
+        const line = isRow ? -1 : [...holder.querySelectorAll(lines)].indexOf(element);
+        return { key, index, block: holder === item ? null : holder.dataset.blockIndex, line, sat: at.top - viewportTop };
+      }
+    }
+    return null;
+  }
+
+  /** The position that holds what `note` named where it is now (#s985, `noteReflow`), its line on
+   *  screen kept: the row (or item) it is in, placed so that it sits where the note saw it. The
+   *  anchor as it was where the note's line or row is gone, and a landing in force, which keeps
+   *  its own line. */
+  relined(position, note) {
+    if (!note || position.source !== "anchor" || position.commanded) return position;
+    const item = [...this.mount.children].find(child => child.dataset.unitKey === note.key);
+    if (!item || Number(item.dataset.unitIndex) !== note.index) return position;
+    const row = note.block == null ? item : item.querySelector(`[data-block-index="${note.block}"]`);
+    const element = row && note.line >= 0 ? row.querySelectorAll(this.lineSelector() || ":not(*)")[note.line] : row;
+    if (!element) return position;
+    const itemRect = item.getBoundingClientRect(), rowRect = row.getBoundingClientRect();
+    if (rowRect.height <= 0) return position;
+    const blockTop = note.sat - (element.getBoundingClientRect().top - rowRect.top);
+    const held = { ...position, key: note.key, index: note.index, top: blockTop - (rowRect.top - itemRect.top), height: itemRect.height };
+    // A landing's own top (`readLanding`) is the landing's, not this hold's.
+    delete held.itemTop;
+    return row === item
+      ? { ...held, block: null, blockTop: 0, blockHeight: 0 }
+      : { ...held, block: note.block, blockTop, blockHeight: rowRect.height };
+  }
+
+  /** The page reflowed code since it took `note` (#s985): the classic page's wrap, the page-wide one
+   *  or a block's own. The DOM has already moved, so this measures now, as `sizeStepped` does, and
+   *  the page was laid out anew (`relaid`): the offset the browser pulled back as it lost height is
+   *  no move of the reader's. */
+  reflowed(note) {
+    if (!this.laidOut()) { this.wasHidden = true; return; }
+    this.transact("measure", { spontaneous: true, measure: true, relaid: true, reflow: note });
+  }
+
   /** The scroll offset `P` names (framework §1.7). The anchor IS the position (#132) — an item, a
    *  row inside it, and where on screen that row sat — and the offset is DERIVED from it, from the
    *  item's own rect: the same quantity the sums stand for, known exactly where it is mounted, and
@@ -2252,7 +2329,7 @@ class VirtualWindow {
       // Hidden, nothing is placed and the column measures nothing, so nothing is said.
       const moved = p0 && p0.at != null && !p0.commanded && !this.inFlight() && !returning ? startTop - p0.at : 0;
       const across = shown && !!moved && p0 === this.position && this.relaidSince(p0, options);
-      const drift = across && !this.movedByReader(p0) ? 0 : moved;
+      let drift = across && !this.movedByReader(p0) ? 0 : moved;
       // A follower whose tail waits for the late event of a move (#s481) is held meanwhile by what
       // is on screen, as any reader is; the tail is placed when the wait ends. Left as the tail, the
       // transaction wrote nothing, and content changed above moved the view under them: a prepend
@@ -2312,8 +2389,14 @@ class VirtualWindow {
       // are in is placed at its new height (#s913, `rescaled`), read from what is mounted now. So it
       // is after a code-size step (`rescale`, #s982): a pane's lines take height in proportion to the
       // size. Not for wrapping or a text size, which do not reflow a record in proportion: there the
-      // row keeps its line as before.
-      if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
+      // row keeps its line as before, unless the step noted what the reader could see before the page
+      // moved (`reflow`, #s985): then that keeps its line.
+      // The note was read where the reader is now, before the page moved: what they scrolled since `P`
+      // was read is in it already, and added again as drift it moved them twice (the review of
+      // 7e2ca0ef).
+      const relined = shown && !returning && p0 && p0.source === "anchor" && options.reflow ? this.relined(p0, options.reflow) : null;
+      if (relined) { if (relined !== p0) drift = 0; p0 = relined; }
+      else if (shown && !returning && p0 && p0.source === "anchor" && (options.rescale || (p0.width != null && Math.abs(this.mount.getBoundingClientRect().width - p0.width) >= 0.5))) p0 = this.rescaled(p0);
       // Hidden, nothing is placed. Shown again, the tail is placed even where nothing was measured: the
       // browser may have moved the offset off it.
       let placed = !shown ? "hidden" : quiet && p0 && (p0.source === "tail" || holdTail) && !returning ? "quiet" : this.placeAfter(p0, options, drift, smooth);
@@ -2752,10 +2835,13 @@ class VirtualWindow {
   }
 
   /** Rebuild what is mounted — a fold opened, a filter changed, the raw view — holding the
-   *  reader's place: the same window (the tail's while following), every element built again. */
-  rerender() {
+   *  reader's place: the same window (the tail's while following), every element built again.
+   *  A rebuild that reflows code (`reflow`, a block's own wrap or size, #s985) holds what the reader
+   *  could see before it, noted while the old elements still stand. */
+  rerender(options = {}) {
     if (!this.count) return;
-    this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0 });
+    const reflow = options.reflow ? this.noteReflow() : null;
+    this.transact("render", { range: p0 => p0 && p0.source === "tail" ? this.rangeAtEnd() : { lo: this.lo, hi: this.hi }, dirtyFrom: 0, reflow });
   }
 
   gapToBottom() {
@@ -3113,6 +3199,8 @@ class VirtualWindow {
       dirtyFrom: 0,
       // The page is already laid out anew: `P` is not read from it (#s886, `relaidSince`).
       relaid: true,
+      // A step that reflowed code noted what the reader could see before the page moved (#s985).
+      reflow: options.reflow || null,
       // Six places: a slow drag's ratios are each near 1 and multiply to the column's widths, so a
       // product of ratios rounded to three would drift from them (#s513).
       fields: { ratio: Math.round(ratio * 1e6) / 1e6, did },

@@ -2309,6 +2309,8 @@
     // the fixed top bar: at 0 its head sat under the bar. `GOTO_Y` is assigned further down this
     // file, so a call before then reads the view's top.
     headLine() { return GOTO_Y || 0; }
+    // #s985: one row of a code pane (`CLASSIC_ROWS`), the line a wrap step holds.
+    lineSelector() { return ".nrow"; }
     // #s986: the fixed top bar covers the view down to its bottom edge, and the turn bar stuck under
     // it (`#stickybar`, sticky at the top bar's height) down to its own: what lies under them is out
     // of the reader's sight, so no anchor is there, and a record folded to end there lands at
@@ -2946,7 +2948,9 @@
     document.body.classList.toggle("wrap-code", on);
     refreshCode();
   }
-  function setWrap(on) { applyWrap(on); saveReading(); }
+  // #s985: wrapping reflows every pane out of proportion to its size, so the engine is told what the
+  // reader could see before the lines move (`noteReflow`), and that keeps its line.
+  function setWrap(on) { var note = vw.noteReflow(); applyWrap(on); saveReading(); vw.reflowed(note); }
 
   // ── #173 the per-block reading override ──────────────────────────────────────────
   // A pane's own A−/A+/wrap moves THAT BLOCK and nothing else, EPHEMERALLY: in memory,
@@ -3016,7 +3020,9 @@
     if (!o) return;
     var next = !wrapOf(o);
     if (next === wrap) delete o.wrap; else o.wrap = next;
+    var note = vw.noteReflow();
     codeSettled(node);
+    vw.reflowed(note);
   }
   function applyWide(on) {
     wide = on;

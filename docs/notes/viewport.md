@@ -204,14 +204,33 @@ a 3000px pane's foot alone in view, the minus key shrank the pane by 120px, its 
 reader's step (the keys, `setMono`, or a block's own A− A+, `stepBlockSize`), the classic page calls
 the engine's `sizeStepped`, which measures at once with `rescale`: the share of the record above the
 view is kept at its new height, as for a width change (`rescaled`, #s913), since a pane's lines take
-height in proportion to the size. Wrapping and a text size keep the line as before, as they do not
-reflow a record in proportion. The scaling is exact when the pane is the whole row; with other text
+height in proportion to the size. Wrapping and a text size do not reflow a record in proportion:
+a wrap step holds the first line in sight instead (#s985, below). The scaling is exact when the pane is the whole row; with other text
 in the row it is off by at most what the step changed. The step is also a fresh layout (`relaid`):
 near a session's end the browser pulls the offset back as the page loses height, and a size key is
 no move of the reader's, so that pull is not added to the placement (added, it carried the reply
 90px down with 30px left below the view). On the app shell a pane of short lines keeps its height
-across a size step (3549px at 12px and at 11.5px), so nothing moves there; long lines that wrap anew
-at the new size were not measured. `classic_page_a_code_size_step_keeps_the_reader_in_place` and
+across a size step (3549px at 12px and at 11.5px), so nothing moves there; over long lines that wrap
+anew at the new size, its size step holds the first line in sight (#s985, below). `classic_page_a_code_size_step_keeps_the_reader_in_place` and
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.
+
+**A wrap step keeps the first line in sight on its line** (#s985). Wrapping does not reflow a pane
+in proportion, so neither its top nor a share holds the reader: held by its top, wrapping a pane
+whose foot alone was in sight took it from 1774px to 5111px on the app shell and the reply below it
+3337px down; a share is off by the visible part times what the pane grew. So a step that reflows
+code notes, before the page moves, the first thing that begins in sight below the bars (#s986's
+band): a code line where one does (the page's `lineSelector`, `.nrow` on the classic page, `.line`
+on the app shell), else a row or the record (`noteReflow`). The step's transaction finds it again by
+record, row and line number, its elements rebuilt or not, and places its row so that the line keeps
+its line (`relined`, the transaction's `reflow`). The reply then moves only by what the lines in
+sight gained. A landing in force keeps its own line. The steps that take a note: the classic page's
+wrap key and a pane's own wrap control (`setWrap`, `toggleBlockWrap`, then `reflowed`); on the app
+shell the wrap key and a size step (`applyReading`, through `remeasure`) and a pane's own wrap or
+size control (`setCodeOverride`, through `rerender`). The classic page's size step keeps #s982's
+share; which line it holds below the bars is #s1003's (over wrapped lines the share moved the first
+line in sight 6.75px). `classic_page_a_wrap_step_keeps_the_reader_in_place` and its app-shell twin
+hold the first line in sight across the wrap key with the pane's foot in sight and mid-pane (where
+the pane's first half is short lines, so a share is not the line), a size step over wrapped lines
+(the app shell), and the pane's own wrap control.

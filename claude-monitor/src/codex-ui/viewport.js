@@ -469,6 +469,11 @@ export class Viewport extends VirtualWindow {
     return this.landing;
   }
 
+  /** #s985: one row of a code pane (view-model's `APP_ROWS`), the line a wrap or size step holds. */
+  lineSelector() {
+    return ".line";
+  }
+
   /** #s986: the band the turn bar covers, out of the reader's sight: the bottom it has where it
    *  sticks (its sticky `top` and its height, about 31px), while it is drawn (a phone hides it, and
    *  lands at 12px under no bar). Not the `landing` the transcript declares as its
