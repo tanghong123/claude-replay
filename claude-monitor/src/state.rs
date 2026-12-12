@@ -115,6 +115,10 @@ struct Staged {
     candidate: Option<(AgentState, StateReason)>,
     /// herdr decided the published verdict (#s238), as this tick last saw it.
     by_herdr: bool,
+    /// #s1018: for a finished turn herdr decided, whether herdr reads its pane as seen: `idle`
+    /// (the person has looked at it since it finished) against `done` (not yet). `None` for a
+    /// session herdr did not decide, or one still working or waiting.
+    herdr_seen: Option<bool>,
 }
 
 impl StateTracker {
@@ -136,6 +140,15 @@ impl StateTracker {
         self.staged.get(sid).is_some_and(|s| s.by_herdr)
     }
 
+    /// Whether herdr reads `sid`'s finished turn as seen (#s1018): the row's `herdrSeen`. herdr
+    /// reports a finished agent `done` until its pane is focused, then `idle` (`herdr --skill`:
+    /// "explicit focus commands mark the target seen"), so a turn that ended with a question to
+    /// the person, read there, need not light the list's heads (Hong, on #s1016: "auto-clear the
+    /// flag without me having to open the session. I think herdr already does this").
+    pub(crate) fn herdr_seen(&self, sid: &str) -> Option<bool> {
+        self.staged.get(sid).and_then(|s| s.herdr_seen)
+    }
+
     /// A published verdict, for a test of what a row says about it.
     #[cfg(test)]
     pub(crate) fn publish(&mut self, sid: &str, verdict: Verdict, by_herdr: bool) {
@@ -145,8 +158,18 @@ impl StateTracker {
                 published: Some((verdict, "2026-10-28T10:00:00Z".into())),
                 candidate: None,
                 by_herdr,
+                herdr_seen: None,
             },
         );
+    }
+
+    /// A published verdict herdr decided, with herdr's seen bit (#s1018), for a test of the row.
+    #[cfg(test)]
+    pub(crate) fn publish_seen(&mut self, sid: &str, verdict: Verdict, seen: Option<bool>) {
+        self.publish(sid, verdict, true);
+        if let Some(staged) = self.staged.get_mut(sid) {
+            staged.herdr_seen = seen;
+        }
     }
 
     /// One tick: derive every interesting session's state, publish transitions, and
@@ -268,6 +291,7 @@ impl StateTracker {
                 published: None,
                 candidate: None,
                 by_herdr: false,
+                herdr_seen: None,
             });
             let key = (verdict.state, verdict.reason);
             let differs = staged
@@ -325,6 +349,17 @@ impl StateTracker {
                     .is_some_and(|(p, _)| p == &verdict)
             {
                 staged.by_herdr = by_herdr;
+                // #s1018: herdr's seen bit, for a finished turn herdr decided. A wait the
+                // derivation observed is never herdr's to clear: herdr disagreeing about it
+                // decided nothing (`herdr_decides`).
+                staged.herdr_seen = match herdr_status.as_deref() {
+                    Some(status @ ("idle" | "done"))
+                        if by_herdr && verdict.state == AgentState::Idle =>
+                    {
+                        Some(status == "idle")
+                    }
+                    _ => None,
+                };
             }
             staged.candidate = Some(key);
 
@@ -1568,6 +1603,41 @@ mod tests {
             now_is(&tr, "s1"),
             (AgentState::Wait, StateReason::Permission, true)
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #s1018: for a finished turn herdr decided, herdr's seen bit is kept: `done` until the pane is
+    /// focused, then `idle`, and `done` again after the next turn ends. A turn still working, or a
+    /// wait, carries none: herdr's seen state speaks of a finished turn only.
+    #[test]
+    fn herdr_says_whether_a_finished_turn_was_seen() {
+        let (root, t) = herdr_world("herdr-seen");
+        let status = Arc::new(Mutex::new("done"));
+        let said = status.clone();
+        let mut tr = StateTracker {
+            herdr: HerdrReader::timed(
+                Arc::new(move |_: &str| Ok(vec![pane("w1:p1", "s1", *said.lock().unwrap())])),
+                ms(30),
+                std::time::Duration::from_secs(10),
+                std::time::Duration::from_secs(10),
+            ),
+            ..StateTracker::default()
+        };
+        assert!(heard(&tr.herdr, "/s/herdr.sock", |_| true).is_some());
+        let rows = [in_pane("s1", &t, "w1:p1")];
+        for (now, seen) in [
+            ("done", Some(false)),
+            ("idle", Some(true)),
+            ("working", None),
+            ("blocked", None),
+            ("done", Some(false)),
+        ] {
+            *status.lock().unwrap() = now;
+            assert!(heard(&tr.herdr, "/s/herdr.sock", |a| a.panes[0].status == now).is_some());
+            tr.tick(&root, &rows);
+            tr.tick(&root, &rows);
+            assert_eq!(tr.herdr_seen("s1"), seen, "herdr says {now}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

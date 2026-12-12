@@ -11,7 +11,7 @@ import { SessionIndexStore } from "./session-index-store.js";
 import { SESSION_LIST_MARKUP } from "./session-list-markup.js";
 import { indexState, selectedRow } from "./state.js";
 import { families, hideAction, ignoreQuery, visibleTree } from "./shared/session-visibility.js";
-import { SCANNING_TEXT, watchScan, needsYou, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
+import { SCANNING_TEXT, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
 import { displayState, denoteState, sessionBucket, sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS, BLOCKED_SUMMARY } from "./shared/state-labels.js";
 import { agentName, escapeText } from "./view-model.js";
 import { page } from "./view-root.js";
@@ -273,6 +273,9 @@ const sessionIndex = new SessionIndexStore({
 // tooltip and this shell's chips read the same label for the same verdict. `stateDenote`
 // adds the one input that is this viewer's: the read mark.
 function stateDenote(row) { return denoteState(row, Number(indexState.read[row.id] || 0)); }
+/** #s1018: a wait the reader has seen lights no head: the session open now, one opened since its
+ *  wait began, or one whose herdr pane herdr reads as seen (`waitSeen`). */
+function headSeen(row) { return row.id === indexState.selected || waitSeen(row, indexState.read[row.id]); }
 
 function loadSessions() { watchFirstScan(); return sessionIndex.refresh(); }
 
@@ -486,9 +489,10 @@ function treeAction(target, kind) {
  *  sessions" as the pill was, so "click 3 needs you" by voice still finds it. Where the filter does
  *  not govern the rows, an image of the same dot: an arranged section lists what the app lists
  *  whatever the filter says (#s387), and a host may switch the filter off. Nothing at 0. The head that
- *  draws one also wears `tree-needs-head`, which puts the dot at its end. */
+ *  draws one also wears `tree-needs-head`, which puts the dot at its end. Since #s1018 it counts the
+ *  waits on the person the reader has not seen (`headSeen`). */
 function needsCountHtml(rows, actionable = shows("filter")) {
-  const needs = needsYou(rows);
+  const needs = needsYou(rows, headSeen);
   if (!needs) return "";
   if (!actionable) return `<span class="tree-needs" role="img" aria-label="${escapeText(needs.text)}" title="${escapeText(needs.label)}"></span>`;
   return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.text} — show the Blocked sessions`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}"></button>`;
@@ -764,6 +768,10 @@ function renderTree() {
   // A host that unmounts the list from inside one of its own callbacks (`onIndex`, `onOpen`) is back
   // in the list's code when it returns, which would draw, tell the host and ask the monitor again.
   if (unmounted) return;
+  // #s1018: a wait that begins while its session is open is seen there: the read mark follows it,
+  // so its heads stay dark when the reader moves on. Written only when it moves.
+  const open = selectedRow();
+  if (open && waitsOnPerson(open) && waitBegan(open) > Number(indexState.read[open.id] || 0)) { indexState.read[open.id] = waitBegan(open); persist(); }
   const agents = groupedSessions(); let html = "";
   // The filter's buckets over the rows in view (hidden rows count only under Include hidden;
   // a row can be recent AND blocked), and the tree filtered by the chosen set — every bucket
@@ -1449,10 +1457,12 @@ function hovered(...nodes) { return nodes.some(node => !!node && node.matches(":
 tree.innerHTML = `<div class="no-results">${SCANNING_TEXT}</div>`; treeWritten = null;
 railMarks.innerHTML = ""; railWritten = null;
 
-/** The list's half of choosing a session: it is the selection, read, remembered and drawn. */
+/** The list's half of choosing a session: it is the selection, read, remembered and drawn. The read
+ *  mark is its last activity, or the moment its wait began when that is later (#s1018), both in its
+ *  monitor's seconds, so a wait read now lights no head when the reader moves on. */
 function take(id) {
   indexState.selected = id; indexState.selectedWasRow = indexState.rows.has(id);
-  const row = selectedRow(); if (row) { indexState.read[id] = row.activityTs || Date.now() / 1000; persist(); }
+  const row = selectedRow(); if (row) { indexState.read[id] = Math.max(Number(row.activityTs) || 0, waitBegan(row)) || Date.now() / 1000; persist(); }
   renderTree();
 }
 /** The reader chose a session in the list: the list tells the host, which takes it as the

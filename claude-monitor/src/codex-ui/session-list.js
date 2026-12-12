@@ -2,20 +2,48 @@
 // the shared state table, so the contract test runs it under node. It is the app shell's alone: the
 // classic page has no flat list, so it stays out of the shared modules every exported page inlines.
 import { families, groupSessions } from "./shared/session-visibility.js";
-import { needsPerson } from "./shared/state-labels.js";
+import { displayState } from "./shared/state-labels.js";
 
 /**
- * What a head of the list says of the sessions under it that need a person (#s940): `{ count, text,
- * label }`, or null when none does, so a head shows nothing at 0. `rows` are the rows the head groups
- * as the list shows them (under the filter and the hides, folded or not, behind "Show more" or a
- * fork's chip or not); each counts by `needsPerson`, the Blocked filter's own test, never a second
- * one. `text` is what the head shows, `label` the words for a screen reader and a pointer.
+ * What a head of the list says of the sessions under it that wait on the person (#s940): `{ count,
+ * text, label }`, or null when none does, so a head shows nothing at 0. `rows` are the rows the head
+ * groups as the list shows them (under the filter and the hides, folded or not, behind "Show more" or
+ * a fork's chip or not). Since #s1018 a row counts when it waits on the person (`waitsOnPerson`) and
+ * the person has not seen that wait (`seen`, the list's own test: `waitSeen`, or the session open).
+ * `text` is the count's words, `label` the longer words for a pointer.
  */
-export function needsYou(rows = []) {
+export function needsYou(rows = [], seen = () => false) {
   let count = 0;
-  for (const row of rows) if (row && needsPerson(row)) count++;
+  for (const row of rows) if (row && waitsOnPerson(row) && !seen(row)) count++;
   if (!count) return null;
   return { count, text: `${count} needs you`, label: `${count} ${count === 1 ? "session needs" : "sessions need"} you` };
+}
+
+/** #s1018 (Hong, on #s1016: "first options 1 and 2 are needed"): what lights a head is a wait on the
+ *  person, a permission, a question or a plan's approval, or a turn that ended with a question. A
+ *  failure, a stall or an exit mid-work keeps its red on its own row and lights no head; the Blocked
+ *  filter still lists it. */
+const WAITS_ON_PERSON = new Set(["permission", "question", "plan-approval", "ended-question"]);
+export function waitsOnPerson(row) {
+  const s = displayState(row);
+  return s.state === "wait" || WAITS_ON_PERSON.has(s.reason);
+}
+
+/** #s1018: when the row's wait began, in its monitor's epoch seconds: its `stateSince`, the moment
+ *  its verdict was published, else its last activity. */
+export function waitBegan(row) {
+  const since = Date.parse(row?.stateSince || "") / 1000;
+  return Number.isFinite(since) ? since : Number(row?.activityTs) || 0;
+}
+
+/** #s1018: whether the person has seen the row's wait, so it lights no head (its row keeps its dot):
+ *  the list's reader opened it since the wait began (`read`, the list's read mark for it, in the
+ *  same seconds), or herdr reads its pane as seen (`herdrSeen`: the turn's end looked at in herdr;
+ *  Hong: "it would be great if we could auto-clear the flag without me having to open the session.
+ *  I think herdr already does this"). A new wait begins later than either, and lights it again. */
+export function waitSeen(row, read = 0) {
+  const at = Number(read) || 0;
+  return row?.herdrSeen === true || (at > 0 && at >= waitBegan(row));
 }
 
 /** The rows an arranged section or sub-head draws (#s387's nodes, `{ row, children }`), its nested

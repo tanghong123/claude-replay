@@ -125,3 +125,21 @@ English, with no i18n.
 and the folder)"). The dot is 7px in an 18px box, the red of a row's own alert dot (`--state-error`).
 Its words, "3 needs you", stay as its name and its hover title, so a screen reader and a pointer
 still hear how many. The kit case reads the count from the name and fails on any words drawn.
+
+**The dot counts only waits Hong has not seen** (#s1018, Hong on #s1016, 2026-12-12: "first
+options 1 and 2 are needed; secondly, it would be great if we could auto-clear the flag without me
+having to open the session. I think herdr already does this"). Only a wait on the person lights a
+head (`waitsOnPerson` in `session-list.js`: a permission, a question, a plan's approval, a turn that
+ended with a question). A failure, a stall or an exit mid-work keeps its red on its own row, and the
+Blocked filter still lists it. A wait he has seen lights no head (`waitSeen`), and its row keeps its
+dot. It counts as seen when the session is open now, or he opened it since the wait began (the
+list's read mark against the row's `stateSince`), or herdr reads its pane as seen. Choosing a session
+reads it up to its wait's start, and a wait that begins while the session is open is read there, so
+its heads stay dark when he moves on. A new wait begins later and lights them again. The read mark
+lives in this browser's storage, so opening a session on the phone does not clear the desktop's
+dot. herdr reports a finished agent `done` until its pane is focused, then `idle`
+(`herdr --skill`: "explicit focus commands mark the target seen"). The tracker keeps that bit for a
+finished turn herdr decided (`StateTracker::herdr_seen`), and the row carries it as `herdrSeen`,
+absent for a wait and for a session herdr did not decide. Measured on denali on 2026-12-12: 8 panes
+read `done` and 4 `idle` after a completion. herdr's own TUI keeps its Done badge per client, so its
+badge and the CLI's answer can differ (`a_seen_wait_lights_no_head_and_a_new_wait_lights_it_again`).
