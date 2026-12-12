@@ -5330,7 +5330,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(shell, /if \(reveal === "top"\) return this\.jumpTo\(\{ index, top: this\.contentTop\(\) \}, \{ intent: true, pin \}\);/, "…which lands the first record at the content's top (#s967)");
   assert.match(classic, /vw\.jumpTo\(\{ index: 0, top: vw\.contentTop\(\) \}, \{ intent: true, pin: "drop" \}\)/, "…and the classic page's ⤒ does the same (#s967)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: [^\n]*, pin: "drop" \}\);/, "…and so does the landing on its mark, which would acquire it at the true end");
-  assert.match(classic, /goTo\(m, true, !!had, "drop"\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop"\);/, "…on the classic page too");
+  assert.match(classic, /goTo\(m, true, !!had, "drop", band\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop", band\);/, "…on the classic page too");
   assert.match(classic, /setFollowing\(false\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed");
   assert.match(classic, /goToId\(id, "drop"\);\n\s*setFilterCur\(id\);/, "…and whose filter's step drops it as the shell's does");
   // A search ended at the true end follows the end again: its steps took the pin.
@@ -5346,7 +5346,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /if \(!viewport\.jumpToRecord\(turns\[next\]\.from, "turn", "acquire"\)\) return;\n  holdTurn\(turns\[next\]\);/, "…as the turn step's own landing does");
   assert.equal((viewSrc.match(/viewport\.jumpToRecord\(/g) || []).length, 2, "…which every jump to a record but the turn step's own goes through");
   assert.equal((viewSrc.match(/viewport\.reveal\(/g) || []).length, 2, "…and every reveal but a head step's, which moves within the turns");
-  assert.match(classic, /function goTo\(target, instant, keepIfVisible, pin\) \{\n\s*if \(!target\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(pin !== "acquire"\) stepLanded = null;/, "…the classic page's in goTo");
+  assert.match(classic, /function goTo\(target, instant, keepIfVisible, pin, band\) \{\n\s*if \(!target\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(pin !== "acquire"\) stepLanded = null;/, "…the classic page's in goTo");
   assert.match(classic, /function goToId\(id, pin\) \{\n\s*var ti = idIndex\[id\];\n\s*if \(ti == null\) return;\n\s*if \(pin !== "acquire"\) stepLanded = null;/, "…in goToId");
   assert.match(classic, /function landOn\(id, dy\) \{\n\s*var ti = idIndex\[id\];\n\s*if \(ti == null\) return false;\n\s*stepLanded = null;/, "…and in landOn");
   assert.match(classic, /function goToTurn\(id\) \{\n\s*goToId\(id\);\n\s*holdTurn\(id\);\n\s*\}/, "…but a click on a turn sets it to that turn");
@@ -5373,7 +5373,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /vw\.scrollBy\(-speed, \{ intent: true \}\);/, "the drag-select tick is a move, stamped per tick as before");
   assert.match(classic, /vw\.holdThrough\(apply\);/, "a fold toggle holds the reader through the engine, with no stamp");
   assert.match(classic, /if \(r\.top < 96 && r\.bottom > 96\) vw\.reveal\(h, \{ top: 104 \}\);/, "…and the sliver nudge is a reveal with no stamp (the audit reaches it by synthetic click)");
-  assert.match(classic, /if \(moved\) vw\.reveal\(target, \{ top: landingLine\(target\), smooth: !instant, pin: pin \}\);/, "goTo is a reveal on the landing line inside the visible band (#s1001), smooth unless instant");
+  assert.match(classic, /if \(moved\) vw\.reveal\(target, \{ top: landingLine\(target, band\), smooth: !instant, pin: pin \}\);/, "goTo is a reveal on the landing line inside the visible band (#s1001), smooth unless instant");
+  assert.match(classic, /var moved = !\(keepIfVisible && inComfortableView\(target, band\)\);/, "goTo judges 'already in view' by the band the move read before its writes (#s1027)");
+  assert.match(classic, /goTo\(m, true, !!had, "drop", band\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop", band\);[^\n]*\n\s*\}\n\s*if \(m\) keyboardDownIfHidden\(m, band\);/, "a search step lands and judges the keyboard by the band it read before matRecord could jump: read after a jump, iOS has the top bar where the page had it (#s1027)");
+  assert.match(classic, /function keyboardDownIfHidden\(m, band\) \{(?:\n[^\n]*){3}\n\s*var b = band \|\| visibleBand\(\), r = m\.getBoundingClientRect\(\);/, "…and keyboardDownIfHidden takes that band (#s1027)");
   assert.match(classic, /function visibleBand\(\) \{\n\s*var bar = \$\("topbar"\), turn = \$\("stickybar"\)[^\n]*\n(?:[^\n]*\n){3}\s*var cover = b \? b\.bottom : top, t = b && turn \? turn\.getBoundingClientRect\(\) : null;\n\s*if \(t && t\.height > 0\) cover = Math\.max\(cover, b\.top \+ \(parseFloat\(getComputedStyle\(turn\)\.top\) \|\| 0\) \+ t\.height\);\n\s*var clear = Math\.max\(top, cover\), ctop = clear \+ 8,/, "the visible band starts below the top bar and the turn bar stuck under it, lit or not, measured from the bar's top (#s1017)");
   assert.match(classic, /if \(r\.top >= b\.clear && r\.bottom <= b\.foot\) return;/, "a hit under the bars is not shown, so the step that cannot move it out puts the keyboard down (#s1017)");
   assert.match(classic, /if \(!b\.holds\) return Math\.max\(b\.origin \+ GOTO_Y, b\.cover \+ 8\);\n[^\n]*\n\s*var line = Math\.max\(b\.top \+ GOTO_Y, b\.ctop\);\n\s*if \(line \+ h <= b\.cfoot\) return line;/, "a landing is never above the comfortable band's top: the bars reach 111px of GOTO_Y's 120, and a taller turn bar must not send every jump to the third-of-band fallback (#s1017)");
@@ -5459,7 +5462,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // The classic search walk: a record it had to bring in lands its match on the landing line
   // (the reveal is forced); one the reader could already see keeps a visible match where it is.
   assert.match(classic, /had = mountedRecord\(hr\.rec\);\n\s*el = had \|\| matRecord\(hr\.rec\);/, "the walk remembers whether the hit record was mounted before the step");
-  assert.match(classic, /goTo\(m, true, !!had, "drop"\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop"\);/, "a materialized hit's match is revealed to the landing line; a mounted one keeps a visible match where it is");
+  assert.match(classic, /goTo\(m, true, !!had, "drop", band\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop", band\);/, "a materialized hit's match is revealed to the landing line; a mounted one keeps a visible match where it is");
   // The classic page: both transports run their batch inside the transaction and return the
   // first rewritten index; the epilogue no longer converges a second time.
   assert.match(classic, /vw\.recordsChanged\(function \(\) \{\n\s*while \(consumed < recs\.length\) \{/, "the whole-text consume is the transaction's mutation");

@@ -2319,7 +2319,8 @@
     // turn bar counts to the bottom it has where it sticks, wherever it is: in its place above the
     // stream it lies above every record and hides none, and a band that counted it only while stuck
     // changed with the scroll, so a fold judged before a head landing and after it could get two
-    // answers (the review of 4f087f90).
+    // answers (the review of 4f087f90). Measured from 0; the search step's `visibleBand` counts the
+    // same bars from the top bar's top, which differs with iOS's keyboard up (#s1023).
     coveredBand() {
       var bar = $("topbar"), turn = $("stickybar");
       var edge = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
@@ -3066,15 +3067,18 @@
   // counted as in view, and a landing at `GOTO_Y` from the layout top went above a zoomed-in view.
   // `ctop`..`cfoot` is where a target reads comfortably: 8px inside the band, and below what covers
   // the view's top where it shows. That is the bar, and the turn bar stuck under it (#s1017): mid-page
-  // it is lit, about 31px tall, and a hit landed under it is hidden. It counts as `coveredBand`
-  // counts it (#s986): to the bottom it has where it sticks, read from its box whether it is lit or
-  // not, so a band judged before a landing and after it gives one answer. Its sticky `top` is from
-  // the layout viewport's top, where the bar is fixed, so it is measured from the bar's top.
+  // it is lit, 33px tall (78 to 111), and a hit landed under it is hidden. It counts to the depth
+  // `coveredBand` gives it (#s986): to the bottom it has where it sticks, read from its box whether it
+  // is lit or not, so a band judged before a landing and after it gives one answer. Its sticky `top`
+  // is from the layout viewport's top, where the bar is fixed, so here it is measured from the bar's
+  // top, where `coveredBand` measures from 0. The two agree while the bar's top is 0, and differ with
+  // iOS's keyboard up upright (the bar at −186), where this one is right: the bars lie above the
+  // visible part.
   // `cover` is the bars' bottom, and `clear` where the view's top is clear of them, which a hit must
   // lie below to be seen at all.
   // `holds`: a line fits there. Held sideways in Safari the keyboard leaves about 16px, under the
-  // bar, which holds none (#s287); as a Home Screen app it leaves 126px, about 17 of them below the
-  // turn bar, which holds none either.
+  // bar, which holds none (#s287); as a Home Screen app it leaves 126px, 15 of them below the turn
+  // bar, which holds none either.
   function visibleBand() {
     var bar = $("topbar"), turn = $("stickybar"), vv = window.visualViewport;
     var b = bar ? bar.getBoundingClientRect() : null;
@@ -3088,8 +3092,9 @@
   // Is this element already comfortably readable where it sits — clear of the fixed
   // chrome at the top and inside what the reader can see (`visibleBand`)? Used by navigation that
   // should move the SELECTION rather than the page when the reader can already see the target.
-  function inComfortableView(el) {
-    var r = el.getBoundingClientRect(), b = visibleBand();
+  // `band`: the visible band read before the move's own writes (see `goTo`), else read now.
+  function inComfortableView(el, band) {
+    var r = el.getBoundingClientRect(), b = band || visibleBand();
     return r.top >= b.ctop && r.bottom <= b.cfoot;
   }
   // Where a landing puts `el`'s top, in rect coordinates, which is what the engine's `top` means
@@ -3099,11 +3104,14 @@
   // of `GOTO_Y`'s 120 (#s1017), and a turn bar a few pixels taller would otherwise have sent every
   // landing to the fallback. Where the line does not fit (a band that holds a line, but not one at
   // `GOTO_Y` below its top), a third of the comfortable band, never so low that the line crosses
-  // its foot, as the app shell's `landOnCurrentMark` places a match. A band that holds no line gets
-  // `GOTO_Y` from the layout viewport's top, below the bars, where the hit shows once the step has
-  // put the keyboard down (`keyboardDownIfHidden`).
-  function landingLine(el) {
-    var b = visibleBand();
+  // its foot, as the app shell's `landOnCurrentMark` places a match. A band whose top is the layout
+  // viewport's that holds a line below the bars holds it at `GOTO_Y` too, to within a pixel: the
+  // fallback serves a short band whose top lies lower, as a view zoomed in far has (#s1023). A band
+  // that holds no line gets `GOTO_Y` from the layout viewport's top, below the bars, where the hit
+  // shows once the step has put the keyboard down (`keyboardDownIfHidden`). `band` as in
+  // `inComfortableView`.
+  function landingLine(el, band) {
+    var b = band || visibleBand();
     if (!b.holds) return Math.max(b.origin + GOTO_Y, b.cover + 8);
     var h = Math.min(el.getBoundingClientRect().height, LINE_H), space = b.cfoot - b.ctop;
     var line = Math.max(b.top + GOTO_Y, b.ctop);
@@ -3113,7 +3121,14 @@
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
   /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487); "drop"
   /// for a search step, which keeps it nowhere (#s762).
-  function goTo(target, instant, keepIfVisible, pin) {
+  /// `band`: the visible band the move read before any write of its own (#s1027). The band is the
+  /// window's, which the page's own scroll does not change, but a band read after a jump in the same
+  /// task can be measured from where iOS still had the fixed top bar. A search step from the
+  /// session's end jumps to an unmounted hit's record first: on an iPhone 17 Pro held sideways as a
+  /// Home Screen app with the keyboard up (walk24) the landing line read after a 9808px jump came to
+  /// 9922, which fits the bar's box read about 9802px down, and the placement, −8387, was clamped
+  /// to the page's top. Without one, the band is read here.
+  function goTo(target, instant, keepIfVisible, pin, band) {
     if (!target) return;
     // Any move but a turn step's own ends the step's hold on the current turn (#s487, at stepTurn).
     if (pin !== "acquire") stepLanded = null;
@@ -3121,11 +3136,11 @@
       if (p.classList && p.classList.contains("fold")) setFold(p, true);
     }
     // Folds opened above may have moved it, so the visibility test comes after them.
-    var moved = !(keepIfVisible && inComfortableView(target));
+    var moved = !(keepIfVisible && inComfortableView(target, band));
     // The engine's `reveal` (framework §4.10): the target on the landing line (GOTO_Y inside what
     // the reader sees, `landingLine`), held there through what settles under it until the reader
     // moves. Smooth is the engine's own animation, which the reader's wheel interrupts.
-    if (moved) vw.reveal(target, { top: landingLine(target), smooth: !instant, pin: pin });
+    if (moved) vw.reveal(target, { top: landingLine(target, band), smooth: !instant, pin: pin });
     target.classList.add("flash");
     setTimeout(function () { target.classList.remove("flash"); }, 1000);
     return moved;
@@ -3884,13 +3899,15 @@
   // the search field, and the hit shows (the owner's choice on #s999). Only then: with a keyboard
   // up (a visual viewport shorter than `innerHeight`, at no pinch zoom, which shortens it too), with
   // the field focused, and with the mark outside the visible band. The landing's instant write is
-  // made inside `goTo`, so the rect read after it is where the hit rests. The app shell's Return
-  // does the same where no line shows above its find pill (`noLineAboveFindPill`).
-  function keyboardDownIfHidden(m) {
+  // made inside `goTo`, so the rect read after it is where the hit rests. The band is the one the
+  // step read before its writes (`goTo`'s `band`, #s1027): read after a jump, iOS can still have the
+  // bar where the page had it. The app shell's Return does the same where no line shows above its
+  // find pill (`noLineAboveFindPill`).
+  function keyboardDownIfHidden(m, band) {
     var vv = window.visualViewport;
     if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;
     if (document.activeElement !== q) return;
-    var b = visibleBand(), r = m.getBoundingClientRect();
+    var b = band || visibleBand(), r = m.getBoundingClientRect();
     // Shown: below what covers the view's top, the bars (`clear`, #s1017), and above the keyboard.
     if (r.top >= b.clear && r.bottom <= b.foot) return;
     if (b.holds && vw.furthestTop() - vw.frame.scrollTop() > 1) return;
@@ -4009,11 +4026,12 @@
       // is precisely the report #94's `holdLanding` was written for. Since #196 stage 4 the
       // engine holds any revealed target where it landed until the reader moves (framework
       // §4.10), so this path is held exactly as `goToId` is.
-      goTo(m, true, !!had, "drop");
+      // Landed and judged by `band`, read before `matRecord` could jump (#s1027).
+      goTo(m, true, !!had, "drop", band);
     } else if (el) {
-      goTo(el, true, !!had, "drop"); // mark-less hit record: land on it, never skip it
+      goTo(el, true, !!had, "drop", band); // mark-less hit record: land on it, never skip it
     }
-    if (m) keyboardDownIfHidden(m); // #s996, #s1001: the landing has been written
+    if (m) keyboardDownIfHidden(m, band); // #s996, #s1001: the landing has been written
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
