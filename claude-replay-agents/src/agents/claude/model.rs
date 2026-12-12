@@ -5861,8 +5861,9 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
             // becomes a structural `ToolExecution` status. FAILURES ONLY: this format's
             // success is the key's absence, not a recorded word (see the decoder's #26
             // note), and a success badge on every tool would be noise the presenters
-            // deliberately drop. Exit code and duration genuinely are not in this format
-            // and stay `None` rather than be invented. Guarded: a status a richer record
+            // deliberately drop. Exit code genuinely is not in this format and stays `None`
+            // rather than be invented; the duration is the fold's, read from the call's and the
+            // result's timestamps (#s993, `time_call`). Guarded: a status a richer record
             // already set is never stomped.
             if is_error == Some(true) {
                 let e = execution.get_or_insert(ToolExecution {
@@ -8025,7 +8026,35 @@ pub(crate) const CLAUDE_SHAPING: Shaping = Shaping {
     join_result: apply_result,
     keep_orphan: claude_keep_orphan,
     finish_turns: claude_finish,
+    time_call: Some(time_call),
 };
+
+/// Claude's shaping for the Qoder CLI and the QoderWork family, which write Claude's format: their
+/// calls are not timed from their timestamps (#s993), since the owner's choice (#s994) named
+/// Claude's calls and their timestamps were not measured for it.
+pub(crate) const QODER_SHAPING: Shaping = Shaping {
+    time_call: None,
+    ..CLAUDE_SHAPING
+};
+
+/// #s993 (Hong's choice on #s994): a Claude call's time, read from its record's timestamp and its
+/// result record's ([`call_duration`]), wall-clock, so a wait for a permission prompt is in it. The
+/// format records no run time of its own. The first result's time is kept.
+fn time_call(block: &mut Block, duration: ToolDuration) {
+    if let Block::ToolUse { execution, .. } = block {
+        let e = execution.get_or_insert(ToolExecution {
+            status: None,
+            exit_code: None,
+            duration: None,
+            outside_sandbox: false,
+            hidden_failure: None,
+            stop_timing_unknown: false,
+        });
+        if e.duration.is_none() {
+            e.duration = Some(duration);
+        }
+    }
+}
 
 /// Build blocks in order, streaming one line at a time. Nothing is dropped
 /// or truncated. A `tool_use` is emitted immediately with an empty result; its
@@ -8055,6 +8084,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut stamped = 0usize;
     // tool_use id -> index of its ToolUse block in `out`, for result back-patching.
     let mut tool_slot: HashMap<String, BlockIndex> = HashMap::new();
+    // #s993 mirror: the time of the line each call was made on, by its id.
+    let mut call_ts: HashMap<String, EpochSeconds> = HashMap::new();
     // The session's cwd (from the transcript) — tool targets are shown relative to
     // it. CC records it on every event, so it's set from the first line, before any
     // tool_use; fall back to "" (absolute paths) if a tool_use somehow precedes it.
@@ -8236,6 +8267,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             let name = blk.get("name").and_then(Value::as_str).unwrap_or("tool");
                             let id = blk.get("id").and_then(Value::as_str).unwrap_or("");
                             tool_slot.insert(id.to_string(), out.len());
+                            if !id.is_empty() {
+                                match ev_ts {
+                                    Some(at) => call_ts.insert(id.to_string(), at),
+                                    None => call_ts.remove(id),
+                                };
+                            }
                             out.push(Block::ToolUse {
                                 name: name.to_string(),
                                 target: String::new(),
@@ -8296,6 +8333,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             stop_timing_unknown: false,
                                         });
                                     }
+                                }
+                                // #s993 mirror: the call's time.
+                                if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts) {
+                                    time_call(&mut out[idx], d);
                                 }
                             }
                         }
@@ -8361,6 +8402,10 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                             }
                             if !id.is_empty() {
                                 tool_slot.insert(id.to_string(), idx);
+                                match ev_ts {
+                                    Some(at) => call_ts.insert(id.to_string(), at),
+                                    None => call_ts.remove(id),
+                                };
                             }
                             // #16 mirror: ExitPlanMode's inline plan surfaces as a
                             // plan attachment right after the call block.
@@ -8705,6 +8750,11 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             .unwrap_or(false),
                                     );
                                     apply_result(&mut out[idx], &txt, &tur, is_error);
+                                    // #s993 mirror: the call's time.
+                                    if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts)
+                                    {
+                                        time_call(&mut out[idx], d);
+                                    }
                                     // #s594 mirror: a call refused before it ran.
                                     if let Some(words) =
                                         declined_before_run(&v, &txt, tool_results(arr))
