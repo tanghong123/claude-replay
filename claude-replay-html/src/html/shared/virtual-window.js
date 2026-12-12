@@ -2748,8 +2748,9 @@ class VirtualWindow {
     return this.endTop() - this.frame.scrollTop();
   }
 
-  /** The end the gaps, the tail and the follow verdicts read (#s987): the box's,
-   *  `scrollHeight - clientHeight`, or the frame's furthest offset where that comes first. On iOS
+  /** The end the gaps, the tail and the follow verdicts read (#s987): the frame's furthest offset
+   *  where that comes before the box's (`scrollHeight - clientHeight`) or where the frame is zoomed
+   *  in, and the box's otherwise. On iOS
    *  with Safari's bars collapsed the document scrolls by the taller window (754 against the box's
    *  714 upright, 402 against 292 sideways), so the box's end is one no scroll reaches: read against
    *  it, the true end showed a gap of the bars' height, the page stopped following there and offered
@@ -2847,7 +2848,12 @@ class VirtualWindow {
     // keeps following through it whatever the gap (#s631): a turn that landed under the finger made the
     // gap, its tail placement waits for the touch, and the band is not the reader leaving.
     const spring = this.springsBack(top);
-    const up = before != null && top < before - 0.5 && !spring;
+    // Nor is a pinch's move up the reader heading up (#s995): zooming out at the end moves the offset
+    // up with the view's bottom held on the document's end, and a follower is judged by where the
+    // pinch leaves the view, within the hold, so an `innerHeight` a frame behind the visual viewport
+    // does not let go. Zoomed in, the follower's end is the furthest, and before it was the rubber
+    // band that carried them through.
+    const up = before != null && top < before - 0.5 && !spring && !this.pinching;
     // A reader not following acquires the end only where the offset can go no further (#s989). Zoomed
     // in on iOS the document scrolls past the box's end (by `innerHeight`, `furthestTop`): a spread at
     // the end moved the offset 119px past it, the visual viewport still 80px short of the document's
@@ -3155,7 +3161,10 @@ function documentFrame() {
     },
     // Zoomed in by the reader's pinch (#s995): the visual viewport's scale over 1. There the document
     // scrolls by the visual viewport, and its furthest offset is the end the follower is kept at
-    // (`endTop`). A desktop's pinch zoom keeps `innerHeight` the window's, so its end stays the box's.
+    // (`endTop`). That rests on the offset reaching `maxTop` wherever `innerHeight` is shorter than
+    // the box, as iOS's Safari does (measured, #s767, #s989), and as the reach a reader not following
+    // acquires at already assumes. A desktop's pinch zoom keeps `innerHeight` the window's, so its end
+    // stays the box's. Zoomed in with the keyboard up, the furthest end decides as well.
     zoomedIn: () => { const vv = window.visualViewport; return !!vv && vv.scale > 1.001; },
     viewportTop: () => 0,
     // The document is always laid out.

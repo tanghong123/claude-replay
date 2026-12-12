@@ -903,8 +903,8 @@ a pixel: zoomed out below 1, or where no scrollbar takes room (the window no wid
 browser's bars collapsed. Where one does take room the box decides at scale 1: Chrome's visual
 viewport holds no scrollbar (one on the document: box 742, visual viewport 742, `innerHeight` 757),
 and one that did would end the document a scrollbar short.
-`clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read the nearer
-of the two ends, `endTop()`: the box's, or the frame's where iOS ends the document first (#s987: with
+`clientHeight` stays the box's. The gaps, the tail's offset and the follow verdicts read `endTop()`:
+the box's end, or the frame's where iOS ends the document first or the frame is zoomed in (#s987: with
 the bars collapsed the box's end lay 40px past any scroll, the page read a gap of 40 at the true end,
 stopped following and offered the jump to the end again). Where the frame's end lies past the box's,
 zoomed in (the frame's `zoomedIn`, the visual viewport's scale over 1) the frame's end decides too
