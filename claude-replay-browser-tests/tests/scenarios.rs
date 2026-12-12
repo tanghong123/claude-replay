@@ -2334,7 +2334,7 @@ fn classic_page_a_phone_search_step_reenters_when_its_current_hit_is_under_the_k
 fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard() {
     let _serial = serial();
     let fx = keyboard_search_fixture("scenario-search-band-sideways-classic");
-    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)));
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 402)), false);
     watch_for_settle(&page.tab);
     let tab = &page.tab;
     settle();
@@ -2380,7 +2380,7 @@ fn classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_t
 fn classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_above_it() {
     let _serial = serial();
     let fx = keyboard_search_fixture("scenario-search-band-sideways-safari-classic");
-    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 292)));
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((874, 292)), false);
     watch_for_settle(&page.tab);
     let tab = &page.tab;
     settle();
