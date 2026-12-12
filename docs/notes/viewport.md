@@ -196,6 +196,27 @@ event's own stamp is still what is read against the window (#156: a scroll handl
 and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
 so `confirmFollow`) already read the input.
 `a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
+**Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
+had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
+714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns
+later the view sat 511px short of the document's end and every turn moved it by what the zoom hid
+(296 to 513px over the runs). `endTop` now answers the furthest offset where the frame says it is
+zoomed in (`documentFrame`'s `zoomedIn`, the visual viewport's scale over 1). So the tail is placed
+at the document's end, a follower's move up from it lets go as at scale 1 (read against the box's
+end it was the rubber band and kept following), and a follower's spread away from the end lets go,
+so the next turn leaves the view where the reader zoomed. A spread at the foot keeps the view on
+the document's end and keeps following. A pinch's move up is not the reader heading up: zooming
+back out at the end moves the offset up with the view's bottom held on the document's end, and a
+follower's move up is held to the 2px acquire slack, so an `innerHeight` a frame behind would let
+go; the pinch is judged within the hold instead (the review's finding; before, the gap read against
+the box's end was below zero and the rubber band carried it). With the keyboard up the box's end
+still decides: `innerHeight` follows the finger there through a drag (714, 640, 464, 279 in the
+walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
+zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end
+decides, unwalked. It all rests on the offset reaching `maxTop` wherever `innerHeight` is shorter
+than the box, as iOS's Safari does; a desktop's pinch zoom keeps `innerHeight` the window's, so its
+end stays the box's, and an element frame has no `zoomedIn`. Headless Chrome cannot zoom, so the
+node contract holds it with the walk's numbers and the Simulator walk accepts it.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is

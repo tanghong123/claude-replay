@@ -4091,7 +4091,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4374,14 +4374,14 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 // document's end. Read against the box's end that was a pull past the end with the finger on the
 // glass, the page acquired the end, and three turns later the hit was at the top edge (three runs of
 // five; a spread to 3.69, `innerHeight` 192, the offset at 58523, the same). A non-follower's acquire is
-// judged against the end the offset can reach. A follower's end stays the box's: the tail writes it.
+// judged against the end the offset can reach. Zoomed in, so is a follower's (#s995): the tail writes it.
 {
   const sh = 59041, box = 714;
   const zoomed = (inner, fields = {}) => {
     const top = { at: sh - box };
     const vw = Object.assign(Object.create(VirtualWindow.prototype), {
       laidOut: () => true,
-      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner },
+      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner, zoomedIn: () => inner < box },
       slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false,
       unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
       wrote: null, recentWrites: [], topSeen: sh - box,
@@ -4415,11 +4415,68 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.equal(vw.following, false, "…and a scroll with no input behind it acquires nothing, zoomed or not");
   }
   {
-    // Zoomed in, a follower's finger moving down to 40px short of the box's end: 358 short of the
-    // furthest, past the hold, so a follower that read that end would let go.
-    const { vw, finger } = zoomed(396, { following: true, wrote: sh - box - 60, recentWrites: [{ top: sh - box - 60, at: performance.now() - 3000 }] });
-    finger(sh - box - 40);
-    assert.equal(vw.following, true, "a follower's move down within the hold of the box's end keeps following, zoomed in: its end is still the box's (#s989)");
+    // Zoomed in, a follower's end is the furthest (#s995): a finger moving down to 40px short of it
+    // keeps following, within the hold.
+    const { vw, finger } = zoomed(396, { following: true, wrote: sh - 396 - 60, recentWrites: [{ top: sh - 396 - 60, at: performance.now() - 3000 }] });
+    finger(sh - 396 - 40);
+    assert.equal(vw.following, true, "a follower's move down within the hold of the furthest end keeps following, zoomed in (#s995)");
+  }
+  {
+    // …and one at the furthest end whose finger moves up 200px (#s995). Read against the box's end
+    // that offset was still 118 PAST it, the rubber band (`springsBack`), and the
+    // follower kept following through a move up into the transcript; the next turn moved the view.
+    const { vw, finger } = zoomed(396, { following: true, wrote: sh - 396, recentWrites: [{ top: sh - 396, at: performance.now() - 3000 }] });
+    finger(sh - 396);
+    finger(sh - 396 - 200);
+    assert.equal(vw.following, false, "a zoomed follower's move up from the furthest end lets go, as at scale 1 (#s995)");
+  }
+  {
+    // …and so does a move up of 30px, inside the hold, with no pinch: only a pinch's move is judged
+    // within the hold (the zoom out below), a finger's move up still against the acquire slack.
+    const { vw, finger } = zoomed(396, { following: true, pinching: false, wrote: sh - 396, recentWrites: [{ top: sh - 396, at: performance.now() - 3000 }] });
+    finger(sh - 396);
+    finger(sh - 396 - 30);
+    assert.equal(vw.following, false, "a zoomed follower's finger moving up 30px lets go: the hold is a pinch's alone (#s995)");
+  }
+  {
+    // …and a follower who zooms in away from the end (a spread high on the screen: the view's bottom
+    // leaves the document's end, 300px short) lets go too, so the next turn leaves the view where the
+    // reader zoomed. Read against the box's end, 18px past it, the follower kept following, and the
+    // next turn moved the view to the box's end.
+    const { vw, finger } = zoomed(396, { following: true, pinching: true, wrote: sh - box, recentWrites: [{ top: sh - box, at: performance.now() - 3000 }] });
+    finger(sh - 396 - 300);
+    assert.equal(vw.following, false, "a follower's spread away from the end, zoomed in, lets go (#s995)");
+  }
+  {
+    // …and a follower who zooms back out at the end keeps following (the #s995 review). Each scroll of
+    // the zoom out moves the offset up, the view's bottom held on the document's end, and a follower's
+    // move up is held to the acquire slack (2px): an `innerHeight` a frame behind the visual viewport
+    // would let go. Read against the box's end the gap was below zero and the rubber band kept it. A
+    // pinch's own move is judged by where it leaves the view, within the hold, never by its direction.
+    let inner = 203;
+    const top = { at: sh - 203 };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => top.at, scrollHeight: () => sh, clientHeight: () => box, maxTop: () => sh - inner, zoomedIn: () => inner < box },
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: true, position: null, dragging: false, pinching: true,
+      unheard: null, latestHeard: false, userIntentMs: 600, lastInputStamp: 0, pendingScroll: true,
+      wrote: sh - 203, recentWrites: [{ top: sh - 203, at: performance.now() - 3000 }], topSeen: sh - 203,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {}, convergeBottom: () => {},
+      viewportMounted: () => true,
+    });
+    const step = (seen, reported) => { top.at = sh - seen; inner = reported; vw.markIntent(performance.now()); vw.onScroll({ timeStamp: performance.now() }); };
+    step(300, 300);
+    assert.equal(vw.following, true, "a follower's zoom out at the end keeps following (#s995)");
+    step(450, 400);
+    assert.equal(vw.following, true, "…with `innerHeight` a step behind the visual viewport, 50px short of it");
+    step(714, 714);
+    assert.equal(vw.following, true, "…and back at scale 1, at the box's end");
+  }
+  {
+    // …while a spread with the fingers at the foot keeps the view on the document's end, and following.
+    const { vw, finger } = zoomed(396, { following: true, pinching: true, wrote: sh - box, recentWrites: [{ top: sh - box, at: performance.now() - 3000 }] });
+    finger(sh - 396);
+    assert.equal(vw.following, true, "a follower's spread at the foot keeps following, zoomed in (#s995)");
   }
   {
     // The Simulator walk of the furthest-end rule (run fz3-p5): fingers spread at the foot of the
@@ -4611,6 +4668,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       globalThis.window = Object.assign({ innerHeight: inner, innerWidth: bars ? 417 : 402 }, seen == null ? {} : { visualViewport: { height: seen, scale } });
       assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
       assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
+      assert.equal(documentFrame().zoomedIn(), seen != null && scale > 1.001, `…and it is zoomed in only where the visual viewport's scale is over 1, ${what} (#s995)`);
     }
   } finally {
     globalThis.document = savedDocument;
@@ -4632,15 +4690,36 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     at = sh - inner - 30;
     assert.equal(vw.gapToBottom(), 30, `above it the gap is the distance to it, ${what}`);
   }
-  // Where the frame's end lies past the box's (#s767: iOS zoomed in, 237 against 292; the keyboard up
-  // sideways, 223), the box's end still decides, as it did.
-  for (const [inner, what] of [[237, "zoomed in"], [223, "the keyboard up"]]) {
+  // With the keyboard up the frame's end lies past the box's (#s767: sideways, 223 against 292), and
+  // the box's end still decides, as it did: there `innerHeight` follows the finger (714, 640, 464,
+  // 279 in one drag of the #s989 walk), and the walk found following there whole. Zoomed in, the
+  // furthest end decides (#s995, below).
+  {
     const at = 179024 - 292;
     const vw = Object.assign(Object.create(VirtualWindow.prototype), {
-      frame: { scrollTop: () => at, scrollHeight: () => 179024, clientHeight: () => 292, viewportTop: () => 0, maxTop: () => 179024 - inner },
+      frame: { scrollTop: () => at, scrollHeight: () => 179024, clientHeight: () => 292, viewportTop: () => 0, maxTop: () => 179024 - 223, zoomedIn: () => false },
     });
-    assert.equal(vw.gapToBottom(), 0, `at the box's end the gap is none, as before, iOS ${what}`);
-    assert.equal(vw.offsetOf({ source: "tail" }), 179024 - 292, `…and the tail is the box's end, as before, iOS ${what}`);
+    assert.equal(vw.gapToBottom(), 0, "at the box's end the gap is none, as before, iOS with the keyboard up");
+    assert.equal(vw.offsetOf({ source: "tail" }), 179024 - 292, "…and the tail is the box's end, as before, iOS with the keyboard up");
+  }
+  // #s995: zoomed in, the end is the furthest the offset can go, where the reader who dragged there
+  // sees the document's end. Measured on an iPhone 17 Pro (the #s989 walk's case b, run fz3-p1):
+  // scale 3.714, the visual viewport 203 tall against the box's 714, the document 59520 tall. A finger
+  // took the reader to 59317, 511 past the box's end, and acquired the end there; two turns added 442,
+  // the tail wrote the box's end, 59248, and the view sat 511 short of the document's end, the records
+  // that arrived below it. Read against the furthest end the reader at it reads no gap, and the tail
+  // carries them on by what arrived.
+  {
+    let sh = 59520, at = 59317;
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      frame: { scrollTop: () => at, scrollHeight: () => sh, clientHeight: () => 714, viewportTop: () => 0, maxTop: () => sh - 203, zoomedIn: () => true },
+    });
+    assert.equal(vw.endTop(), 59317, "zoomed in, the end is the furthest the offset can go, not the box's (#s995)");
+    assert.equal(vw.gapToBottom(), 0, "…so the reader who dragged to it reads no gap there");
+    sh += 442;
+    assert.equal(vw.offsetOf({ source: "tail" }), 59759, "…and two turns later the tail is the document's end, a move of what arrived (442), not the box's end 511 short of it");
+    at = 59759 - 200;
+    assert.equal(vw.gapToBottom(), 200, "…and above it the gap is the distance to it");
   }
   // An element frame's end is its box's, as it was; a page shorter than its box reads below zero, as it did.
   {
