@@ -159,9 +159,10 @@ fn a_send_message_whose_result_says_success_false_reads_failed_everywhere() {
     }
 
     // The page's data: a failed send's head carries the failure chip, as a failed Bash's does.
+    // Since #s993 a Claude call's chip ends with its time, one second for each send here.
     let html = run(&["--dump-html", "-"]);
     assert_eq!(
-        html.matches(r#"{"c":"fail","x":"failed"}"#).count(),
+        html.matches(r#"{"c":"fail","x":"failed · 1s"}"#).count(),
         2,
         "the refused and the unconfirmed send each carry the failure chip"
     );

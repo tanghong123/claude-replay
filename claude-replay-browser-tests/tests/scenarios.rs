@@ -25553,10 +25553,12 @@ fn scenario_a_failed_send_is_marked_failed(
         );
         settle();
     }
+    // #s993: a Claude call's failure chip ends with its time, from its record's timestamp to its
+    // result's (`failed · 1s` here).
     let heads = probe(
         tab,
         match surface {
-            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && c.textContent === 'failed') }; }).filter(h => /PROBE-S805/.test(h.head))",
+            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && /^failed( · |$)/.test(c.textContent)) }; }).filter(h => /PROBE-S805/.test(h.head))",
             Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ head: (r.querySelector('.renderer-head') || {}).textContent || '', failed: r.dataset.state === 'failed' })).filter(h => /PROBE-S805/.test(h.head))",
         },
     );
