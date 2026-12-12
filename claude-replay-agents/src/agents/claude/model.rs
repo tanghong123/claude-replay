@@ -249,6 +249,48 @@ fn retry_note(v: &Value, injected: Injected, s: &str, m: Message) -> Message {
     }
 }
 
+/// The text a client note draws in place of its `content` (#s997, Hong's choice on #s998, "Show
+/// the text the agent was sent"): the record's `ownNoteText` (client 2.1.345), the text the model
+/// is SENT in place of `content`, cleaned as `content` is (caveats stripped, trimmed), on an
+/// `isMeta` record flagged `turnCompanion`. `None` keeps `content`: no such key, not a string, or
+/// empty once cleaned. Only the drawn text: which note a record is stays read from `content` and
+/// its own keys (`retry_ids`, `refused_note`).
+fn sent_note_text(v: &Value, injected: Injected) -> Option<String> {
+    if injected != Injected::Meta || v.get("turnCompanion").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let cleaned = strip_caveat(v.get("ownNoteText")?.as_str()?);
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+/// A note `m`, already classified from the record's `content`, drawing the text the agent was
+/// sent (`sent_note_text`) instead: a plain note, a retry note (#s500) or a stopped reply's note
+/// (#s378). Anything else is `m` as it was.
+fn drawn_as_sent(v: &Value, injected: Injected, m: Message) -> Message {
+    let Some(sent) = sent_note_text(v, injected) else {
+        return m;
+    };
+    match m {
+        Message::SystemNote {
+            kind: NoteKind::Plain,
+            ..
+        } => Message::SystemNote {
+            text: sent,
+            kind: NoteKind::Plain,
+        },
+        Message::RetryNote { ids, .. } => Message::RetryNote { ids, text: sent },
+        Message::RefusedNote {
+            id, kept_nothing, ..
+        } => Message::RefusedNote {
+            id,
+            text: sent,
+            kept_nothing,
+        },
+        m => m,
+    }
+}
+
 /// The records a note withdraws, when it is a retry note (#s500): an `isMeta` record with
 /// `retractedMessageUuids` whose string content `s` is a plain note, and which names no stopped
 /// reply (with `refusedMessageId` it is that reply's note, #s378). Both parse paths ask this one
@@ -1974,10 +2016,12 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // Unread: the notes are read by their text and their own keys (`Block::Withdrawn`,
             // `Block::SafetyStop`), and this changes nothing a reader needs. Its sibling
             // `ownNoteText` is listed below since #s992, which measured it on a note without this
-            // key. REVISIT: (1) the key on a record that is not `isMeta`, or on another record
-            // type; (2) `ownNoteText` beside it: whether the note should draw that text rather than
-            // the placeholder is the owner's question on #s998; (3) the key on a note the adapter
-            // does not recognise (a new kind of client note).
+            // key, and is READ since #s997: a note draws it in place of its `content`, this key or
+            // not. REVISIT: (1) the key on a record that is not `isMeta`, or on another record
+            // type; (2) `ownNoteText` beside it, never yet measured: the note would draw that text
+            // rather than the placeholder by Hong's choice on #s998, still recognised from its
+            // `content`, and the first such record is worth a look that the two belong together;
+            // (3) the key on a note the adapter does not recognise (a new kind of client note).
             "ownNote",
             // #s992 (client 2.1.345): a string on the client's nudge after a background task's
             // update (`isMeta`, `turnCompanion`, NO `ownNote`), the text the model is SENT in place
@@ -1992,14 +2036,18 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // shorter, as those clients wrote no `ownNoteText`. The 2.1.345 and 2.1.346 binaries
             // carry the extra sentence as a constant of its own (2.1.341's does not), so the
             // client assembles the longer text. Read-back (a resume) is not measured.
-            // Unread: the note folds to a result line holding `content`, one sentence short of
-            // what the agent read, under the default fold. Whether it should draw the text the
-            // model was sent is the owner's question on #s998 (the work, #s997, prefers
-            // `ownNoteText` for the drawn text only; recognising a note stays on `content`).
-            // REVISIT: (1) a value that is not the nudge plus that sentence, or that varies between
-            // notes; (2) the key on a note other than this nudge, or beside `ownNote` (the
-            // PermissionDenied note #s685 read it on); (3) a transcript read back whose next
-            // request carries the shorter text.
+            // READ since #s997, by Hong's choice on #s998 ("Show the text the agent was sent"):
+            // on an `isMeta` record flagged `turnCompanion`, a string that is not empty once
+            // cleaned as `content` is (`sent_note_text`) is drawn in place of `content` on the
+            // note's result line, and inside the mark of a withdrawn reply (#s500) or a stopped
+            // one (#s378) when the note is that. Only the drawn text: which note a record is stays
+            // read from `content` and its own keys, and a record without the key draws `content`
+            // as before. REVISIT: (1) a value that is not the nudge plus that sentence, or that
+            // varies between notes; (2) the key on a note other than this nudge, or beside `ownNote`
+            // (the PermissionDenied note #s685 read it on), which draws it by the same rule; (3) a
+            // transcript read back whose next request carries the shorter text; (4) the key on a
+            // record without `turnCompanion`, or whose `content` is not a string, which still draws
+            // `content`.
             "ownNoteText",
             // #s374 (clients 2.1.308 to 2.1.318): three parallel lists on a task notification the
             // client hands a SUB-AGENT (`isMeta`, `origin.kind: "task-notification"`, its text a
@@ -6650,7 +6698,9 @@ fn decode_record(
             note_reply_drift(v);
             if let Some(s) = content.as_str() {
                 if let Some(m) = classify_user_string(s, injected) {
-                    msgs.push(retry_note(v, injected, s, refused_note(v, injected, m)));
+                    let m = retry_note(v, injected, s, refused_note(v, injected, m));
+                    // #s997: recognised from `content`, drawn as the agent was sent it.
+                    msgs.push(drawn_as_sent(v, injected, m));
                 }
             } else if let Some(arr) = content.as_array() {
                 let fallback = (injected == Injected::No)
@@ -8560,7 +8610,15 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         // Nested into its `Skill` block above — no loose result block.
                     } else if injected {
                         let before = out.len();
-                        push_injected(s, &mut out);
+                        // #s997 mirror: a note draws the text the agent was sent; a skill body
+                        // that found no block to nest into, and a note with nothing in its
+                        // `content`, stay as they were.
+                        match sent_note_text(&v, injection)
+                            .filter(|_| !is_skill_body(s) && !strip_caveat(s).trim().is_empty())
+                        {
+                            Some(sent) => out.push(Block::ToolResult(sent)),
+                            None => push_injected(s, &mut out),
+                        }
                         // #s378 mirror: the note naming a stopped reply this parse met is its mark,
                         // and so is one saying the client kept nothing of it (#s843).
                         let named = (injection == Injected::Meta)
