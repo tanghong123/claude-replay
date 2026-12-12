@@ -453,17 +453,19 @@ body[data-shared-codex] #sessionView :is(.compose-attach,.compose-images){displa
 .tree-machine-group.tree-machine-group-stale .tree-machine-note{color:var(--amber)}
 .tree-machine-group.tree-machine-group-failed .tree-machine-note{color:var(--red)}
 .tree-machine-empty{padding:2px 12px 6px;color:var(--faint);font-size:11px}
-/* #s940: a head's count of the sessions under it that need a person (an agent's, a project's, a
-   machine's, an arranged section's), so the list says who waits in words a reader sees without a
-   hover, whatever colours they tell apart; the rows and their dots are as they were. It sits at the
-   head's end, before its chevron, and never shrinks: the head's name gives way first, cut with an
-   ellipsis (an agent's name is a span of its own for it). A button that shows the Blocked sessions
-   alone, or plain words in an arranged section, which the filter does not narrow. */
+/* #s940, #s1015: a head's mark for the sessions under it that need a person (an agent's, a
+   project's, a machine's, an arranged section's): a red dot, the red of a row's own alert dot (Hong:
+   "just showing a red-dot on the parent folders"), its words its name and title. It sits at the
+   head's end, before its chevron, in an 18px box that takes the pointer, and never shrinks: the
+   head's name gives way first, cut with an ellipsis (an agent's name is a span of its own for it). A
+   button that shows the Blocked sessions alone, or an image in an arranged section, which the filter
+   does not narrow. The flyout draws it outside the list's own palette, so the page's red stands in. */
 .agent-label-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree-needs{flex:none;margin-left:auto;height:18px;padding:0 7px;border:0;border-radius:9px;background:var(--amber-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--amber) 38%,transparent);color:var(--ink);font:600 10.5px/18px var(--sans);letter-spacing:0;text-transform:none;white-space:nowrap}
+.tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,var(--red,#e34d5e))}
+.tree-needs:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 button.tree-needs{cursor:pointer}
 button.tree-needs:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-@media(hover:hover){button.tree-needs:hover{background:color-mix(in srgb,var(--amber) 24%,var(--amber-bg))}}
+@media(hover:hover){button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparent)}}
 .agent-label.tree-needs-head:after{margin-left:0}
 .arranged-head.tree-needs-head .arranged-view{margin-left:0}
 #sessionList.sessions-flat .tree-row.session.is-member{padding-left:30px}
@@ -1737,9 +1739,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionList .arrange-strip-close{width:44px;height:44px;margin:-10px -6px -10px 0}
   /* #s579: Details under the line, a 44px target that takes no more of the line than its words. */
   #sessionList .arrange-strip-more{display:inline-flex;align-items:center;min-width:44px;min-height:44px;margin:-15px 0;padding:0 6px;vertical-align:middle}
-  /* #s940: a head's count, a 44px target that still looks its 18px: the clear border above and below
-     takes the finger, and the pill is drawn inside it. */
-  button.tree-needs{height:44px;min-width:44px;margin:-13px 0 -13px auto;border-top:13px solid transparent;border-bottom:13px solid transparent;border-radius:9px/22px;background-clip:padding-box}
+  /* #s940, #s1015: a head's dot, a 44px target that takes no more of the head's height than its 18px
+     box: the dot is drawn at the target's centre. */
+  button.tree-needs{width:44px;height:44px;margin:-13px 0 -13px auto}
 }
 @media(max-width:760px),(pointer:coarse) and (max-height:500px){
   :root{--sidebar:min(86vw,360px)}

@@ -476,19 +476,22 @@ function treeAction(target, kind) {
   return `<button class="tree-action" type="button" data-ignore-op="${action.op}" data-ignore-key="${escapeText(action.key)}" title="${escapeText(action.title)}" aria-label="${escapeText(action.title)}">${svg(action.icon)}</button>`;
 }
 
-/** #s940: a head's count of the sessions under it that need a person (`needsYou`: `rows` are the rows
- *  it groups as the list shows them), so a reader scanning the list, or one who cannot tell the dots'
- *  colours apart, sees who waits without a hover. Where the session filter governs the rows under the
- *  head it is a button that shows the Blocked sessions alone, through `setBuckets`, the path the
- *  filter's checkboxes take; its name starts with the words it shows (WCAG 2.5.3, so "click 3 needs
- *  you" by voice finds it). Where the filter does not govern the rows, plain words: an arranged section lists what the app
- *  lists whatever the filter says (#s387), and a host may switch the filter off. Nothing at 0. The
- *  head that draws one also wears `tree-needs-head`, which puts the count at its end. */
+/** #s940: a head's mark for the sessions under it that need a person (`needsYou`: `rows` are the rows
+ *  it groups as the list shows them). Since #s1015 it is a red dot, not a pill of words (Hong: "I
+ *  don't think we need a verbose xx needs you badge, I am thinking just showing a red-dot on the
+ *  parent folders (the agent name, and the folder)"). The words stay its name and its hover title,
+ *  so a screen reader, a pointer and a voice user still hear how many. Where the session filter
+ *  governs the rows under the head it is a button that shows the Blocked sessions alone, through
+ *  `setBuckets`, the path the filter's checkboxes take, named "3 needs you — show the Blocked
+ *  sessions" as the pill was, so "click 3 needs you" by voice still finds it. Where the filter does
+ *  not govern the rows, an image of the same dot: an arranged section lists what the app lists
+ *  whatever the filter says (#s387), and a host may switch the filter off. Nothing at 0. The head that
+ *  draws one also wears `tree-needs-head`, which puts the dot at its end. */
 function needsCountHtml(rows, actionable = shows("filter")) {
   const needs = needsYou(rows);
   if (!needs) return "";
-  if (!actionable) return `<span class="tree-needs" title="${escapeText(needs.label)}">${escapeText(needs.text)}</span>`;
-  return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.text} — show the Blocked sessions`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}">${escapeText(needs.text)}</button>`;
+  if (!actionable) return `<span class="tree-needs" role="img" aria-label="${escapeText(needs.text)}" title="${escapeText(needs.label)}"></span>`;
+  return `<button class="tree-needs" type="button" data-needs-person aria-label="${escapeText(`${needs.text} — show the Blocked sessions`)}" title="${escapeText(`${needs.label} — show only the Blocked sessions`)}"></button>`;
 }
 /** The rows of an agent's projects as the tree shows them: each project's `rows` (what the filter and
  *  the hides leave), never its `sessions` (all of them). */
