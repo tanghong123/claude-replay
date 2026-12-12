@@ -17824,8 +17824,11 @@ mod tests {
     /// the text the model is SENT in place of `content`, one sentence longer. Its result line
     /// draws that text; the same nudge without the key draws `content` as before. Recognising a
     /// note stays on `content`: a withdrawn-reply note carrying the key is still its mark (#s500),
-    /// which now holds the text sent, and the quiet closer after the nudge is still the client's
-    /// note (#s922). Both parse paths agree throughout. Fixtures by hand, the client's wording only.
+    /// which now holds the text sent, and so is a stopped reply's note (#s378); the quiet closer
+    /// after the nudge is still the client's note (#s922). Both parse paths agree throughout.
+    /// Fixtures by hand: the nudge's `content` is shortened to its opening sentence, and no
+    /// `ownNoteText` was measured on a retry or stopped-reply note, so those texts are invented,
+    /// only to be told apart from `content`.
     #[test]
     fn a_note_draws_the_text_the_agent_was_sent() {
         const CONTENT: &str = "<system-reminder>\nAbout the update above only: other background work is still running.\n</system-reminder>";
@@ -17938,6 +17941,39 @@ mod tests {
             blocks,
             parse_main(withdrawn.lines(), &mut Vec::new()),
             "withdrawn: both parse paths agree"
+        );
+
+        // A stopped reply's note that carries the key is still its mark, holding the text sent.
+        const STOP: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error.";
+        const STOP_SENT: &str = "Your response above was stopped by a safety classifier — this is not a tool or API error. Go on without it.";
+        let stopped = [
+            prompt.clone(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"s1","timestamp":at(1),"message":{"id":"msg_s997s","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"This request was flagged."},"content":[{"type":"thinking","thinking":"The burrows sit above the tern colony.","signature":"x"}]}}).to_string(),
+            serde_json::json!({"type":"user","version":"2.1.345","sessionId":sid,"uuid":"n2","timestamp":at(2),"isMeta":true,"turnCompanion":true,"ownNote":true,"ownNoteText":STOP_SENT,"refusedMessageId":"msg_s997s","message":{"role":"user","content":STOP}}).to_string(),
+            serde_json::json!({"type":"assistant","version":"2.1.345","sessionId":sid,"uuid":"e2","timestamp":at(3),"message":{"id":"msg_e2","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"The burrow map is in skua-notes.md."}]}}).to_string(),
+        ]
+        .join("\n");
+        let messages = tokenize(stopped.lines());
+        assert!(
+            messages.iter().any(
+                |m| matches!(m, Message::RefusedNote { id, text, .. } if id == "msg_s997s" && text == STOP_SENT)
+            ),
+            "the stopped reply's note is recognised by its keys and holds the text sent: {messages:#?}"
+        );
+        let blocks = parse(&stopped);
+        let stops: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::SafetyStop { .. }))
+            .collect();
+        assert_eq!(stops.len(), 1, "one stopped mark: {blocks:#?}");
+        assert!(
+            matches!(stops[0], Block::SafetyStop { note, .. } if note == STOP_SENT),
+            "the mark holds the text sent: {blocks:#?}"
+        );
+        assert_eq!(
+            blocks,
+            parse_main(stopped.lines(), &mut Vec::new()),
+            "stopped: both parse paths agree"
         );
     }
 
