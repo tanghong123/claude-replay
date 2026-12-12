@@ -1734,8 +1734,8 @@ fn keyboard_search_end_fixture(name: &str) -> Fixture {
 /// past its end, and iOS keeps `innerHeight` at the whole window until the reader drags, so no
 /// landing can lift a hit in the session's last lines above a keyboard that leaves 376px: the step
 /// blurs the search field instead, and the hit shows. Mid-page the landing lifts the hit (#s1000),
-/// so there the keyboard stays: the first two steps hold that, the second onto a hit mounted under
-/// the keyboard before its step, where a check read before the landing would blur wrongly.
+/// so there the keyboard stays: the first two steps land their hits inside the visible part and
+/// keep the search field focused.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end() {
