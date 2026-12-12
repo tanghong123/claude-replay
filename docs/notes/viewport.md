@@ -169,6 +169,17 @@ inside the pinch's first two-finger `touchmove`, so the scroll is read against t
 runner. Two walk lessons: a rig's spread can keep its first finger's stale `timeStamp`, so the page
 does not count it as the reader's (10 of 21 there); and rects are relative to the visual viewport,
 so a pinch's focal point can leave a hit off screen while the page holds it exactly.
+**A clamp a relayout made is no follow (#s1004).** Every input, a key or a tap that moves nothing
+included, makes the next 300ms of scroll events the reader's (`markIntent`, `userIntentMs`), and a
+reader not following who reaches the end by their own scroll acquires it. A code-size minus near
+the end shrinks a pane below the reader by more than lies below the view, so the browser pulls the
+offset onto the end. The transaction already takes that pull as none of the reader's (`relaid`,
+#s982), but the scroll event reporting it came after, inside the key's window, with reach 0, and it
+switched following on (headless Chrome, the classic page: a 396px pane, 20px below the view, two
+steps; the page lost 31px). Where the placement leaves the offset at such a clamp, the transaction
+takes it as an offset the engine wrote (`ownOffset`), so its event is heard as the engine's own
+(`ownScroll`). `classic_page_a_code_size_steps_clamp_onto_the_end_is_no_follow` holds it, and its
+app-shell twin, where the lines keep their pitch, holds following off across the same steps.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
