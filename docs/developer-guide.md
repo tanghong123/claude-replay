@@ -656,7 +656,9 @@ The only place that knows Gemini's raw line format. Provide:
 - **`GEMINI_SHAPING: Shaping`** — the four L2 hooks: `build_tool` (raw tool fields → a
   `Block`, including tool-name normalization onto the canonical vocabulary — this is what
   makes the shared summaries/folding classify your agent correctly), `join_result`,
-  `keep_orphan`, `finish_turns` (`coalesce_spans` for Claude-style grouping, or identity).
+  `keep_orphan`, `finish_turns` (`coalesce_spans` for Claude-style grouping, or identity),
+  plus the optional `time_call` (`None` when your calls carry a time of their own, as Codex's
+  do; Claude's records the interval between a call's timestamp and its result's, #s993).
   Model it on `agents/codex/model.rs` (the simpler one). Import only from
   `claude_replay_engine::seam` — the audited adapter contract, enforced by the
   `agents_import_only_the_seam` test (#87).

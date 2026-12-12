@@ -5489,6 +5489,54 @@ mod tests {
             .contains(&json!({"c": "fail", "x": "exit 7 · 42ms"})));
     }
 
+    /// #s993 (Hong's choice on #s994): a Claude call's head carries its time as a plain chip, read
+    /// from its record's timestamp and its result record's, as a Codex call's head carries the
+    /// duration its rollout records: an edit's card and a command's inside its run. Parsed from a
+    /// hand-written transcript through the public entry, so the page code is the Codex path's.
+    #[test]
+    fn a_claude_call_s_head_carries_its_time() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-11T09:59:59.000Z","message":{"role":"user","content":"rename the tern field"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:12:34.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e1","content":"The file /w/tern.rs has been updated."}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:12:34.500Z","message":{"role":"assistant","content":[{"type":"text","text":"Renamed; now counting."}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:12:35.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --all"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-11T10:29:25.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-11T10:29:26.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Renamed and counted."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s993-html-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = crate::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        fn heads(v: &Value, out: &mut Vec<Value>) {
+            match v {
+                Value::Object(o) => {
+                    if let Some(h) = o.get("head") {
+                        out.push(h.clone());
+                    }
+                    o.values().for_each(|x| heads(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| heads(x, out)),
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        for record in stream(&blocks, &FoldPolicy::default()) {
+            heads(&record, &mut all);
+        }
+        let timed = |time: &str| {
+            all.iter().any(|h| {
+                h["chips"]
+                    .as_array()
+                    .is_some_and(|c| c.contains(&json!({"x": time})))
+            })
+        };
+        assert!(timed("12m 34s"), "the edit's head: {all:#?}");
+        assert!(timed("16m 50s"), "the command's head: {all:#?}");
+    }
+
     /// #s381: a Bash call that ran outside the sandbox its session ran with carries a classed chip
     /// after its execution summary, which the app shell draws as a badge and the classic page in
     /// its own colour; one that did not carries none.
