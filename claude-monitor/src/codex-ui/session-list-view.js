@@ -647,7 +647,7 @@ function arrangedSessionsHtml(layout, agents, shownAgents) {
     const section = viewSection(arranged, view, facts);
     const open = section.collapsed ? indexState.collapsed.has(key) : !indexState.collapsed.has(key);
     const custom = !isDefaultView(view);
-    // #s940: the section's sessions that need a person, in plain words: the filter leaves an app's
+    // #s940: the section's sessions that need a person, an image of the dot: the filter leaves an app's
     // section as the app has it, so a button that applied it would narrow nothing here.
     const needs = needsCountHtml(arrangedRows([...section.nodes, ...section.groups.flatMap(group => group.nodes)]), false);
     html += `<div class="agent-label arranged-head${needs ? " tree-needs-head" : ""}" role="treeitem" tabindex="0" data-toggle="${escapeText(key)}" aria-expanded="${open}"><span class="arranged-label">${escapeText(section.label)}</span>${needs}<button class="arranged-view ${custom ? "on" : ""}" type="button" data-section-view="${escapeText(key)}" data-section-label="${escapeText(section.label)}" aria-haspopup="true" aria-expanded="${sectionMenuKey === key}" aria-label="${escapeText(`Sort and group ${section.label}`)}" title="${escapeText(custom ? `Sorted or grouped here, not as in ${layout.label}` : `Sort and group ${section.label}`)}">${svg("filterLines")}</button></div>`;

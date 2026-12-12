@@ -456,14 +456,14 @@ body[data-shared-codex] #sessionView :is(.compose-attach,.compose-images){displa
 /* #s940, #s1015: a head's mark for the sessions under it that need a person (an agent's, a
    project's, a machine's, an arranged section's): a red dot, the red of a row's own alert dot (Hong:
    "just showing a red-dot on the parent folders"), its words its name and title. It sits at the
-   head's end, before its chevron, in an 18px box that takes the pointer, and never shrinks: the
-   head's name gives way first, cut with an ellipsis (an agent's name is a span of its own for it). A
-   button that shows the Blocked sessions alone, or an image in an arranged section, which the filter
-   does not narrow. The flyout draws it outside the list's own palette, so the page's red stands in. */
+   head's end, before its chevron, in an 18px box, and never shrinks: the head's name gives way
+   first, cut with an ellipsis (an agent's name is a span of its own for it). A button that shows the
+   Blocked sessions alone, a 24px target (WCAG 2.5.8) whose margins keep the head's height, or an
+   image in an arranged section, which the filter does not narrow. */
 .agent-label-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,var(--red,#e34d5e))}
+.tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,#e34d5e)}
 .tree-needs:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-button.tree-needs{cursor:pointer}
+button.tree-needs{width:24px;height:24px;margin:-3px 0 -3px auto;cursor:pointer}
 button.tree-needs:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media(hover:hover){button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparent)}}
 .agent-label.tree-needs-head:after{margin-left:0}

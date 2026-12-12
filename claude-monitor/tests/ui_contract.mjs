@@ -1602,7 +1602,7 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   assert.deepEqual(arrangedRows([]), []);
   // The view: every head that groups sessions under the filter carries the count from the rows it
   // draws, written inside its markup (so the tree's one compare, `treeWritten`, keeps a refresh whose
-  // count did not change from writing anything), and an arranged section's in plain words.
+  // count did not change from writing anything), and an arranged section's as an image of the dot.
   const fnOf = name => { const at = listSource.indexOf(`function ${name}(`); assert.ok(at >= 0, `the list draws with ${name}`); return listSource.slice(at, listSource.indexOf("\n}\n", at)); };
   assert.match(fnOf("needsCountHtml"), /const needs = needsYou\(rows\);\n  if \(!needs\) return "";/, "the count is needsYou's, and nothing at 0");
   assert.match(fnOf("needsCountHtml"), /<button class="tree-needs" type="button" data-needs-person aria-label="\$\{escapeText\(`\$\{needs\.text\} — show the Blocked sessions`\)\}"/, "a real button, named first by the count's words, then by what it does");
@@ -1617,7 +1617,7 @@ assert.match(listSource, /flatFamilies\(agents, Date\.now\(\) \/ 1000\)/, "the f
   assert.match(fnOf("agentProjectsHtml"), /const needs = needsCountHtml\(rows\);/, "a project's head counts its rows in view");
   assert.match(fnOf("machineGroupsHtml"), /needsCountHtml\(own\.flatMap\(agentRows\)\)/, "a machine's head counts its agents' rows in view");
   const arrangedFn = fnOf("arrangedSessionsHtml");
-  assert.match(arrangedFn, /needsCountHtml\(arrangedRows\(\[\.\.\.section\.nodes, \.\.\.section\.groups\.flatMap\(group => group\.nodes\)\]\), false\)/, "an arranged section's count is plain words: the filter does not narrow it");
+  assert.match(arrangedFn, /needsCountHtml\(arrangedRows\(\[\.\.\.section\.nodes, \.\.\.section\.groups\.flatMap\(group => group\.nodes\)\]\), false\)/, "an arranged section's count is no button: the filter does not narrow it");
   assert.match(arrangedFn, /const groupNeeds = view\.group === "state" \? "" : needsCountHtml\(arrangedRows\(group\.nodes\), false\);/, "grouped by state, a sub-head's count would repeat its name");
   assert.match(arrangedFn, /needsCountHtml\(restTree\.flatMap\(agentRows\)\)/, "the rest, under the filter, carries the button");
   assert.equal((listSource.match(/needsCountHtml\(/g) || []).length, 7, "one definition and six heads draw the count");

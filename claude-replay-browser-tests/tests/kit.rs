@@ -4056,10 +4056,11 @@ fn needs_case_world() -> (String, String) {
 /// changes nothing writes nothing. The count is a button: a real click shows the Blocked sessions
 /// alone exactly as the filter's sheet does (the remembered choice, the sheet's boxes, the glyph and
 /// its title, the rows), and the head neither folds nor opens; Enter keeps the focus on it. Arranged
-/// like the Claude app, a section's count is plain words, since the filter does not narrow it, the
-/// rest keeps the button, and grouping a section by state still groups it, its Blocked sub-head
-/// without a count of its own. On a phone the count is a 44px target, whole and on the head's one
-/// line, and the head's name gives way to it.
+/// like the Claude app, a section's count is an image of the dot, since the filter does not narrow
+/// it, the rest keeps the button, and grouping a section by state still groups it, its Blocked
+/// sub-head without a count of its own. The count is a red dot named by its words, none drawn
+/// (#s1015); a button is at least a 24px target, on a phone a 44px one, on the head's one line, and
+/// the head's name gives way to it.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
@@ -4142,6 +4143,15 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         );
         assert_eq!(head["name"], said.as_str(), "{head}");
     }
+    // #s1015: on a desktop each dot is still a 24px target (WCAG 2.5.8), its head no taller for it.
+    assert_eq!(
+        harness::probe(
+            &tab,
+            "Array.from(document.querySelectorAll('#tree button.tree-needs')).map(function (c) { var r = c.getBoundingClientRect(), h = c.parentElement.getBoundingClientRect(); return r.width >= 24 && r.height >= 24 && h.height < 40; })"
+        ),
+        serde_json::json!([true, true, true, true, true]),
+        "every dot a 24px target on a head of its usual height"
+    );
     assert_eq!(
         harness::probe(&tab, "window.__rows()"),
         serde_json::json!([
@@ -4243,7 +4253,7 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
         "Enter kept the focus on the count, and the head as it was"
     );
 
-    // Arranged like the Claude app: the section's count in plain words, the rest's a button.
+    // Arranged like the Claude app: the section's count an image, the rest's a button.
     eval(
         &tab,
         "window.__list.setBuckets(['recent', 'blocked']); 'ok'",

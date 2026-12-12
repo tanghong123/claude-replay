@@ -193,9 +193,9 @@
 :where(#sessionList) .tree-machine-group.tree-machine-group-failed .tree-machine-note{color:var(--red)}
 :where(#sessionList) .tree-machine-empty{padding:2px 12px 6px;color:var(--faint);font-size:11px}
 :where(#sessionList) .agent-label-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:where(#sessionList) .tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,var(--red,#e34d5e))}
+:where(#sessionList) .tree-needs{flex:none;display:inline-grid;place-items:center;margin-left:auto;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;color:var(--state-error,#e34d5e)}
 :where(#sessionList) .tree-needs:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-:where(#sessionList) button.tree-needs{cursor:pointer}
+:where(#sessionList) button.tree-needs{width:24px;height:24px;margin:-3px 0 -3px auto;cursor:pointer}
 :where(#sessionList) button.tree-needs:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 @media(hover:hover){
 :where(#sessionList) button.tree-needs:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
