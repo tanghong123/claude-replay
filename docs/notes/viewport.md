@@ -204,3 +204,20 @@ at the new size were not measured. `classic_page_a_code_size_step_keeps_the_read
 its app-shell twin hold the reply's line across minus and plus, the code line at the top for a
 reader halfway down, the reply's line across the pane's own minus, and, near the end, the line of
 the reply after a Read's output.
+
+**The share kept is the one above the band's edge** (#s1003). The #s982 walk (iPhone 17 Pro, the
+classic page) found the share kept above the view's own top, which lies under the classic page's
+top bar and the turn bar stuck under it (to about 111px upright). So the code line just below the
+bars, the first one the reader reads, moved by the bars' height times the change, and the reply
+below a pane whose foot was in view by the foot's height times it: a 3008px Read losing 160px moved
+the reply 4, 11 and 19px with the foot at 98, 228 and 388px. `rescaled` now keeps the share above
+the band's edge (`band`, #s986), where the anchor is picked, for a code-size step and a width change
+alike. With a pane's foot in view, its lines in sight still take less height, so the code line at
+the bars keeps its place and the reply below rises by what those lines lost: (foot − band) × the
+change, about 6px and 15px for the walk's 228 and 388. Holding the reply instead would move the code
+line at the bars by as much the other way, and a revealed search hit (#s1002) sits at that line. A
+foot under the bars leaves the reply as the anchor, which keeps its line. On the app shell the band
+is its turn bar, and a size step moves nothing there. `classic_page_a_code_size_step_holds_the_line_below_the_bars`
+holds the code line at the band for a reader halfway down the code and for one at its foot, bounds
+the reply's rise by what the lines in sight lost, and holds the reply with the foot under the bars,
+two steps each way.
