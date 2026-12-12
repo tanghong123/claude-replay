@@ -3064,16 +3064,26 @@
   // at the bar's top plus `offsetTop` and runs for the visual viewport's height. Judged against
   // `innerHeight` and the bar alone, a hit under the keyboard (#s1000) or above the visible part
   // counted as in view, and a landing at `GOTO_Y` from the layout top went above a zoomed-in view.
-  // `ctop`..`cfoot` is where a target reads comfortably: 8px inside the band, and below the bar
-  // where the bar shows. `holds`: a line fits there. Held sideways in Safari the keyboard leaves
-  // about 16px, under the bar, which holds none (#s287).
+  // `ctop`..`cfoot` is where a target reads comfortably: 8px inside the band, and below what covers
+  // the view's top where it shows. That is the bar, and the turn bar stuck under it (#s1017): mid-page
+  // it is lit, about 31px tall, and a hit landed under it is hidden. It counts as `coveredBand`
+  // counts it (#s986): to the bottom it has where it sticks, read from its box whether it is lit or
+  // not, so a band judged before a landing and after it gives one answer. Its sticky `top` is from
+  // the layout viewport's top, where the bar is fixed, so it is measured from the bar's top.
+  // `cover` is the bars' bottom, and `clear` where the view's top is clear of them, which a hit must
+  // lie below to be seen at all.
+  // `holds`: a line fits there. Held sideways in Safari the keyboard leaves about 16px, under the
+  // bar, which holds none (#s287); as a Home Screen app it leaves 126px, about 17 of them below the
+  // turn bar, which holds none either.
   function visibleBand() {
-    var bar = $("topbar"), vv = window.visualViewport;
+    var bar = $("topbar"), turn = $("stickybar"), vv = window.visualViewport;
     var b = bar ? bar.getBoundingClientRect() : null;
     var top = (b ? b.top : 0) + (vv ? vv.offsetTop : 0);
     var foot = top + (vv && vv.height < window.innerHeight ? vv.height : window.innerHeight);
-    var ctop = Math.max(top, b ? b.bottom : top) + 8, cfoot = foot - 8;
-    return { origin: b ? b.top : 0, top: top, foot: foot, ctop: ctop, cfoot: cfoot, holds: cfoot - ctop >= LINE_H };
+    var cover = b ? b.bottom : top, t = b && turn ? turn.getBoundingClientRect() : null;
+    if (t && t.height > 0) cover = Math.max(cover, b.top + (parseFloat(getComputedStyle(turn).top) || 0) + t.height);
+    var clear = Math.max(top, cover), ctop = clear + 8, cfoot = foot - 8;
+    return { origin: b ? b.top : 0, top: top, cover: cover, clear: clear, foot: foot, ctop: ctop, cfoot: cfoot, holds: cfoot - ctop >= LINE_H };
   }
   // Is this element already comfortably readable where it sits — clear of the fixed
   // chrome at the top and inside what the reader can see (`visibleBand`)? Used by navigation that
@@ -3085,17 +3095,19 @@
   // Where a landing puts `el`'s top, in rect coordinates, which is what the engine's `top` means
   // (#s1001): `GOTO_Y` below the visible band's top, wherever its line fits the comfortable band
   // there (every window without a keyboard or a zoom, and a phone upright with its keyboard up).
-  // Where it does not (held sideways as a Home Screen app the keyboard leaves 126px, the bar 78 of
-  // them), a third of the comfortable band, never so low that the line crosses its foot, as the app
-  // shell's `landOnCurrentMark` places a match. A band that holds no line gets `GOTO_Y` from the
-  // layout viewport's top, where the hit shows once the step has put the keyboard down
-  // (`keyboardDownIfHidden`).
+  // Never above the comfortable band's top: the top bar and the turn bar stuck under it reach 111px
+  // of `GOTO_Y`'s 120 (#s1017), and a turn bar a few pixels taller would otherwise have sent every
+  // landing to the fallback. Where the line does not fit (a band that holds a line, but not one at
+  // `GOTO_Y` below its top), a third of the comfortable band, never so low that the line crosses
+  // its foot, as the app shell's `landOnCurrentMark` places a match. A band that holds no line gets
+  // `GOTO_Y` from the layout viewport's top, below the bars, where the hit shows once the step has
+  // put the keyboard down (`keyboardDownIfHidden`).
   function landingLine(el) {
     var b = visibleBand();
-    if (!b.holds) return b.origin + GOTO_Y;
+    if (!b.holds) return Math.max(b.origin + GOTO_Y, b.cover + 8);
     var h = Math.min(el.getBoundingClientRect().height, LINE_H), space = b.cfoot - b.ctop;
-    var line = b.top + GOTO_Y;
-    if (line >= b.ctop && line + h <= b.cfoot) return line;
+    var line = Math.max(b.top + GOTO_Y, b.ctop);
+    if (line + h <= b.cfoot) return line;
     return b.ctop + Math.min(space / 3, space - h);
   }
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
@@ -3867,18 +3879,20 @@
   // whole window until the reader drags, so the page cannot scroll any further: measured on an
   // iPhone 17 Pro upright, the last hit sat 197px under the keyboard. And held sideways in Safari
   // the keyboard leaves about 16px, under the top bar, where no line fits anywhere on the page
-  // (`visibleBand().holds`). There the step puts the keyboard down, by blurring the search field,
-  // and the hit shows (the owner's choice on #s999). Only then: with a keyboard up (a visual
-  // viewport shorter than `innerHeight`, at no pinch zoom, which shortens it too), with the field
-  // focused, and with the mark outside the visible band. The landing's instant write is made inside
-  // `goTo`, so the rect read after it is where the hit rests. The app shell's Return does the same
-  // where no line shows above its find pill (`noLineAboveFindPill`).
+  // (`visibleBand().holds`), and as a Home Screen app 126px, which the top bar and the turn bar
+  // stuck under it leave no line of (#s1017). There the step puts the keyboard down, by blurring
+  // the search field, and the hit shows (the owner's choice on #s999). Only then: with a keyboard
+  // up (a visual viewport shorter than `innerHeight`, at no pinch zoom, which shortens it too), with
+  // the field focused, and with the mark outside the visible band. The landing's instant write is
+  // made inside `goTo`, so the rect read after it is where the hit rests. The app shell's Return
+  // does the same where no line shows above its find pill (`noLineAboveFindPill`).
   function keyboardDownIfHidden(m) {
     var vv = window.visualViewport;
     if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;
     if (document.activeElement !== q) return;
     var b = visibleBand(), r = m.getBoundingClientRect();
-    if (r.top >= b.top && r.bottom <= b.foot) return;
+    // Shown: below what covers the view's top, the bars (`clear`, #s1017), and above the keyboard.
+    if (r.top >= b.clear && r.bottom <= b.foot) return;
     if (b.holds && vw.furthestTop() - vw.frame.scrollTop() > 1) return;
     q.blur();
   }
@@ -3901,7 +3915,7 @@
     // own element (a mark-less landing is still a position the reader is AT).
     // Both read the visible band (#s1001): a current hit under a phone's keyboard is not where the
     // reader is, though it sits inside `innerHeight`, which iOS keeps at the whole window, and
-    // "from here" starts at the band's top. A band that holds no line (Safari held sideways) shows
+    // "from here" starts at the band's top. A band that holds no line (a phone held sideways) shows
     // no hit at all, so there the window judges as before: the step puts the keyboard down, and a
     // reader who brings it back and steps again goes on from the hit they were shown.
     var band = visibleBand();
