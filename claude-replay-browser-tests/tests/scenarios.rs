@@ -6770,6 +6770,162 @@ fn app_shell_a_code_size_step_keeps_the_reader_in_place() {
     scenario_a_code_size_step_keeps_the_reader_in_place(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a code-size step after a search landing keeps the hit (#s1002) ───────────────────
+
+/// A Read of 160 lines in the middle of a session (its output some 3000px tall inside its record),
+/// the reply after it, and ten turns after that, so a hit near the output's foot lands on the
+/// page's line with no end below to clamp it.
+fn search_size_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(6, Shape::default());
+    transcript += &user_at("read the readings log", &now_minus(300));
+    transcript += &read_tool_at("t-read", "/tmp/readings.log", &now_minus(295));
+    transcript += &tool_result_lines("t-read", 160, &now_minus(290));
+    transcript += &assistant_at(
+        "AFTER_READ_MARK the log holds 160 readings, every one of them twelve.",
+        &now_minus(285),
+    );
+    for k in 0..10u64 {
+        transcript += &user_at(
+            &format!("and the reading after {k} more minutes?"),
+            &now_minus(270 - k * 20),
+        );
+        transcript += &assistant_at(
+            "Still twelve. The needle has not moved past the next mark, and the log keeps whole numbers, so twelve is what goes in again; the trend over the last hour is flat.",
+            &now_minus(265 - k * 20),
+        );
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 18,
+    }
+}
+
+/// #s1002, from the review of #s982: a search hit landed deep in a long Read output is held by the
+/// output's row, whose top sits some 2800px above the view, and that landing took no height. The
+/// minus key that follows releases the hold, and the code-size step kept the row's top on its
+/// line, so the hit rose by what the lines above it lost (about 140px on the classic page). The
+/// landing now takes its row's height once placed, and the step keeps the share of the row above
+/// the view, as it does for a place the reader scrolled to. The hit then moves by its own line's
+/// share of the change, `line × (1 − now/then)`, a few pixels at the page's line: keeping the line
+/// below the bars instead of the view's top is #s1003's. The app shell's code lines keep their
+/// pitch across a size step, so there nothing moves, and the case holds it to the same line.
+fn scenario_a_code_size_step_after_a_search_landing_keeps_the_hit(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    // Every fold open and every capped output whole, so the output is its full height.
+    for _ in 0..2 {
+        match surface {
+            Surface::Classic => {
+                eval(tab, "(function(){ document.querySelectorAll('#stream .fold').forEach(function (f) { if (f.dataset.open === '0') { var h = f.querySelector('.fold-h'); if (h) h.click(); } }); document.querySelectorAll('#stream .morebtn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+            Surface::AppShell => {
+                eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(function (b) { b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); }); document.querySelectorAll('.cap-more-btn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+        }
+        settle();
+    }
+    let hits = harness::search(tab, surface, "line 150");
+    assert!(hits >= 1, "the Read's line 150 is found: {hits} hits");
+    harness::search_next(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let current = match surface {
+        Surface::Classic => "document.querySelector('#stream mark.hl.cur')",
+        Surface::AppShell => "document.querySelector('mark.search-mark.current')",
+    };
+    // The current hit, the row the engine holds it by (its nearest `[data-block-index]`) and that
+    // row's record, each from the scroller's top as the engine reads it (the document's is 0).
+    let measure = format!(
+        "(function(){{ var sc = {scroller}, hit = {current}; if (!hit) return {{ err: 'no current hit' }}; \
+         var vt = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top; \
+         var row = hit.closest('[data-block-index]'), item = hit.closest('[data-unit-key]'); \
+         if (!row || !item) return {{ err: 'no row or item', row: !!row, item: !!item }}; \
+         var pre = hit.closest('pre') || hit.parentElement; \
+         return {{ hit: hit.getBoundingClientRect().top - vt, row: row.getBoundingClientRect().top - vt, rowH: row.getBoundingClientRect().height, inside: row !== item && item.contains(row), size: getComputedStyle(pre).fontSize, text: hit.textContent, client: sc.clientHeight }}; }})()"
+    );
+    let at = |what: &str| -> serde_json::Value {
+        let m = probe(tab, &measure);
+        assert!(
+            m["err"].is_null(),
+            "{what}: the current hit is mounted: {m}"
+        );
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    let landed = at("landed");
+    assert!(
+        landed["inside"] == true
+            && f(&landed, "row") < -1000.0
+            && f(&landed, "hit") > 0.0
+            && f(&landed, "hit") < f(&landed, "client") / 2.0
+            && !is_following(tab, surface),
+        "the premise: the hit landed in the view's upper half, held by a row inside its record whose top is far above the view, not following: {landed}"
+    );
+    // The reader's key, out of the search box: it releases the landing's hold, and the code gets
+    // smaller.
+    match surface {
+        Surface::Classic => {
+            eval(tab, "(function(){ if (document.activeElement) document.activeElement.blur(); return 'ok'; })()");
+        }
+        Surface::AppShell => {
+            eval(tab, "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()");
+        }
+    }
+    key(tab, "-", false);
+    settle();
+    settle();
+    let smaller = at("after minus");
+    assert!(
+        smaller["size"] != landed["size"],
+        "the minus key makes the code smaller: {landed} then {smaller}"
+    );
+    if surface == Surface::Classic {
+        assert!(
+            f(&smaller, "rowH") < f(&landed, "rowH") - 40.0,
+            "on the classic page the Read's output gets shorter, or this proves nothing: {landed} then {smaller}"
+        );
+    }
+    // The row's share above the view is kept, so the hit moves by its own line's share of the change.
+    let drift = f(&landed, "hit") * (1.0 - f(&smaller, "rowH") / f(&landed, "rowH"));
+    assert!(
+        (f(&smaller, "hit") - f(&landed, "hit")).abs() <= drift.abs() + 3.0,
+        "the hit keeps its line, give or take its own share of the change ({drift:.1}px): {landed} then {smaller}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_code_size_step_after_a_search_landing_keeps_the_hit() {
+    let _serial = serial();
+    let fx = search_size_fixture("scenario-search-size-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_code_size_step_after_a_search_landing_keeps_the_hit(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_code_size_step_after_a_search_landing_keeps_the_hit() {
+    let _serial = serial();
+    let fx = search_size_fixture("scenario-search-size-app");
+    let page = open(Surface::AppShell, &fx, 3023);
+    scenario_a_code_size_step_after_a_search_landing_keeps_the_hit(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+    );
+}
+
 // ── scenario: the spot controls hold their own slot (#162) ──────────────────────────────────
 
 /// Rule from three owner reports: the anchor and the raw toggle must sit IN their row, never on
