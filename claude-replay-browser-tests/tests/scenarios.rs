@@ -6033,6 +6033,147 @@ fn app_shell_wrap_reaches_every_rendering() {
     scenario_wrap_reaches_every_rendering(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a code-size step's clamp onto the end is no follow (#s1004) ───────────────────────
+
+/// A session that ends with a short code pane (a Write of 20 lines, some 380px on the classic page
+/// and 460px on the app shell, so it fits wholly in either view) and one reply after it, with prose
+/// above it for the reader to be reading, and turns enough before it for the classic page to open
+/// (three screens tall).
+fn code_size_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(14, Shape::default());
+    transcript += &user_at("how is the gauge read?", &now_minus(120));
+    transcript += &assistant_at(
+        "BEFORE_CODE_MARK The gauge is read once a minute. Each reading is rounded to a whole number and logged with its time, so that a later check can compare readings across the hour; a flat run means the needle has not passed the next mark. The script below does that, and nothing else.",
+        &now_minus(110),
+    );
+    transcript += &user_at("write it", &now_minus(100));
+    transcript += &write_tool_at("t-end", "/tmp/gauge_end.py", 20, &now_minus(90));
+    transcript += &assistant_at("Written.", &now_minus(80));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 16,
+    }
+}
+
+/// #s1004, from the review of #s982: a reader not following, near the session's end, reading above
+/// a code pane that sits below them, presses minus. The pane shrinks by more than lay below the
+/// view, so the browser pulls the offset back onto the end before the engine hears the step. That
+/// pull is no move of the reader's (`relaid`, #s982), and it must not switch following on: the end
+/// reached by the page getting shorter is not the reader asking for the tail. The classic page's
+/// code takes less height at a smaller size; the app shell's keeps its pitch (#s982), so there the
+/// page does not shrink and the case holds following off across the same step.
+fn scenario_a_code_size_steps_clamp_onto_the_end_is_no_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    _fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    open_every_code_pane(tab, surface);
+    jump_to_end(tab, surface);
+    settle();
+    settle();
+    let scroller = surface.scroller();
+    let root = surface.turns_root();
+    let measure = format!(
+        "(function(){{ var sc = {scroller}, root = {root}; var vt = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top; \
+         var deepest = function (has) {{ return [...root.querySelectorAll('*')].filter(function (e) {{ return has(e.textContent || '') && ![...e.children].some(function (c) {{ return has(c.textContent || ''); }}); }})[0] || null; }}; \
+         var code = deepest(function (t) {{ return t.indexOf('SENTINEL_') >= 0 && t.indexOf('print(20)') >= 0; }}); \
+         var mark = deepest(function (t) {{ return t.indexOf('BEFORE_CODE_MARK') >= 0; }}); \
+         if (!code || !mark) return {{ err: 'not mounted', code: !!code, mark: !!mark }}; \
+         var c = code.getBoundingClientRect(), m = mark.getBoundingClientRect(); \
+         return {{ top: sc.scrollTop, codeTop: c.top - vt, codeH: c.height, mark: m.top - vt, size: getComputedStyle(code).fontSize, below: sc.scrollHeight - sc.clientHeight - sc.scrollTop, scrollH: sc.scrollHeight, client: sc.clientHeight }}; }})()"
+    );
+    let at = |what: &str| -> serde_json::Value {
+        let m = probe(tab, &measure);
+        assert!(
+            m["err"].is_null(),
+            "{what}: the pane and the prose above it are mounted: {m}"
+        );
+        m
+    };
+    let f = |m: &serde_json::Value, k: &str| m[k].as_f64().unwrap_or(f64::NAN);
+    // 20px short of the end, by a wheel, so the reader is not following.
+    let m = at("at the end");
+    harness::wheel_scroll(
+        tab,
+        scroller,
+        &format!("s.scrollTop = {}", f(&m, "top") - 20.0),
+    );
+    settle();
+    settle();
+    let parked = at("parked 20px short of the end");
+    assert!(
+        (f(&parked, "below") - 20.0).abs() <= 2.0 && !is_following(tab, surface),
+        "parked 20px short of the end, not following: {parked}"
+    );
+    // On the classic page the reader is above the pane, which lies wholly in view below them. The
+    // app shell's turn bar and its reply's chrome leave too little room for that, and its lines keep
+    // their pitch, so there the case holds only that the step leaves following off.
+    if surface == Surface::Classic {
+        assert!(
+            f(&parked, "codeTop") > 0.0
+                && f(&parked, "codeTop") + f(&parked, "codeH") < f(&parked, "client")
+                && f(&parked, "mark") < f(&parked, "codeTop"),
+            "on the classic page the whole pane is in view below the prose: {parked}"
+        );
+    }
+    for _ in 0..2 {
+        if surface == Surface::AppShell {
+            eval(tab, "(function(){ var t = document.querySelector('.transcript'); if (t) t.focus(); return 'ok'; })()");
+        }
+        key(tab, "-", false);
+        settle();
+        settle();
+    }
+    let smaller = at("after two minus steps");
+    assert!(
+        smaller["size"] != parked["size"],
+        "the minus key makes the code smaller: {parked} then {smaller}"
+    );
+    if surface == Surface::Classic {
+        assert!(
+            f(&parked, "scrollH") - f(&smaller, "scrollH") > f(&parked, "below") + 10.0
+                && f(&smaller, "below") <= 1.0,
+            "on the classic page the page loses more than lay below the view and the offset is pulled onto the end, or this proves nothing: {parked} then {smaller}"
+        );
+    }
+    assert!(
+        !is_following(tab, surface),
+        "the pull onto the end is no move of the reader's: still not following: {parked} then {smaller}"
+    );
+    // And it stays off: a quiet moment, as a live session's next write would find it.
+    settle();
+    settle();
+    assert!(
+        !is_following(tab, surface),
+        "still not following a moment later: {smaller}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_code_size_steps_clamp_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = code_size_end_fixture("scenario-code-size-end-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_code_size_steps_clamp_onto_the_end_is_no_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_code_size_steps_clamp_onto_the_end_is_no_follow() {
+    let _serial = serial();
+    let fx = code_size_end_fixture("scenario-code-size-end-app");
+    let page = open(Surface::AppShell, &fx, 2983);
+    scenario_a_code_size_steps_clamp_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a code-size step keeps what the reader reads in place (#s982) ─────────────────────
 
 /// A Write of 160 lines (a code pane some 3000px tall, as the walk's Read was), the reply after it
@@ -6078,6 +6219,22 @@ fn code_size_fixture(name: &str) -> Fixture {
     }
 }
 
+/// Every fold open and every capped output whole, so `code_size_fixture`'s panes are their full
+/// height.
+fn open_every_code_pane(tab: &headless_chrome::Tab, surface: Surface) {
+    for _ in 0..2 {
+        match surface {
+            Surface::Classic => {
+                eval(tab, "(function(){ document.querySelectorAll('#stream .fold').forEach(function (f) { if (f.dataset.open === '0') { var h = f.querySelector('.fold-h'); if (h) h.click(); } }); document.querySelectorAll('#stream .morebtn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+            Surface::AppShell => {
+                eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(function (b) { b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); }); document.querySelectorAll('.cap-more-btn').forEach(function (b) { b.click(); }); return 'opened'; })()");
+            }
+        }
+        settle();
+    }
+}
+
 /// #s982, seen in the #s977 walk on an iPhone and on a desktop: with a long code pane parked so
 /// only its foot was in view, the code-size minus key shrank the pane from its bottom by 160px and
 /// the text below it, what the reader was reading, went 160px up and out of sight; plus left the
@@ -6093,18 +6250,7 @@ fn scenario_a_code_size_step_keeps_the_reader_in_place(
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    // Every fold open and every capped output whole, so the pane is its full height.
-    for _ in 0..2 {
-        match surface {
-            Surface::Classic => {
-                eval(tab, "(function(){ document.querySelectorAll('#stream .fold').forEach(function (f) { if (f.dataset.open === '0') { var h = f.querySelector('.fold-h'); if (h) h.click(); } }); document.querySelectorAll('#stream .morebtn').forEach(function (b) { b.click(); }); return 'opened'; })()");
-            }
-            Surface::AppShell => {
-                eval(tab, "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function (b) { b.click(); }); document.querySelectorAll('[data-process-more][aria-expanded=\"false\"]').forEach(function (b) { b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function (h) { h.click(); }); document.querySelectorAll('.cap-more-btn').forEach(function (b) { b.click(); }); return 'opened'; })()");
-            }
-        }
-        settle();
-    }
+    open_every_code_pane(tab, surface);
     let scroller = surface.scroller();
     let root = surface.turns_root();
     // The scroller's top as the engine reads it (the document's is 0; the classic top bar lies
