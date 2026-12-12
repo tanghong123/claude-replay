@@ -2870,11 +2870,13 @@ fn the_web_app_over_two_machines_keeps_each_machines_reading_place_for_a_shared_
     );
     let own_key = format!("am-view:{SID_PLACE}");
     let there_key = format!("am-view:/machine-b|{SID_PLACE}");
-    // Where the view is: the first unit at the transcript's top (the viewport's own anchor, as it
-    // remembers it), whether it is at its end, which machine's text its end says, and what each
-    // machine's memory holds.
+    // Where the view is: the first unit in sight at the transcript's top, below the turn bar over it,
+    // and its top from the transcript's own (the viewport's own anchor, as it remembers it: #s986
+    // reads what the bar covers, the bar's sticky top and height while it is drawn, at most half the
+    // view, as out of sight), whether it is at its end, which machine's text its end says, and what
+    // each machine's memory holds.
     let place = format!(
-        "(function () {{ var s = document.querySelector('#sessionView .transcript'), w = document.querySelector('#sessionView .virtual-window'); var anchor = null; if (s && w) {{ var top = s.getBoundingClientRect().top; for (var c of w.children) {{ var r = c.getBoundingClientRect(); if (c.dataset.unitKey && r.bottom > top + 1) {{ anchor = {{ key: c.dataset.unitKey, top: Math.round(r.top - top) }}; break; }} }} }} var memory = function (k) {{ try {{ return JSON.parse(sessionStorage.getItem(k) || 'null'); }} catch (e) {{ return 'unreadable'; }} }}; var keys = []; for (var i = 0; i < sessionStorage.length; i++) {{ if (sessionStorage.key(i).indexOf('am-view:') === 0) keys.push(sessionStorage.key(i)); }} var text = (s && s.innerText) || ''; return {{ session: new URLSearchParams(location.search).get('session'), anchor: anchor, tail: !!s && s.scrollHeight - s.clientHeight - s.scrollTop <= 2, tall: !!s && s.scrollHeight > s.clientHeight * 3, terns: text.includes('the terns on the north spit, counted'), skuas: text.includes('the skuas on the ridge, counted'), own: memory({own_key:?}), there: memory({there_key:?}), keys: keys.sort() }}; }})()"
+        "(function () {{ var s = document.querySelector('#sessionView .transcript'), w = document.querySelector('#sessionView .virtual-window'); var anchor = null; if (s && w) {{ var bar = s.querySelector(':scope > .turn-stickybar'), bh = bar ? bar.getBoundingClientRect().height : 0; var band = bh > 0 ? Math.min((parseFloat(getComputedStyle(bar).top) || 0) + bh, s.clientHeight / 2) : 0; var top = s.getBoundingClientRect().top, seen = top + band; for (var c of w.children) {{ var r = c.getBoundingClientRect(); if (c.dataset.unitKey && r.bottom > seen + 1) {{ anchor = {{ key: c.dataset.unitKey, top: Math.round(r.top - top) }}; break; }} }} }} var memory = function (k) {{ try {{ return JSON.parse(sessionStorage.getItem(k) || 'null'); }} catch (e) {{ return 'unreadable'; }} }}; var keys = []; for (var i = 0; i < sessionStorage.length; i++) {{ if (sessionStorage.key(i).indexOf('am-view:') === 0) keys.push(sessionStorage.key(i)); }} var text = (s && s.innerText) || ''; return {{ session: new URLSearchParams(location.search).get('session'), anchor: anchor, tail: !!s && s.scrollHeight - s.clientHeight - s.scrollTop <= 2, tall: !!s && s.scrollHeight > s.clientHeight * 3, terns: text.includes('the terns on the north spit, counted'), skuas: text.includes('the skuas on the ridge, counted'), own: memory({own_key:?}), there: memory({there_key:?}), keys: keys.sort() }}; }})()"
     );
     let now = format!("JSON.stringify({place})");
     tab.navigate_to(&format!(
