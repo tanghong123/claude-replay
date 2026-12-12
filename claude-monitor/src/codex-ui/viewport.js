@@ -469,6 +469,15 @@ export class Viewport extends VirtualWindow {
     return this.landing;
   }
 
+  /** #s986: the band the turn bar covers, out of the reader's sight: the `landing` it declares as
+   *  the transcript's `scroll-padding-top`, while it is drawn (a phone hides it, and lands at 12px
+   *  under no bar). Whether the bar is drawn, never whether it is lit: it lights from the turn the
+   *  engine's position is in, and a band that followed it would move the anchor that lights it. */
+  coveredBand() {
+    const bar = this.scroller.querySelector(":scope > .turn-stickybar");
+    return bar && bar.getBoundingClientRect().height > 0 ? this.landing : 0;
+  }
+
   /** Where a jump lands record `recordIndex` of unit `index` (#s759): at `landing`, and inside a
    *  process group below the group's head, which sticks at the transcript's top whenever the group
    *  spans it, as it does once a record inside it is landed. At a phone's 12px the 40px head covered

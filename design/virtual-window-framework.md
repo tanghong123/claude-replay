@@ -180,7 +180,9 @@ one, the browser moved the offset (a clamp as the page got shorter). Across a ch
 column's width the record the reader is inside reflows too, so the pixels of it above the view name
 other text: a `P` read from the page records its row's height (and its item's), and the transaction
 places the share above the view at the height the row has now (#s913, `rescaled`; only a row that
-begins above the view, and never a command's landing or a model position, which record no height).
+begins above the view, and never a model position, which records no height). A command's landing
+takes its item's height once placed (`readLanding`, #s979), so a landing held by its item is scaled
+too; its row takes none, so a landing held by a row keeps the row's line.
 Kept in pixels, a wider column put a reader 163px into a record that became 123px wholly past it,
 and the next record took the top. A code-size step rescales the same way (#s982, `sizeStepped`:
 the page says so with `rescale`), since a pane's lines take height in proportion to the size; held
@@ -202,6 +204,40 @@ view. Collapse-all closing the record the reader is inside does both; held at it
 426px to 396px above the view, and the reader was left among the records after it. A record
 showing a sliver that a smaller code size shrinks by less than lay above the view keeps its top: the
 reader was reading the record after it.
+A landing is judged the same way (#s979). Once placed, a held landing is read at the layout its
+placement left (`readLanding`): its item's height, and for one held by a row, the item's own top above
+that row (`itemTop`), which only the fold test reads. Its `top` stays the row's line, where the item's
+head lands when the row goes and the item did not fold: a nested record jumped to on the line, then
+collapse-all, shows its record's head on that line, as before. Without the height, a session reopened
+inside an open record, then collapse-all, left the record's head wholly above the view on both pages. A landing the placement folded is held from there
+by its head on the line, its row dropped: judged again at its folded height, the check would want it
+at its old top and the next transaction would put it back there. The app shell's collapse-all is
+pressed outside the transcript, so a landing is still held when the fold is placed. A landing held by
+a row that survives a fold keeps its row, and its record that row's line: when the record opens
+again, the row is put back on the line.
+
+What the reader can see begins below any bar the page lays over the view's top (#s986, `coveredBand`,
+default none). The classic page's fixed top bar covers the view to its bottom edge, and its turn bar
+(`#stickybar`) to the bottom it has where it sticks, counted at every scroll position: in its place
+above the stream it sits above every record, so it hides none, and a band that counted it only while
+stuck changed with the scroll, so a fold under the reader read before a head landing and after it
+could get two answers (the review of 4f087f90). The app shell's turn bar covers the band it declares
+as the transcript's `scroll-padding-top`, while it is drawn (a phone hides it). Each is read from the
+page's layout, never from whether a turn bar is lit: a bar lights from the turn the engine's position
+is in, and a band that followed it would move the anchor that lights it. The band is at most half the
+view, so a short window still has something to hold. Two decisions read it:
+- The capture: an item that ends under the bar is no anchor, and the descent refines while the thing
+  held straddles the band's edge. Held by a record under the bar, a change to it moved what the reader
+  was looking at: in hd-replay's #s977 walk (iPhone 17 Pro, classic page) expand-all opened a question
+  card under the bar, and the record below it went from 120 to 238. Every top the anchor records is
+  still measured from the view's own top, where the placement writes it; the band moves only which item
+  and row are picked.
+- The fold: "above the view" in `held` is above the band's edge. A record folded to end under the bar
+  is as far out of sight as one folded wholly above the view; kept at its old top, its head sat hidden
+  under the bar. It must also have lost at least as much as lay above the band's edge.
+The width rescale (`rescaled`) still scales only a share above the view's own top: what lies under the
+bar is laid out where the view measures it, and a row that begins there keeps its line.
+`headLine` is not the band: it lies below it, and a record between the bar and the line is in sight.
 
 ### 1.8 The tail
 
@@ -297,7 +333,11 @@ both surfaces unless named otherwise):
 - I7 — `scenario_growth_above_is_corrected_before_paint`, `scenario_a_growth_in_a_nested_record_holds_the_reader`
   (#176), `scenario_a_growth_in_a_visible_records_head_holds_it` (#178), `scenario_a_growth_around_the_run_displaces_the_reader`
   (#140 step 4), `scenario_a_landing_holds_through_a_growth_above_it`,
-  `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader).
+  `scenario_collapse_all_inside_a_nested_record` (#s977: what the placement held, and a record folded under the reader),
+  `scenario_collapse_all_after_reopening_inside_a_nested_record` (#s979: a landing folded under the reader, held on the line),
+  `scenario_collapse_all_after_a_deep_link_into_a_nested_record` (the review of #s979: a landing held by a row keeps its line),
+  `scenario_expand_all_keeps_the_record_below_one_under_the_bar` and
+  `scenario_collapse_all_folds_a_record_to_end_under_the_bar` (#s986: what lies under a bar over the view's top is out of sight).
 - I9 — `scenario_holds_when_unpinned`, `scenario_unpinned_inside_an_open_turn_holds_to_the_pixel`,
   `scenario_growth_above_the_reader_in_the_same_turn_holds`, `scenario_learning_heights_only_grows_the_page` (#184).
 - I10 — `scenario_a_long_jump_lands_on_content` (#191), `scenario_deep_jump_then_page_and_step`, `scenario_step_and_page`.

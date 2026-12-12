@@ -5877,7 +5877,7 @@ mod tests {
             "if (this.position && this.relaidSince(this.position, options)) return this.position;\n      this.position = this.captureDomAnchor() || this.modelAnchor();"
         ));
         assert!(engine.contains(
-            "if (held && this.anchorResolves(held)) { held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }"
+            "if (held && this.anchorResolves(held)) { this.readLanding(held); held.at = this.inFlight() ? this.wrote.to : this.readTop(); held.width = this.mount.getBoundingClientRect().width; held.seen = performance.now(); return; }"
         ));
         // …and this page hands over the two elements whose size changes carry it: the mounted
         // run, and the whole document for a growth in the chrome AROUND it.
