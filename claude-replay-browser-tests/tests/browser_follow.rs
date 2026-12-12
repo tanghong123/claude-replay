@@ -27167,9 +27167,10 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
             assert!(
                 m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
                     && m["edge"].as_f64().unwrap_or(0.0) > 300.0
-                    && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0,
+                    && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                    && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
                 "what it draws starts past the prose column's edge, which a line mounted now reaches \
-                 to within a letter (#s987): {at}"
+                 to within a letter and never passes (#s987): {at}"
             );
             assert!(
                 m["covers"].as_array().is_some_and(|c| c.is_empty()),
@@ -27207,9 +27208,10 @@ fn a_phone_s_jump_to_the_bottom_covers_no_line_of_the_classic_transcript() {
                 && m["tapMiss"] == 0
                 && m["l"].as_f64().unwrap_or(0.0) >= m["edge"].as_f64().unwrap_or(f64::NAN)
                 && m["edge"].as_f64().unwrap_or(0.0) > 600.0
-                && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0,
+                && m["reach"].as_f64().unwrap_or(0.0) > m["edge"].as_f64().unwrap_or(0.0) - 8.0
+                && m["reach"].as_f64().unwrap_or(f64::MAX) <= m["edge"].as_f64().unwrap_or(0.0) + 0.5,
             "held sideways, it takes a finger's 44 points and draws nothing over the prose column, \
-             which a line mounted now reaches to within a letter: {m}"
+             which a line mounted now reaches to within a letter and never passes: {m}"
         );
         harness::phone(&tab, 402, 874);
         laid_out(&tab, 402);
