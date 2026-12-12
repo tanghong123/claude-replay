@@ -7200,8 +7200,11 @@ fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
         "parked 20px short of the end, not following, the pane's minus button in view: {parked}"
     );
     // The stand-in, armed before the click: the clamp's own scroll event (the real offset above where
-    // the reader was) schedules the late one at the old offset 16ms on, and the real offset again 16ms
-    // after that, as the walk's traces show.
+    // the reader was) is followed by the late one at the old offset, then the real offset again 16ms
+    // on, as the walk's traces show. The late one goes out as soon as the engine has heard the
+    // clamp's (a microtask), not 16ms on as on the device: the echo window is 120ms from the clamp's
+    // transaction, and a runner that delays a frame took a timer past it, failing the case as if the
+    // fix were missing (#s1020). The trace's clock checks it came inside the window.
     let armed = eval(
         tab,
         &format!(
@@ -7216,10 +7219,10 @@ fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
                if (real >= from - 1) return; \
                target.removeEventListener('scroll', heard); \
                window.__late.clamp = real; \
-               setTimeout(function () {{ \
-                 window.__band = from; window.__late.at = performance.now(); target.dispatchEvent(new Event('scroll')); window.__band = null; \
+               queueMicrotask(function () {{ \
+                 window.__band = from; window.__late.at = Math.round(performance.now()); target.dispatchEvent(new Event('scroll')); window.__band = null; \
                  setTimeout(function () {{ target.dispatchEvent(new Event('scroll')); window.__late.back = desc.get.call(sc); }}, 16); \
-               }}, 16); \
+               }}); \
              }}; \
              target.addEventListener('scroll', heard, {{ passive: true }}); \
              return 'armed'; }})()",
@@ -7233,7 +7236,7 @@ fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
     let late = probe(tab, "window.__late");
     let rows = eval(
         tab,
-        "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
+        "JSON.stringify((window.__viewportTrace || []).slice(-80).map(function (e) { return { seq: e.seq, t: e.t, event: e.event, top: Math.round(e.top), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following }; }))",
     );
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(rows.as_str().unwrap_or("[]")).unwrap_or_default();
@@ -7259,6 +7262,17 @@ fn scenario_a_late_event_at_the_offset_before_a_clamp_is_no_follow(
     assert!(
         stand_in.is_some_and(|s| rows[s]["event"] == "scroll:echo" || rows[s]["user"] == true),
         "the engine heard the clamp as its own, then the late event at the old offset inside the tap's input window, or this proves nothing: {late}; {rows:?}"
+    );
+    // The transaction that took the clamp as its own is the last `measure` before the clamp's event;
+    // the engine hears an echo for 120ms from it.
+    let marked = own.and_then(|o| rows[..o].iter().rev().find(|r| r["event"] == "measure"));
+    let waited = marked.map_or(f64::NAN, |m| {
+        f(&late, "at") - m["t"].as_f64().unwrap_or(f64::NAN)
+    });
+    assert!(
+        waited < 100.0,
+        "setup: the stand-in's late event came {waited}ms after the clamp's transaction, near or past the \
+         engine's 120ms echo window: the runner delayed it, so this run proves nothing: {late}; {rows:?}"
     );
     for moment in ["at once", "a moment later"] {
         assert!(
