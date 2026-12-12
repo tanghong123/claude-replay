@@ -4147,10 +4147,10 @@ fn each_head_counts_its_sessions_that_need_you_and_its_count_shows_them() {
     assert_eq!(
         harness::probe(
             &tab,
-            "Array.from(document.querySelectorAll('#tree button.tree-needs')).map(function (c) { var r = c.getBoundingClientRect(), h = c.parentElement.getBoundingClientRect(); return r.width >= 24 && r.height >= 24 && h.height < 40; })"
+            "(function () { var plain = Array.from(document.querySelectorAll('#tree [data-toggle^=\"p:\"]')).filter(function (h) { return !h.querySelector(':scope > .tree-needs'); }).map(function (h) { return h.getBoundingClientRect().height; }); return { plain: plain.length, dots: Array.from(document.querySelectorAll('#tree button.tree-needs')).map(function (c) { var r = c.getBoundingClientRect(), h = c.parentElement; return r.width >= 24 && r.height >= 24 && (h.dataset.toggle.indexOf('p:') !== 0 || h.getBoundingClientRect().height === plain[0]); }) }; })()"
         ),
-        serde_json::json!([true, true, true, true, true]),
-        "every dot a 24px target on a head of its usual height"
+        serde_json::json!({ "plain": 1, "dots": [true, true, true, true, true] }),
+        "every dot a 24px target, a folder's head as tall as the folder's without one"
     );
     assert_eq!(
         harness::probe(&tab, "window.__rows()"),
