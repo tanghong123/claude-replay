@@ -1643,7 +1643,10 @@ function landOnHash() {
   landedHash = identity;
   const nested = chain.length > 1 ? viewport.window.querySelector(`[data-record-id="${CSS.escape(id)}"]`) : null;
   if (nested) {
-    revealElement(nested, { top: 18 });
+    // Where a jump lands a record (#s988): below the turn bar (`landing`), and inside a process below
+    // the group's own head (`groupLanding`), which sticks at the top while a record inside it is
+    // landed. At a fixed 18px the row's head sat under the turn bar, held there until the reader moved.
+    revealElement(nested, { top: viewport.groupLanding(unitAt(index), index, "hash") ?? viewport.landing });
     nested.closest(".renderer-turn")?.classList.add("source-flash");
   }
   return true;

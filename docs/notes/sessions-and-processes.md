@@ -164,8 +164,12 @@ since the list grows as the session compacts again (`[compact, branch]`, then `[
 fork]`, then those and a second `compact`). The two parents are a UNION, which excuses one chain
 more than #s800's wording: a fork OF a branch excuses an entry naming the grandparent its inherited
 `branch` entry names, where a fork of a fork still reports it. The copy marker is in the record-key
-census under `attachment`, `user` and `system` alone, so one on a record type nobody has seen carry
-it still reports. The cases are `a_branch_names_its_parent_through_forked_from` (the measured
+census under `attachment`, `user`, `system` and, since copied replies were measured carrying it
+(#s1005, first met on a record of 2.1.345, though a copy keeps its parent's `version`),
+`assistant`, so one on a record type nobody has seen carry it still reports. The record parser
+leaves it unread on a reply: the reply's `requestSessionId` already names the parent, where its
+cost is counted, and the branch's parent lookup (`forked_from_in`) reads the marker on a record of
+any type. The cases are `a_branch_names_its_parent_through_forked_from` (the measured
 shape, a carrier past the head, a mention in text),
 `a_branch_of_a_fork_takes_its_direct_parent_over_an_inherited_entry` (the order, which both
 reorderings fail, plus a copy whose `sessionId` was never rewritten, which still names its

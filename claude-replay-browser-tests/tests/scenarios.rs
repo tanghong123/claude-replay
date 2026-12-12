@@ -508,21 +508,35 @@ fn open_with(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
 }
 
 fn open_page(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    open_page_as(surface, fx, port, extra, None)
+    open_page_as(surface, fx, port, extra, None, false)
+}
+
+/// `open`, with scrollbars that take room (`harness::classic_scrollbars`) from the first load: a
+/// Mac draws overlay scrollbars, which take none, so a case about the room they take would test
+/// nothing there.
+fn open_with_scrollbars(surface: Surface, fx: &Fixture, port: u16) -> Opened {
+    let opened = open_page_as(surface, fx, port, "", None, true);
+    watch_for_settle(&opened.tab);
+    opened
 }
 
 /// `open_page` on a phone of `phone`'s width and height, emulated before the first load: the app
-/// shell decides its phone layout (and stores its outline default) as it opens.
+/// shell decides its phone layout (and stores its outline default) as it opens. `scrollbars` gives
+/// the page scrollbars that take room, installed before its own scripts run.
 fn open_page_as(
     surface: Surface,
     fx: &Fixture,
     port: u16,
     extra: &str,
     phone: Option<(u32, u32)>,
+    scrollbars: bool,
 ) -> Opened {
     let (browser, tab) = harness::chrome_tab();
     if let Some((w, h)) = phone {
         harness::phone(&tab, w, h);
+    }
+    if scrollbars {
+        harness::classic_scrollbars(&tab);
     }
     harness::track_idle(&tab);
     match surface {
@@ -1336,7 +1350,7 @@ fn scenario_the_control_to_the_top_on_a_desktop(
 
 /// A page opened on an upright phone (390 by 844), emulated before its first load.
 fn open_phone(surface: Surface, fx: &Fixture, port: u16, extra: &str) -> Opened {
-    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)));
+    let opened = open_page_as(surface, fx, port, extra, Some((390, 844)), false);
     watch_for_settle(&opened.tab);
     opened
 }
@@ -7797,6 +7811,28 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
         Duration::from_secs(30),
         landed,
     );
+    // #s988: the row lands where the page lands a record, below the bars over the view's top, and
+    // its head is what the screen shows there: the classic page's `GOTO_Y`; the app shell's
+    // `landing` (its scroll-padding-top), or below a process's own head where the row sits inside
+    // one (`groupLanding`: the head's height and 12px, which a phone's 12px landing is below). The
+    // app shell landed it at a fixed 18px, under its turn bar, and held it there.
+    let head = match surface {
+        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var d = document.scrollingElement || document.documentElement; return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit), atEnd: d.scrollTop >= d.scrollHeight - d.clientHeight - 2 }; })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2 }; })()",
+    };
+    settle();
+    settle();
+    let at = probe(tab, head);
+    eprintln!("{surface:?} #s988: the deep-linked row's head {at}");
+    let (top, line) = (
+        at["top"].as_f64().unwrap_or(f64::NAN),
+        at["line"].as_f64().unwrap_or(f64::NAN),
+    );
+    // On the line, or below it where the session ends too soon after the row to bring it up there.
+    assert!(
+        (top >= line - 2.0 && (top <= line + 2.0 || at["atEnd"] == true)) && at["seen"] == true,
+        "{surface:?}: the deep-linked row lands on the page's landing line (or below it at the session's end), its head in sight: {at}"
+    );
 }
 
 #[test]
@@ -7814,6 +7850,19 @@ fn app_shell_deep_links_to_a_tool_row() {
     let _serial = serial();
     let fx = view_state_fixture("scenario-deeplink-app");
     let page = open(Surface::AppShell, &fx, 2890);
+    scenario_deep_link_to_a_tool_row(&page.tab, Surface::AppShell, &fx);
+}
+
+/// #s988 on a phone, where the app shell's landing is 12px and the turn bar is hidden: a row inside
+/// a process lands below the process's own head, which sticks at the top (`groupLanding`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_phone_deep_links_to_a_tool_row() {
+    let _serial = serial();
+    let fx = view_state_fixture("scenario-deeplink-app-phone");
+    let page = open(Surface::AppShell, &fx, 3988);
+    harness::phone(&page.tab, 390, 844);
+    settle();
     scenario_deep_link_to_a_tool_row(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -9859,9 +9908,12 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                     .and_then(|c| c.last().cloned())
                     .unwrap_or_default()
             };
+            // #s993: a Claude call's chip ends with its time, from its record's timestamp to its
+            // result's: one second for the blocked and the failed call, none for the declined
+            // one, whose call and result share a second.
             assert_eq!(
                 last(&blocked),
-                serde_json::json!({ "c": "fail", "x": "blocked" }),
+                serde_json::json!({ "c": "fail", "x": "blocked · 1s" }),
                 "a call a hook stopped says blocked, as a failure: {blocked:?}"
             );
             assert_eq!(
@@ -9871,13 +9923,13 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
             );
             assert_eq!(
                 last(&failed),
-                serde_json::json!({ "c": "fail", "x": "failed" }),
+                serde_json::json!({ "c": "fail", "x": "failed · 1s" }),
                 "a call that ran and failed still says failed: {failed:?}"
             );
         }
         Surface::AppShell => {
             // The pill carries every chip (a line count first), the word already among them, so
-            // it is not said twice.
+            // it is not said twice; since #s993 a Claude call's time follows it.
             let pill = blocked["pill"].as_str().unwrap_or("");
             assert_eq!(
                 blocked["state"].as_str(),
@@ -9885,8 +9937,8 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                 "a call a hook stopped is a failure: {blocked:?}"
             );
             assert!(
-                pill.ends_with("blocked") && !pill.contains("failed"),
-                "…that says blocked, once: {blocked:?}"
+                pill.ends_with("blocked · 1s") && !pill.contains("failed"),
+                "…that says blocked, once, and its time: {blocked:?}"
             );
             let said = declined["pill"].as_str().unwrap_or("");
             assert!(
@@ -9900,9 +9952,10 @@ fn scenario_a_call_stopped_before_it_ran_says_why(
                 Some("failed"),
                 "a call that ran and failed is a failure: {failed:?}"
             );
+            let said = failed["pill"].as_str().unwrap_or("");
             assert!(
-                !failed["pill"].as_str().unwrap_or("").contains("blocked"),
-                "…and never says blocked: {failed:?}"
+                !said.contains("blocked") && said.ends_with("1s"),
+                "…and never says blocked, and says its time: {failed:?}"
             );
         }
     }
@@ -10132,14 +10185,15 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
                     .and_then(|c| c.last().cloned())
                     .unwrap_or_default()
             };
+            // #s993: each Claude call's chip ends with its time, one second here.
             assert_eq!(
                 last(&stopped),
-                serde_json::json!({ "c": "fail", "x": "cancelled" }),
+                serde_json::json!({ "c": "fail", "x": "cancelled · 1s" }),
                 "a call the person stopped while it ran says cancelled: {stopped:?}"
             );
             assert_eq!(
                 last(&failed),
-                serde_json::json!({ "c": "fail", "x": "failed" }),
+                serde_json::json!({ "c": "fail", "x": "failed · 1s" }),
                 "a call that ran and failed still says failed: {failed:?}"
             );
         }
@@ -10147,7 +10201,7 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
             let said = stopped["pill"].as_str().unwrap_or("");
             assert!(
                 stopped["state"] == "failed"
-                    && said.ends_with("cancelled")
+                    && said.ends_with("cancelled · 1s")
                     && !said.contains("failed"),
                 "a call the person stopped while it ran says cancelled, once: {stopped:?}"
             );
@@ -27150,10 +27204,12 @@ fn scenario_a_failed_send_is_marked_failed(
         );
         settle();
     }
+    // #s993: a Claude call's failure chip ends with its time, from its record's timestamp to its
+    // result's (`failed · 1s` here).
     let heads = probe(
         tab,
         match surface {
-            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && c.textContent === 'failed') }; }).filter(h => /PROBE-S805/.test(h.head))",
+            Surface::Classic => "[...document.querySelectorAll('#stream .fold')].map(f => { var h = f.querySelector('.fold-h'); return { head: h.textContent || '', failed: [...h.querySelectorAll('.chip')].some(c => c.classList.contains('fail') && /^failed( · |$)/.test(c.textContent)) }; }).filter(h => /PROBE-S805/.test(h.head))",
             Surface::AppShell => "[...document.querySelectorAll('.renderer[data-renderer-kind]')].map(r => ({ head: (r.querySelector('.renderer-head') || {}).textContent || '', failed: r.dataset.state === 'failed' })).filter(h => /PROBE-S805/.test(h.head))",
         },
     );
@@ -28634,4 +28690,68 @@ fn answer_speed_queue_dequeue_replaces_stale_card() {
             "no stale-card exception or resync loop"
         );
     }
+}
+
+// ── scenario: the document's end where scrollbars take room (#s987) ───────────────────────────
+
+/// The classic page's end as the engine reads it and as the browser lets the document go: the gap by
+/// the box, the window's and the visual viewport's heights, whether the page follows and whether the
+/// jump to the end is offered.
+const CLASSIC_END: &str = "(function(){ var s = document.scrollingElement || document.documentElement, b = document.getElementById('newbadge'); return { gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), box: s.clientHeight, inner: innerHeight, seen: visualViewport ? Math.round(visualViewport.height) : null, top: Math.round(s.scrollTop), following: document.body.classList.contains('following'), offered: !!b && b.classList.contains('on') }; })()";
+
+/// #s987's guard where scrollbars take room. The document frame reads a visual viewport taller than
+/// the box as the window's own height (iOS with Safari's bars collapsed scrolls the document by it),
+/// but only where no scrollbar takes room, and Chrome's visual viewport holds none where
+/// `innerHeight` does. With a horizontal scrollbar on the document the jump to the end must reach
+/// the box's end, the true one here, and the page follow: an end read from the window's height
+/// would sit the bar's height short of the true one and the jump would stop there (a mutant that
+/// ends the document by `innerHeight` fails here). The scrollbars are Linux's on every machine, as a
+/// Mac's overlay ones take no room.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
+    let _serial = serial();
+    let fx = fixture("scenario-document-end-scrollbar", 30);
+    let page = open_with_scrollbars(Surface::Classic, &fx, 0);
+    let tab = &page.tab;
+    harness::eval(tab, "(function(){ var d = document.createElement('div'); d.style.cssText = 'width:4000px;height:1px'; document.body.appendChild(d); return 1; })()");
+    settle();
+    let wide = probe(tab, CLASSIC_END);
+    let width = probe(tab, "(function(){ return { innerW: innerWidth, boxW: (document.scrollingElement || document.documentElement).clientWidth }; })()");
+    assert!(
+        wide["inner"].as_f64().unwrap_or(0.0) > wide["box"].as_f64().unwrap_or(f64::NAN) + 4.0
+            && wide["seen"] == wide["box"]
+            && width["innerW"].as_f64().unwrap_or(0.0) > width["boxW"].as_f64().unwrap_or(f64::NAN) + 1.0,
+        "the premise: the document's scrollbars take room (the window wider than the box), its horizontal one in the window's height and not in the box's or the visual viewport's: {wide} {width}"
+    );
+    scroll_by(tab, Surface::Classic, -2400);
+    settle();
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.offered && !e.following && e.gap > 600; }})()"),
+        "the reader up the session, the jump to the end offered",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    let at = probe(tab, "(function(){ var r = document.getElementById('newbadge').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+    tab.click_point(headless_chrome::browser::tab::point::Point {
+        x: at["x"].as_f64().unwrap_or(0.0),
+        y: at["y"].as_f64().unwrap_or(0.0),
+    })
+    .expect("a press on the jump to the end");
+    until(
+        tab,
+        &format!("(function(){{ var e = {CLASSIC_END}; return e.gap <= 1 && e.following && !e.offered; }})()"),
+        "the jump at the true end, the page following",
+        Duration::from_secs(10),
+        CLASSIC_END,
+    );
+    settle();
+    let end = probe(tab, CLASSIC_END);
+    assert!(
+        end["gap"].as_f64().unwrap_or(f64::NAN) <= 1.0
+            && end["following"] == true
+            && end["offered"] == false,
+        "the page stays at the true end, following: {end}"
+    );
 }
