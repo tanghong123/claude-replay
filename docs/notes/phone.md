@@ -81,9 +81,14 @@ Screen app keeps 126px, the pill and no line above it. Where no line of the tran
 the column's top and the pill, Return also puts the keyboard down (`noLineAboveFindPill`), so the hit,
 the count and the steps show; elsewhere the keyboard stays
 (`a_phone_held_sideways_puts_the_keyboard_down_on_return_…`). On the classic page a search step
-whose hit stays under the keyboard at the session's end, where the page cannot scroll any further,
-also puts the keyboard down (Hong's choice on #s999, #s996;
-`classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end`). An Enter that commits an input method's
+lands inside the visible band above the keyboard (`visibleBand`, `search.md`), and puts the keyboard
+down where no landing can show the hit: at the session's end, where the page cannot scroll any
+further (Hong's choice on #s999, #s996;
+`classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_the_end`), and where
+the band holds no line, as Safari held sideways leaves 16px (#s1001,
+`classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_above_it`); the Home
+Screen app's 126px holds one, and the keyboard stays
+(`classic_page_a_phone_held_sideways_lands_a_search_hit_inside_the_band_above_the_keyboard`). An Enter that commits an input method's
 composition does not search.
 The transcript's foot is padded by the dock's static height
 (`--phone-dock-h`, never a measured value a keyboard would move under a glide), and the search's

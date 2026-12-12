@@ -3019,20 +3019,52 @@
   // `instant` skips the smooth animation — a long-distance jump in the virtual list
   // would otherwise re-window on every animation frame (and lose the landing
   // element's transient state to churn); short local moves stay smooth.
+  // A line's height, at most: what a landing must fit inside the visible band (a mark, or the
+  // first line of a taller target), and what a band must hold to show a hit at all.
+  var LINE_H = 24;
+  // The part of the window the reader sees, in `getBoundingClientRect` coordinates (#s1001), which
+  // every search step judges and lands by. With a phone's keyboard up, iOS keeps `innerHeight` at
+  // the whole window, the part above the keyboard is the visual viewport, and rects are measured
+  // from that part's top: measured on an iPhone 17 Pro upright, `innerHeight` 714, the visual
+  // viewport 376 tall at offsetTop 186, and the fixed top bar at −186. Chrome zoomed in by a pinch
+  // measures rects from the layout viewport's top instead, the visible part `offsetTop` below it.
+  // The bar is fixed at the layout viewport's top, so one rule covers both: the visible part starts
+  // at the bar's top plus `offsetTop` and runs for the visual viewport's height. Judged against
+  // `innerHeight` and the bar alone, a hit under the keyboard (#s1000) or above the visible part
+  // counted as in view, and a landing at `GOTO_Y` from the layout top went above a zoomed-in view.
+  // `ctop`..`cfoot` is where a target reads comfortably: 8px inside the band, and below the bar
+  // where the bar shows. `holds`: a line fits there. Held sideways in Safari the keyboard leaves
+  // about 16px, under the bar, which holds none (#s287).
+  function visibleBand() {
+    var bar = $("topbar"), vv = window.visualViewport;
+    var b = bar ? bar.getBoundingClientRect() : null;
+    var top = (b ? b.top : 0) + (vv ? vv.offsetTop : 0);
+    var foot = top + (vv && vv.height < window.innerHeight ? vv.height : window.innerHeight);
+    var ctop = Math.max(top, b ? b.bottom : top) + 8, cfoot = foot - 8;
+    return { origin: b ? b.top : 0, top: top, foot: foot, ctop: ctop, cfoot: cfoot, holds: cfoot - ctop >= LINE_H };
+  }
   // Is this element already comfortably readable where it sits — clear of the fixed
-  // chrome at the top and of the bottom edge? Used by navigation that should move the
-  // SELECTION rather than the page when the reader can already see the target.
+  // chrome at the top and inside what the reader can see (`visibleBand`)? Used by navigation that
+  // should move the SELECTION rather than the page when the reader can already see the target.
   function inComfortableView(el) {
-    var r = el.getBoundingClientRect();
-    var bar = $("topbar");
-    var top = (bar ? bar.getBoundingClientRect().bottom : 0) + 8;
-    // The bottom is the foot of what the reader can see (#s1000). With a phone's keyboard up, iOS
-    // keeps `innerHeight` at the whole window, while the part above the keyboard is the visual
-    // viewport's height and rects are measured from its top. Judged against `innerHeight`, a hit
-    // under the keyboard counted as in view, and a search step left it there.
-    var vv = window.visualViewport;
-    var foot = vv && vv.height < window.innerHeight ? vv.height : window.innerHeight;
-    return r.top >= top && r.bottom <= foot - 8;
+    var r = el.getBoundingClientRect(), b = visibleBand();
+    return r.top >= b.ctop && r.bottom <= b.cfoot;
+  }
+  // Where a landing puts `el`'s top, in rect coordinates, which is what the engine's `top` means
+  // (#s1001): `GOTO_Y` below the visible band's top, wherever its line fits the comfortable band
+  // there (every window without a keyboard or a zoom, and a phone upright with its keyboard up).
+  // Where it does not (held sideways as a Home Screen app the keyboard leaves 126px, the bar 78 of
+  // them), a third of the comfortable band, never so low that the line crosses its foot, as the app
+  // shell's `landOnCurrentMark` places a match. A band that holds no line gets `GOTO_Y` from the
+  // layout viewport's top, where the hit shows once the step has put the keyboard down
+  // (`keyboardDownIfHidden`).
+  function landingLine(el) {
+    var b = visibleBand();
+    if (!b.holds) return b.origin + GOTO_Y;
+    var h = Math.min(el.getBoundingClientRect().height, LINE_H), space = b.cfoot - b.ctop;
+    var line = b.top + GOTO_Y;
+    if (line >= b.ctop && line + h <= b.cfoot) return line;
+    return b.ctop + Math.min(space / 3, space - h);
   }
   /// `keepIfVisible`: leave the viewport alone when the target is already on screen.
   /// `pin`: "acquire" for a turn step, which keeps following only at the true end (#s487); "drop"
@@ -3046,10 +3078,10 @@
     }
     // Folds opened above may have moved it, so the visibility test comes after them.
     var moved = !(keepIfVisible && inComfortableView(target));
-    // The engine's `reveal` (framework §4.10): the target at GOTO_Y, held there through what
-    // settles under it until the reader moves. Smooth is the engine's own animation, which the
-    // reader's wheel interrupts.
-    if (moved) vw.reveal(target, { top: GOTO_Y, smooth: !instant, pin: pin });
+    // The engine's `reveal` (framework §4.10): the target on the landing line (GOTO_Y inside what
+    // the reader sees, `landingLine`), held there through what settles under it until the reader
+    // moves. Smooth is the engine's own animation, which the reader's wheel interrupts.
+    if (moved) vw.reveal(target, { top: landingLine(target), smooth: !instant, pin: pin });
     target.classList.add("flash");
     setTimeout(function () { target.classList.remove("flash"); }, 1000);
     return moved;
@@ -3797,22 +3829,25 @@
   // is: a truncate that never emits that index again leaves it held, and a later record there that
   // holds a hit is current. A step or a new search supersedes it.
   var heldHit = null; // {rec, mark, marked}
-  // A phone's keyboard can hide a hit no landing can lift (#s996). Mid-page the landing brings the
-  // hit above the keyboard (#s1000), but in the session's last lines the page is already at its end,
-  // and iOS keeps `innerHeight` at the whole window until the reader drags, so the page cannot scroll
-  // any further: measured on an iPhone 17 Pro upright, the last hit sat 197px under the keyboard.
-  // There the step puts the keyboard down, by blurring the search field, and the hit shows (the
-  // owner's choice on #s999). Only then: with a keyboard up (a visual viewport shorter than
-  // `innerHeight`, at no pinch zoom, which shortens it too), with the field focused, and with the
-  // mark's foot below the visible part. The landing's instant write is made inside `goTo`, so the
-  // rect read after it is where the hit rests; rects are measured from the visible part's top. The
-  // app shell's Return does the same where no line shows above its find pill (`noLineAboveFindPill`).
-  function keyboardDownIfHiddenAtEnd(m) {
+  // A phone's keyboard can hide a hit no landing can show (#s996, #s1001). Mid-page the landing
+  // brings the hit into the visible band above the keyboard (#s1000), but in two places it cannot.
+  // In the session's last lines the page is already at its end, and iOS keeps `innerHeight` at the
+  // whole window until the reader drags, so the page cannot scroll any further: measured on an
+  // iPhone 17 Pro upright, the last hit sat 197px under the keyboard. And held sideways in Safari
+  // the keyboard leaves about 16px, under the top bar, where no line fits anywhere on the page
+  // (`visibleBand().holds`). There the step puts the keyboard down, by blurring the search field,
+  // and the hit shows (the owner's choice on #s999). Only then: with a keyboard up (a visual
+  // viewport shorter than `innerHeight`, at no pinch zoom, which shortens it too), with the field
+  // focused, and with the mark outside the visible band. The landing's instant write is made inside
+  // `goTo`, so the rect read after it is where the hit rests. The app shell's Return does the same
+  // where no line shows above its find pill (`noLineAboveFindPill`).
+  function keyboardDownIfHidden(m) {
     var vv = window.visualViewport;
     if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;
     if (document.activeElement !== q) return;
-    if (m.getBoundingClientRect().bottom <= vv.height) return;
-    if (vw.furthestTop() - vw.frame.scrollTop() > 1) return;
+    var b = visibleBand(), r = m.getBoundingClientRect();
+    if (r.top >= b.top && r.bottom <= b.foot) return;
+    if (b.holds && vw.furthestTop() - vw.frame.scrollTop() > 1) return;
     q.blur();
   }
   function stepHit(dir) {
@@ -3832,6 +3867,13 @@
     // seen by the virtualizer) ⇒ drop the sequence and re-enter through the viewport
     // anchor below. The anchor is the cur mark when one rendered, else the hit record's
     // own element (a mark-less landing is still a position the reader is AT).
+    // Both read the visible band (#s1001): a current hit under a phone's keyboard is not where the
+    // reader is, though it sits inside `innerHeight`, which iOS keeps at the whole window, and
+    // "from here" starts at the band's top. A band that holds no line (Safari held sideways) shows
+    // no hit at all, so there the window judges as before: the step puts the keyboard down, and a
+    // reader who brings it back and steps again goes on from the hit they were shown.
+    var band = visibleBand();
+    var seen = band.holds ? band : { top: 0, foot: window.innerHeight };
     if (navPos >= 0) {
       var anchor = document.querySelector("#stream mark.hl.cur");
       if (!anchor && hitRecs[navPos]) {
@@ -3842,7 +3884,7 @@
       var off = true;
       if (anchor) {
         var cr = anchor.getBoundingClientRect();
-        off = cr.bottom < 0 || cr.top > window.innerHeight;
+        off = cr.bottom < seen.top || cr.top > seen.foot;
       }
       if (off) {
         navPos = -1;
@@ -3855,7 +3897,7 @@
       // the nearest hit that is on screen or reached by scrolling down. Forward starts
       // there (wrapping to the first hit when every hit is behind); backward starts on the
       // hit just above (wrapping to the last). Enter/n keep cycling through the wrap below.
-      var vt = window.scrollY - streamTop();
+      var vt = window.scrollY - streamTop() + seen.top;
       var k = -1;
       for (var f = 0; f < hitRecs.length; f++) {
         if (P()[hitRecs[f].rec] >= vt) { k = f; break; }
@@ -3925,7 +3967,7 @@
     } else if (el) {
       goTo(el, true, !!had, "drop"); // mark-less hit record: land on it, never skip it
     }
-    if (m) keyboardDownIfHiddenAtEnd(m); // #s996: the landing has been written
+    if (m) keyboardDownIfHidden(m); // #s996, #s1001: the landing has been written
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
