@@ -4651,9 +4651,17 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       [714, 714.6, 0.999, 715, 714, "a fraction over the box"],
       [714, null, 1, 714, 714, "no visual viewport"],
       [714, 714, 1, 0, 714, "no innerHeight"],
+      // Safari's fast pinch out (#s1028, the #s1032 walk): it overshoots below 1 for a quarter second
+      // with `scale` held at 1, the visual viewport and `innerHeight` 986 where the box is 714, and the
+      // window wider in proportion (402 x 986 / 714). Wider than any scrollbar, it is zoomed out.
+      [714, 986, 1, 986, 986, "iOS's fast pinch out overshooting below 1, its scale held at 1 (#s1028)", 555],
+      // …while one barely overshooting (749, the window 422) reads as a scrollbar's room: the end
+      // then lies at most 42px off, inside the hold a follower's pinch is judged within.
+      [714, 749, 1, 749, 714, "iOS's pinch out overshooting by under a scrollbar's width", 422],
     ]) {
       page.clientHeight = box;
-      globalThis.window = Object.assign({ innerHeight: inner, innerWidth: bars ? 417 : 402 }, seen == null ? {} : { visualViewport: { height: seen, scale } });
+      const width = typeof bars === "number" ? bars : bars ? 417 : 402;
+      globalThis.window = Object.assign({ innerHeight: inner, innerWidth: width }, seen == null ? {} : { visualViewport: { height: seen, scale } });
       assert.equal(documentFrame().maxTop(), 179024 - by, `the document's furthest offset, ${what} (#s767)`);
       assert.equal(documentFrame().clientHeight(), box, `…and its height is its box's, ${what}`);
       assert.equal(documentFrame().zoomedIn(), seen != null && scale > 1.001, `…and it is zoomed in only where the visual viewport's scale is over 1, ${what} (#s995)`);

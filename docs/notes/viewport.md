@@ -184,7 +184,12 @@ follower's move up is held to the 2px acquire slack, so an `innerHeight` a frame
 go; the pinch is judged within the hold instead (the review's finding; before, the gap read against
 the box's end was below zero and the rubber band carried it). So is a pinch a transaction meets
 before its scroll event (`confirmFollow`, #s1028): the walk's 0.25s zoom out from 3.7 read 130px up
-and 43px short of the end there, and let go, though the scroll handler would have kept it.
+and 43px short of the end there, and let go, though the scroll handler would have kept it. A pinch
+out that fast also overshoots below scale 1 for a quarter second with the visual viewport's `scale`
+held at 1 (the #s1032 walk: `innerHeight` 986 where the box is 714, the window wider with it), and
+`documentFrame`'s `maxTop` read the wider window as a scrollbar's room, so the end was the box's and
+the gap 90, past the hold. A window wider than its box by more than a scrollbar takes
+(`SCROLLBAR_ROOM`, 24px) is zoomed out now, and its end is the visual viewport's.
 With the keyboard up the box's end still decides: `innerHeight` follows the finger there through a
 drag (714, 640, 464, 279 in the walk's run d), and following there was found whole. Zoomed in with the keyboard up (a reader who
 zooms in and then searches; the search box is 16px, so iOS does not zoom on focus) the furthest end
