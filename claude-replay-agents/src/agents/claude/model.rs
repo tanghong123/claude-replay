@@ -2692,6 +2692,16 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // prose with no mark; (3) such a record with more than one text block, whose first
             // alone goes under the mark.
             "refusedMessageId",
+            // #s1009 (client 2.1.335): beside `refusedMessageId` on that synthetic record, the id
+            // of the model that refused, which the record's own `message.model` ("<synthetic>")
+            // does not give. Measured 2026-12-12 on diablo, with `--unknown --since 7d` over 537
+            // transcripts: 2 records in one session, both "claude-opus-5-5", category
+            // "reasoning_extraction". On both, the record's text names the same model by its
+            // display name, twice, and that text is what the page folds under the mark (#s470).
+            // Unread. REVISIT: (1) a record whose text no longer names the model, where the mark
+            // could name it from this key, a RENDER question for the owner; (2) the key on a record
+            // that is not such a synthetic refusal.
+            "refusingModel",
             // #s499 (client 2.1.325): a string on every assistant record, who wrote it. Measured
             // 2026-11-15 on hong-devserver: about 33,000 records in 164 transcripts, main sessions
             // and sub-agents; "model" on every real answer, "other" on 4 records in 3 sessions,
@@ -13445,6 +13455,32 @@ mod tests {
             mine,
             vec!["system.aKeyBesideCommandOutcomeS798".to_string()],
             "commandOutcome and commandRun are known; the made-up key beside them is reported"
+        );
+    }
+
+    /// #s1009: `refusingModel`, which client 2.1.335 writes beside `refusedMessageId` on its
+    /// synthetic refusal error record, is known, and a key the census does not hold beside it still
+    /// is reported. Removing it from the assistant arm of the census turns this red. The made-up
+    /// key is named for this case alone, since the report is process-global and other cases
+    /// filter it.
+    #[test]
+    fn a_refusing_model_on_the_synthetic_refusal_is_known() {
+        unknown_watch_keys(true);
+        let jsonl = r##"
+{"type":"user","version":"2.1.335","sessionId":"s-s1009","uuid":"u1","timestamp":"2026-12-03T01:00:01.000Z","message":{"role":"user","content":"count the petrel burrows"}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s1009","uuid":"a1","parentUuid":"u1","madeBy":"model","timestamp":"2026-12-03T01:00:02.000Z","message":{"id":"msg_r1","role":"assistant","model":"claude-opus-5-5","stop_reason":"refusal","stop_details":{"category":"reasoning_extraction"},"usage":{"input_tokens":3,"output_tokens":5},"content":[{"type":"thinking","thinking":"","signature":"sig"}]}}
+{"type":"assistant","version":"2.1.335","sessionId":"s-s1009","uuid":"a2","parentUuid":"a1","madeBy":"model","isApiErrorMessage":true,"error":"invalid_request","refusedMessageId":"msg_r1","refusingModel":"claude-opus-5-5","aKeyBesideRefusingModelS1009":1,"timestamp":"2026-12-03T01:00:03.000Z","message":{"id":"msg_e1","role":"assistant","model":"<synthetic>","stop_reason":"refusal","stop_details":{"category":"reasoning_extraction"},"usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Claude Opus 5.5 stopped this reply. Claude Opus 5.5 cannot help with that."}]}}
+"##;
+        parse(jsonl);
+        let mine: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.at == UnknownAt::RecordKey && s.example.as_deref() == Some("s-s1009"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            mine,
+            vec!["assistant.aKeyBesideRefusingModelS1009".to_string()],
+            "refusingModel is known on the synthetic refusal; the made-up key beside it is reported"
         );
     }
 
