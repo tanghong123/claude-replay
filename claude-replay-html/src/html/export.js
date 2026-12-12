@@ -2319,7 +2319,8 @@
     // turn bar counts to the bottom it has where it sticks, wherever it is: in its place above the
     // stream it lies above every record and hides none, and a band that counted it only while stuck
     // changed with the scroll, so a fold judged before a head landing and after it could get two
-    // answers (the review of 4f087f90).
+    // answers (the review of 4f087f90). Measured from 0; the search step's `visibleBand` counts the
+    // same bars from the top bar's top, which differs with iOS's keyboard up (#s1023).
     coveredBand() {
       var bar = $("topbar"), turn = $("stickybar");
       var edge = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
@@ -3066,15 +3067,18 @@
   // counted as in view, and a landing at `GOTO_Y` from the layout top went above a zoomed-in view.
   // `ctop`..`cfoot` is where a target reads comfortably: 8px inside the band, and below what covers
   // the view's top where it shows. That is the bar, and the turn bar stuck under it (#s1017): mid-page
-  // it is lit, about 31px tall, and a hit landed under it is hidden. It counts as `coveredBand`
-  // counts it (#s986): to the bottom it has where it sticks, read from its box whether it is lit or
-  // not, so a band judged before a landing and after it gives one answer. Its sticky `top` is from
-  // the layout viewport's top, where the bar is fixed, so it is measured from the bar's top.
+  // it is lit, 33px tall (78 to 111), and a hit landed under it is hidden. It counts to the depth
+  // `coveredBand` gives it (#s986): to the bottom it has where it sticks, read from its box whether it
+  // is lit or not, so a band judged before a landing and after it gives one answer. Its sticky `top`
+  // is from the layout viewport's top, where the bar is fixed, so here it is measured from the bar's
+  // top, where `coveredBand` measures from 0. The two agree while the bar's top is 0, and differ with
+  // iOS's keyboard up upright (the bar at −186), where this one is right: the bars lie above the
+  // visible part.
   // `cover` is the bars' bottom, and `clear` where the view's top is clear of them, which a hit must
   // lie below to be seen at all.
   // `holds`: a line fits there. Held sideways in Safari the keyboard leaves about 16px, under the
-  // bar, which holds none (#s287); as a Home Screen app it leaves 126px, about 17 of them below the
-  // turn bar, which holds none either.
+  // bar, which holds none (#s287); as a Home Screen app it leaves 126px, 15 of them below the turn
+  // bar, which holds none either.
   function visibleBand() {
     var bar = $("topbar"), turn = $("stickybar"), vv = window.visualViewport;
     var b = bar ? bar.getBoundingClientRect() : null;
@@ -3099,9 +3103,11 @@
   // of `GOTO_Y`'s 120 (#s1017), and a turn bar a few pixels taller would otherwise have sent every
   // landing to the fallback. Where the line does not fit (a band that holds a line, but not one at
   // `GOTO_Y` below its top), a third of the comfortable band, never so low that the line crosses
-  // its foot, as the app shell's `landOnCurrentMark` places a match. A band that holds no line gets
-  // `GOTO_Y` from the layout viewport's top, below the bars, where the hit shows once the step has
-  // put the keyboard down (`keyboardDownIfHidden`).
+  // its foot, as the app shell's `landOnCurrentMark` places a match. A band whose top is the layout
+  // viewport's that holds a line below the bars holds it at `GOTO_Y` too, to within a pixel: the
+  // fallback serves a short band whose top lies lower, as a view zoomed in far has (#s1023). A band
+  // that holds no line gets `GOTO_Y` from the layout viewport's top, below the bars, where the hit
+  // shows once the step has put the keyboard down (`keyboardDownIfHidden`).
   function landingLine(el) {
     var b = visibleBand();
     if (!b.holds) return Math.max(b.origin + GOTO_Y, b.cover + 8);
