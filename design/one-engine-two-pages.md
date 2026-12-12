@@ -927,7 +927,8 @@ to correct.* `readerReshaped()` — the seam `#185` put at every control that gr
 also clears `lastUserInput`, so the correction lands at once. It is the `#185` rule taken one step:
 who caused the growth decides whether the pin survives it, and whether the correction waits. The
 EVENT clock (`lastInputStamp`) is left alone: a scroll that follows the click is still the reader's
-own, and `onScroll` classifies against that stamp, not this one.
+own, and `onScroll` classifies against that stamp, not this one. (Since #s1030 that stamp is the
+later of the input's own and when the page heard it.)
 
 **Why no case had caught it, and what the case needed.** Ten fixture shapes, four real sessions and
 the owner's own monitor had all held, because a synthetic `element.click()` fires `click` and nothing

@@ -190,9 +190,11 @@ app-shell twin, where the lines keep their pitch, holds following off across the
 input's stamp or from when the page heard it, whichever is later (`markIntent`). Behind a busy main
 thread an input is heard well after its stamp, and what it scrolls once heard (a key's own scroll, a
 page's handler) is stamped then. On CI the pinch case's first step, a scroll up from the followed end
-made in the touch's handler, came 300ms past the touch's stamp: it read as no move of the reader's
-(`heal`), the tail waited for rest, and the reader was put back at the end. The scroll event's own
-stamp is still what is read against the window (#156: a scroll handler that runs late).
+made in the touch's handler, came more than 300ms past the touch's stamp: it read as no move of the
+reader's (`heal`), the tail waited for rest, and the reader was put back at the end. The scroll
+event's own stamp is still what is read against the window (#156: a scroll handler that runs late),
+and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
+so `confirmFollow`) already read the input.
 `a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the

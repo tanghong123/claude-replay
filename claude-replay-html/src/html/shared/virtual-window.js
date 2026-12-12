@@ -1402,18 +1402,21 @@ class VirtualWindow {
     this.lastContentTop = this.contentTop();
   }
 
-  /** The reader just did something. Two clocks, because they answer different questions: handler
-   *  time is "how long since they touched anything", the EVENT's own stamp is what a later scroll
-   *  event is compared against (#156). Public, because a page can move the view on the reader's
-   *  behalf where no input event of its own fires — the classic page's drag-select auto-scroll
-   *  runs on a 16ms timer while the pointer rests in the band, and without this stamp the engine
-   *  reads each of those scrolls as displacement and, while pinned, heals it straight back.
+  /** The reader just did something. Two marks, because they answer different questions: handler
+   *  time is "how long since they touched anything" (a click that reshapes the page clears it,
+   *  `readerReshaped`), and `lastInputStamp` is where the window opens in which a later scroll event,
+   *  read by its OWN stamp, is the reader's (#156: a scroll handler that runs late still reads the
+   *  move's time). Public, because a page can move the view on the reader's behalf where no input
+   *  event of its own fires — the classic page's drag-select auto-scroll runs on a 16ms timer while
+   *  the pointer rests in the band, and without this stamp the engine reads each of those scrolls as
+   *  displacement and, while pinned, heals it straight back.
    *
-   *  The window a later scroll event is read in runs from the input's stamp or from when the page
-   *  heard it, whichever is later (#s1030). Behind a busy main thread an input is heard well after
-   *  its stamp, and what it scrolls once heard (a key's own scroll, a page's handler) is stamped
-   *  then: read against the input's own stamp, a touch heard 300ms late made a scroll up from the
-   *  followed end that read as no move of the reader's, healed back to the end once they rested. */
+   *  That window opens at the input's stamp or when the page heard it, whichever is later (#s1030),
+   *  as the reader's other tests (`inputOwnsPosition`, so `confirmFollow`) already read the input.
+   *  Behind a busy main thread an input is heard well after its stamp, and what it scrolls once heard
+   *  (a key's own scroll, a page's handler) is stamped then: read from the input's own stamp, a touch
+   *  heard more than 300ms late made a scroll up from the followed end that read as no move of the
+   *  reader's, and it was healed back to the end once they rested. */
   markIntent(stamp, moves = true) {
     this.lastUserInput = performance.now();
     this.lastInputStamp = Math.max(stamp || 0, this.lastUserInput);
