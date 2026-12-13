@@ -88,8 +88,9 @@ about 16px of the page (#s287, measured on iOS 26.4: Safari's bars 110pt of 402,
 its candidate and accessory bars 276), less than the pill, which sits under Safari's bars; the Home
 Screen app keeps 126px, the pill and no line above it. Where no line of the transcript shows between
 the column's top and the pill, Return also puts the keyboard down (`noLineAboveFindPill`), so the hit,
-the count and the steps show; elsewhere the keyboard stays, but for a hit the transcript's end leaves
-under the pill (#s1042, below) (`a_phone_held_sideways_puts_the_keyboard_down_on_return_…`). On the classic page a search step
+the count and the steps show; elsewhere the keyboard stays
+(`a_phone_held_sideways_puts_the_keyboard_down_on_return_…`), but for a hit the transcript's end
+leaves under the pill (#s1042, below). On the classic page a search step
 lands inside the visible band above the keyboard (`visibleBand`, `search.md`), and puts the keyboard
 down where no landing can show the hit: at the session's end, where the page cannot scroll any
 further (Hong's choice on #s999, #s996;
@@ -106,9 +107,13 @@ still up. Where, under a software keyboard the ride counted (`keyboard-up`), the
 below the pill at the end, the step blurs the field, and the dock goes back to its rest below the hit
 (`app_shell_a_phone_search_step_at_the_end_upright_shows_its_hit` and its sideways twin; a held
 search jump's landing asks the same). The view's phone family also holds a narrow desktop window or
-an iPad's split view, whose hardware keyboard covers nothing: there the field keeps the focus under
+an iPad's split view, where nothing may cover the page's foot: there the field keeps the focus under
 native mode's runtime panel
-(`native_narrow_search_step_at_the_end_keeps_the_field_focused_with_no_software_keyboard`).
+(`native_narrow_search_step_at_the_end_keeps_the_field_focused_with_no_software_keyboard`). An
+iPad's shortcut bar for a hardware keyboard does shrink the visual viewport, so `keyboard-up` can
+come on in a split view, and the blur is right there, since the hit is hidden. Where a browser
+resizes the layout itself under the keyboard (older WebViews) there is no shortfall, so
+`keyboard-up` never comes on and the step falls back to #s257's wrap.
 An Enter that commits an input method's
 composition does not search.
 The transcript's foot is padded by the dock's static height

@@ -2799,10 +2799,13 @@ function stepSearch(delta) {
  *  brings the keyboard back. Mid-page the landing lifts the hit above the pill and the keyboard
  *  stays. */
 function keyboardHidesLandedHit() {
-  // Only under a software keyboard the ride counted (`keyboard-up`, read without a layout): the
-  // phone query also matches a narrow desktop window or an iPad's split view, whose hardware
-  // keyboard covers nothing, and there a blur would hand the next Return to the page's keymap
-  // while native mode's composer or runtime panel covered the hit (#s1042 review).
+  // Only where the ride counted something covering the page's foot (`keyboard-up`, read without a
+  // layout): the phone query also matches a narrow desktop window or an iPad's split view, where
+  // nothing may cover it, and there a blur would hand the next Return to the page's keymap while
+  // native mode's composer or runtime panel covered the hit (#s1042 review). An iPad's shortcut bar
+  // for a hardware keyboard does shrink the visual viewport, so `keyboard-up` can come on in a
+  // split view, and the blur is right there: the hit is hidden. A browser that resizes the layout
+  // itself under the keyboard leaves no shortfall, so the class never comes on and #s257 wraps.
   if (!sessionView.classList.contains("keyboard-up")) return false;
   if (!phoneSearch.matches || viewRoot.active() !== byId("transcriptSearchInput") || viewport.gapToBottom() > 1) return false;
   const mark = viewport.window.querySelector("mark.search-mark.current");
