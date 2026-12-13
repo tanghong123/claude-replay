@@ -2920,6 +2920,139 @@ fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_puts_the
     );
 }
 
+/// Where the filter's current hit sits after a landing, and what the lit turn bar names: the turn
+/// that holds the hit (`hitTurn`, the nearest turn record above its record), the turn record after
+/// it (`nextTurn`, `nextTop`), the top of the hit's turn record (`turnTop`), the hit's record
+/// (`top`, `bottom`), how far the page is from its end (`gap`), and the last turn whose prompt
+/// starts at or above the turn bar's line, 130px down (`underBars`: what the bar names by position).
+const FILTER_HIT_AND_TURN_BAR: &str = "(function(){ var h = document.querySelector('#stream .fold-h.filter-cur'); if (!h) return JSON.stringify({ hit: false }); var rec = h.closest('#vwin > *'), t = rec, n = rec.nextElementSibling; while (t && !t.hasAttribute('data-turn')) t = t.previousElementSibling; while (n && !n.hasAttribute('data-turn')) n = n.nextElementSibling; var s = document.scrollingElement || document.documentElement, r = rec.getBoundingClientRect(), bar = document.getElementById('stickybar'), under = null; document.querySelectorAll('#vwin > [data-turn]').forEach(function (u) { if (u.getBoundingClientRect().top <= 130) under = +u.dataset.turn; }); return JSON.stringify({ hit: true, hitTurn: t ? +t.dataset.turn : null, underBars: under, turnTop: t ? Math.round(t.getBoundingClientRect().top) : null, top: Math.round(r.top), bottom: Math.round(r.bottom), nextTurn: n ? +n.dataset.turn : null, nextTop: n ? Math.round(n.getBoundingClientRect().top) : null, gap: Math.round(s.scrollHeight - Math.min(innerHeight, s.clientHeight) - s.scrollTop), page: Math.round(s.scrollTop), height: s.scrollHeight, lit: bar.classList.contains('on') }); })()";
+
+/// Twelve turns (Bash calls in every third), `between` plain exchanges, then a turn with a Bash
+/// call and a last plain one: the filter's hit nearest the session's end is in the next to last
+/// turn, with only the last turn's prompt below it once the filter hides the rest.
+fn bash_in_the_next_to_last_turn_fixture(name: &str, between: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 31 + 2 * (between as u64 + 3);
+    for k in 0..between {
+        transcript += &user_at(&format!("plain question {k}"), &now_minus(at));
+        transcript += &assistant_at(&"plain words between. ".repeat(6), &now_minus(at - 1));
+        at -= 2;
+    }
+    transcript += &user_at("the turn with the late Bash call", &now_minus(at));
+    transcript += &tool_open_at("t-late-bash", &now_minus(at - 1));
+    transcript += &tool_result_at("t-late-bash", &now_minus(at - 1));
+    transcript += &assistant_at("the late Bash call ran.", &now_minus(at - 1));
+    at -= 2;
+    transcript += &user_at("the last turn", &now_minus(at));
+    transcript += &assistant_at(&"plain words at the end. ".repeat(6), &now_minus(at - 1));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 14 + between as u32,
+    }
+}
+
+/// The Bash filter set from the session's end lands its first hit, a Bash call in the next to last
+/// turn, and the lit turn bar names that turn (#s1038). In walk29 on an iPhone 17 Pro, held sideways
+/// as a Home Screen app, the first hit (turn 39's Bash call) landed at 120..239 and the bar read
+/// Turn 40; the next step, to turn 30, read Turn 30. The filtered page ends a little below the hit,
+/// so the landing leaves it at its end, where the turn bar's end rule (#89) names the last turn
+/// whatever the reader landed on. Upright on a desktop it shows the same: the page's end clamps the
+/// landing, the hit sits mid-window with the last turn's prompt below it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-classic", 30);
+    scenario_a_filter_set_from_the_end_names_the_hits_turn(&fx, None);
+}
+
+/// Its twin in walk29's window, a phone held sideways as a Home Screen app (874×402, the keyboard
+/// down), where the filter's landing puts the hit on the landing line within the end rule's slack of
+/// the page's end, as walk29's did, rather than clamped mid-window.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-sideways-classic", 30);
+    scenario_a_filter_set_from_the_end_names_the_hits_turn(&fx, Some((874, 402)));
+}
+
+/// From the session's end, `phone` (a window size, else a desktop's), the Bash filter set lands its
+/// hit in the next to last turn, and the lit turn bar names that turn; the step back to the hit
+/// before names its own (#s1038).
+fn scenario_a_filter_set_from_the_end_names_the_hits_turn(fx: &Fixture, phone: Option<(u32, u32)>) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", phone, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    let at_end = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return Math.round(end - s.scrollTop); })()",
+    );
+    assert!(
+        at_end.as_i64().unwrap_or(-1) <= 1,
+        "setup: the page opens at its end ({at_end} from it)"
+    );
+    let picked = eval(tab, PICK_BASH_FILTER);
+    let picked: serde_json::Value =
+        serde_json::from_str(picked.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        !picked["id"].as_str().unwrap_or("").is_empty(),
+        "setup: the Bash filter lands a hit ({picked})"
+    );
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, FILTER_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let turns = fx.turns as i64;
+    assert!(
+        num(&landed, "hitTurn") == turns - 1 && num(&landed, "nextTurn") == turns,
+        "setup: from the end the filter lands the Bash call of the next to last turn, {}, with the \
+         last turn's prompt after it ({landed})",
+        turns - 1
+    );
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&landed, "hitTurn")),
+        "the filter landed its first hit, in turn {} (whose prompt starts at {}), at {}..{}, and the \
+         lit turn bar names {:?}: the turn after it starts at {} and the page is {} from its end \
+         ({landed})",
+        num(&landed, "hitTurn"),
+        num(&landed, "turnTop"),
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        bar,
+        num(&landed, "nextTop"),
+        num(&landed, "gap")
+    );
+    // The step back to the hit before, thirty turns up and away from the end, names its turn too,
+    // as walk29's did: the turn the set landed holds the bar only while the view stays there.
+    eval(tab, "document.querySelector('.tf-prev').click()");
+    settle();
+    until_engine_quiet(tab);
+    let stepped = read();
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert!(
+        num(&stepped, "hitTurn") > 0 && num(&stepped, "hitTurn") < turns - 1,
+        "setup: the step back lands an earlier hit ({stepped})"
+    );
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&stepped, "hitTurn")),
+        "the step back landed a hit in turn {} and the lit turn bar names {:?} ({stepped})",
+        num(&stepped, "hitTurn"),
+        bar
+    );
+}
+
 /// Upright with the keyboard up, the visible band holds a line at the landing line, so a turn
 /// chosen in the side list lands there and the keyboard stays up (#s1037): `goToId` puts it down
 /// only where its target would not show. The keyboard is a shadowed
