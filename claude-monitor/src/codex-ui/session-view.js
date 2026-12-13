@@ -456,7 +456,8 @@ let outlineCurrent = null;
 // Whether the Turns pane follows the session (#s207) — declared here for the same reason.
 let turnsFollow = true;
 // The turn a turn step, or the turn holding a search's or a filter's hit (#s1041), last landed,
-// while the view stays where it landed (#s487, `stepLanded`) — declared here for the same reason: `currentUserUnitIndex` reads it during the first render.
+// while the view stays where it landed (#s487, `stepLanded`) — declared here for the same reason:
+// `currentUserUnitIndex` reads it during the first render.
 let stepLanded = null;
 // The top bar's ↗ for the transcript (#s433), made further down — declared here for the same reason:
 // the header paints during the first render.
@@ -4989,7 +4990,8 @@ function landedTurnIndex() {
   // Not cleared here: the bar is also painted mid-transaction, before the placement puts the row
   // back where it landed (`afterRender`). What ends the hold is the reader's input, the jump to
   // the latest, the next step, every commanded move but one to a turn (`jumpToRecord`,
-  // `revealElement`) or another session.
+  // `revealElement`), clearing the filter, or another session. A turn step, a click on a turn and
+  // a search's or a filter's step set it (`holdTurn`, `holdLandedTurn`, #s1041).
   return -1;
 }
 function stepTurn(delta) {
