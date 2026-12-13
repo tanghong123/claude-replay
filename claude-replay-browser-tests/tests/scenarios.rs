@@ -3101,6 +3101,70 @@ fn classic_page_a_search_step_at_the_end_sideways_names_the_hits_turn_on_the_tur
     scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, Some((874, 402)));
 }
 
+/// The search step's hold on its hit's turn lasts only until the reader moves (#s1039, the classic
+/// twin of #s1041's app-shell case). At the session's end a step back lands "needle omega", turn
+/// 34's last sentence, with the page at its end, and the bar names 34; the reader's wheel DOWN on
+/// the transcript moves nothing there, so the hold's 1px keep cannot see it end, and only the
+/// reader's input lets go: the bar and the side list name the last turn again, by the end rule (#89).
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-release-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    let surface = Surface::Classic;
+    let late = fx.turns as i64 - 1;
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 13's and turn {late}'s"
+    );
+    eval(
+        tab,
+        "(function(){ document.getElementById('qprev').click(); return 'ok'; })()",
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, SEARCH_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let held = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "landed": landed, "named": held }));
+    assert!(
+        landed["text"] == "needle omega"
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 2
+            && (held["bar"].as_i64(), held["pane"].as_i64()) == (Some(late), Some(late)),
+        "setup: from the end the step back lands turn {late}'s needle at the page's end and the bar \
+         and the side list hold turn {late}: {readings:?}"
+    );
+    scroll_by(tab, surface, 600);
+    settle();
+    until_engine_quiet(tab);
+    let wheeled = read();
+    let now = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "wheeled": wheeled, "named": now }));
+    assert!(
+        num(&wheeled, "gap") <= 2 && num(&wheeled, "top") == num(&landed, "top"),
+        "setup: at the end the wheel down moved nothing: {readings:?}"
+    );
+    assert_eq!(
+        (now["bar"].as_i64(), now["pane"].as_i64()),
+        (Some(fx.turns as i64), Some(fx.turns as i64)),
+        "after the reader's wheel on the transcript, the bar and the side list name the last turn, \
+         {}, by the end rule, not the hit's turn {late}: {readings:?}",
+        fx.turns
+    );
+}
+
 fn scenario_a_search_step_at_the_end_names_the_hits_turn(fx: &Fixture, phone: Option<(u32, u32)>) {
     let page = open_page_as(Surface::Classic, fx, 0, "", phone, false);
     watch_for_settle(&page.tab);
