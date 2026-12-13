@@ -2197,11 +2197,12 @@ fn scenario_shell_phone_search_step_at_the_end_shows_its_hit(tab: &headless_chro
         "setup: from the end the first step lands \"needle omega\" with the transcript at its end: \
          {readings:?}"
     );
-    let in_sight = num(&landed, "top") >= num(&landed, "view")
-        && num(&landed, "bottom") <= num(&landed, "dockTop")
-        && (landed["focused"] == false || num(&landed, "bottom") <= num(&landed, "visible"));
+    // No landing can lift it, so the keyboard goes down: upright by the step's own check (#s1042,
+    // `keyboardHidesLandedHit`), held sideways by Return's (#s287); the dock then rests below it.
     assert!(
-        in_sight && (landed["focused"] == false || num(&landed, "bottom") <= num(&landed, "pillTop")),
+        landed["focused"] == false
+            && num(&landed, "top") >= num(&landed, "view")
+            && num(&landed, "bottom") <= num(&landed, "dockTop"),
         "the step from the end landed \"needle omega\" at {}..{}, under the find pill ({}..{}) riding \
          the keyboard that leaves {kb}px, with the field still focused ({}): {readings:?}",
         num(&landed, "top"),
