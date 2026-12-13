@@ -3101,6 +3101,172 @@ fn classic_page_a_search_step_at_the_end_sideways_names_the_hits_turn_on_the_tur
     scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, Some((874, 402)));
 }
 
+/// Where the record carrying `__ID__` sits, which turn it falls in (the nearest turn record at or
+/// above it), its text, and what the page's rules name without a hold: the last turn within 80px
+/// of the end (#89), else the last turn whose prompt starts at or above the bar's 130px line. Also
+/// how many queue markers are left, the last turn, and the turn the lit bar names.
+const HELD_ID_AND_TURN_BAR: &str = "(function(){ var e = document.getElementById(__ID__), s = document.scrollingElement || document.documentElement, gap = Math.round(s.scrollHeight - Math.min(innerHeight, s.clientHeight) - s.scrollTop), under = null, last = null; document.querySelectorAll('#vwin > [data-turn]').forEach(function (u) { last = +u.dataset.turn; if (u.getBoundingClientRect().top <= 130) under = +u.dataset.turn; }); var t = e, txt = e ? e.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40) : null; while (t && !t.hasAttribute('data-turn')) t = t.previousElementSibling; var bt = (document.getElementById('stickytext') || {}).textContent || '', m = bt.match(/Turn (\\d+)/); return JSON.stringify({ found: !!e, top: e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null, cls: e ? e.className.split(' ')[0] : null, text: txt, turn: t ? +t.dataset.turn : null, markers: document.querySelectorAll('#vwin > .qmarker').length, last: last, gap: gap, rule: gap <= 80 ? last : under, bar: m ? +m[1] : null }); })()";
+
+/// Ten turns, a turn whose work is still running, and `queued` prompts queued behind it, the second
+/// carrying "needle": the hit a search step lands on is a queue marker at the session's end.
+fn queued_needle_fixture(name: &str, queued: &[&str]) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(10, Shape::default());
+    t += &user_at("question q: start the long job", &now_minus(120));
+    t += &assistant_at("Working on it.", &now_minus(118));
+    for (k, q) in queued.iter().enumerate() {
+        t += &queued_at(q, &now_minus(105 - k as u64));
+    }
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 11,
+    }
+}
+
+/// A turn hold across a queued prompt's pickup (#s1040, #165). The hold (#s487, #s1038, #s1039)
+/// keeps a record id and a turn id, and record ids come from positional counters: a turn record's
+/// id is `t<n>` by its turn's ordinal, every other block's `b<n>` by a block counter. The pickup
+/// takes the first queue marker out (`changed_from` at it), every block after it moves up a slot
+/// and a block id, and the prompt arrives as a new turn at the end. A pickup takes no turn out, so
+/// a held turn id names the same turn after it. A held block id names the next block, which keeps
+/// the landed place only where the block it replaces is as tall as the marker taken out with no
+/// turn between them: the same turn. So the hold either lapses or names the turn the record now
+/// at the held id falls in. Here a search step lands "needle", the second queued prompt's marker,
+/// at the session's end, and the bar names turn 11; then the first queued prompt is picked up.
+/// `kept`: whether a third marker behind it takes the held block id at the same place.
+fn scenario_a_turn_hold_across_a_pickup(fx: &Fixture, kept: bool) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    until_engine_quiet(tab);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        1,
+        "setup: one needle, in the second queued prompt"
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    until_engine_quiet(tab);
+    let id = eval(
+        tab,
+        "(function(){ var m = document.querySelector('#stream mark.hl.cur'), r = m && m.closest('#vwin > *'); return r ? r.id : ''; })()",
+    );
+    let id = id.as_str().unwrap_or("").to_string();
+    let read = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(
+                tab,
+                &HELD_ID_AND_TURN_BAR.replace("__ID__", &format!("{id:?}")),
+            )
+            .as_str()
+            .unwrap_or("{}"),
+        )
+        .unwrap_or_default()
+    };
+    let held = read();
+    assert!(
+        held["cls"] == "qmarker" && num(&held, "turn") == 11 && num(&held, "bar") == 11,
+        "setup: the step lands the needle's queue marker, {id}, in turn 11, and the bar names 11 \
+         ({held})"
+    );
+    harness::append(
+        &fx.path,
+        &user_at("second thing to do now", &now_minus(100)),
+    );
+    until(
+        tab,
+        "(function(){ return !!document.querySelector('#vwin > [data-turn=\"12\"]'); })()",
+        "the picked-up prompt arrives as turn 12",
+        Duration::from_secs(20),
+        "(function(){ return document.querySelectorAll('#vwin > [data-turn]').length; })()",
+    );
+    settle();
+    until_engine_quiet(tab);
+    let picked = read();
+    assert_eq!(
+        num(&picked, "markers"),
+        num(&held, "markers") - 1,
+        "setup: the pickup took one queue marker out, a rewrite and not an append (before {held}, \
+         after {picked})"
+    );
+    if kept {
+        assert!(
+            picked["found"] == true
+                && (picked["top"].as_f64().unwrap_or(-1e9) - held["top"].as_f64().unwrap_or(1e9))
+                    .abs()
+                    <= 1.0
+                && picked["text"] != held["text"]
+                && num(&picked, "rule") != num(&picked, "turn"),
+            "setup: the held id {id} now names the marker behind the needle's, at the same place, \
+             where the page's rules alone would name another turn (before {held}, after {picked})"
+        );
+    } else {
+        assert!(
+            picked["found"] == false
+                || (picked["top"].as_f64().unwrap_or(-1e9) - held["top"].as_f64().unwrap_or(1e9))
+                    .abs()
+                    > 1.0,
+            "setup: nothing at the held id {id} keeps the landed place (before {held}, after {picked})"
+        );
+        assert_ne!(
+            num(&picked, "rule"),
+            11,
+            "setup: the page's rules alone name another turn than the held one ({picked})"
+        );
+    }
+    let want = if kept {
+        num(&picked, "turn")
+    } else {
+        num(&picked, "rule")
+    };
+    assert_eq!(
+        num(&picked, "bar"),
+        want,
+        "after the pickup the bar names {}, where the hold {} names {want} (before {held}, after \
+         {picked})",
+        num(&picked, "bar"),
+        if kept {
+            "kept by the record now at its place"
+        } else {
+            "that lapsed leaves the page's rules, which"
+        }
+    );
+}
+
+/// The pickup moves every block after the marker it takes out, and nothing takes the held block id
+/// at the landed place: the hold lapses, and the bar names the last turn by the end rule.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_turn_hold_lapses_when_a_pickup_moves_its_record() {
+    let _serial = serial();
+    let fx = queued_needle_fixture(
+        "scenario-hold-pickup-lapse-classic",
+        &["second thing to do now", "third needle to do now"],
+    );
+    scenario_a_turn_hold_across_a_pickup(&fx, false);
+}
+
+/// A third marker, as tall as the one taken out, takes the held block id at the landed place, in
+/// the same turn: the hold stays and names that turn, 11, where the end rule alone would name 12.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_turn_hold_kept_across_a_pickup_names_the_turn_at_its_place() {
+    let _serial = serial();
+    let fx = queued_needle_fixture(
+        "scenario-hold-pickup-kept-classic",
+        &[
+            "second thing to do now",
+            "third needle to do now",
+            "fourth thing to do now",
+        ],
+    );
+    scenario_a_turn_hold_across_a_pickup(&fx, true);
+}
+
 /// The search step's hold on its hit's turn lasts only until the reader moves (#s1039, the classic
 /// twin of #s1041's app-shell case). At the session's end a step back lands "needle omega", turn
 /// 34's last sentence, with the page at its end, and the bar names 34; the reader's wheel DOWN on
