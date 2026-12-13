@@ -2783,9 +2783,24 @@ function stepSearch(delta) {
     recordState.landed = null;
   }
   if (textual) { markSearch(); landOnCurrentMark(); }
+  if (textual && keyboardHidesLandedHit()) byId("transcriptSearchInput").blur();
   // After the step's last move, which ends any hold (`revealElement`), the hit's turn holds the bar
   // while the view stays there (#s1041): at the session's end the end rule named the last turn.
   if (recordState.landed != null) holdLandedTurn(recordState.landed);
+}
+/** #s1042: whether a phone's keyboard hides the hit a search step just landed, where no landing can
+ *  lift it. The transcript keeps its height under the keyboard (a moving foot would move the reader,
+ *  #372), so at its end the last lines lie under the find pill riding the keyboard and the keyboard
+ *  itself; a step there counts the hit as seen (#s257) and its landing moves nothing. walk31, an
+ *  iPhone 17 Pro upright in Safari with the keyboard leaving 376px of 714: the hit at 411..432, the
+ *  field still focused. There the step puts the keyboard down, as the classic page's does (#s996,
+ *  the owner's choice on #s999), and the hit shows above the dock at its rest; a tap on the field
+ *  brings the keyboard back. Mid-page the landing lifts the hit above the pill and the keyboard
+ *  stays. */
+function keyboardHidesLandedHit() {
+  if (!phoneSearch.matches || viewRoot.active() !== byId("transcriptSearchInput") || viewport.gapToBottom() > 1) return false;
+  const mark = viewport.window.querySelector("mark.search-mark.current");
+  return !!mark && mark.getBoundingClientRect().bottom > searchFloor(viewport.scroller.getBoundingClientRect());
 }
 /** Whether the record a step last landed still crosses `view` — covered or not: its own row, or its
  *  unit's where its row is not drawn (#s264: a reader who moved within a tall unit has left it). */
