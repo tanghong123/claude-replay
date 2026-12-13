@@ -103,11 +103,14 @@ turn bar twin). Setting a filter shrinks the page and moves its scroll before `g
 reads the band before its first write and hands it to `goToId` (#s1036; walk28 from the session's
 end: 14277 to 4004px, the first hit asked for −6599 and sat at 3719,
 `classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). With the
-search field focused, `goToId` puts the keyboard down where its target would not show,
-by a search step's rule and the band it read first (#s1037, the maintainer's option (a)): held
-sideways as a Home Screen app, its target landed at 120 with 6px above the keyboard's 126px
+search field focused, `goToId` puts the keyboard down where its target's first line would not
+show, by a search step's rule and the band it read first (#s1037, the maintainer's option (a)):
+held sideways as a Home Screen app, its target landed at 120 with 6px inside the keyboard's 126px
 (`classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down`,
-its lit turn bar and filter twins; upright, where the line shows, the keyboard stays). The app shell's
+its lit turn bar and filter twins). A record can run on below the keyboard, so only its first line
+counts, where a search mark counts whole: upright, wherever the target's first line shows, the
+keyboard stays, at the page's end too, where a whole-rect test put it down under a tall turn
+(`classic_page_a_tall_turn_at_the_end_upright_keeps_the_keyboard_up_while_its_first_line_shows`). The app shell's
 step lands above its find pill, which rides the keyboard
 (`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
 

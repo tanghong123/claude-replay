@@ -2799,7 +2799,7 @@ fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
                 "document.activeElement === document.getElementById('q')"
             ),
             false,
-            "{what} left the keyboard up over its target, {}px of it above the 126px the keyboard \
+            "{what} left the keyboard up over its target, {}px of it inside the 126px the keyboard \
              leaves ({landed})",
             (126 - num(&landed, "top")).max(0)
         );
