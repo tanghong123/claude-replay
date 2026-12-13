@@ -259,7 +259,14 @@ impl MetricsAcc {
                 if let Some(uuid) = v.get("uuid").and_then(Value::as_str) {
                     self.usage_id = Some(format!("compact:{uuid}"));
                 }
-                if let Some(tokens) = usage_tokens(cu) {
+                // Its `input_tokens` is the whole prompt, as a Qoder CLI answer's is (#s1047), so
+                // the cached part comes out of it: only the Qoder family writes `compactUsage`
+                // (`qoderwork::discover`, which keeps it off Claude's record keys), and the one
+                // compaction with a cache read this repository holds, the case !111 brought from a
+                // Qoder CLI 1.1.86 store, has its whole pre-compaction context in its input
+                // (168,685 against `preTokens` 167,713) beside a cache read of 167,287
+                // (`compaction_usage_folds_its_tokens_and_credits`).
+                if let Some(tokens) = usage_counts(cu).map(cached_part_out) {
                     // The line names no model. Prefer the last real model seen; before any
                     // assistant line, the head's pick. `self.model` is unusable here: it can
                     // hold the API-error placeholder `<synthetic>` or still be empty. With
@@ -1009,7 +1016,42 @@ fn us_inference(usage: &Value) -> bool {
 /// `None` when not one of those keys holds a count the cost can read (`as_u64`: a `null` or a
 /// string is no count), and `Some` — at zero too — when one does: whether usage was REPORTED
 /// (#s869) is this function's own reads, so it cannot drift from what the cost takes.
+///
+/// #s1047: a usage object that carries the context share (`context_usage_ratio`, the Qoder CLI's
+/// from 1.1.102) reports `input_tokens` as the whole prompt, the cached part inside it, as Codex's
+/// input holds its cached input: agent-metrics' audit (its #s2248) measured input never below the
+/// cache read and input over the ratio exactly the 200,000-token window, on 675 answers of 4
+/// sessions. Such counts are read apart by [`cached_part_out`]. Every usage without the key reads
+/// as written: Claude Code's, the QoderWork family's own stores', and the Qwenwork chats mirrored
+/// from opencode, whose input is written beside its cache read. A compaction's `compactUsage`, which
+/// carries no ratio, is the caller's to read whole (see `push`).
 fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
+    let tokens = usage_counts(usage)?;
+    let whole_prompt = usage.get(USAGE_CONTEXT_RATIO).is_some_and(Value::is_number);
+    Some(if whole_prompt {
+        cached_part_out(tokens)
+    } else {
+        tokens
+    })
+}
+
+/// #s1047: counts whose `input_tokens` is the whole prompt, as the fold keeps them, every part
+/// apart. The cache read comes out of the input where the input holds it, and then the cache write
+/// where what is left holds that too: a whole prompt holds both, though no Qoder answer with a
+/// non-zero write has been seen. An input below its cache read cannot be a whole prompt, and is
+/// kept as written.
+fn cached_part_out(mut tokens: TokenCounts) -> TokenCounts {
+    if tokens.input >= tokens.cache_read {
+        tokens.input -= tokens.cache_read;
+        if tokens.input >= tokens.cache_creation {
+            tokens.input -= tokens.cache_creation;
+        }
+    }
+    tokens
+}
+
+/// The counts of a usage object exactly as written; [`usage_tokens`] says how they are read.
+fn usage_counts(usage: &Value) -> Option<TokenCounts> {
     let mut read = false;
     let mut count = |n: Option<&Value>| {
         let n = n.and_then(Value::as_u64);
@@ -1017,7 +1059,7 @@ fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
         n.unwrap_or(0)
     };
     let cache_creation = count(usage.get("cache_creation_input_tokens"));
-    let mut tokens = TokenCounts {
+    let tokens = TokenCounts {
         input: count(usage.get("input_tokens")),
         cache_creation,
         cache_read: count(usage.get("cache_read_input_tokens")),
@@ -1030,20 +1072,6 @@ fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
         .min(cache_creation),
         ..Default::default()
     };
-    // #s1047: a usage object that carries the context share (`context_usage_ratio`, the Qoder CLI's
-    // from 1.1.102) reports `input_tokens` as the whole prompt, the cached part inside it, as
-    // Codex's input holds its cached input. agent-metrics measured it on 675 answers of 4 sessions
-    // (its #s2248): input never below the cache read, and input over the ratio exactly the
-    // 200,000-token window. So the new input is what is left once both cached parts are taken out.
-    // The cache write is taken out too: a whole prompt holds it, though no answer with a non-zero
-    // write was seen. Counts that cannot be a whole prompt (an input below its cached parts) are
-    // read apart as before, and so is every usage without the key: Claude Code's, the QoderWork
-    // family's own stores', and the Qwenwork chats mirrored from opencode, whose input is written
-    // beside its cache read.
-    let cached = tokens.cache_read + tokens.cache_creation;
-    if usage.get(USAGE_CONTEXT_RATIO).is_some_and(Value::is_number) && tokens.input >= cached {
-        tokens.input -= cached;
-    }
     read.then_some(tokens)
 }
 
@@ -1883,7 +1911,8 @@ mod tests {
     /// credits live only here. The line names no model, so its tokens land on the last
     /// real model seen — before any assistant line, the head's pick; with neither, they go
     /// uncounted while the credits still land — and the dropped counter still reads the
-    /// metadata untouched.
+    /// metadata untouched. Its input is the whole prompt (#s1047): 168,685 holds the
+    /// pre-compaction context of 167,713, and with it the cache read of 167,287, so 1,398 is new.
     #[test]
     fn compaction_usage_folds_its_tokens_and_credits() {
         let jsonl = r#"
@@ -1895,7 +1924,7 @@ mod tests {
             .per_model
             .get("ultimate")
             .expect("compaction attributed to the last real model");
-        assert_eq!(t.input, 100 + 168685);
+        assert_eq!(t.input, 100 + (168685 - 167287), "the cache read counted once");
         assert_eq!(t.output, 10 + 9309);
         assert_eq!(t.cache_read, 167287);
         assert_eq!(m.per_model.len(), 1, "no phantom model bucket");
@@ -2046,7 +2075,8 @@ mod tests {
     }
 
     /// A token-billed session (no credits anywhere) prices the compaction's tokens like any
-    /// call's: the estimate covers them, not just the conversation.
+    /// call's: the estimate covers them, not just the conversation. Its input of 1,000 holds its
+    /// cache read of 300 (#s1047), so 700 is priced as input.
     #[test]
     fn compaction_tokens_price_a_token_billed_session() {
         let jsonl = r#"
@@ -2060,7 +2090,7 @@ mod tests {
         );
         assert_eq!(
             m.cost_usd,
-            estimate_cost("claude-opus-4-8", 10 + 1000, 0, 300, 5 + 200)
+            estimate_cost("claude-opus-4-8", 10 + 700, 0, 300, 5 + 200)
         );
     }
 
@@ -4017,19 +4047,28 @@ mod inclusive_input_tests {
         assert_eq!(counts(&m), (150_000, 140_000, 2_000, 1_000));
     }
 
-    /// A share beside an input smaller than its cached parts cannot be a whole prompt: read as
-    /// before rather than below zero. The 1.1.102-hotfix.6 client's zeros stay zeros.
+    /// A share beside an input smaller than its cache read cannot be a whole prompt: kept as
+    /// written rather than taken below zero. An input that holds the read and not the write has
+    /// the read taken out alone. The 1.1.102-hotfix.6 client's zeros stay zeros.
     #[test]
-    fn a_share_beside_counts_that_cannot_be_a_whole_prompt_changes_nothing() {
+    fn only_what_the_input_holds_comes_out_of_it() {
         let m = fold(&[answer("m1", 5_000, 140_000, 2_000, Some(0.025))]);
         assert_eq!(counts(&m), (5_000, 140_000, 2_000, 1_000));
         let m = fold(&[answer("m1", 140_500, 140_000, 2_000, Some(0.7))]);
         assert_eq!(
             counts(&m),
-            (140_500, 140_000, 2_000, 1_000),
+            (500, 140_000, 2_000, 1_000),
             "an input that holds the read but not the write too"
         );
         let m = fold(&[answer("m1", 0, 0, 0, Some(0.07))]);
         assert_eq!(counts(&m), (0, 0, 0, 1_000));
+    }
+
+    /// One call whose usage is written on two lines counts once, its cached part out once.
+    #[test]
+    fn a_call_on_two_lines_counts_its_cached_part_out_once() {
+        let line = answer("m1", 150_000, 140_000, 2_000, Some(0.75));
+        let m = fold(&[line.clone(), line]);
+        assert_eq!(counts(&m), (8_000, 140_000, 2_000, 1_000));
     }
 }
