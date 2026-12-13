@@ -2733,11 +2733,14 @@ fn long_last_turn_fixture(name: &str, answers: u64) -> Fixture {
 /// bar's box lagging a script scroll, `click` (JS returning `{ id, had, above }`: the record it
 /// jumps to, whether that was mounted, and if so its top) runs a `goToId` jump far up the page, to
 /// an unmounted record or one thousands of pixels above, which must land it below the bars inside
-/// the window (#s1034).
+/// the window (#s1034). `focused`: the search field holds the focus, so the keyboard is the page's
+/// own, and the jump must put it down, since the 126px band shows no line of a target landed below
+/// the bars (#s1037).
 fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
     fx: &Fixture,
     click: &str,
     what: &str,
+    focused: bool,
 ) {
     let page = open_page_as(Surface::Classic, fx, 0, "", Some((874, 402)), false);
     watch_for_settle(&page.tab);
@@ -2754,6 +2757,16 @@ fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         "setup: the page opens at its end ({at_end} from it)"
     );
     lag_top_bar_behind_script_scrolls(tab);
+    if focused {
+        assert_eq!(
+            eval(
+                tab,
+                "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+            ),
+            true,
+            "setup: the search field takes the focus"
+        );
+    }
     let clicked = eval(tab, click);
     let clicked: serde_json::Value =
         serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
@@ -2779,6 +2792,18 @@ fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         num(&landed, "bars"),
         num(&landed, "inner")
     );
+    if focused {
+        assert_eq!(
+            eval(
+                tab,
+                "document.activeElement === document.getElementById('q')"
+            ),
+            false,
+            "{what} left the keyboard up over its target, {}px of it inside the 126px the keyboard \
+             leaves ({landed})",
+            (126 - num(&landed, "top")).max(0)
+        );
+    }
     assert_top_bar_lags(tab);
 }
 
@@ -2795,10 +2820,17 @@ fn classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_lands_
     let fx = keyboard_search_fixture_after("scenario-goto-band-sidebar-classic", 60);
     scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         &fx,
-        "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var items = [...document.querySelectorAll('#turnlist .side-item')], si = items.find(function (x) { return x.textContent.indexOf('the first one') >= 0; }) || items[12]; if (!si) return '{}'; var id = si.dataset.t, had = !!document.getElementById(id); si.click(); return JSON.stringify({ id: id, had: had }); })()",
+        PICK_FIRST_ONE_IN_THE_SIDE_LIST,
         "a turn chosen in the side list",
+        false,
     );
 }
+
+/// Open the side list and pick the turn "the first one" (`{ id, had }`).
+const PICK_FIRST_ONE_IN_THE_SIDE_LIST: &str = "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var items = [...document.querySelectorAll('#turnlist .side-item')], si = items.find(function (x) { return x.textContent.indexOf('the first one') >= 0; }) || items[12]; if (!si) return '{}'; var id = si.dataset.t, had = !!document.getElementById(id); si.click(); return JSON.stringify({ id: id, had: had }); })()";
+
+/// Press the lit turn bar (`{ id, had, above }`).
+const PRESS_THE_LIT_TURN_BAR: &str = "(function(){ var t = document.getElementById('stickybar'), a = document.querySelector('#turnlist .side-item.active'); if (!t.classList.contains('on') || !a) return JSON.stringify({ on: t.classList.contains('on') }); var id = a.dataset.t, e = document.getElementById(id), above = e ? Math.round(e.getBoundingClientRect().top) : null; t.click(); return JSON.stringify({ id: id, had: !!e, above: above }); })()";
 
 /// The lit turn bar's twin (#s1034): from the session's end, a press on the turn bar jumps to the
 /// last turn's prompt, thousands of pixels up. In walk27 it landed 1748px down, outside the 126px
@@ -2810,8 +2842,601 @@ fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_land
     let fx = long_last_turn_fixture("scenario-goto-band-turnbar-classic", 60);
     scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         &fx,
-        "(function(){ var t = document.getElementById('stickybar'), a = document.querySelector('#turnlist .side-item.active'); if (!t.classList.contains('on') || !a) return JSON.stringify({ on: t.classList.contains('on') }); var id = a.dataset.t, e = document.getElementById(id), above = e ? Math.round(e.getBoundingClientRect().top) : null; t.click(); return JSON.stringify({ id: id, had: !!e, above: above }); })()",
+        PRESS_THE_LIT_TURN_BAR,
         "the lit turn bar",
+        false,
+    );
+}
+
+/// Pick the Bash filter in the tool menu from wherever the page is, and name the hit the filter
+/// lands on (`{ id, had }`: `had` says whether any Bash call was mounted before the pick).
+const PICK_BASH_FILTER: &str = "(function(){ var had = [...document.querySelectorAll('#stream .fold[data-tool=\"Bash\"]')].some(function (f) { return f.getBoundingClientRect().height > 0; }); var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Bash\"]'); if (!it) return JSON.stringify({ item: false }); it.click(); var h = document.querySelector('#stream .fold-h.filter-cur'), e = h && h.parentElement; return JSON.stringify({ id: e && e.id ? e.id : '', had: had }); })()";
+
+/// Held sideways as a Home Screen app with the keyboard up, the Bash filter set from the session's
+/// end lands its first hit in sight (#s1036). Setting the filter shrinks the page and moves its
+/// scroll before `goToId` runs, so the band `goToId` reads before its own jump is already stale: in
+/// walk28 on an iPhone 17 Pro the page went from 14277 to 4004px, the hit sat at 3719 with the page
+/// at 0, and the placement asked for −6599, clamped to the top. The Bash calls lie in the first
+/// twelve turns, sixty exchanges above the end.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-filter-band-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_BASH_FILTER,
+        "the Bash filter",
+        false,
+    );
+}
+
+/// With the search field focused, so the keyboard is up over the 126px it leaves held sideways as
+/// a Home Screen app, a turn chosen in the side list from the session's end puts the keyboard down
+/// (#s1037, the maintainer's option (a)). After #s1034 the turn landed at 120 in walk28 on an
+/// iPhone 17 Pro, 6px of it above the keyboard's accessory bar: in sight, but no line of it. A
+/// search step puts the keyboard down where its hit shows no line (`keyboardDownIfHidden`), and
+/// `goToId` follows the same rule with the band it read before its jump.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-goto-keyboard-sidebar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_FIRST_ONE_IN_THE_SIDE_LIST,
+        "a turn chosen in the side list",
+        true,
+    );
+}
+
+/// The lit turn bar's twin of the case above (#s1037).
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down()
+{
+    let _serial = serial();
+    let fx = long_last_turn_fixture("scenario-goto-keyboard-turnbar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PRESS_THE_LIT_TURN_BAR,
+        "the lit turn bar",
+        true,
+    );
+}
+
+/// The filter's twin (#s1037, #s1036): setting a filter lands its first hit through `goToId`, so
+/// with the search field focused it puts the keyboard down by the same rule.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-filter-keyboard-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_BASH_FILTER,
+        "the Bash filter",
+        true,
+    );
+}
+
+/// Where the filter's current hit sits after a landing, and what the lit turn bar names: the turn
+/// that holds the hit (`hitTurn`, the nearest turn record above its record), the turn record after
+/// it (`nextTurn`, `nextTop`), the top of the hit's turn record (`turnTop`), the hit's record
+/// (`top`, `bottom`), how far the page is from its end (`gap`), and the last turn whose prompt
+/// starts at or above the turn bar's line, 130px down (`underBars`: what the bar names by position).
+const FILTER_HIT_AND_TURN_BAR: &str = "(function(){ var h = document.querySelector('#stream .fold-h.filter-cur'); if (!h) return JSON.stringify({ hit: false }); var rec = h.closest('#vwin > *'), t = rec, n = rec.nextElementSibling; while (t && !t.hasAttribute('data-turn')) t = t.previousElementSibling; while (n && !n.hasAttribute('data-turn')) n = n.nextElementSibling; var s = document.scrollingElement || document.documentElement, r = rec.getBoundingClientRect(), bar = document.getElementById('stickybar'), under = null; document.querySelectorAll('#vwin > [data-turn]').forEach(function (u) { if (u.getBoundingClientRect().top <= 130) under = +u.dataset.turn; }); return JSON.stringify({ hit: true, hitTurn: t ? +t.dataset.turn : null, underBars: under, turnTop: t ? Math.round(t.getBoundingClientRect().top) : null, top: Math.round(r.top), bottom: Math.round(r.bottom), nextTurn: n ? +n.dataset.turn : null, nextTop: n ? Math.round(n.getBoundingClientRect().top) : null, gap: Math.round(s.scrollHeight - Math.min(innerHeight, s.clientHeight) - s.scrollTop), page: Math.round(s.scrollTop), height: s.scrollHeight, lit: bar.classList.contains('on') }); })()";
+
+/// Twelve turns (Bash calls in every third), `between` plain exchanges, then a turn with a Bash
+/// call and a last plain one: the filter's hit nearest the session's end is in the next to last
+/// turn, with only the last turn's prompt below it once the filter hides the rest.
+fn bash_in_the_next_to_last_turn_fixture(name: &str, between: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 31 + 2 * (between as u64 + 3);
+    for k in 0..between {
+        transcript += &user_at(&format!("plain question {k}"), &now_minus(at));
+        transcript += &assistant_at(&"plain words between. ".repeat(6), &now_minus(at - 1));
+        at -= 2;
+    }
+    transcript += &user_at("the turn with the late Bash call", &now_minus(at));
+    transcript += &tool_open_at("t-late-bash", &now_minus(at - 1));
+    transcript += &tool_result_at("t-late-bash", &now_minus(at - 1));
+    transcript += &assistant_at("the late Bash call ran.", &now_minus(at - 1));
+    at -= 2;
+    transcript += &user_at("the last turn", &now_minus(at));
+    transcript += &assistant_at(&"plain words at the end. ".repeat(6), &now_minus(at - 1));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 14 + between as u32,
+    }
+}
+
+/// The Bash filter set from the session's end lands its first hit, a Bash call in the next to last
+/// turn, and the lit turn bar names that turn (#s1038). In walk29 on an iPhone 17 Pro, held sideways
+/// as a Home Screen app, the first hit (turn 39's Bash call) landed at 120..239 and the bar read
+/// Turn 40; the next step, to turn 30, read Turn 30. The filtered page ends a little below the hit,
+/// so the landing leaves it at its end, where the turn bar's end rule (#89) names the last turn
+/// whatever the reader landed on. Upright on a desktop it shows the same: the page's end clamps the
+/// landing, the hit sits mid-window with the last turn's prompt below it.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-classic", 30);
+    scenario_a_filter_set_from_the_end_names_the_hits_turn(&fx, None);
+}
+
+/// Its twin in walk29's window, a phone held sideways as a Home Screen app (874×402, the keyboard
+/// down), where the filter's landing puts the hit on the landing line within the end rule's slack of
+/// the page's end, as walk29's did, rather than clamped mid-window.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-sideways-classic", 30);
+    scenario_a_filter_set_from_the_end_names_the_hits_turn(&fx, Some((874, 402)));
+}
+
+/// The filter's hold on its hit's turn lasts only while the view stays where the landing left it
+/// (#s1038): set from the session's end, the bar names the hit's turn; the reader's wheel ends it,
+/// and once the transcript has moved up 600px the bar is the position rule's again, the last turn
+/// whose prompt starts at or above its line.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_sets_hold_on_its_hits_turn_ends_when_the_reader_scrolls() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-release-classic", 30);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    let picked = eval(tab, PICK_BASH_FILTER);
+    let picked: serde_json::Value =
+        serde_json::from_str(picked.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        !picked["id"].as_str().unwrap_or("").is_empty(),
+        "setup: the Bash filter lands a hit ({picked})"
+    );
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, FILTER_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let turns = fx.turns as i64;
+    assert_eq!(
+        harness::sticky_turn(tab, Surface::Classic).map(|b| b.0),
+        Some(turns - 1),
+        "setup: the filter's landing holds the bar on its hit's turn ({landed})"
+    );
+    scroll_by(tab, Surface::Classic, -600);
+    settle();
+    until_engine_quiet(tab);
+    let scrolled = read();
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert!(
+        num(&scrolled, "underBars") > 0
+            && num(&scrolled, "underBars") != turns - 1
+            && num(&scrolled, "gap") > 80,
+        "setup: the wheel took the page off its end, a turn other than the hit's at the bar's line \
+         ({scrolled}; before {landed})"
+    );
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&scrolled, "underBars")),
+        "after the reader's wheel up, the bar names {:?}, not the turn at its line, {} ({scrolled}; \
+         before {landed})",
+        bar,
+        num(&scrolled, "underBars")
+    );
+}
+
+/// `FILTER_HIT_AND_TURN_BAR` for the search's current mark: the same readings, `top` and `bottom`
+/// the mark's own.
+const SEARCH_HIT_AND_TURN_BAR: &str = "(function(){ var m = document.querySelector('#stream mark.hl.cur'); if (!m) return JSON.stringify({ hit: false }); var rec = m.closest('#vwin > *'), t = rec, n = rec.nextElementSibling; while (t && !t.hasAttribute('data-turn')) t = t.previousElementSibling; while (n && !n.hasAttribute('data-turn')) n = n.nextElementSibling; var s = document.scrollingElement || document.documentElement, r = m.getBoundingClientRect(), under = null; document.querySelectorAll('#vwin > [data-turn]').forEach(function (u) { if (u.getBoundingClientRect().top <= 130) under = +u.dataset.turn; }); return JSON.stringify({ hit: true, text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], hitTurn: t ? +t.dataset.turn : null, underBars: under, turnTop: t ? Math.round(t.getBoundingClientRect().top) : null, top: Math.round(r.top), bottom: Math.round(r.bottom), nextTurn: n ? +n.dataset.turn : null, nextTop: n ? Math.round(n.getBoundingClientRect().top) : null, gap: Math.round(s.scrollHeight - Math.min(innerHeight, s.clientHeight) - s.scrollTop), page: Math.round(s.scrollTop) }); })()";
+
+/// Twelve turns, one whose answer says "needle alpha", twenty plain exchanges, then a turn whose
+/// long answer ends with "needle omega", and a short last turn: from the session's end, "needle
+/// omega" is in sight a little above the page's end.
+fn search_hit_at_the_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let between = 20u64;
+    let mut at = 31 + 2 * (between + 3);
+    transcript += &user_at("the first one", &now_minus(at));
+    transcript += &assistant_at("needle alpha is here.", &now_minus(at - 1));
+    at -= 2;
+    for k in 0..between {
+        transcript += &user_at(&format!("plain question {k}"), &now_minus(at));
+        transcript += &assistant_at(&"plain words between. ".repeat(6), &now_minus(at - 1));
+        at -= 2;
+    }
+    transcript += &user_at("the turn that ends with the hit", &now_minus(at));
+    transcript += &assistant_at(
+        &format!(
+            "{}needle omega is here.",
+            "plain words before the hit. ".repeat(120)
+        ),
+        &now_minus(at - 1),
+    );
+    at -= 2;
+    transcript += &user_at("the last turn", &now_minus(at));
+    transcript += &assistant_at("done.", &now_minus(at - 1));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 35,
+    }
+}
+
+/// A search step from the session's end lands "needle omega", the last sentence of the next to last
+/// turn, at the page's end, and the lit turn bar names that turn (#s1039). In walk30 on an iPhone 17
+/// Pro, held sideways as a Home Screen app with the keyboard up, the hit sat at 158..177 with the page
+/// 0px from its end, and the bar read Turn 40 over turn 39's hit: `goTo` ends the turn hold, and at
+/// the end the bar's end rule (#89) names the last turn. The steps after it, forward to "needle
+/// alpha", forward onto "needle omega" at the end and back to "needle alpha", each name the hit's
+/// turn too.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-classic");
+    scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, None);
+}
+
+/// Its twin in walk30's window: held sideways as a Home Screen app (874×402) with the keyboard up
+/// over all but 126px, where the step lands the hit by the band's fallback and puts the keyboard down.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_at_the_end_sideways_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-sideways-classic");
+    scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, Some((874, 402)));
+}
+
+/// The search step's hold on its hit's turn lasts only until the reader moves (#s1039, the classic
+/// twin of #s1041's app-shell case). At the session's end a step back lands "needle omega", turn
+/// 34's last sentence, with the page at its end, and the bar names 34; the reader's wheel DOWN on
+/// the transcript moves nothing there, so the hold's 1px keep cannot see it end, and only the
+/// reader's input lets go: the bar and the side list name the last turn again, by the end rule (#89).
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-release-classic");
+    let page = open_page_as(Surface::Classic, &fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    let surface = Surface::Classic;
+    let late = fx.turns as i64 - 1;
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 13's and turn {late}'s"
+    );
+    eval(
+        tab,
+        "(function(){ document.getElementById('qprev').click(); return 'ok'; })()",
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, SEARCH_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let held = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "landed": landed, "named": held }));
+    assert!(
+        landed["text"] == "needle omega"
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 2
+            && (held["bar"].as_i64(), held["pane"].as_i64()) == (Some(late), Some(late)),
+        "setup: from the end the step back lands turn {late}'s needle at the page's end and the bar \
+         and the side list hold turn {late}: {readings:?}"
+    );
+    scroll_by(tab, surface, 600);
+    settle();
+    until_engine_quiet(tab);
+    let wheeled = read();
+    let now = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "wheeled": wheeled, "named": now }));
+    assert!(
+        num(&wheeled, "gap") <= 2 && num(&wheeled, "top") == num(&landed, "top"),
+        "setup: at the end the wheel down moved nothing: {readings:?}"
+    );
+    assert_eq!(
+        (now["bar"].as_i64(), now["pane"].as_i64()),
+        (Some(fx.turns as i64), Some(fx.turns as i64)),
+        "after the reader's wheel on the transcript, the bar and the side list name the last turn, \
+         {}, by the end rule, not the hit's turn {late}: {readings:?}",
+        fx.turns
+    );
+}
+
+fn scenario_a_search_step_at_the_end_names_the_hits_turn(fx: &Fixture, phone: Option<(u32, u32)>) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", phone, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    if phone.is_some() {
+        shadow_visual_viewport(tab, 126, 0);
+        settle();
+    }
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "setup: the query counts its two hits"
+    );
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, SEARCH_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let turns = fx.turns as i64;
+    let step = |js: &str, what: &str, text: &str| {
+        eval(tab, js);
+        std::thread::sleep(Duration::from_millis(500));
+        settle();
+        until_engine_quiet(tab);
+        let landed = read();
+        let bar = harness::sticky_turn(tab, Surface::Classic);
+        assert_eq!(
+            landed["text"], text,
+            "setup: {what} lands \"{text}\" ({landed})"
+        );
+        if text == "needle omega" {
+            assert!(
+                num(&landed, "hitTurn") == turns - 1
+                    && num(&landed, "nextTurn") == turns
+                    && num(&landed, "gap") <= 80,
+                "setup: {what} leaves \"needle omega\", in turn {}, within 80px of the page's end, \
+                 the last turn's prompt after it ({landed})",
+                turns - 1
+            );
+        }
+        assert_eq!(
+            bar.as_ref().map(|b| b.0),
+            Some(num(&landed, "hitTurn")),
+            "{what} landed \"{text}\", in turn {} (whose prompt starts at {}), at {}..{}, and the \
+             lit turn bar names {:?}: the turn after it starts at {}, the turn at the bar's line is \
+             {}, and the page is {} from its end ({landed})",
+            num(&landed, "hitTurn"),
+            num(&landed, "turnTop"),
+            num(&landed, "top"),
+            num(&landed, "bottom"),
+            bar,
+            num(&landed, "nextTop"),
+            num(&landed, "underBars"),
+            num(&landed, "gap")
+        );
+    };
+    const NEXT: &str = "(function(){ var q = document.getElementById('q'); q.focus(); q.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); return 'ok'; })()";
+    const PREV: &str = "(function(){ document.getElementById('qprev').click(); return 'ok'; })()";
+    // From the end a backward step takes the hit above the view's top, "needle omega", whose record
+    // starts thousands of pixels up; a forward one would wrap to "needle alpha".
+    step(PREV, "the first step back from the end", "needle omega");
+    step(NEXT, "the step forward, wrapping", "needle alpha");
+    step(
+        NEXT,
+        "the step forward onto the hit at the end",
+        "needle omega",
+    );
+    step(PREV, "the step back from it", "needle alpha");
+}
+
+/// From the session's end, `phone` (a window size, else a desktop's), the Bash filter set lands its
+/// hit in the next to last turn, and the lit turn bar names that turn; the step back to the hit
+/// before names its own (#s1038).
+fn scenario_a_filter_set_from_the_end_names_the_hits_turn(fx: &Fixture, phone: Option<(u32, u32)>) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", phone, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    let at_end = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return Math.round(end - s.scrollTop); })()",
+    );
+    assert!(
+        at_end.as_i64().unwrap_or(-1) <= 1,
+        "setup: the page opens at its end ({at_end} from it)"
+    );
+    let picked = eval(tab, PICK_BASH_FILTER);
+    let picked: serde_json::Value =
+        serde_json::from_str(picked.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        !picked["id"].as_str().unwrap_or("").is_empty(),
+        "setup: the Bash filter lands a hit ({picked})"
+    );
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, FILTER_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let turns = fx.turns as i64;
+    assert!(
+        num(&landed, "hitTurn") == turns - 1 && num(&landed, "nextTurn") == turns,
+        "setup: from the end the filter lands the Bash call of the next to last turn, {}, with the \
+         last turn's prompt after it ({landed})",
+        turns - 1
+    );
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&landed, "hitTurn")),
+        "the filter landed its first hit, in turn {} (whose prompt starts at {}), at {}..{}, and the \
+         lit turn bar names {:?}: the turn after it starts at {} and the page is {} from its end \
+         ({landed})",
+        num(&landed, "hitTurn"),
+        num(&landed, "turnTop"),
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        bar,
+        num(&landed, "nextTop"),
+        num(&landed, "gap")
+    );
+    // The step back to the hit before, thirty turns up and away from the end, names its turn too,
+    // as walk29's did: the turn the set landed holds the bar only while the view stays there.
+    eval(tab, "document.querySelector('.tf-prev').click()");
+    settle();
+    until_engine_quiet(tab);
+    let stepped = read();
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert!(
+        num(&stepped, "hitTurn") > 0 && num(&stepped, "hitTurn") < turns - 1,
+        "setup: the step back lands an earlier hit ({stepped})"
+    );
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&stepped, "hitTurn")),
+        "the step back landed a hit in turn {} and the lit turn bar names {:?} ({stepped})",
+        num(&stepped, "hitTurn"),
+        bar
+    );
+}
+
+/// Upright with the keyboard up, the visible band holds a line at the landing line, so a turn
+/// chosen in the side list lands there and the keyboard stays up (#s1037): `goToId` puts it down
+/// only where its target would not show. The keyboard is a shadowed
+/// `visualViewport.height` of 376px, as on an iPhone 17 Pro upright.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_sidebar_turn_upright_with_the_keyboard_up_keeps_it_up_where_the_turn_shows() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-goto-keyboard-upright-classic", 60);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((402, 874)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    settle();
+    assert_eq!(
+        eval(
+            tab,
+            "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+        ),
+        true,
+        "setup: the search field takes the focus"
+    );
+    let clicked = eval(tab, PICK_FIRST_ONE_IN_THE_SIDE_LIST);
+    let clicked: serde_json::Value =
+        serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
+    let id = clicked["id"].as_str().unwrap_or("").to_string();
+    assert!(
+        !id.is_empty(),
+        "setup: the side list has the turn ({clicked})"
+    );
+    settle();
+    const JS: &str = "(function(){ var e = document.getElementById(__ID__); if (!e) return '{}'; var r = e.getBoundingClientRect(); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), focused: document.activeElement === document.getElementById('q') }); })()";
+    let landed = eval(tab, &JS.replace("__ID__", &format!("{id:?}")));
+    let landed: serde_json::Value =
+        serde_json::from_str(landed.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["top"].is_i64() && num(&landed, "top") >= 0 && num(&landed, "bottom") <= 376,
+        "setup: the turn lands whole above the keyboard ({landed})"
+    );
+    assert_eq!(
+        landed["focused"], true,
+        "the turn landed where it shows, and the keyboard went down anyway ({landed})"
+    );
+}
+
+/// Twelve turns, then a last one whose prompt is taller than the page draws a prompt (it clamps
+/// it, about 350px at 402px wide), with an answer of `answer` sentences: at the session's end the
+/// prompt starts in the window's top half and runs on below the keyboard.
+fn tall_last_prompt_fixture(name: &str, answer: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at(
+        &format!(
+            "the tall prompt: {}",
+            "plain words in a tall prompt. ".repeat(36)
+        ),
+        &now_minus(33),
+    );
+    transcript += &assistant_at(
+        &format!(
+            "the answer: {}",
+            "plain words in the answer. ".repeat(answer)
+        ),
+        &now_minus(32),
+    );
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// Upright with the keyboard up and the page at its end, a turn chosen in the side list whose
+/// prompt is taller than the band left below its landing keeps the keyboard up while the prompt's
+/// first line shows above it (#s1037). The page cannot scroll further there, so the keyboard stays
+/// only by the first-line rule `goToId`'s target is judged by: a search mark is a line tall, a
+/// record can run on below the keyboard.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_tall_turn_at_the_end_upright_keeps_the_keyboard_up_while_its_first_line_shows() {
+    let _serial = serial();
+    let fx = tall_last_prompt_fixture("scenario-goto-keyboard-tall-classic", 10);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((402, 874)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    settle();
+    assert_eq!(
+        eval(
+            tab,
+            "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+        ),
+        true,
+        "setup: the search field takes the focus"
+    );
+    let clicked = eval(
+        tab,
+        "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var si = [...document.querySelectorAll('#turnlist .side-item')].find(function (x) { return x.textContent.indexOf('the tall prompt') >= 0; }); if (!si) return '{}'; si.click(); return JSON.stringify({ id: si.dataset.t }); })()",
+    );
+    let clicked: serde_json::Value =
+        serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
+    let id = clicked["id"].as_str().unwrap_or("").to_string();
+    assert!(
+        !id.is_empty(),
+        "setup: the side list has the tall turn ({clicked})"
+    );
+    settle();
+    const JS: &str = "(function(){ var e = document.getElementById(__ID__); if (!e) return '{}'; var r = e.getBoundingClientRect(), s = document.scrollingElement || document.documentElement, b = document.getElementById('topbar').getBoundingClientRect(), t = document.getElementById('stickybar'), tr = t.getBoundingClientRect(); var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), bars: Math.round(Math.max(b.bottom, t.classList.contains('on') && tr.height > 0 ? tr.bottom : 0)), gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q') }); })()";
+    let landed = eval(tab, &JS.replace("__ID__", &format!("{id:?}")));
+    let landed: serde_json::Value =
+        serde_json::from_str(landed.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["top"].is_i64()
+            && num(&landed, "gap") <= 1
+            && num(&landed, "top") >= num(&landed, "bars")
+            && num(&landed, "top") + 24 <= 376
+            && num(&landed, "bottom") > 376,
+        "setup: at the page's end the tall turn's first line shows above the 376px the keyboard \
+         leaves and the turn runs on below it ({landed})"
+    );
+    assert_eq!(
+        landed["focused"],
+        true,
+        "the tall turn's first line shows at {} above the keyboard, and the keyboard went down \
+         anyway ({landed})",
+        num(&landed, "top")
     );
 }
 
@@ -5076,6 +5701,287 @@ fn app_shell_steps_back_from_the_end_where_the_turn_before_is_in_view() {
     let fx = fixture_short_last_turns("scenario-turnback-inview-app");
     let page = open(Surface::AppShell, &fx, 3186);
     scenario_turn_back_where_the_turn_before_is_in_view(&page.tab, Surface::AppShell);
+}
+
+// ── scenario: a filter's or a search's landing at the session's end names its hit's turn (#s1041) ──
+
+/// Thirty turns whose last two are short, so at the session's end turn 29 is in view. Turn 29 holds
+/// the session's last Bash call (`t-late-bash`) and its last "needle"; earlier hits are far up, the
+/// Bash calls of turns 1, 4, 7 and 10 and a needle in turn 11's answer, and turns 12 to 28 carry
+/// neither.
+fn late_hits_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut session = long_session(10, Shape::default());
+    session += &harness::user("question 10: an early one.", 10);
+    session += &harness::assistant("answer 10: an early needle sits here.", 10);
+    for i in 11..28 {
+        session += &harness::user(
+            &format!(
+                "question {i}: {}",
+                "lorem ipsum dolor sit amet, consectetur. ".repeat(4)
+            ),
+            i,
+        );
+        session += &harness::assistant(
+            &format!(
+                "answer {i}: {}",
+                "sed do eiusmod tempor incididunt ut labore. ".repeat(6)
+            ),
+            i,
+        );
+    }
+    session += &harness::user("question 28: a short one.", 28);
+    session += &harness::tool_open("t-late-bash", 28);
+    session += &harness::tool_result("t-late-bash", 28);
+    session += &harness::assistant("answer 28: the late needle.", 28);
+    session += &harness::user("question 29: a short one.", 29);
+    session += &harness::assistant("answer 29: short.", 29);
+    let path = stores.claude_session(SID, &session);
+    Fixture {
+        base,
+        path,
+        turns: 30,
+    }
+}
+
+/// Where a hit sits in the app shell: `hit` names it, a Bash call by its command's text or the
+/// current search mark. The turn that holds it (`hitTurn`, the `data-turn` of the last turn element
+/// at or before it), its rect against the transcript's top (`top`, `bottom`), how far the
+/// transcript is from its end (`gap`), and whether the turn bar is lit.
+fn shell_hit(tab: &headless_chrome::Tab, hit: &str) -> serde_json::Value {
+    let find = if hit == "mark" {
+        "document.querySelector('mark.search-mark.current')".to_string()
+    } else {
+        format!("[...document.querySelectorAll('.renderer-turn[data-tool-name=\"Bash\"]')].find(function (t) {{ return (t.textContent || '').indexOf({hit:?}) >= 0; }})")
+    };
+    serde_json::from_str(
+        eval(
+            tab,
+            &format!("(function(){{ var el = {find}; if (!el) return JSON.stringify({{ hit: false }}); var s = document.querySelector('.transcript'), v = s.getBoundingClientRect(), turn = null; document.querySelectorAll('.virtual-window [data-turn]').forEach(function (t) {{ if (t === el || (t.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) turn = +t.dataset.turn; }}); var r = el.getBoundingClientRect(); return JSON.stringify({{ hit: true, hitTurn: turn, top: Math.round(r.top - v.top), bottom: Math.round(r.bottom - v.top), gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), lit: document.getElementById('turnStickyBar').classList.contains('on') }}); }})()"),
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap_or_default()
+}
+
+/// After a landing: the hit (`shell_hit`), and the turn the bar and the turn list name, as the
+/// landing left them and a second later.
+fn landed_and_named(
+    tab: &headless_chrome::Tab,
+    hit: &str,
+    readings: &mut Vec<serde_json::Value>,
+) -> (serde_json::Value, [Option<i64>; 4]) {
+    settle();
+    until_engine_quiet(tab);
+    let landed = shell_hit(tab, hit);
+    let first = named_turn(tab, Surface::AppShell);
+    harness::pause("the reader rests", Duration::from_secs(1));
+    let later = named_turn(tab, Surface::AppShell);
+    readings
+        .push(serde_json::json!({ "hit": hit, "landed": landed, "first": first, "later": later }));
+    let named = names_both(&first, &later);
+    (landed, named)
+}
+
+/// #s1041: the app shell's turn bar names the last turn within 80px of the transcript's end (#199,
+/// the classic page's #89), as the classic page's did over a filter's landing (#s1038) and a
+/// search's step (#s1039). From the end, the Bash filter lands the session's last Bash call, in turn
+/// 29 with only the short turn 30 below it, so the end holds the view: the bar and the turn list
+/// name 29. The step back lands turn 10's call, far up, and names 10; the step forward lands turn
+/// 29's call again and names 29 again.
+fn scenario_shell_filter_from_the_end_names_the_hits_turn(
+    tab: &headless_chrome::Tab,
+    fx: &Fixture,
+) {
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        eval(tab, "(function(){ var it = document.querySelector('.tool-type-option[data-tool-filter=\"Bash\"]'); if (!it) { document.getElementById('filterTranscriptBtn').click(); it = document.querySelector('.tool-type-option[data-tool-filter=\"Bash\"]'); } if (!it) return 'no item'; it.click(); return 'selected'; })()"),
+        "selected",
+        "setup: the Bash tool can be selected in the filter"
+    );
+    let (landed, named) = landed_and_named(tab, "echo t-late-bash", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 80
+            && landed["lit"] == true,
+        "setup: from the end the filter lands turn {late}'s Bash call within the end rule's 80px of \
+         the end, the bar lit: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the filter set from the end landed turn {late}'s Bash call at {}..{}, {}px from the end, \
+         and the bar and the turn list name turn {late}, not the last turn: {readings:?}",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "gap")
+    );
+    eval(tab, "document.getElementById('findPrev').click(); 'ok'");
+    let (back, named) = landed_and_named(tab, "echo t9", &mut readings);
+    assert!(
+        back["hit"] == true && num(&back, "hitTurn") == 10 && num(&back, "gap") > 80,
+        "setup: the step back lands turn 10's Bash call, away from the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(10); 4],
+        "the step back names turn 10: {readings:?}"
+    );
+    eval(tab, "document.getElementById('findNext').click(); 'ok'");
+    let (again, named) = landed_and_named(tab, "echo t-late-bash", &mut readings);
+    assert!(
+        again["hit"] == true && num(&again, "hitTurn") == late && num(&again, "gap") <= 80,
+        "setup: the step forward lands turn {late}'s Bash call again, at the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the step forward onto turn {late}'s Bash call at the end names turn {late}: {readings:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-filter-turnbar-app");
+    let page = open(Surface::AppShell, &fx, 3993);
+    scenario_shell_filter_from_the_end_names_the_hits_turn(&page.tab, &fx);
+}
+
+/// #s1041, the search's twin: from the end, the first step for "needle" lands turn 29's needle
+/// with only the short turn 30 below it, and the bar and the turn list name 29. The step back lands
+/// turn 11's needle and names 11; the step forward lands turn 29's again and names 29 again.
+fn scenario_shell_search_step_at_the_end_names_the_hits_turn(
+    tab: &headless_chrome::Tab,
+    fx: &Fixture,
+) {
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 11's and turn {late}'s"
+    );
+    let text = "(document.querySelector('mark.search-mark.current') || {}).parentElement ? document.querySelector('mark.search-mark.current').parentElement.textContent : ''";
+    harness::search_next(tab, surface);
+    let (landed, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 80
+            && landed["lit"] == true,
+        "setup: from the end the first step lands turn {late}'s needle within the end rule's 80px of \
+         the end, the bar lit ({}): {readings:?}",
+        eval(tab, text)
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the search step from the end landed turn {late}'s needle at {}..{}, {}px from the end, and \
+         the bar and the turn list name turn {late}, not the last turn: {readings:?}",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "gap")
+    );
+    eval(tab, "document.getElementById('findPrev').click(); 'ok'");
+    let (back, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        back["hit"] == true && num(&back, "hitTurn") == 11 && num(&back, "gap") > 80,
+        "setup: the step back lands turn 11's needle, away from the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(11); 4],
+        "the step back names turn 11: {readings:?}"
+    );
+    eval(tab, "document.getElementById('findNext').click(); 'ok'");
+    let (again, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        again["hit"] == true && num(&again, "hitTurn") == late && num(&again, "gap") <= 80,
+        "setup: the step forward lands turn {late}'s needle again, at the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the step forward onto turn {late}'s needle at the end names turn {late}: {readings:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-search-turnbar-app");
+    let page = open(Surface::AppShell, &fx, 3994);
+    scenario_shell_search_step_at_the_end_names_the_hits_turn(&page.tab, &fx);
+}
+
+/// #s1041: the search step's hold on its hit's turn lasts only until the reader moves. At the
+/// session's end the step lands turn 29's needle with the transcript at its end, and the bar names
+/// 29; the reader's wheel DOWN on the transcript moves nothing there, so the hold's 1px keep cannot
+/// see it end, and only the reader's input (`readerMoves`) lets go: the bar names the last turn
+/// again, by the end rule (#199).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-search-turnbar-release-app");
+    let page = open(Surface::AppShell, &fx, 3995);
+    let tab = &page.tab;
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 11's and turn {late}'s"
+    );
+    harness::search_next(tab, surface);
+    let (landed, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 2
+            && named == [Some(late); 4],
+        "setup: from the end the step lands turn {late}'s needle at the transcript's end and the \
+         bar and the turn list hold turn {late}: {readings:?}"
+    );
+    scroll_by(tab, surface, 600);
+    settle();
+    until_engine_quiet(tab);
+    let wheeled = shell_hit(tab, "mark");
+    let now = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "wheeled": wheeled, "named": now }));
+    assert!(
+        num(&wheeled, "gap") <= 2 && num(&wheeled, "top") == num(&landed, "top"),
+        "setup: at the end the wheel down moved nothing: {readings:?}"
+    );
+    assert_eq!(
+        (now["bar"].as_i64(), now["pane"].as_i64()),
+        (Some(fx.turns as i64), Some(fx.turns as i64)),
+        "after the reader's wheel on the transcript, the bar and the turn list name the last turn, \
+         {}, by the end rule, not the hit's turn {late}: {readings:?}",
+        fx.turns
+    );
 }
 
 // ── scenario: `[` and `]` from inside a turn go by the turn the bar names (#s487) ───────────

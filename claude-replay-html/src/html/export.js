@@ -2090,7 +2090,9 @@
     }
     return best;
   }
-  function filterNav(dir) {
+  // `band`: the visible band setting the filter read before its own writes (#s1036), which
+  // `goToId` lands by; a step reads its own.
+  function filterNav(dir, band) {
     var hits = filterHitIdxs();
     if (!hits.length) return;
     if (dir !== 0 && hits.length < 2) return; // nothing to step between (#94)
@@ -2105,8 +2107,12 @@
     }
     var id = records[hits[pos]].id;
     // A filter's step keeps the pin nowhere, as a search's does (#s762).
-    goToId(id, "drop");
+    goToId(id, "drop", band);
     setFilterCur(id);
+    // The hit's turn is the bar's while the view stays where the landing left it (#s1038): the
+    // filtered page often ends just below its last hits, and at the end the bar's end rule (#89)
+    // names the last turn, whatever the landing put in sight.
+    holdLandedTurn(id);
   }
 
   // Enter/leave/toggle the filter. `sel` is a selector; re-selecting the active one clears.
@@ -2119,6 +2125,7 @@
     }
     filter = sel;
     if (!sel) {
+      stepLanded = null; // the filter's hold on its hit's turn goes with it (#s1038, `holdLandedTurn`)
       setFilterCur(null);
       // Re-anchor to CONTENT, not the absolute offset: while filtered most records are
       // hidden, so the document is much shorter and scrollY means something different.
@@ -2144,6 +2151,13 @@
         updateView();
       }
     } else {
+      // The band before the filter's first write, which its landing goes by (#s1036, as #s1034's
+      // `goToId` does): the filter hides most records, so the page shrinks and its scroll moves
+      // before `goToId` runs, and a band read there can have iOS's fixed top bar where the page
+      // had it. In walk28 on an iPhone 17 Pro held sideways as a Home Screen app with the keyboard
+      // up, the Bash filter set from the session's end took the page from 14277 to 4004px, and its
+      // first hit asked for −6599, clamped to the top, which left it at 3719.
+      var band = visibleBand();
       computeFilterHits();
       vw.rebuildPrefix();
       refreshWindow();
@@ -2151,7 +2165,7 @@
       // #49: land on the nearest hit so the filter visibly did something (the
       // viewport could otherwise sit amid dimmed/hidden content with no hit).
       filterCurId = null;
-      filterNav(0);
+      filterNav(0, band);
     }
     // The filter decides which records are on the page, and since #292 a search counts only
     // those — so a query already in the box is re-run here, or the count would promise hits the
@@ -3147,7 +3161,9 @@
   }
   // Navigate to a block id through the virtual layer (#50): open its record's fold
   // chain, materialize its region, then land on the element (nested ids included).
-  function goToId(id, pin) {
+  // `band`: the visible band a caller read before writes of its own that move the page (setting a
+  // filter, #s1036); without one it is read here.
+  function goToId(id, pin, band) {
     var ti = idIndex[id];
     if (ti == null) return;
     if (pin !== "acquire") stepLanded = null; // as in goTo (#s487)
@@ -3156,7 +3172,7 @@
     // 17 Pro held sideways as a Home Screen app with the keyboard up, the bar's box read 9751.7
     // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
     // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
-    var band = visibleBand();
+    band = band || visibleBand();
     withChain(records[ti], id, function (n) { if (isFoldRec(n)) n.open = 1; });
     // One transaction (framework §4.10): the record at GOTO_Y with its opened chain re-rendered
     // (`dirtyFrom`), the window around it, the landing held through the measure that replaces
@@ -3168,6 +3184,16 @@
     vw.jumpTo({ index: ti, top: GOTO_Y }, { dirtyFrom: ti, intent: true, pin: pin });
     var target = document.getElementById(id);
     if (target) goTo(target, true, false, pin, band);
+    // With the search field's keyboard up, the keyboard goes down where the target's first line
+    // would not show, by the rule a search step follows and with the same band (#s1037, the
+    // maintainer's option (a)). In walk28 on an iPhone 17 Pro held sideways as a Home Screen app,
+    // the keyboard left 126px and a turn chosen in the side list landed at 120: 6px of it inside
+    // the band. Every caller goes through here: a turn in the side list, the lit turn bar, the turn
+    // step, the filter (set and stepped) and a deep link. Nothing changes unless an on-screen
+    // keyboard (a visual viewport shorter than the window, at no pinch zoom: iOS, iPadOS, Android)
+    // is up with the search field focused. A record can run on below the keyboard, so only its
+    // first line is judged (`firstLine`).
+    if (target) keyboardDownIfHidden(target, band, true);
     // A landing at (nearly) the same y fires no scroll event — refresh the scrollspy explicitly.
     updateView();
     spy();
@@ -3908,14 +3934,19 @@
   // made inside `goTo`, so the rect read after it is where the hit rests. The band is the one the
   // step read before its writes (`goTo`'s `band`, #s1027): read after a jump, iOS can still have the
   // bar where the page had it. The app shell's Return does the same where no line shows above its
-  // find pill (`noLineAboveFindPill`).
-  function keyboardDownIfHidden(m, band) {
+  // find pill (`noLineAboveFindPill`). `goToId` follows the same rule for its target (#s1037), a
+  // record that can be far taller than the band: `firstLine` judges only its first line, as
+  // `landingLine` places one. At the page's end, where the scroll-further return below does not
+  // apply, a whole-rect test put the keyboard down over a tall turn whose first line showed. A
+  // search mark is judged whole, as before: a mark that wraps spans two lines.
+  function keyboardDownIfHidden(m, band, firstLine) {
     var vv = window.visualViewport;
     if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;
     if (document.activeElement !== q) return;
     var b = band || visibleBand(), r = m.getBoundingClientRect();
+    var bottom = firstLine ? Math.min(r.bottom, r.top + LINE_H) : r.bottom;
     // Shown: below what covers the view's top, the bars (`clear`, #s1017), and above the keyboard.
-    if (r.top >= b.clear && r.bottom <= b.foot) return;
+    if (r.top >= b.clear && bottom <= b.foot) return;
     if (b.holds && vw.furthestTop() - vw.frame.scrollTop() > 1) return;
     q.blur();
   }
@@ -4046,6 +4077,12 @@
     // the step lands (#s762, the engine's `pin: "drop"`): the reader asked for that hit, and a pin
     // kept at the end of a live session let the next turn carry it off the top.
     setFollowing(false);
+    // The hit's turn is the bar's while the view stays where the step left it (#s1039), as a filter's
+    // landing holds its own (#s1038): taken here, after the landing and the keyboard, where it is
+    // final. `goTo` ended any hold, and at the page's end the end rule (#89) named the last turn: in
+    // walk30 on an iPhone 17 Pro held sideways as a Home Screen app, a step from the end left turn
+    // 39's last sentence at 158..177, 0px from the end, under Turn 40.
+    if (m || el) holdLandedTurn(records[hr.rec].id);
     spy();
   }
   // #102: visible prev/next steppers — Shift+Enter always went backward, but
@@ -4169,20 +4206,29 @@
   // within the end rule's slack the bar named the LAST turn, and a step that moved nothing (N-1
   // already in view at the end) would have counted from N again. `stepLanded` is that turn's id
   // and its header's top as it landed; the reader's input on the transcript, the jump to the
-  // latest, the next step and every other commanded move (`goTo`, `goToId`, `landOn`: search, the
-  // filter, a deep link, the restore) end it, and so does any move of the view, read by the
+  // latest, the next step, clearing the filter and every other commanded move (`goTo`, `goToId`,
+  // `landOn`: a deep link, the restore) end it, and so does any move of the view, read by the
   // header's place. A commanded move that moves nothing leaves the header where it was, so only
   // ending it there keeps the bar from naming a turn the reader moved away from. A click on a turn
   // itself, in the sidebar or on the bar (`goToTurn`), SETS it to that turn instead: where the end
   // of the session holds the view the click moves nothing, and the end rule would name the last
-  // turn again, so the next `[` landed where the reader already was.
+  // turn again, so the next `[` landed where the reader already was. A filter's landing, set or
+  // stepped (`filterNav`), SETS it too, to the turn that holds its hit (#s1038, `holdLandedTurn`):
+  // the filtered page often ends just below its last hits, and at the end the end rule named the
+  // last turn over a hit in the turn before it. In walk29 on an iPhone 17 Pro held sideways as a
+  // Home Screen app, the Bash filter set from the session's end landed turn 39's call at 120..239,
+  // 3px from the page's end, and the bar read Turn 40. A search step (`stepHit`) SETS it the same
+  // way, to the turn of the record its hit is in (#s1039): walk30 left turn 39's last sentence at
+  // the page's end under Turn 40. Such a hold is kept by the hit's own record,
+  // which is mounted where the turn's header may not be (a hit deep in a tall turn), and names that
+  // record's turn (`turn`).
   var stepLanded = null;
   function landedTurn() {
     var at = stepLanded;
     if (!at) return null;
     var e = document.getElementById(at.id);
     if (!e || e.dataset.idx == null || Math.abs(e.getBoundingClientRect().top - at.top) > 1) return null;
-    var rec = records[idIndex[at.id]];
+    var rec = records[idIndex[at.turn || at.id]];
     return rec && rec.turn != null ? rec : null;
   }
   // Input on the transcript only, as the app shell's (`readerMoves`): here the WINDOW is the
@@ -4227,7 +4273,14 @@
   ["wheel", "touchmove", "keydown"].forEach(function (ev) {
     window.addEventListener(ev, function (e) {
       if (!onTranscript(e.target)) return;
-      if (ev !== "keydown" || (SCROLL_KEYS[e.key] && !shared.isEditable(e.target) && !pansImage(e))) stepLanded = null;
+      // Letting go repaints the bar and the side list (#s1039, as the app shell's `letGoOfTheTurn`,
+      // #s1041): at the page's end the input moves nothing, so no scroll comes to run `spy`, and
+      // the held turn stayed named, so the next `[` counted from it again (#s487's symptom). Once
+      // per hold, so later events are a null check; `spy`'s one layout read then is no cost to a
+      // gesture, and this page has no finger hold of its own to respect.
+      if (ev !== "keydown" || (SCROLL_KEYS[e.key] && !shared.isEditable(e.target) && !pansImage(e))) {
+        if (stepLanded) { stepLanded = null; spy(); }
+      }
     }, { capture: true, passive: true });
   });
   function stepTurn(dir) {
@@ -4257,6 +4310,17 @@
     var e = document.getElementById(id);
     if (!rec || rec.turn == null || !e) return;
     stepLanded = { id: id, top: e.getBoundingClientRect().top };
+    spy();
+  }
+  // The turn that holds the record `id` landed, now where the move put that record, becomes the
+  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it.
+  function holdLandedTurn(id) {
+    var ti = idIndex[id];
+    if (ti == null) return;
+    var e = document.getElementById(records[ti].id), tk = ti;
+    while (tk >= 0 && records[tk].turn == null) tk--;
+    if (!e || tk < 0) return;
+    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top, turn: records[tk].id };
     spy();
   }
   document.addEventListener("keydown", function (e) {

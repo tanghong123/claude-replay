@@ -99,9 +99,41 @@ same task and the next frame, and 0 only after 100ms; with the keyboard down, 0 
 `goToId` lands by the band it read before its jump too (#s1034). Its callers are a turn in the side
 list, the lit turn bar, the turn step, the filter's step and a deep link
 (`classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_lands_in_sight` and its lit
-turn bar twin). The app shell's
+turn bar twin). Setting a filter shrinks the page and moves its scroll before `goToId` runs, so it
+reads the band before its first write and hands it to `goToId` (#s1036; walk28 from the session's
+end: 14277 to 4004px, the first hit asked for −6599 and sat at 3719,
+`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). A filter's
+landing, set or stepped, then holds the lit turn bar on the turn of its hit while the view stays
+where it left it, as a turn step holds its turn (#s1038, `holdLandedTurn`): the filtered page often
+ends just below its last hits, and at the end the bar's end rule named the last turn (walk29, held
+sideways: turn 39's hit at 120, 3px from the end, under "Turn 40";
+`classic_page_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar` and its sideways
+twin). A search step holds the bar on its hit's turn the same way, taken after its landing and the
+keyboard (#s1039; walk30, held sideways: turn 39's last sentence at 158..177, 0px from the end, under
+"Turn 40"; `classic_page_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar` and its
+sideways twin). The reader's wheel, touch or scroll key on the transcript ends every hold (a turn
+step's or a turn click's, #s487; a filter landing's; a search step's) and repaints the bar at once,
+since at the page's end it moves nothing and no scroll would
+(`classic_page_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels`). With the
+search field focused, `goToId` puts the keyboard down where its target's first line would not
+show, by a search step's rule and the band it read first (#s1037, the maintainer's option (a)):
+held sideways as a Home Screen app, its target landed at 120 with 6px inside the keyboard's 126px
+(`classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down`,
+its lit turn bar and filter twins). A record can run on below the keyboard, so only its first line
+counts, where a search mark counts whole: upright, wherever the target's first line shows, the
+keyboard stays, at the page's end too, where a whole-rect test put it down under a tall turn
+(`classic_page_a_tall_turn_at_the_end_upright_keeps_the_keyboard_up_while_its_first_line_shows`). The app shell's
 step lands above its find pill, which rides the keyboard
-(`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
+(`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`). Its search step, its filter's
+landing as it is set and each step of the filter hold the turn bar and the Turns pane on the turn
+that holds the hit while the hit's unit stays where the landing left it, as a turn step holds its
+turn (#s1041, `holdLandedTurn` in `session-view.js`): the shell's end rule (#199) names the last
+turn within 80px of the end, so a hit in the turn before a short last one named the last turn
+(`app_shell_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar`,
+`app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar`). The reader's input on
+the transcript ends the hold and paints the bar afresh (`letGoOfTheTurn`): a wheel down at the end
+moves nothing, so no scroll event did, and the bar went on naming the hit's turn
+(`app_shell_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels`).
 
 **The query is
 ONE prefix at the start of the box** (#367, `design/in-session-search.md` §9): letters u a t o w
