@@ -4220,16 +4220,24 @@
   // 3px from the page's end, and the bar read Turn 40. A search step (`stepHit`) SETS it the same
   // way, to the turn of the record its hit is in (#s1039): walk30 left turn 39's last sentence at
   // the page's end under Turn 40. Such a hold is kept by the hit's own record,
-  // which is mounted where the turn's header may not be (a hit deep in a tall turn), and names that
-  // record's turn (`turn`).
+  // which is mounted where the turn's header may not be (a hit deep in a tall turn).
+  // The turn it names is found when it is read, walking back from the held record's index to the
+  // nearest turn record (#s1040), never kept: record ids are positional (#165), and a queued
+  // prompt's pickup passes a held id to the next record. That record keeps the landed place, so
+  // the hold stays, where it is exactly as tall as the marker taken out, turn records between
+  // included: "third" 19 lines over "fourth" and turn 12's 13-line card put turn 12's reply where
+  // "fourth" was, and a kept turn named 11 over it. The hold names the turn of the record at its
+  // place.
   var stepLanded = null;
   function landedTurn() {
     var at = stepLanded;
     if (!at) return null;
     var e = document.getElementById(at.id);
     if (!e || e.dataset.idx == null || Math.abs(e.getBoundingClientRect().top - at.top) > 1) return null;
-    var rec = records[idIndex[at.turn || at.id]];
-    return rec && rec.turn != null ? rec : null;
+    var ti = idIndex[at.id];
+    if (ti == null) return null;
+    while (ti >= 0 && records[ti].turn == null) ti--;
+    return ti >= 0 ? records[ti] : null;
   }
   // Input on the transcript only, as the app shell's (`readerMoves`): here the WINDOW is the
   // transcript's scroller, so input anywhere it scrolls counts (the stream, its margins, the bar
@@ -4313,14 +4321,14 @@
     spy();
   }
   // The turn that holds the record `id` landed, now where the move put that record, becomes the
-  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it.
+  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it, found as the bar reads it
+  // (#s1040).
   function holdLandedTurn(id) {
     var ti = idIndex[id];
     if (ti == null) return;
-    var e = document.getElementById(records[ti].id), tk = ti;
-    while (tk >= 0 && records[tk].turn == null) tk--;
-    if (!e || tk < 0) return;
-    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top, turn: records[tk].id };
+    var e = document.getElementById(records[ti].id);
+    if (!e) return;
+    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top };
     spy();
   }
   document.addEventListener("keydown", function (e) {
