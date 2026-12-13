@@ -4273,7 +4273,14 @@
   ["wheel", "touchmove", "keydown"].forEach(function (ev) {
     window.addEventListener(ev, function (e) {
       if (!onTranscript(e.target)) return;
-      if (ev !== "keydown" || (SCROLL_KEYS[e.key] && !shared.isEditable(e.target) && !pansImage(e))) stepLanded = null;
+      // Letting go repaints the bar and the side list (#s1039, as the app shell's `letGoOfTheTurn`,
+      // #s1041): at the page's end the input moves nothing, so no scroll comes to run `spy`, and
+      // the held turn stayed named, so the next `[` counted from it again (#s487's symptom). Once
+      // per hold, so later events are a null check; `spy`'s one layout read then is no cost to a
+      // gesture, and this page has no finger hold of its own to respect.
+      if (ev !== "keydown" || (SCROLL_KEYS[e.key] && !shared.isEditable(e.target) && !pansImage(e))) {
+        if (stepLanded) { stepLanded = null; spy(); }
+      }
     }, { capture: true, passive: true });
   });
   function stepTurn(dir) {
