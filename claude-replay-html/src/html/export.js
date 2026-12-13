@@ -2090,7 +2090,9 @@
     }
     return best;
   }
-  function filterNav(dir) {
+  // `band`: the visible band setting the filter read before its own writes (#s1036), which
+  // `goToId` lands by; a step reads its own.
+  function filterNav(dir, band) {
     var hits = filterHitIdxs();
     if (!hits.length) return;
     if (dir !== 0 && hits.length < 2) return; // nothing to step between (#94)
@@ -2105,7 +2107,7 @@
     }
     var id = records[hits[pos]].id;
     // A filter's step keeps the pin nowhere, as a search's does (#s762).
-    goToId(id, "drop");
+    goToId(id, "drop", band);
     setFilterCur(id);
   }
 
@@ -2144,6 +2146,13 @@
         updateView();
       }
     } else {
+      // The band before the filter's first write, which its landing goes by (#s1036, as #s1034's
+      // `goToId` does): the filter hides most records, so the page shrinks and its scroll moves
+      // before `goToId` runs, and a band read there can have iOS's fixed top bar where the page
+      // had it. In walk28 on an iPhone 17 Pro held sideways as a Home Screen app with the keyboard
+      // up, the Bash filter set from the session's end took the page from 14277 to 4004px, and its
+      // first hit asked for −6599, clamped to the top, which left it at 3719.
+      var band = visibleBand();
       computeFilterHits();
       vw.rebuildPrefix();
       refreshWindow();
@@ -2151,7 +2160,7 @@
       // #49: land on the nearest hit so the filter visibly did something (the
       // viewport could otherwise sit amid dimmed/hidden content with no hit).
       filterCurId = null;
-      filterNav(0);
+      filterNav(0, band);
     }
     // The filter decides which records are on the page, and since #292 a search counts only
     // those — so a query already in the box is re-run here, or the count would promise hits the
@@ -3147,7 +3156,9 @@
   }
   // Navigate to a block id through the virtual layer (#50): open its record's fold
   // chain, materialize its region, then land on the element (nested ids included).
-  function goToId(id, pin) {
+  // `band`: the visible band a caller read before writes of its own that move the page (setting a
+  // filter, #s1036); without one it is read here.
+  function goToId(id, pin, band) {
     var ti = idIndex[id];
     if (ti == null) return;
     if (pin !== "acquire") stepLanded = null; // as in goTo (#s487)
@@ -3156,7 +3167,7 @@
     // 17 Pro held sideways as a Home Screen app with the keyboard up, the bar's box read 9751.7
     // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
     // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
-    var band = visibleBand();
+    band = band || visibleBand();
     withChain(records[ti], id, function (n) { if (isFoldRec(n)) n.open = 1; });
     // One transaction (framework §4.10): the record at GOTO_Y with its opened chain re-rendered
     // (`dirtyFrom`), the window around it, the landing held through the measure that replaces

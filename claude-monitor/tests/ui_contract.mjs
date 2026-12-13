@@ -5455,7 +5455,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /revealElement\(mark, \{ top: [^\n]*, pin: "drop" \}\);/, "…and so does the landing on its mark, which would acquire it at the true end");
   assert.match(classic, /goTo\(m, true, !!had, "drop", band\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop", band\);/, "…on the classic page too");
   assert.match(classic, /setFollowing\(false\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed");
-  assert.match(classic, /goToId\(id, "drop"\);\n\s*setFilterCur\(id\);/, "…and whose filter's step drops it as the shell's does");
+  assert.match(classic, /goToId\(id, "drop", band\);\n\s*setFilterCur\(id\);/, "…and whose filter's step drops it as the shell's does");
   // A search ended at the true end follows the end again: its steps took the pin.
   assert.match(viewSrc, /recordState\.search = query;\n\s*if \(wasSearching && !query && !tools\.length\) followAtTrueEnd\(\);/, "a search ended at the session's true end gives the pin back (#s762)");
   assert.match(viewSrc, /function followAtTrueEnd\(\) \{\n\s*if \(viewport\.following \|\| !recordState\.units\.length \|\| viewport\.gapToBottom\(\) > viewport\.slacks\.acquire\) return;\n\s*viewport\.following = true;\n\s*viewport\.followChanged\(\);\n\s*\}/, "…only there, the true end a jump to the end acquires it at");
@@ -5470,7 +5470,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal((viewSrc.match(/viewport\.jumpToRecord\(/g) || []).length, 2, "…which every jump to a record but the turn step's own goes through");
   assert.equal((viewSrc.match(/viewport\.reveal\(/g) || []).length, 2, "…and every reveal but a head step's, which moves within the turns");
   assert.match(classic, /function goTo\(target, instant, keepIfVisible, pin, band\) \{\n\s*if \(!target\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(pin !== "acquire"\) stepLanded = null;/, "…the classic page's in goTo");
-  assert.match(classic, /function goToId\(id, pin\) \{\n\s*var ti = idIndex\[id\];\n\s*if \(ti == null\) return;\n\s*if \(pin !== "acquire"\) stepLanded = null;/, "…in goToId");
+  assert.match(classic, /function goToId\(id, pin, band\) \{\n\s*var ti = idIndex\[id\];\n\s*if \(ti == null\) return;\n\s*if \(pin !== "acquire"\) stepLanded = null;/, "…in goToId");
   assert.match(classic, /function landOn\(id, dy\) \{\n\s*var ti = idIndex\[id\];\n\s*if \(ti == null\) return false;\n\s*stepLanded = null;/, "…and in landOn");
   assert.match(classic, /function goToTurn\(id\) \{\n\s*goToId\(id\);\n\s*holdTurn\(id\);\n\s*\}/, "…but a click on a turn sets it to that turn");
   assert.match(classic, /if \(e\.target\.closest\("#stickybar"\) && curTurn\) \{ goToTurn\(curTurn\.id\); return; \}\n\s*var si = e\.target\.closest\("\.side-item, \.side-epoch"\);\n\s*if \(si\) goToTurn\(si\.dataset\.t\);/, "…on the bar or in the sidebar");
@@ -5490,7 +5490,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /revealElement\(nested, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "hash"\) \?\? viewport\.landing \}\);/, "a nested hash landing is a reveal, where a jump lands a record: below the turn bar and a process's own head (#s988)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…and so is a search mark below the fold (#s248: a third into the space above the floor, #s263: below the turn bar)");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}, \{ dirtyFrom: ti, intent: true, pin: pin \}\);/, "goToId is one landing, stamped");
-  assert.match(classic, /var band = visibleBand\(\);\n\s*withChain\(records\[ti\], id, [^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}[^\n]*\n\s*var target = document\.getElementById\(id\);\n\s*if \(target\) goTo\(target, true, false, pin, band\);/, "goToId lands by the band it read before its jump: read after it, iOS has the top bar where the page had it (#s1034)");
+  assert.match(classic, /band = band \|\| visibleBand\(\);\n\s*withChain\(records\[ti\], id, [^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*vw\.jumpTo\(\{ index: ti, top: GOTO_Y \}[^\n]*\n\s*var target = document\.getElementById\(id\);\n\s*if \(target\) goTo\(target, true, false, pin, band\);/, "goToId lands by the band it read before its jump: read after it, iOS has the top bar where the page had it (#s1034)");
+  assert.match(classic, /var band = visibleBand\(\);\n\s*computeFilterHits\(\);\n\s*vw\.rebuildPrefix\(\);\n\s*refreshWindow\(\);\n\s*updateView\(\);\n(?:\s*\/\/[^\n]*\n)*\s*filterCurId = null;\n\s*filterNav\(0, band\);/, "…and setting a filter lands its first hit by the band it read before it shrank the page: read after, iOS has the top bar where the page had it (#s1036)");
+  assert.match(classic, /function filterNav\(dir, band\) \{/, "…which filterNav hands to goToId (#s1036)");
   assert.match(classic, /vw\.jumpTo\(\{ index: ti, top: dy \}, \{ intent: true \}\);/, "landOn is one landing, stamped as it always was");
   assert.match(classic, /vw\.jumpTo\(\{ index: idIndex\[anchorId\], top: anchorTop \}\);/, "a filter change re-lands the anchored record with no stamp");
   assert.match(classic, /vw\.scrollTo\(st\.y, \{ intent: true \}\);/, "a raw-offset restore is a move");

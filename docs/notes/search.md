@@ -99,7 +99,10 @@ same task and the next frame, and 0 only after 100ms; with the keyboard down, 0 
 `goToId` lands by the band it read before its jump too (#s1034). Its callers are a turn in the side
 list, the lit turn bar, the turn step, the filter's step and a deep link
 (`classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_lands_in_sight` and its lit
-turn bar twin). The app shell's
+turn bar twin). Setting a filter shrinks the page and moves its scroll before `goToId` runs, so it
+reads the band before its first write and hands it to `goToId` (#s1036; walk28 from the session's
+end: 14277 to 4004px, the first hit asked for −6599 and sat at 3719,
+`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). The app shell's
 step lands above its find pill, which rides the keyboard
 (`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
 
