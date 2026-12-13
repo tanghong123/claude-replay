@@ -2982,9 +2982,9 @@ fn classic_page_a_filter_set_from_the_end_sideways_names_the_hits_turn_on_the_tu
 }
 
 /// The filter's hold on its hit's turn lasts only while the view stays where the landing left it
-/// (#s1038): set from the session's end, the bar names the hit's turn; the reader's wheel up the
-/// transcript, 600px, past the hold's 1px keep, gives the bar back to the position rule, the last
-/// turn whose prompt starts at or above its line.
+/// (#s1038): set from the session's end, the bar names the hit's turn; the reader's wheel ends it,
+/// and once the transcript has moved up 600px the bar is the position rule's again, the last turn
+/// whose prompt starts at or above its line.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_filter_sets_hold_on_its_hits_turn_ends_when_the_reader_scrolls() {

@@ -5454,7 +5454,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /vw\.jumpTo\(\{ index: 0, top: vw\.contentTop\(\) \}, \{ intent: true, pin: "drop" \}\)/, "…and the classic page's ⤒ does the same (#s967)");
   assert.match(viewSrc, /revealElement\(mark, \{ top: [^\n]*, pin: "drop" \}\);/, "…and so does the landing on its mark, which would acquire it at the true end");
   assert.match(classic, /goTo\(m, true, !!had, "drop", band\);\n\s*\} else if \(el\) \{\n\s*goTo\(el, true, !!had, "drop", band\);/, "…on the classic page too");
-  assert.match(classic, /setFollowing\(false\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed");
+  assert.match(classic, /setFollowing\(false\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(m \|\| el\) holdLandedTurn\(records\[hr\.rec\]\.id\);\n\s*spy\(\);\n\s*\}\n\s*\/\/ #102: visible prev\/next steppers/, "…whose step settles the pin to off, not to where it landed, then holds its hit's turn on the bar where the landing is final, after the keyboard (#s1039)");
   assert.match(classic, /goToId\(id, "drop", band\);\n\s*setFilterCur\(id\);/, "…and whose filter's step drops it as the shell's does");
   // A search ended at the true end follows the end again: its steps took the pin.
   assert.match(viewSrc, /recordState\.search = query;\n\s*if \(wasSearching && !query && !tools\.length\) followAtTrueEnd\(\);/, "a search ended at the session's true end gives the pin back (#s762)");

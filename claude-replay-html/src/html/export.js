@@ -4077,6 +4077,12 @@
     // the step lands (#s762, the engine's `pin: "drop"`): the reader asked for that hit, and a pin
     // kept at the end of a live session let the next turn carry it off the top.
     setFollowing(false);
+    // The hit's turn is the bar's while the view stays where the step left it (#s1039), as a filter's
+    // landing holds its own (#s1038): taken here, after the landing and the keyboard, where it is
+    // final. `goTo` ended any hold, and at the page's end the end rule (#89) named the last turn: in
+    // walk30 on an iPhone 17 Pro held sideways as a Home Screen app, a step from the end left turn
+    // 39's last sentence at 158..177, 0px from the end, under Turn 40.
+    if (m || el) holdLandedTurn(records[hr.rec].id);
     spy();
   }
   // #102: visible prev/next steppers — Shift+Enter always went backward, but
@@ -4200,8 +4206,8 @@
   // within the end rule's slack the bar named the LAST turn, and a step that moved nothing (N-1
   // already in view at the end) would have counted from N again. `stepLanded` is that turn's id
   // and its header's top as it landed; the reader's input on the transcript, the jump to the
-  // latest, the next step and every other commanded move (`goTo`, `goToId`, `landOn`: search, a
-  // deep link, the restore) end it, and so does any move of the view, read by the
+  // latest, the next step, clearing the filter and every other commanded move (`goTo`, `goToId`,
+  // `landOn`: a deep link, the restore) end it, and so does any move of the view, read by the
   // header's place. A commanded move that moves nothing leaves the header where it was, so only
   // ending it there keeps the bar from naming a turn the reader moved away from. A click on a turn
   // itself, in the sidebar or on the bar (`goToTurn`), SETS it to that turn instead: where the end
@@ -4211,7 +4217,9 @@
   // the filtered page often ends just below its last hits, and at the end the end rule named the
   // last turn over a hit in the turn before it. In walk29 on an iPhone 17 Pro held sideways as a
   // Home Screen app, the Bash filter set from the session's end landed turn 39's call at 120..239,
-  // 3px from the page's end, and the bar read Turn 40. Such a hold is kept by the hit's own record,
+  // 3px from the page's end, and the bar read Turn 40. A search step (`stepHit`) SETS it the same
+  // way, to the turn of the record its hit is in (#s1039): walk30 left turn 39's last sentence at
+  // the page's end under Turn 40. Such a hold is kept by the hit's own record,
   // which is mounted where the turn's header may not be (a hit deep in a tall turn), and names that
   // record's turn (`turn`).
   var stepLanded = null;
