@@ -3267,6 +3267,123 @@ fn classic_page_a_turn_hold_kept_across_a_pickup_names_the_turn_at_its_place() {
     scenario_a_turn_hold_across_a_pickup(&fx, true);
 }
 
+/// `n` words of sixty letters: each wider than half a line of a queue marker or a prompt's card at
+/// a desktop's width and narrower than a whole one, so the text takes exactly `n` lines in either.
+fn one_word_a_line(n: usize) -> String {
+    (0..n)
+        .map(|k| format!("{k:02}{}", "word".repeat(15).get(2..).unwrap_or("")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The one way a pickup can keep a held block id at the landed place across a turn record (#s1040,
+/// the review of 43bb57be): "second", "third" and "fourth" were typed ahead and "second" was picked
+/// up, so the page reads [turn 11, …, marker "third", marker "fourth", turn 12 "second", turn 12's
+/// reply]. A search step lands "fourth" (needle), and the hold keeps its block id and turn 11.
+/// "third" is picked up: its marker goes, the block id passes to turn 12's reply, which sits at
+/// the old place + "fourth" + turn 12's card − "third". "third" takes 19 lines (24.8 + 18 × 20.8
+/// = 399.2px) and turn 12's card 13 (60.8 + 12 × 24.8 = 358.4px), with the 16px between the marker
+/// and the card: the reply lands where "fourth" was. The hold must then name turn 12, the turn of
+/// the record at its place, not the turn 11 it kept.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_turn_hold_kept_across_a_turn_by_a_pickup_names_the_turn_at_its_place() {
+    let _serial = serial();
+    let base = base("scenario-hold-pickup-across-classic");
+    let stores = Stores::new(&base);
+    let (second, third) = (one_word_a_line(13), one_word_a_line(19));
+    let mut t = long_session(10, Shape::default());
+    t += &user_at("question q: start the long job", &now_minus(120));
+    t += &assistant_at("Working on it.", &now_minus(118));
+    t += &queued_at(&second, &now_minus(106));
+    t += &queued_at(&third, &now_minus(105));
+    t += &queued_at("fourth needle to do now", &now_minus(104));
+    t += &user_at(&second, &now_minus(100));
+    t += &assistant_at("Picking that up now.", &now_minus(98));
+    let path = stores.claude_session(SID, &t);
+    let fx = Fixture {
+        base,
+        path,
+        turns: 12,
+    };
+    let page = open_page_as(Surface::Classic, &fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    until_engine_quiet(tab);
+    // Turn 11 at the landing line first: that landing stays in force until the reader moves, so the
+    // engine keeps turn 11, above the rewrite, where it is across it. From the session's end the
+    // view's top lay inside the 399px marker of "third", and the rewrite moved the page.
+    assert!(
+        harness::jump_to_turn(tab, Surface::Classic, 11),
+        "setup: turn 11's entry in the side list"
+    );
+    settle();
+    until_engine_quiet(tab);
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        1,
+        "setup: one needle, in the marker of \"fourth\""
+    );
+    harness::search_next(tab, Surface::Classic);
+    settle();
+    until_engine_quiet(tab);
+    let id = eval(
+        tab,
+        "(function(){ var m = document.querySelector('#stream mark.hl.cur'), r = m && m.closest('#vwin > *'); return r ? r.id : ''; })()",
+    );
+    let id = id.as_str().unwrap_or("").to_string();
+    let read = || -> serde_json::Value {
+        serde_json::from_str(
+            eval(
+                tab,
+                &HELD_ID_AND_TURN_BAR.replace("__ID__", &format!("{id:?}")),
+            )
+            .as_str()
+            .unwrap_or("{}"),
+        )
+        .unwrap_or_default()
+    };
+    let heights = eval(
+        tab,
+        "(function(){ var q = [...document.querySelectorAll('#vwin > .qmarker')].map(function (e) { return Math.round(e.getBoundingClientRect().height * 100) / 100; }), u = document.querySelector('#vwin > [data-turn=\"12\"]'); return JSON.stringify({ markers: q, card12: u ? Math.round(u.getBoundingClientRect().height * 100) / 100 : null }); })()",
+    );
+    let held = read();
+    assert!(
+        held["cls"] == "qmarker" && num(&held, "turn") == 11 && num(&held, "bar") == 11,
+        "setup: the step lands the marker of \"fourth\", {id}, in turn 11, and the bar names 11 \
+         ({held}; heights {heights})"
+    );
+    harness::append(&fx.path, &user_at(&third, &now_minus(96)));
+    until(
+        tab,
+        "(function(){ return !!document.querySelector('#vwin > [data-turn=\"13\"]'); })()",
+        "the picked-up \"third\" arrives as turn 13",
+        Duration::from_secs(20),
+        "(function(){ return document.querySelectorAll('#vwin > [data-turn]').length; })()",
+    );
+    settle();
+    until_engine_quiet(tab);
+    let picked = read();
+    assert!(
+        num(&picked, "markers") == num(&held, "markers") - 1
+            && picked["found"] == true
+            && (picked["top"].as_f64().unwrap_or(-1e9) - held["top"].as_f64().unwrap_or(1e9)).abs()
+                <= 1.0
+            && num(&picked, "turn") == 12,
+        "setup: the pickup took the marker of \"third\" out, and the held id {id} now names turn \
+         12's reply at the landed place (before {held}, after {picked}; heights before {heights})"
+    );
+    assert_eq!(
+        num(&picked, "bar"),
+        12,
+        "after the pickup the held id {id} names turn 12's reply at the landed place, the page's \
+         own rule names {}, and the bar names {} (before {held}, after {picked})",
+        num(&picked, "rule"),
+        num(&picked, "bar")
+    );
+}
+
 /// The search step's hold on its hit's turn lasts only until the reader moves (#s1039, the classic
 /// twin of #s1041's app-shell case). At the session's end a step back lands "needle omega", turn
 /// 34's last sentence, with the page at its end, and the bar names 34; the reader's wheel DOWN on
