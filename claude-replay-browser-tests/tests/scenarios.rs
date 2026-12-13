@@ -2733,11 +2733,14 @@ fn long_last_turn_fixture(name: &str, answers: u64) -> Fixture {
 /// bar's box lagging a script scroll, `click` (JS returning `{ id, had, above }`: the record it
 /// jumps to, whether that was mounted, and if so its top) runs a `goToId` jump far up the page, to
 /// an unmounted record or one thousands of pixels above, which must land it below the bars inside
-/// the window (#s1034).
+/// the window (#s1034). `focused`: the search field holds the focus, so the keyboard is the page's
+/// own, and the jump must put it down, since the 126px band shows no line of a target landed below
+/// the bars (#s1037).
 fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
     fx: &Fixture,
     click: &str,
     what: &str,
+    focused: bool,
 ) {
     let page = open_page_as(Surface::Classic, fx, 0, "", Some((874, 402)), false);
     watch_for_settle(&page.tab);
@@ -2754,6 +2757,16 @@ fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         "setup: the page opens at its end ({at_end} from it)"
     );
     lag_top_bar_behind_script_scrolls(tab);
+    if focused {
+        assert_eq!(
+            eval(
+                tab,
+                "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+            ),
+            true,
+            "setup: the search field takes the focus"
+        );
+    }
     let clicked = eval(tab, click);
     let clicked: serde_json::Value =
         serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
@@ -2779,6 +2792,18 @@ fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         num(&landed, "bars"),
         num(&landed, "inner")
     );
+    if focused {
+        assert_eq!(
+            eval(
+                tab,
+                "document.activeElement === document.getElementById('q')"
+            ),
+            false,
+            "{what} left the keyboard up over its target, {}px of it above the 126px the keyboard \
+             leaves ({landed})",
+            (126 - num(&landed, "top")).max(0)
+        );
+    }
     assert_top_bar_lags(tab);
 }
 
@@ -2795,10 +2820,17 @@ fn classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_lands_
     let fx = keyboard_search_fixture_after("scenario-goto-band-sidebar-classic", 60);
     scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         &fx,
-        "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var items = [...document.querySelectorAll('#turnlist .side-item')], si = items.find(function (x) { return x.textContent.indexOf('the first one') >= 0; }) || items[12]; if (!si) return '{}'; var id = si.dataset.t, had = !!document.getElementById(id); si.click(); return JSON.stringify({ id: id, had: had }); })()",
+        PICK_FIRST_ONE_IN_THE_SIDE_LIST,
         "a turn chosen in the side list",
+        false,
     );
 }
+
+/// Open the side list and pick the turn "the first one" (`{ id, had }`).
+const PICK_FIRST_ONE_IN_THE_SIDE_LIST: &str = "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var items = [...document.querySelectorAll('#turnlist .side-item')], si = items.find(function (x) { return x.textContent.indexOf('the first one') >= 0; }) || items[12]; if (!si) return '{}'; var id = si.dataset.t, had = !!document.getElementById(id); si.click(); return JSON.stringify({ id: id, had: had }); })()";
+
+/// Press the lit turn bar (`{ id, had, above }`).
+const PRESS_THE_LIT_TURN_BAR: &str = "(function(){ var t = document.getElementById('stickybar'), a = document.querySelector('#turnlist .side-item.active'); if (!t.classList.contains('on') || !a) return JSON.stringify({ on: t.classList.contains('on') }); var id = a.dataset.t, e = document.getElementById(id), above = e ? Math.round(e.getBoundingClientRect().top) : null; t.click(); return JSON.stringify({ id: id, had: !!e, above: above }); })()";
 
 /// The lit turn bar's twin (#s1034): from the session's end, a press on the turn bar jumps to the
 /// last turn's prompt, thousands of pixels up. In walk27 it landed 1748px down, outside the 126px
@@ -2810,8 +2842,9 @@ fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_land
     let fx = long_last_turn_fixture("scenario-goto-band-turnbar-classic", 60);
     scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
         &fx,
-        "(function(){ var t = document.getElementById('stickybar'), a = document.querySelector('#turnlist .side-item.active'); if (!t.classList.contains('on') || !a) return JSON.stringify({ on: t.classList.contains('on') }); var id = a.dataset.t, e = document.getElementById(id), above = e ? Math.round(e.getBoundingClientRect().top) : null; t.click(); return JSON.stringify({ id: id, had: !!e, above: above }); })()",
+        PRESS_THE_LIT_TURN_BAR,
         "the lit turn bar",
+        false,
     );
 }
 
@@ -2834,6 +2867,102 @@ fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in
         &fx,
         PICK_BASH_FILTER,
         "the Bash filter",
+        false,
+    );
+}
+
+/// With the search field focused, so the keyboard is up over the 126px it leaves held sideways as
+/// a Home Screen app, a turn chosen in the side list from the session's end puts the keyboard down
+/// (#s1037, the maintainer's option (a)). After #s1034 the turn landed at 120 in walk28 on an
+/// iPhone 17 Pro, 6px of it above the keyboard's accessory bar: in sight, but no line of it. A
+/// search step puts the keyboard down where its hit shows no line (`keyboardDownIfHidden`), and
+/// `goToId` follows the same rule with the band it read before its jump.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-goto-keyboard-sidebar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_FIRST_ONE_IN_THE_SIDE_LIST,
+        "a turn chosen in the side list",
+        true,
+    );
+}
+
+/// The lit turn bar's twin of the case above (#s1037).
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down()
+{
+    let _serial = serial();
+    let fx = long_last_turn_fixture("scenario-goto-keyboard-turnbar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PRESS_THE_LIT_TURN_BAR,
+        "the lit turn bar",
+        true,
+    );
+}
+
+/// The filter's twin (#s1037, #s1036): setting a filter lands its first hit through `goToId`, so
+/// with the search field focused it puts the keyboard down by the same rule.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-filter-keyboard-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_BASH_FILTER,
+        "the Bash filter",
+        true,
+    );
+}
+
+/// Upright with the keyboard up, the visible band holds a line at the landing line, so a turn
+/// chosen in the side list lands there and the keyboard stays up (#s1037): `goToId` puts it down
+/// only where its target would not show. The keyboard is a shadowed
+/// `visualViewport.height` of 376px, as on an iPhone 17 Pro upright.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_sidebar_turn_upright_with_the_keyboard_up_keeps_it_up_where_the_turn_shows() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-goto-keyboard-upright-classic", 60);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((402, 874)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    settle();
+    assert_eq!(
+        eval(
+            tab,
+            "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+        ),
+        true,
+        "setup: the search field takes the focus"
+    );
+    let clicked = eval(tab, PICK_FIRST_ONE_IN_THE_SIDE_LIST);
+    let clicked: serde_json::Value =
+        serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
+    let id = clicked["id"].as_str().unwrap_or("").to_string();
+    assert!(
+        !id.is_empty(),
+        "setup: the side list has the turn ({clicked})"
+    );
+    settle();
+    const JS: &str = "(function(){ var e = document.getElementById(__ID__); if (!e) return '{}'; var r = e.getBoundingClientRect(); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), focused: document.activeElement === document.getElementById('q') }); })()";
+    let landed = eval(tab, &JS.replace("__ID__", &format!("{id:?}")));
+    let landed: serde_json::Value =
+        serde_json::from_str(landed.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["top"].is_i64() && num(&landed, "top") >= 0 && num(&landed, "bottom") <= 376,
+        "setup: the turn lands whole above the keyboard ({landed})"
+    );
+    assert_eq!(
+        landed["focused"], true,
+        "the turn landed where it shows, and the keyboard went down anyway ({landed})"
     );
 }
 
