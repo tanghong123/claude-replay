@@ -3941,3 +3941,81 @@ mod residency_tests {
         );
     }
 }
+
+/// #s1047: a Qoder CLI answer that writes its context share (`context_usage_ratio`, client 1.1.102
+/// on) reports `input_tokens` as the whole prompt, the cached part inside it, as Codex's
+/// `input_tokens` holds `cached_input_tokens`. agent-metrics measured it on 675 answers of 4
+/// sessions (its #s2248): input never below the cache read, and input over the ratio exactly the
+/// 200,000-token window. Synthetic lines in that shape, the counts the only thing that matters.
+#[cfg(test)]
+mod inclusive_input_tests {
+    use super::*;
+
+    /// One Qoder answer: `input` the whole prompt, `read` and `write` the cached parts, and `ratio`
+    /// the context share, left out where `None` (every client but the Qoder CLI's).
+    fn answer(id: &str, input: u64, read: u64, write: u64, ratio: Option<f64>) -> Value {
+        let mut usage = serde_json::json!({
+            "input_tokens": input, "output_tokens": 1_000,
+            "cache_creation_input_tokens": write, "cache_read_input_tokens": read,
+            "inference_geo": "", "credits": 1.5, "original_credits": 1.5, "billable": true});
+        if let Some(r) = ratio {
+            usage[USAGE_CONTEXT_RATIO] = r.into();
+        }
+        serde_json::json!({"type": "assistant", "version": "1.1.103",
+            "message": {"role": "assistant", "id": id, "model": "ultimate", "usage": usage},
+            "timestamp": "2026-12-13T10:00:00Z"})
+    }
+
+    fn fold(lines: &[Value]) -> Metrics {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        for line in lines {
+            acc.push(line);
+        }
+        acc.finish()
+    }
+
+    fn counts(m: &Metrics) -> (u64, u64, u64, u64) {
+        (
+            m.input_tokens,
+            m.cache_read_tokens,
+            m.cache_creation_tokens,
+            m.output_tokens,
+        )
+    }
+
+    /// 150,000 of a 200,000 window in use (0.75): 140,000 read from the cache and 2,000 written
+    /// to it, so 8,000 new. Two such answers fold to twice that, the cache counted once.
+    #[test]
+    fn an_answer_writing_its_context_share_counts_the_cached_part_once() {
+        let m = fold(&[
+            answer("m1", 150_000, 140_000, 2_000, Some(0.75)),
+            answer("m2", 150_000, 140_000, 2_000, Some(0.75)),
+        ]);
+        assert_eq!(counts(&m), (16_000, 280_000, 4_000, 2_000));
+    }
+
+    /// The same counts with no share are Claude-shaped, every part apart (Claude Code, the
+    /// QoderWork family's own stores, and the Qwenwork chats mirrored from opencode, whose input
+    /// is written beside its cache read): read as before.
+    #[test]
+    fn an_answer_without_a_context_share_keeps_its_parts_apart() {
+        let m = fold(&[answer("m1", 150_000, 140_000, 2_000, None)]);
+        assert_eq!(counts(&m), (150_000, 140_000, 2_000, 1_000));
+    }
+
+    /// A share beside an input smaller than its cached parts cannot be a whole prompt: read as
+    /// before rather than below zero. The 1.1.102-hotfix.6 client's zeros stay zeros.
+    #[test]
+    fn a_share_beside_counts_that_cannot_be_a_whole_prompt_changes_nothing() {
+        let m = fold(&[answer("m1", 5_000, 140_000, 2_000, Some(0.025))]);
+        assert_eq!(counts(&m), (5_000, 140_000, 2_000, 1_000));
+        let m = fold(&[answer("m1", 140_500, 140_000, 2_000, Some(0.7))]);
+        assert_eq!(
+            counts(&m),
+            (140_500, 140_000, 2_000, 1_000),
+            "an input that holds the read but not the write too"
+        );
+        let m = fold(&[answer("m1", 0, 0, 0, Some(0.07))]);
+        assert_eq!(counts(&m), (0, 0, 0, 1_000));
+    }
+}
