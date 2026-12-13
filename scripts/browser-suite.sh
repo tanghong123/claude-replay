@@ -11,7 +11,9 @@
 #   binary  a file of claude-replay-browser-tests/tests, without .rs (default: every one)
 #   --jobs  how many run at once (default: all of them)
 #   filter  what follows `--` goes to each binary as cargo test's filters (a case's name); a
-#           binary with no case that matches runs nothing and passes
+#           binary with no case that matches runs nothing and passes, but a run whose filters
+#           match no case in any binary fails: a misspelt or renamed case would pass unseen, and
+#           taskq runs an adopted check without showing its output (#s1046)
 # Chrome is the one the harness picks (`harness::browser_path`). On Linux, where nothing names one,
 # the script names $MDREV_CHROME, where the owner's build box keeps its Chrome for Testing.
 # Logs: target/browser-suite/<binary>.log, and the scratch of a failed case, where the run moved
@@ -141,6 +143,7 @@ trap - INT TERM HUP
 keep_failed
 
 failed=0
+ran=0
 for b in "${bins[@]}"; do
   if ! read -r status secs 2>/dev/null < "$logs/$b.status"; then
     status=1
@@ -148,6 +151,11 @@ for b in "${bins[@]}"; do
   fi
   result=$(grep -E '^test result' "$logs/$b.log" 2>/dev/null | tail -1)
   printf '%-22s exit %s in %4ss  %s\n' "$b" "$status" "$secs" "$result"
+  counts=$(printf '%s\n' "$result" | sed -n -E 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/p')
+  if [ -n "$counts" ]; then
+    read -r npass nfail <<< "$counts"
+    ran=$((ran + npass + nfail))
+  fi
   if [ "$status" -ne 0 ]; then
     failed=1
     # libtest prints "failures:" twice: each failing case's output, then their names.
@@ -166,6 +174,10 @@ for b in "${bins[@]}"; do
 done
 if [ -d "$logs/kept" ]; then
   echo "browser-suite: the failed cases' scratch is in $logs/kept/"
+fi
+if [ "${#filters[@]}" -gt 0 ] && [ "$failed" -eq 0 ] && [ "$ran" -eq 0 ]; then
+  echo "browser-suite: no case matched the filters (${filters[*]}) in ${bins[*]}: nothing ran (a case marked known_red is skipped, and counts as none)" >&2
+  failed=1
 fi
 echo "browser-suite: done at $(date -u +%H:%M:%SZ)"
 exit "$failed"
