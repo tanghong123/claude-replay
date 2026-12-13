@@ -2981,6 +2981,61 @@ fn classic_page_a_filter_set_from_the_end_sideways_names_the_hits_turn_on_the_tu
     scenario_a_filter_set_from_the_end_names_the_hits_turn(&fx, Some((874, 402)));
 }
 
+/// The filter's hold on its hit's turn lasts only while the view stays where the landing left it
+/// (#s1038): set from the session's end, the bar names the hit's turn; the reader's wheel up the
+/// transcript, 600px, past the hold's 1px keep, gives the bar back to the position rule, the last
+/// turn whose prompt starts at or above its line.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_sets_hold_on_its_hits_turn_ends_when_the_reader_scrolls() {
+    let _serial = serial();
+    let fx = bash_in_the_next_to_last_turn_fixture("scenario-filter-turnbar-release-classic", 30);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", None, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    let picked = eval(tab, PICK_BASH_FILTER);
+    let picked: serde_json::Value =
+        serde_json::from_str(picked.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        !picked["id"].as_str().unwrap_or("").is_empty(),
+        "setup: the Bash filter lands a hit ({picked})"
+    );
+    settle();
+    until_engine_quiet(tab);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, FILTER_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let landed = read();
+    let turns = fx.turns as i64;
+    assert_eq!(
+        harness::sticky_turn(tab, Surface::Classic).map(|b| b.0),
+        Some(turns - 1),
+        "setup: the filter's landing holds the bar on its hit's turn ({landed})"
+    );
+    scroll_by(tab, Surface::Classic, -600);
+    settle();
+    until_engine_quiet(tab);
+    let scrolled = read();
+    let bar = harness::sticky_turn(tab, Surface::Classic);
+    assert!(
+        num(&scrolled, "underBars") > 0
+            && num(&scrolled, "underBars") != turns - 1
+            && num(&scrolled, "gap") > 80,
+        "setup: the wheel took the page off its end, a turn other than the hit's at the bar's line \
+         ({scrolled}; before {landed})"
+    );
+    assert_eq!(
+        bar.as_ref().map(|b| b.0),
+        Some(num(&scrolled, "underBars")),
+        "after the reader's wheel up, the bar names {:?}, not the turn at its line, {} ({scrolled}; \
+         before {landed})",
+        bar,
+        num(&scrolled, "underBars")
+    );
+}
+
 /// From the session's end, `phone` (a window size, else a desktop's), the Bash filter set lands its
 /// hit in the next to last turn, and the lit turn bar names that turn; the step back to the hit
 /// before names its own (#s1038).
