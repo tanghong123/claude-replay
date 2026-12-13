@@ -32133,7 +32133,7 @@ fn a_phone_search_with_the_keyboard_up_wraps_past_a_last_hit_under_the_dock() {
         "document.getElementById('transcriptSearchCount').textContent",
     );
     harness::pause("the query to settle", Duration::from_millis(400));
-    let current = "(function(){ var m = document.querySelector('.virtual-window mark.search-mark.current'); if (!m) return 'none'; var d = document.getElementById('phoneDock').getBoundingClientRect(), t = document.querySelector('.transcript'); return JSON.stringify({ text: m.closest('[data-block-index]').textContent.match(/needle \\w+/)[0], under: m.getBoundingClientRect().top >= d.top, end: t.scrollHeight - t.clientHeight - t.scrollTop <= 1 }); })()";
+    let current = "(function(){ var m = document.querySelector('.virtual-window mark.search-mark.current'); if (!m) return 'none'; var d = document.getElementById('phoneDock').getBoundingClientRect(), t = document.querySelector('.transcript'); return JSON.stringify({ text: m.closest('[data-block-index]').textContent.match(/needle \\w+/)[0], under: m.getBoundingClientRect().top >= d.top, end: t.scrollHeight - t.clientHeight - t.scrollTop <= 1, focused: document.activeElement === document.getElementById('transcriptSearchInput') }); })()";
     let step = |want: &str| -> serde_json::Value {
         harness::eval(&tab, "document.getElementById('findNext').click(); 'ok'");
         harness::until(
@@ -32149,9 +32149,13 @@ fn a_phone_search_with_the_keyboard_up_wraps_past_a_last_hit_under_the_dock() {
     };
     step("needle high");
     let low = step("needle low");
+    // Since #s1042 that step also puts the keyboard down (`keyboardHidesLandedHit`), as the
+    // classic page's does (#s996), and the dock goes back to its rest below the hit; the wrap is
+    // still the step rule's, which counted the hit as seen at the end.
     assert!(
-        low["under"] == true && low["end"] == true,
-        "premise: the last hit lands at the view's end, still under the dock: {low}"
+        low["end"] == true && (low["under"] == true || low["focused"] == false),
+        "premise: the last hit lands at the view's end, under the dock or with the keyboard put \
+         down over it: {low}"
     );
     step("needle first");
 }
