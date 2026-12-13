@@ -4221,13 +4221,15 @@
   // way, to the turn of the record its hit is in (#s1039): walk30 left turn 39's last sentence at
   // the page's end under Turn 40. Such a hold is kept by the hit's own record,
   // which is mounted where the turn's header may not be (a hit deep in a tall turn).
-  // The turn it names is found when it is read, walking back from the held record's index to the
-  // nearest turn record (#s1040), never kept: record ids are positional (#165), and a queued
-  // prompt's pickup passes a held id to the next record. That record keeps the landed place, so
-  // the hold stays, where it is exactly as tall as the marker taken out, turn records between
-  // included: "third" 19 lines over "fourth" and turn 12's 13-line card put turn 12's reply where
-  // "fourth" was, and a kept turn named 11 over it. The hold names the turn of the record at its
-  // place.
+  // Every hold also keeps the id of the turn it named (`turn`), and lapses once the held record's
+  // own turn, found by walking back from its index to the nearest turn record, is another
+  // (#s1040): the place check stands in for "the landed record has not moved", and record ids are
+  // positional (#165). A queued prompt's pickup passes a held block id to the next record, and that
+  // record keeps the landed place where it is exactly as tall as the marker taken out, turn records
+  // between included: "third" 19 lines over "fourth" and turn 12's 13-line card put turn 12's reply
+  // where "fourth" was. The hit, "fourth", is still turn 11's and on screen, so naming 12 serves
+  // neither the landing nor the position rule; the hold lapses and `spy`'s own rule decides. The
+  // kept turn is only compared, never named: a turn id a pickup never moves, a block id it can.
   var stepLanded = null;
   function landedTurn() {
     var at = stepLanded;
@@ -4237,7 +4239,7 @@
     var ti = idIndex[at.id];
     if (ti == null) return null;
     while (ti >= 0 && records[ti].turn == null) ti--;
-    return ti >= 0 ? records[ti] : null;
+    return ti >= 0 && records[ti].id === at.turn ? records[ti] : null;
   }
   // Input on the transcript only, as the app shell's (`readerMoves`): here the WINDOW is the
   // transcript's scroller, so input anywhere it scrolls counts (the stream, its margins, the bar
@@ -4317,18 +4319,19 @@
     var rec = records[idIndex[id]];
     var e = document.getElementById(id);
     if (!rec || rec.turn == null || !e) return;
-    stepLanded = { id: id, top: e.getBoundingClientRect().top };
+    stepLanded = { id: id, top: e.getBoundingClientRect().top, turn: id };
     spy();
   }
   // The turn that holds the record `id` landed, now where the move put that record, becomes the
-  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it, found as the bar reads it
-  // (#s1040).
+  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it, kept to be compared with
+  // the held record's turn as the bar reads it (#s1040).
   function holdLandedTurn(id) {
     var ti = idIndex[id];
     if (ti == null) return;
-    var e = document.getElementById(records[ti].id);
-    if (!e) return;
-    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top };
+    var e = document.getElementById(records[ti].id), tk = ti;
+    while (tk >= 0 && records[tk].turn == null) tk--;
+    if (!e || tk < 0) return;
+    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top, turn: records[tk].id };
     spy();
   }
   document.addEventListener("keydown", function (e) {

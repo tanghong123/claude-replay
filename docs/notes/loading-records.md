@@ -11,11 +11,13 @@ after that rewrite the SAME id names a DIFFERENT record — an anchor held acros
 the wrong thing, rather than failing loudly. Anything that assumes the tail only grows (a
 viewport anchor, a height cache, an incremental index) has to survive this.
 The classic page's turn hold (`stepLanded`, #s487, #s1038, #s1039) is one such anchor: it keeps a
-record id and that record's top, and stays only while the record with that id is still at that top.
-A pickup that passes the id to a record across a turn record and still at that top, which a queued
-marker exactly as tall as what lay between can do, used to leave the hold naming the turn it kept.
-So it keeps no turn: `landedTurn` walks back from the held record's index to the nearest turn
-record each time the bar reads it (#s1040).
+record id, that record's top and the turn it names, and stays only while the record with that id is
+still at that top. A pickup can pass the id to a record across a turn record and still at that top:
+a queued marker exactly as tall as what lay between does it. So each time the bar reads the hold,
+`landedTurn` walks back from the held record's index to the nearest turn record, and the hold lapses
+when that is not the turn it kept (#s1040). The kept turn is only compared, never named: the hit
+is still in it, so naming the held record's new turn would serve neither the landing nor the bar's
+position rule, which then decides.
 
 **A tail-first open is the other way the records change** (#314, `design/tail-first-open.md`, the
 owner chose option A): the app shell's first pull asks for the last 512 KB of the committed log
