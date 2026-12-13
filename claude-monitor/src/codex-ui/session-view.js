@@ -455,8 +455,8 @@ const sayFile = item => say(options.onFile, { name: String(item.fileName || item
 let outlineCurrent = null;
 // Whether the Turns pane follows the session (#s207) — declared here for the same reason.
 let turnsFollow = true;
-// The turn a turn step last landed, while the view stays where it landed (#s487, `stepLanded`) —
-// declared here for the same reason: `currentUserUnitIndex` reads it during the first render.
+// The turn a turn step, or the turn holding a search's or a filter's hit (#s1041), last landed,
+// while the view stays where it landed (#s487, `stepLanded`) — declared here for the same reason: `currentUserUnitIndex` reads it during the first render.
 let stepLanded = null;
 // The top bar's ↗ for the transcript (#s433), made further down — declared here for the same reason:
 // the header paints during the first render.
@@ -1379,6 +1379,7 @@ function landHeldJump() {
     if (at >= 0) recordState.match = at;
   }
   if (reveal === "search") { markSearch(); landOnCurrentMark(); }
+  if (reveal === "search" || reveal === "filter") holdLandedTurn(record);
 }
 
 /** The unit that holds record `r`, by its index, or -1. */
@@ -2780,9 +2781,10 @@ function stepSearch(delta) {
     }
     recordState.landed = null;
   }
-  if (!textual) return;
-  markSearch();
-  landOnCurrentMark();
+  if (textual) { markSearch(); landOnCurrentMark(); }
+  // After the step's last move, which ends any hold (`revealElement`), the hit's turn holds the bar
+  // while the view stays there (#s1041): at the session's end the end rule named the last turn.
+  if (recordState.landed != null) holdLandedTurn(recordState.landed);
 }
 /** Whether the record a step last landed still crosses `view` — covered or not: its own row, or its
  *  unit's where its row is not drawn (#s264: a reader who moved within a tall unit has left it). */
@@ -3774,7 +3776,10 @@ function applyToolFilter() {
     recordState.match = target == null ? -1 : indices.indexOf(target);
     recordState.landed = target != null && jumpToRecord(target, "filter") ? target : null;
     recordState.landedAt = performance.now();
+    // As a step's landing holds its hit's turn (#s1041, `holdLandedTurn`).
+    if (recordState.landed != null) holdLandedTurn(recordState.landed);
   } else if (recordState.filterHits) {
+    stepLanded = null; // the filter's hold on its hit's turn goes with it (#s1041)
     const snapshot = recordState.filterSnapshot;
     recordState.filterHits = null; recordState.filterDirect = null; recordState.filterSnapshot = null; recordState.filterMatches = null;
     recordState.match = -1; recordState.landed = null;
@@ -4939,7 +4944,8 @@ for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) document.ad
  *  own landing does: where the end of the session holds the view the click moves nothing, and the
  *  end rule (#199) named the last turn again, so the next `[` landed where the reader already was.
  *  A head step's reveal (`stepHead`) is not one of them: it moves among the rows inside the turns,
- *  and where it moves the view the hold ends by its own test.
+ *  and where it moves the view the hold ends by its own test. A search's or a filter's step, once
+ *  its last move is made, sets it to the turn that holds its hit (`holdLandedTurn`, #s1041).
  *
  *  A search's or a filter's step drops the follow pin wherever it lands (#s762, `pin: "drop"`, as
  *  its refining landing does in `landOnCurrentMark`): the reader asked for that hit, and kept at
@@ -4977,7 +4983,7 @@ function landedTurnIndex() {
     for (const unit of recordState.units) {
       if (unit.type !== "user") continue;
       index++;
-      if (unit.key === at.key) return index;
+      if (unit.key === at.turn) return index;
     }
   }
   // Not cleared here: the bar is also painted mid-transaction, before the placement puts the row
@@ -4996,14 +5002,26 @@ function stepTurn(delta) {
   if (!viewport.jumpToRecord(turns[next].from, "turn", "acquire")) return;
   holdTurn(turns[next]);
 }
-/** The user turn `unit`, now where a move put its row, becomes the current one (`landedTurnIndex`). */
-function holdTurn(unit) {
+/** The user turn `turn`, by default `unit` itself, becomes the current one while `unit`'s row stays
+ *  where a move put it (`landedTurnIndex`). */
+function holdTurn(unit, turn = unit) {
   const row = unit ? unitRow(unit.key) : null;
-  if (!row) return;
-  stepLanded = { session: recordState.session, key: unit.key, top: row.getBoundingClientRect().top - viewport.scroller.getBoundingClientRect().top };
+  if (!row || !turn) return;
+  stepLanded = { session: recordState.session, key: unit.key, top: row.getBoundingClientRect().top - viewport.scroller.getBoundingClientRect().top, turn: turn.key };
   // A landing the bottom clamped moves nothing, so no scroll event repaints the bar or the pane.
   queueTurn(updateTurnBar());
   updateOutlineFocus();
+}
+/** The record `recordIndex` a search's or a filter's step landed holds the turn that holds it, the
+ *  nearest user turn at or above its unit, while that unit's row stays where the step put it
+ *  (#s1041, the classic page's `holdLandedTurn`, #s1038). A hit in the turn before the last, with a
+ *  short last turn below it, lands within the end rule's slack (#199): the end of the session holds
+ *  the view, and the bar named the last turn whatever the step put in sight. */
+function holdLandedTurn(recordIndex) {
+  const units = recordState.units, at = unitAt(recordIndex);
+  let k = at;
+  while (k >= 0 && units[k].type !== "user") k--;
+  if (k >= 0) holdTurn(units[at], units[k]);
 }
 function stepHead(delta) {
   const heads = [...transcript.querySelectorAll("button.renderer-head")].filter(head => head.offsetParent !== null);
