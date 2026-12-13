@@ -5639,6 +5639,234 @@ fn app_shell_steps_back_from_the_end_where_the_turn_before_is_in_view() {
     scenario_turn_back_where_the_turn_before_is_in_view(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a filter's or a search's landing at the session's end names its hit's turn (#s1041) ──
+
+/// Thirty turns whose last two are short, so at the session's end turn 29 is in view. Turn 29 holds
+/// the session's last Bash call (`t-late-bash`) and its last "needle"; earlier hits are far up, the
+/// Bash calls of turns 1, 4, 7 and 10 and a needle in turn 11's answer, and turns 12 to 28 carry
+/// neither.
+fn late_hits_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut session = long_session(10, Shape::default());
+    session += &harness::user("question 10: an early one.", 10);
+    session += &harness::assistant("answer 10: an early needle sits here.", 10);
+    for i in 11..28 {
+        session += &harness::user(
+            &format!(
+                "question {i}: {}",
+                "lorem ipsum dolor sit amet, consectetur. ".repeat(4)
+            ),
+            i,
+        );
+        session += &harness::assistant(
+            &format!(
+                "answer {i}: {}",
+                "sed do eiusmod tempor incididunt ut labore. ".repeat(6)
+            ),
+            i,
+        );
+    }
+    session += &harness::user("question 28: a short one.", 28);
+    session += &harness::tool_open("t-late-bash", 28);
+    session += &harness::tool_result("t-late-bash", 28);
+    session += &harness::assistant("answer 28: the late needle.", 28);
+    session += &harness::user("question 29: a short one.", 29);
+    session += &harness::assistant("answer 29: short.", 29);
+    let path = stores.claude_session(SID, &session);
+    Fixture {
+        base,
+        path,
+        turns: 30,
+    }
+}
+
+/// Where a hit sits in the app shell: `hit` names it, a Bash call by its command's text or the
+/// current search mark. The turn that holds it (`hitTurn`, the `data-turn` of the last turn element
+/// at or before it), its rect against the transcript's top (`top`, `bottom`), how far the
+/// transcript is from its end (`gap`), and whether the turn bar is lit.
+fn shell_hit(tab: &headless_chrome::Tab, hit: &str) -> serde_json::Value {
+    let find = if hit == "mark" {
+        "document.querySelector('mark.search-mark.current')".to_string()
+    } else {
+        format!("[...document.querySelectorAll('.renderer-turn[data-tool-name=\"Bash\"]')].find(function (t) {{ return (t.textContent || '').indexOf({hit:?}) >= 0; }})")
+    };
+    serde_json::from_str(
+        eval(
+            tab,
+            &format!("(function(){{ var el = {find}; if (!el) return JSON.stringify({{ hit: false }}); var s = document.querySelector('.transcript'), v = s.getBoundingClientRect(), turn = null; document.querySelectorAll('.virtual-window [data-turn]').forEach(function (t) {{ if (t === el || (t.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) turn = +t.dataset.turn; }}); var r = el.getBoundingClientRect(); return JSON.stringify({{ hit: true, hitTurn: turn, top: Math.round(r.top - v.top), bottom: Math.round(r.bottom - v.top), gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), lit: document.getElementById('turnStickyBar').classList.contains('on') }}); }})()"),
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap_or_default()
+}
+
+/// After a landing: the hit (`shell_hit`), and the turn the bar and the turn list name, as the
+/// landing left them and a second later.
+fn landed_and_named(
+    tab: &headless_chrome::Tab,
+    hit: &str,
+    readings: &mut Vec<serde_json::Value>,
+) -> (serde_json::Value, [Option<i64>; 4]) {
+    settle();
+    until_engine_quiet(tab);
+    let landed = shell_hit(tab, hit);
+    let first = named_turn(tab, Surface::AppShell);
+    harness::pause("the reader rests", Duration::from_secs(1));
+    let later = named_turn(tab, Surface::AppShell);
+    readings
+        .push(serde_json::json!({ "hit": hit, "landed": landed, "first": first, "later": later }));
+    let named = names_both(&first, &later);
+    (landed, named)
+}
+
+/// #s1041: the app shell's turn bar names the last turn within 80px of the transcript's end (#199,
+/// the classic page's #89), as the classic page's did over a filter's landing (#s1038) and a
+/// search's step (#s1039). From the end, the Bash filter lands the session's last Bash call, in turn
+/// 29 with only the short turn 30 below it, so the end holds the view: the bar and the turn list
+/// name 29. The step back lands turn 10's call, far up, and names 10; the step forward lands turn
+/// 29's call again and names 29 again.
+fn scenario_shell_filter_from_the_end_names_the_hits_turn(
+    tab: &headless_chrome::Tab,
+    fx: &Fixture,
+) {
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        eval(tab, "(function(){ var it = document.querySelector('.tool-type-option[data-tool-filter=\"Bash\"]'); if (!it) { document.getElementById('filterTranscriptBtn').click(); it = document.querySelector('.tool-type-option[data-tool-filter=\"Bash\"]'); } if (!it) return 'no item'; it.click(); return 'selected'; })()"),
+        "selected",
+        "setup: the Bash tool can be selected in the filter"
+    );
+    let (landed, named) = landed_and_named(tab, "echo t-late-bash", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 80
+            && landed["lit"] == true,
+        "setup: from the end the filter lands turn {late}'s Bash call within the end rule's 80px of \
+         the end, the bar lit: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the filter set from the end landed turn {late}'s Bash call at {}..{}, {}px from the end, \
+         and the bar and the turn list name turn {late}, not the last turn: {readings:?}",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "gap")
+    );
+    eval(tab, "document.getElementById('findPrev').click(); 'ok'");
+    let (back, named) = landed_and_named(tab, "echo t9", &mut readings);
+    assert!(
+        back["hit"] == true && num(&back, "hitTurn") == 10 && num(&back, "gap") > 80,
+        "setup: the step back lands turn 10's Bash call, away from the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(10); 4],
+        "the step back names turn 10: {readings:?}"
+    );
+    eval(tab, "document.getElementById('findNext').click(); 'ok'");
+    let (again, named) = landed_and_named(tab, "echo t-late-bash", &mut readings);
+    assert!(
+        again["hit"] == true && num(&again, "hitTurn") == late && num(&again, "gap") <= 80,
+        "setup: the step forward lands turn {late}'s Bash call again, at the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the step forward onto turn {late}'s Bash call at the end names turn {late}: {readings:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-filter-turnbar-app");
+    let page = open(Surface::AppShell, &fx, 3993);
+    scenario_shell_filter_from_the_end_names_the_hits_turn(&page.tab, &fx);
+}
+
+/// #s1041, the search's twin: from the end, the first step for "needle" lands turn 29's needle
+/// with only the short turn 30 below it, and the bar and the turn list name 29. The step back lands
+/// turn 11's needle and names 11; the step forward lands turn 29's again and names 29 again.
+fn scenario_shell_search_step_at_the_end_names_the_hits_turn(
+    tab: &headless_chrome::Tab,
+    fx: &Fixture,
+) {
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 11's and turn {late}'s"
+    );
+    let text = "(document.querySelector('mark.search-mark.current') || {}).parentElement ? document.querySelector('mark.search-mark.current').parentElement.textContent : ''";
+    harness::search_next(tab, surface);
+    let (landed, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 80
+            && landed["lit"] == true,
+        "setup: from the end the first step lands turn {late}'s needle within the end rule's 80px of \
+         the end, the bar lit ({}): {readings:?}",
+        eval(tab, text)
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the search step from the end landed turn {late}'s needle at {}..{}, {}px from the end, and \
+         the bar and the turn list name turn {late}, not the last turn: {readings:?}",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "gap")
+    );
+    eval(tab, "document.getElementById('findPrev').click(); 'ok'");
+    let (back, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        back["hit"] == true && num(&back, "hitTurn") == 11 && num(&back, "gap") > 80,
+        "setup: the step back lands turn 11's needle, away from the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(11); 4],
+        "the step back names turn 11: {readings:?}"
+    );
+    eval(tab, "document.getElementById('findNext').click(); 'ok'");
+    let (again, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        again["hit"] == true && num(&again, "hitTurn") == late && num(&again, "gap") <= 80,
+        "setup: the step forward lands turn {late}'s needle again, at the end: {readings:?}"
+    );
+    assert_eq!(
+        named,
+        [Some(late); 4],
+        "the step forward onto turn {late}'s needle at the end names turn {late}: {readings:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-search-turnbar-app");
+    let page = open(Surface::AppShell, &fx, 3994);
+    scenario_shell_search_step_at_the_end_names_the_hits_turn(&page.tab, &fx);
+}
+
 // ── scenario: `[` and `]` from inside a turn go by the turn the bar names (#s487) ───────────
 
 /// The reader is inside turn K: its header has scrolled above the landing line and the bar names
