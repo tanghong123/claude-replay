@@ -2815,6 +2815,28 @@ fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_land
     );
 }
 
+/// Pick the Bash filter in the tool menu from wherever the page is, and name the hit the filter
+/// lands on (`{ id, had }`: `had` says whether any Bash call was mounted before the pick).
+const PICK_BASH_FILTER: &str = "(function(){ var had = [...document.querySelectorAll('#stream .fold[data-tool=\"Bash\"]')].some(function (f) { return f.getBoundingClientRect().height > 0; }); var b = document.getElementById('btn-tools'); if (b) b.click(); var it = document.querySelector('.tool-item[data-label=\"Bash\"]'); if (!it) return JSON.stringify({ item: false }); it.click(); var h = document.querySelector('#stream .fold-h.filter-cur'), e = h && h.parentElement; return JSON.stringify({ id: e && e.id ? e.id : '', had: had }); })()";
+
+/// Held sideways as a Home Screen app with the keyboard up, the Bash filter set from the session's
+/// end lands its first hit in sight (#s1036). Setting the filter shrinks the page and moves its
+/// scroll before `goToId` runs, so the band `goToId` reads before its own jump is already stale: in
+/// walk28 on an iPhone 17 Pro the page went from 14277 to 4004px, the hit sat at 3719 with the page
+/// at 0, and the placement asked for −6599, clamped to the top. The Bash calls lie in the first
+/// twelve turns, sixty exchanges above the end.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-filter-band-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        PICK_BASH_FILTER,
+        "the Bash filter",
+    );
+}
+
 /// The app shell's twin of the #s1000 case (#s1001): with the keyboard up the find pill rides it,
 /// and a step onto a hit mounted under the pill or the keyboard lifts it above the pill
 /// (`searchFloor`). The keyboard is a shadowed `visualViewport.height` of 376px (an iPhone 17 Pro
