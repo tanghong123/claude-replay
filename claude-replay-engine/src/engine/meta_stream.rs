@@ -623,7 +623,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v134: #s993 — a Claude call carries its time (`ToolExecution::duration`), read from its
 /// record's timestamp and its result record's (`Shaping::time_call`). A v133 fold holds no time on
 /// any Claude call.
-pub const FOLD_VERSION: u16 = 134;
+///
+/// v135: #s1047 — an answer whose usage carries `context_usage_ratio` (the Qoder CLI, 1.1.102 on)
+/// counts `input_tokens` as the whole prompt: its new input is that less the cache read and the
+/// cache write. A v134 fold counts the cached part twice, once as input and once as a cache read.
+pub const FOLD_VERSION: u16 = 135;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

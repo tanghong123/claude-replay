@@ -1017,7 +1017,7 @@ fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
         n.unwrap_or(0)
     };
     let cache_creation = count(usage.get("cache_creation_input_tokens"));
-    let tokens = TokenCounts {
+    let mut tokens = TokenCounts {
         input: count(usage.get("input_tokens")),
         cache_creation,
         cache_read: count(usage.get("cache_read_input_tokens")),
@@ -1030,6 +1030,20 @@ fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
         .min(cache_creation),
         ..Default::default()
     };
+    // #s1047: a usage object that carries the context share (`context_usage_ratio`, the Qoder CLI's
+    // from 1.1.102) reports `input_tokens` as the whole prompt, the cached part inside it, as
+    // Codex's input holds its cached input. agent-metrics measured it on 675 answers of 4 sessions
+    // (its #s2248): input never below the cache read, and input over the ratio exactly the
+    // 200,000-token window. So the new input is what is left once both cached parts are taken out.
+    // The cache write is taken out too: a whole prompt holds it, though no answer with a non-zero
+    // write was seen. Counts that cannot be a whole prompt (an input below its cached parts) are
+    // read apart as before, and so is every usage without the key: Claude Code's, the QoderWork
+    // family's own stores', and the Qwenwork chats mirrored from opencode, whose input is written
+    // beside its cache read.
+    let cached = tokens.cache_read + tokens.cache_creation;
+    if usage.get(USAGE_CONTEXT_RATIO).is_some_and(Value::is_number) && tokens.input >= cached {
+        tokens.input -= cached;
+    }
     read.then_some(tokens)
 }
 

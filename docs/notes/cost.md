@@ -12,6 +12,22 @@ pricing page's Data residency pricing section). The Claude fold keeps such an an
 left out on purpose (`every_claude_id_in_the_catalog_is_decided`), so a new model's row decides
 it; another region stays news.
 
+**A Qoder CLI answer's `input_tokens` is the whole prompt** (#s1047, from agent-metrics' #s2252):
+its cached part is inside it, as Codex's `input_tokens` holds `cached_input_tokens`. agent-metrics
+measured it on 675 answers of 4 sessions from clients after 1.1.102-hotfix.6 (whose four counts are
+all 0, #s950): input was never below the cache read, and input over `context_usage_ratio` was
+exactly the 200,000-token window. Claude's `usage_tokens` read the parts apart, so a cached read
+counted twice, once as input; Qoder token totals there came out about 1.91 times too high. The fold
+now takes both cached parts out of the input of any usage object that carries
+`context_usage_ratio`, the key the Qoder CLI writes from 1.1.102, where the input holds them.
+Every usage without the key reads as before: Claude Code's, the QoderWork family's own stores', and
+the Qwenwork chats mirrored from opencode, whose input is written beside its cache read (agent-metrics
+#s1830 measured 85,469 input against 2,099,712 read). Not measured, because none of Hong's boxes holds
+an answer from such a client (denali's 26 are all hotfix.6 zeros): whether the cache write is inside
+the input as well. It is taken out on the reasoning that a whole prompt holds it, and an input too
+small to hold both parts is read apart as before. The cases are `inclusive_input_tests` in
+`agents/claude/metrics.rs`.
+
 **A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
 (#s860): both clients compute the four counts per answer — input, output, cache read, cache
 creation — and write them only into their own log segments (Qwenwork 813
