@@ -3179,6 +3179,14 @@
     vw.jumpTo({ index: ti, top: GOTO_Y }, { dirtyFrom: ti, intent: true, pin: pin });
     var target = document.getElementById(id);
     if (target) goTo(target, true, false, pin, band);
+    // With the search field's keyboard up, the keyboard goes down where the target would not show,
+    // by the rule a search step follows and with the same band (#s1037, the maintainer's option
+    // (a)). In walk28 on an iPhone 17 Pro held sideways as a Home Screen app,
+    // the keyboard left 126px and a turn chosen in the side list landed at 120: 6px of it above
+    // the keyboard. Every caller goes through here: a turn in the side list, the lit turn bar, the
+    // turn step, the filter (set and stepped) and a deep link. Off iOS, with no keyboard up or with
+    // the field not focused, nothing changes.
+    if (target) keyboardDownIfHidden(target, band);
     // A landing at (nearly) the same y fires no scroll event — refresh the scrollspy explicitly.
     updateView();
     spy();
@@ -3919,7 +3927,7 @@
   // made inside `goTo`, so the rect read after it is where the hit rests. The band is the one the
   // step read before its writes (`goTo`'s `band`, #s1027): read after a jump, iOS can still have the
   // bar where the page had it. The app shell's Return does the same where no line shows above its
-  // find pill (`noLineAboveFindPill`).
+  // find pill (`noLineAboveFindPill`). `goToId` follows the same rule for its target (#s1037).
   function keyboardDownIfHidden(m, band) {
     var vv = window.visualViewport;
     if (!vv || Math.abs(vv.scale - 1) >= 0.01 || vv.height >= window.innerHeight) return;

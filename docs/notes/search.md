@@ -102,7 +102,12 @@ list, the lit turn bar, the turn step, the filter's step and a deep link
 turn bar twin). Setting a filter shrinks the page and moves its scroll before `goToId` runs, so it
 reads the band before its first write and hands it to `goToId` (#s1036; walk28 from the session's
 end: 14277 to 4004px, the first hit asked for −6599 and sat at 3719,
-`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). The app shell's
+`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). With the
+search field focused, `goToId` puts the keyboard down where its target would not show,
+by a search step's rule and the band it read first (#s1037, the maintainer's option (a)): held
+sideways as a Home Screen app, its target landed at 120 with 6px above the keyboard's 126px
+(`classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_puts_the_keyboard_down`,
+its lit turn bar and filter twins; upright, where the line shows, the keyboard stays). The app shell's
 step lands above its find pill, which rides the keyboard
 (`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
 
