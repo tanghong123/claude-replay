@@ -2131,6 +2131,143 @@ fn classic_page_a_phone_search_step_puts_the_keyboard_down_for_a_hit_hidden_at_t
     );
 }
 
+/// The app shell's current search mark, the phone's dock (`#phoneDock`, where the find pill rides
+/// the keyboard) and the find pill itself (`.header-searchbox`), the transcript's top and its
+/// distance from its end (`gap`), the visual viewport's height and whether the search field holds
+/// the focus. Rects are the window's.
+const SHELL_PHONE_MARK: &str = "(function(){ var m = document.querySelector('.virtual-window mark.search-mark.current'), s = document.querySelector('.sv-session-main>.transcript'), t = s.getBoundingClientRect(), d = document.getElementById('phoneDock').getBoundingClientRect(), p = document.querySelector('.header-searchbox').getBoundingClientRect(), r = m ? m.getBoundingClientRect() : null; return JSON.stringify({ text: m ? (m.closest('[data-block-index]').textContent.match(/needle \\w+/) || [''])[0] : '', top: r ? Math.round(r.top) : null, bottom: r ? Math.round(r.bottom) : null, dockTop: Math.round(d.top), dockBottom: Math.round(d.bottom), pillTop: Math.round(p.top), pillBottom: Math.round(p.bottom), view: Math.round(t.top), viewBottom: Math.round(t.bottom), gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), visible: Math.round(visualViewport.height), inner: innerHeight, focused: document.activeElement === document.getElementById('transcriptSearchInput') }); })()";
+
+/// Return in the app shell's search field, as the reader steps from the keyboard (walk31's step).
+const SHELL_SEARCH_RETURN: &str = "(function(){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 'ok'; })()";
+
+/// From the session's end on a phone of `w`×`h` with the keyboard leaving `kb` px (a shadowed
+/// `visualViewport.height`), the app shell's first search step from the keyboard lands the hit in
+/// the session's last lines ("needle omega"), which no landing can lift above the find pill riding
+/// the keyboard: the page is at its end. The hit is in sight, above the pill and the keyboard, or
+/// the step put the keyboard down, as the classic page's does there (#s996, the owner's choice on
+/// #s999). Then, the field focused again, the step onto the first hit, mid-page, lifts it above the
+/// pill and keeps the keyboard up (#s1001).
+fn scenario_shell_phone_search_step_at_the_end_shows_its_hit(tab: &headless_chrome::Tab, kb: i64) {
+    let surface = Surface::AppShell;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    let at = eval(tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()");
+    let at: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+    assert_eq!(at.len(), 2, "setup: the search box's centre: {at:?}");
+    tab.click_point(headless_chrome::browser::tab::point::Point { x: at[0], y: at[1] })
+        .expect("a tap on the search box");
+    harness::until(
+        tab,
+        "document.querySelector('.header-searchbox').classList.contains('phone-open') && document.activeElement === document.getElementById('transcriptSearchInput')",
+        "a tap on the search to open the find pill with the field focused",
+        Duration::from_secs(5),
+        "document.querySelector('.header-searchbox').className",
+    );
+    eval(tab, &format!("(function(){{ Object.defineProperty(visualViewport, 'height', {{ configurable: true, get: function () {{ return {kb}; }} }}); visualViewport.dispatchEvent(new Event('resize')); return 'ok'; }})()"));
+    harness::until(
+        tab,
+        &format!("(function(){{ var d = document.getElementById('phoneDock').getBoundingClientRect(); return Math.abs(d.bottom - ({kb} - 8)) <= 1; }})()"),
+        "the find pill resting just above the keyboard",
+        Duration::from_secs(5),
+        "document.getElementById('phoneDock').getBoundingClientRect().bottom",
+    );
+    eval(tab, "(function(){ var b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()");
+    harness::until(
+        tab,
+        "/^3\\b/.test(document.getElementById('transcriptSearchCount').textContent)",
+        "the query to count its three hits",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    settle();
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, SHELL_PHONE_MARK).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let mut readings = vec![read()];
+    eval(tab, SHELL_SEARCH_RETURN);
+    settle();
+    until_engine_quiet(tab);
+    settle();
+    let landed = read();
+    readings.push(landed.clone());
+    assert!(
+        landed["text"] == "needle omega" && num(&landed, "gap") <= 1,
+        "setup: from the end the first step lands \"needle omega\" with the transcript at its end: \
+         {readings:?}"
+    );
+    let in_sight = num(&landed, "top") >= num(&landed, "view")
+        && num(&landed, "bottom") <= num(&landed, "dockTop")
+        && (landed["focused"] == false || num(&landed, "bottom") <= num(&landed, "visible"));
+    assert!(
+        in_sight && (landed["focused"] == false || num(&landed, "bottom") <= num(&landed, "pillTop")),
+        "the step from the end landed \"needle omega\" at {}..{}, under the find pill ({}..{}) riding \
+         the keyboard that leaves {kb}px, with the field still focused ({}): {readings:?}",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "pillTop"),
+        num(&landed, "pillBottom"),
+        landed["focused"]
+    );
+    // Mid-page the keyboard stays where a line shows above the pill (upright): the field focused
+    // again, the step wraps to the first hit and lifts it above the pill. Held sideways no line
+    // shows there, and Return puts the keyboard down everywhere (#s287).
+    if kb < 300 {
+        return;
+    }
+    eval(
+        tab,
+        "(function(){ document.getElementById('transcriptSearchInput').focus(); return 'ok'; })()",
+    );
+    harness::until(
+        tab,
+        &format!("(function(){{ var d = document.getElementById('phoneDock').getBoundingClientRect(); return document.activeElement === document.getElementById('transcriptSearchInput') && Math.abs(d.bottom - ({kb} - 8)) <= 1; }})()"),
+        "the field focused again, the find pill above the keyboard",
+        Duration::from_secs(5),
+        "document.getElementById('phoneDock').getBoundingClientRect().bottom",
+    );
+    eval(tab, SHELL_SEARCH_RETURN);
+    settle();
+    until_engine_quiet(tab);
+    settle();
+    let alpha = read();
+    readings.push(alpha.clone());
+    assert!(
+        alpha["text"] == "needle alpha"
+            && num(&alpha, "top") >= num(&alpha, "view")
+            && num(&alpha, "bottom") <= num(&alpha, "pillTop")
+            && alpha["focused"] == true,
+        "mid-page the step lands \"needle alpha\" above the find pill and keeps the keyboard up: \
+         {readings:?}"
+    );
+}
+
+/// #s1042: walk31 on an iPhone 17 Pro, the app shell upright in Safari (714px of page) with the
+/// keyboard up (376px left): a step from the end landed the hit at 360..381 of the transcript, gap
+/// 0, under the floating find pill and Safari's address chip, and the field kept the keyboard.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_search_step_at_the_end_upright_shows_its_hit() {
+    let _serial = serial();
+    let fx = keyboard_search_end_fixture("scenario-search-keyboard-end-app");
+    let page = open_page_as(Surface::AppShell, &fx, 3996, "", Some((402, 714)), false);
+    watch_for_settle(&page.tab);
+    scenario_shell_phone_search_step_at_the_end_shows_its_hit(&page.tab, 376);
+}
+
+/// Its twin held sideways as a Home Screen app (874×402, the keyboard leaving 126px), where Return
+/// already puts the keyboard down when no line shows above the pill (#s287, `noLineAboveFindPill`).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_search_step_at_the_end_sideways_shows_its_hit() {
+    let _serial = serial();
+    let fx = keyboard_search_end_fixture("scenario-search-keyboard-end-sideways-app");
+    let page = open_page_as(Surface::AppShell, &fx, 3997, "", Some((874, 402)), false);
+    watch_for_settle(&page.tab);
+    scenario_shell_phone_search_step_at_the_end_shows_its_hit(&page.tab, 126);
+}
+
 // ── scenario: a search step judges and lands inside the visible band (#s1001) ─────────────────
 //
 // The visible band is the part of the window the reader sees, in rect coordinates: from the top
