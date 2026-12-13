@@ -2542,13 +2542,7 @@ fn classic_page_a_search_step_from_the_end_sideways_as_a_home_screen_app_lands_i
         "setup: the page at its end ({at_end} from it) with \"needle alpha\"'s record not mounted \
          ({before})"
     );
-    // The stand-in: the top bar's box keeps the offset the page last heard a scroll at while a
-    // script scrolls it, as iOS's seemed to in walk24. The page hears a scroll after the script's
-    // task, so the lag lasts the whole step.
-    eval(
-        tab,
-        "(function(){ var bar = document.getElementById('topbar'), s = document.scrollingElement || document.documentElement, real = Element.prototype.getBoundingClientRect; window.__barAt = s.scrollTop; window.__barLag = 0; window.addEventListener('scroll', function () { window.__barAt = s.scrollTop; }, true); bar.getBoundingClientRect = function () { var r = real.call(bar), d = window.__barAt - s.scrollTop; if (Math.abs(d) > Math.abs(window.__barLag)) window.__barLag = Math.round(d); return new DOMRect(r.x, r.y + d, r.width, r.height); }; return 'ok'; })()",
-    );
+    lag_top_bar_behind_script_scrolls(tab);
     harness::search_next(tab, Surface::Classic);
     settle();
     let landed = band_hit(tab, "cur");
@@ -2582,6 +2576,22 @@ fn classic_page_a_search_step_from_the_end_sideways_as_a_home_screen_app_lands_i
         landed["focused"], false,
         "the step left the keyboard up over a band the bars leave no line in ({landed})"
     );
+    assert_top_bar_lags(tab);
+}
+
+/// The stand-in for iOS's lag (#s1027, #s1034): the top bar's box keeps the offset the page last
+/// heard a scroll at while a script scrolls it, as iOS's did in walk24 and walk27. The page hears a
+/// scroll after the script's task, so the lag lasts the whole move. `window.__barLag` keeps the
+/// most it lagged.
+fn lag_top_bar_behind_script_scrolls(tab: &headless_chrome::Tab) {
+    eval(
+        tab,
+        "(function(){ var bar = document.getElementById('topbar'), s = document.scrollingElement || document.documentElement, real = Element.prototype.getBoundingClientRect; window.__barAt = s.scrollTop; window.__barLag = 0; window.addEventListener('scroll', function () { window.__barAt = s.scrollTop; }, true); bar.getBoundingClientRect = function () { var r = real.call(bar), d = window.__barAt - s.scrollTop; if (Math.abs(d) > Math.abs(window.__barLag)) window.__barLag = Math.round(d); return new DOMRect(r.x, r.y + d, r.width, r.height); }; return 'ok'; })()",
+    );
+}
+
+/// Setup check for `lag_top_bar_behind_script_scrolls`: the bar's box lags a script scroll.
+fn assert_top_bar_lags(tab: &headless_chrome::Tab) {
     let lag = eval(
         tab,
         "(function(){ var s = document.scrollingElement || document.documentElement, at = s.scrollTop; s.scrollTop = at + 1000; var t = document.getElementById('topbar').getBoundingClientRect().top; s.scrollTop = at; return Math.round(t); })()",
@@ -2589,6 +2599,115 @@ fn classic_page_a_search_step_from_the_end_sideways_as_a_home_screen_app_lands_i
     assert!(
         lag.as_i64().unwrap_or(0) < -900,
         "setup: the stand-in lags the bar's box behind a script scroll ({lag} after 1000px down)"
+    );
+}
+
+/// Twelve turns, then one whose answer runs to `answers` records: from the session's end the lit
+/// turn bar names it, and its prompt lies thousands of pixels above the window.
+fn long_last_turn_fixture(name: &str, answers: u64) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let mut at = 31 + 2 * answers;
+    transcript += &user_at("the long turn", &now_minus(at + 1));
+    for k in 0..answers {
+        transcript += &assistant_at(
+            &format!("part {k}: {}", "plain words in the long turn. ".repeat(6)),
+            &now_minus(at),
+        );
+        at -= 2;
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// From the session's end, held sideways as a Home Screen app with the keyboard up and the top
+/// bar's box lagging a script scroll, `click` (JS returning `{ id, had, above }`: the record it
+/// jumps to, whether that was mounted, and if so its top) runs a `goToId` jump far up the page, to
+/// an unmounted record or one thousands of pixels above, which must land it below the bars inside
+/// the window (#s1034).
+fn scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+    fx: &Fixture,
+    click: &str,
+    what: &str,
+) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", Some((874, 402)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 126, 0);
+    settle();
+    let at_end = eval(
+        tab,
+        "(function(){ var s = document.scrollingElement || document.documentElement; var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return Math.round(end - s.scrollTop); })()",
+    );
+    assert!(
+        at_end.as_i64().unwrap_or(-1) <= 1,
+        "setup: the page opens at its end ({at_end} from it)"
+    );
+    lag_top_bar_behind_script_scrolls(tab);
+    let clicked = eval(tab, click);
+    let clicked: serde_json::Value =
+        serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
+    let id = clicked["id"].as_str().unwrap_or("").to_string();
+    assert!(
+        !id.is_empty() && (clicked["had"] == false || num(&clicked, "above") < -2000),
+        "setup: {what} jumps from the end to a record the page had not mounted there, or one over \
+         2000px above the window ({clicked})"
+    );
+    settle();
+    const JS: &str = "(function(){ var e = document.getElementById(__ID__), s = document.scrollingElement || document.documentElement, b = document.getElementById('topbar').getBoundingClientRect(), t = document.getElementById('stickybar'), tr = t.getBoundingClientRect(); var page = { mounted: !!e, page: Math.round(s.scrollTop), height: s.scrollHeight, barLag: window.__barLag }; if (!e) return JSON.stringify(page); var r = e.getBoundingClientRect(); page.top = Math.round(r.top); page.bottom = Math.round(r.bottom); page.bars = Math.round(Math.max(b.bottom, t.classList.contains('on') && tr.height > 0 ? tr.bottom : 0)); page.inner = innerHeight; return JSON.stringify(page); })()";
+    let landed = eval(tab, &JS.replace("__ID__", &format!("{id:?}")));
+    let landed: serde_json::Value =
+        serde_json::from_str(landed.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["top"].is_i64()
+            && num(&landed, "top") >= num(&landed, "bars")
+            && num(&landed, "bottom") <= num(&landed, "inner"),
+        "from the end {what} left its target out of sight: at {}..{}, the bars' bottom {}, the \
+         window {} tall ({landed})",
+        num(&landed, "top"),
+        num(&landed, "bottom"),
+        num(&landed, "bars"),
+        num(&landed, "inner")
+    );
+    assert_top_bar_lags(tab);
+}
+
+/// Held sideways as a Home Screen app with the keyboard up, a turn chosen in the side list from the
+/// session's end lands in sight (#s1034). `goToId` jumps to the record first and read the band
+/// after the jump, as #s1027's search step did: in walk27 on an iPhone 17 Pro a turn chosen there
+/// asked for a placement of −1877, clamped to the page's top, and the same walk read the fixed top
+/// bar's box at 9751.7 after a 9800px script scroll, in the same task and the next frame, and at 0
+/// only after 100ms. The stand-in lags the bar's box until the page hears the scroll.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_sidebar_turn_from_the_end_sideways_as_a_home_screen_app_lands_in_sight() {
+    let _serial = serial();
+    let fx = keyboard_search_fixture_after("scenario-goto-band-sidebar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var items = [...document.querySelectorAll('#turnlist .side-item')], si = items.find(function (x) { return x.textContent.indexOf('the first one') >= 0; }) || items[12]; if (!si) return '{}'; var id = si.dataset.t, had = !!document.getElementById(id); si.click(); return JSON.stringify({ id: id, had: had }); })()",
+        "a turn chosen in the side list",
+    );
+}
+
+/// The lit turn bar's twin (#s1034): from the session's end, a press on the turn bar jumps to the
+/// last turn's prompt, thousands of pixels up. In walk27 it landed 1748px down, outside the 126px
+/// the keyboard leaves.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_lit_turn_bar_from_the_end_sideways_as_a_home_screen_app_lands_in_sight() {
+    let _serial = serial();
+    let fx = long_last_turn_fixture("scenario-goto-band-turnbar-classic", 60);
+    scenario_a_jump_from_the_end_with_the_bar_lagging_lands_in_sight(
+        &fx,
+        "(function(){ var t = document.getElementById('stickybar'), a = document.querySelector('#turnlist .side-item.active'); if (!t.classList.contains('on') || !a) return JSON.stringify({ on: t.classList.contains('on') }); var id = a.dataset.t, e = document.getElementById(id), above = e ? Math.round(e.getBoundingClientRect().top) : null; t.click(); return JSON.stringify({ id: id, had: !!e, above: above }); })()",
+        "the lit turn bar",
     );
 }
 
