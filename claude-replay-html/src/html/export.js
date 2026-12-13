@@ -2125,6 +2125,7 @@
     }
     filter = sel;
     if (!sel) {
+      stepLanded = null; // the filter's hold on its hit's turn goes with it (#s1038, `holdLandedTurn`)
       setFilterCur(null);
       // Re-anchor to CONTENT, not the absolute offset: while filtered most records are
       // hidden, so the document is much shorter and scrollY means something different.
