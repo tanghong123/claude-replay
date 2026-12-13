@@ -5867,6 +5867,59 @@ fn app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar() {
     scenario_shell_search_step_at_the_end_names_the_hits_turn(&page.tab, &fx);
 }
 
+/// #s1041: the search step's hold on its hit's turn lasts only until the reader moves. At the
+/// session's end the step lands turn 29's needle with the transcript at its end, and the bar names
+/// 29; the reader's wheel DOWN on the transcript moves nothing there, so the hold's 1px keep cannot
+/// see it end, and only the reader's input (`readerMoves`) lets go: the bar names the last turn
+/// again, by the end rule (#199).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels() {
+    let _serial = serial();
+    let fx = late_hits_fixture("scenario-search-turnbar-release-app");
+    let page = open(Surface::AppShell, &fx, 3995);
+    let tab = &page.tab;
+    let surface = Surface::AppShell;
+    let late = fx.turns as i64 - 1;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the jump to the end");
+    settle();
+    until_engine_quiet(tab);
+    let mut readings = vec![named_turn(tab, surface)];
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "setup: two needles, turn 11's and turn {late}'s"
+    );
+    harness::search_next(tab, surface);
+    let (landed, named) = landed_and_named(tab, "mark", &mut readings);
+    assert!(
+        landed["hit"] == true
+            && num(&landed, "hitTurn") == late
+            && num(&landed, "gap") <= 2
+            && named == [Some(late); 4],
+        "setup: from the end the step lands turn {late}'s needle at the transcript's end and the \
+         bar and the turn list hold turn {late}: {readings:?}"
+    );
+    scroll_by(tab, surface, 600);
+    settle();
+    until_engine_quiet(tab);
+    let wheeled = shell_hit(tab, "mark");
+    let now = named_turn(tab, surface);
+    readings.push(serde_json::json!({ "wheeled": wheeled, "named": now }));
+    assert!(
+        num(&wheeled, "gap") <= 2 && num(&wheeled, "top") == num(&landed, "top"),
+        "setup: at the end the wheel down moved nothing: {readings:?}"
+    );
+    assert_eq!(
+        (now["bar"].as_i64(), now["pane"].as_i64()),
+        (Some(fx.turns as i64), Some(fx.turns as i64)),
+        "after the reader's wheel on the transcript, the bar and the turn list name the last turn, \
+         {}, by the end rule, not the hit's turn {late}: {readings:?}",
+        fx.turns
+    );
+}
+
 // ── scenario: `[` and `]` from inside a turn go by the turn the bar names (#s487) ───────────
 
 /// The reader is inside turn K: its header has scrolled above the landing line and the bar names
