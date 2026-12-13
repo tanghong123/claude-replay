@@ -98,6 +98,13 @@ the band holds no line, as Safari held sideways leaves 16px (#s1001,
 `classic_page_a_phone_held_sideways_puts_the_keyboard_down_where_no_hit_fits_above_it`), and as
 the Home Screen app, whose 126px the top bar and the lit turn bar leave about 17px of (#s1017,
 `classic_page_a_phone_held_sideways_as_a_home_screen_app_puts_the_keyboard_down_under_the_lit_turn_bar`).
+The app shell's search step does the same at the transcript's end (#s1042, `keyboardHidesLandedHit`):
+the transcript keeps its height under the keyboard, so its last lines lie under the riding find pill
+and the keyboard, and a step there counted its hit as seen and moved nothing. walk31 upright in
+Safari, 376px of 714 left: the hit at 411..432 under the pill and the address chip, the keyboard
+still up. Where the hit's mark sits below the pill at the end, the step blurs the field, and the
+dock goes back to its rest below the hit
+(`app_shell_a_phone_search_step_at_the_end_upright_shows_its_hit` and its sideways twin).
 An Enter that commits an input method's
 composition does not search.
 The transcript's foot is padded by the dock's static height
