@@ -19705,8 +19705,9 @@ fn the_app_shell_marks_a_failed_turn_as_a_failure_not_a_new_result() {
     // count. That count is worked out from the page's OWN rows (`needsPerson`), so it reads 1 only
     // once the page's last poll carried the failed verdict, on the old code as on the new: the
     // monitor's answer alone can be ahead of the page, whose tree then still draws the mark of
-    // the verdict before. Read after two frames, so the tree that poll wrote is the one read.
-    let read = "new Promise(function (k) { requestAnimationFrame(function () { requestAnimationFrame(k); }); }).then(function () { return fetch('/api/sessions', {cache: 'no-store'}); }).then(function (r) { return r.json(); }).then(function (j) { var out = {}; (j.groups || []).forEach(function (g) { (g.rows || []).forEach(function (r) { var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out[r.id.slice(-1)] = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }); }); var c = document.querySelector('#sessionFilter [data-bucket-count=\"blocked\"]'); out.blocked = c ? Number(c.textContent) : -1; return JSON.stringify(out); })";
+    // the verdict before. Read after two frames, so the tree that poll wrote is the one read: the
+    // harness's bounded wait, so a tab that draws no frame still answers.
+    let read = TWO_FRAMES.to_string() + ".then(function () { return fetch('/api/sessions', {cache: 'no-store'}); }).then(function (r) { return r.json(); }).then(function (j) { var out = {}; (j.groups || []).forEach(function (g) { (g.rows || []).forEach(function (r) { var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out[r.id.slice(-1)] = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }); }); var c = document.querySelector('#sessionFilter [data-bucket-count=\"blocked\"]'); out.blocked = c ? Number(c.textContent) : -1; return JSON.stringify(out); })";
     // The control's mark is read from the page too: the monitor can publish its `done` a tick
     // after the failure, and a poll between them draws it as still running.
     let settled = |v: &serde_json::Value| {
@@ -19718,7 +19719,7 @@ fn the_app_shell_marks_a_failed_turn_as_a_failure_not_a_new_result() {
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut rows = serde_json::Value::Null;
     while Instant::now() < deadline {
-        let raw = eval(&tab, read, true);
+        let raw = eval(&tab, &read, true);
         rows = serde_json::from_str(raw.as_str().unwrap_or("null")).unwrap_or_default();
         if settled(&rows) {
             break;
@@ -19806,7 +19807,7 @@ fn the_app_shell_reads_a_request_that_failed_before_any_reply_as_a_failed_turn()
     // frames: `[agentState, stateReason, mark class, mark label]`. Settled once the page draws a
     // mark that is not the running one: on the old code the row stays busy · starting, so the
     // case runs to its deadline and fails on the verdict.
-    let read = format!("new Promise(function (k) {{ requestAnimationFrame(function () {{ requestAnimationFrame(k); }}); }}).then(function () {{ return fetch('/api/sessions', {{cache: 'no-store'}}); }}).then(function (r) {{ return r.json(); }}).then(function (j) {{ var out = ['', '', '', '']; (j.groups || []).forEach(function (g) {{ (g.rows || []).forEach(function (r) {{ if (r.id !== '{FIRST_FAILED}') return; var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }}); }}); return JSON.stringify(out); }})");
+    let read = format!("{TWO_FRAMES}.then(function () {{ return fetch('/api/sessions', {{cache: 'no-store'}}); }}).then(function (r) {{ return r.json(); }}).then(function (j) {{ var out = ['', '', '', '']; (j.groups || []).forEach(function (g) {{ (g.rows || []).forEach(function (r) {{ if (r.id !== '{FIRST_FAILED}') return; var e = document.querySelector('.tree-row.session[data-session=\"' + r.id + '\"] .session-state'); out = [r.agentState || '', r.stateReason || '', e ? e.className : '', e ? e.getAttribute('aria-label') : '']; }}); }}); return JSON.stringify(out); }})");
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut row = serde_json::Value::Null;
     while Instant::now() < deadline {
