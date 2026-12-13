@@ -3120,7 +3120,7 @@ fn scenario_a_search_step_at_the_end_names_the_hits_turn(fx: &Fixture, phone: Op
             .unwrap_or_default()
     };
     let turns = fx.turns as i64;
-    let mut step = |js: &str, what: &str, text: &str| {
+    let step = |js: &str, what: &str, text: &str| {
         eval(tab, js);
         std::thread::sleep(Duration::from_millis(500));
         settle();
