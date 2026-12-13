@@ -3151,6 +3151,12 @@
     var ti = idIndex[id];
     if (ti == null) return;
     if (pin !== "acquire") stepLanded = null; // as in goTo (#s487)
+    // The band before the jump, which `goTo` lands by (#s1034, as #s1027's search step does): read
+    // after it, iOS can still have the fixed top bar where the page had it. In walk27 on an iPhone
+    // 17 Pro held sideways as a Home Screen app with the keyboard up, the bar's box read 9751.7
+    // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
+    // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
+    var band = visibleBand();
     withChain(records[ti], id, function (n) { if (isFoldRec(n)) n.open = 1; });
     // One transaction (framework §4.10): the record at GOTO_Y with its opened chain re-rendered
     // (`dirtyFrom`), the window around it, the landing held through the measure that replaces
@@ -3161,7 +3167,7 @@
     // NEAR the tail must not pin.
     vw.jumpTo({ index: ti, top: GOTO_Y }, { dirtyFrom: ti, intent: true, pin: pin });
     var target = document.getElementById(id);
-    if (target) goTo(target, true, false, pin);
+    if (target) goTo(target, true, false, pin, band);
     // A landing at (nearly) the same y fires no scroll event — refresh the scrollspy explicitly.
     updateView();
     spy();
