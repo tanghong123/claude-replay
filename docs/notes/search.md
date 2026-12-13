@@ -111,7 +111,9 @@ sideways: turn 39's hit at 120, 3px from the end, under "Turn 40";
 twin). A search step holds the bar on its hit's turn the same way, taken after its landing and the
 keyboard (#s1039; walk30, held sideways: turn 39's last sentence at 158..177, 0px from the end, under
 "Turn 40"; `classic_page_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar` and its
-sideways twin). With the
+sideways twin). The reader's wheel, touch or scroll key on the transcript ends such a hold and
+repaints the bar at once, since at the page's end it moves nothing and no scroll would
+(`classic_page_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels`). With the
 search field focused, `goToId` puts the keyboard down where its target's first line would not
 show, by a search step's rule and the band it read first (#s1037, the maintainer's option (a)):
 held sideways as a Home Screen app, its target landed at 120 with 6px inside the keyboard's 126px
