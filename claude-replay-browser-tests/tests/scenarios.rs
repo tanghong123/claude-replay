@@ -3127,14 +3127,14 @@ fn queued_needle_fixture(name: &str, queued: &[&str]) -> Fixture {
 }
 
 /// A turn hold across a queued prompt's pickup (#s1040, #165). The hold (#s487, #s1038, #s1039)
-/// keeps a record id and a turn id, and record ids come from positional counters: a turn record's
+/// keeps a record id and its top, and record ids come from positional counters: a turn record's
 /// id is `t<n>` by its turn's ordinal, every other block's `b<n>` by a block counter. The pickup
 /// takes the first queue marker out (`changed_from` at it), every block after it moves up a slot
-/// and a block id, and the prompt arrives as a new turn at the end. A pickup takes no turn out, so
-/// a held turn id names the same turn after it. A held block id names the next block, which keeps
-/// the landed place only where the block it replaces is as tall as the marker taken out with no
-/// turn between them: the same turn. So the hold either lapses or names the turn the record now
-/// at the held id falls in. Here a search step lands "needle", the second queued prompt's marker,
+/// and a block id, and the prompt arrives as a new turn at the end. A held block id names the next
+/// block, which keeps the landed place where the block it replaces is as tall as the marker taken
+/// out: here with no turn between them, the same turn (across a turn record, the next case). So the
+/// hold either lapses or names the turn the record now at the held id falls in, which the bar finds
+/// as it reads it (#s1040). Here a search step lands "needle", the second queued prompt's marker,
 /// at the session's end, and the bar names turn 11; then the first queued prompt is picked up.
 /// `kept`: whether a third marker behind it takes the held block id at the same place.
 fn scenario_a_turn_hold_across_a_pickup(fx: &Fixture, kept: bool) {
@@ -3279,12 +3279,14 @@ fn one_word_a_line(n: usize) -> String {
 /// The one way a pickup can keep a held block id at the landed place across a turn record (#s1040,
 /// the review of 43bb57be): "second", "third" and "fourth" were typed ahead and "second" was picked
 /// up, so the page reads [turn 11, …, marker "third", marker "fourth", turn 12 "second", turn 12's
-/// reply]. A search step lands "fourth" (needle), and the hold keeps its block id and turn 11.
+/// reply]. A search step lands "fourth" (needle), and the hold keeps its block id, in turn 11.
 /// "third" is picked up: its marker goes, the block id passes to turn 12's reply, which sits at
 /// the old place + "fourth" + turn 12's card − "third". "third" takes 19 lines (24.8 + 18 × 20.8
 /// = 399.2px) and turn 12's card 13 (60.8 + 12 × 24.8 = 358.4px), with the 16px between the marker
 /// and the card: the reply lands where "fourth" was. The hold must then name turn 12, the turn of
-/// the record at its place, not the turn 11 it kept.
+/// the record at its place; it used to keep turn 11's id as it landed and named 11 (bar 11 at
+/// 38f589b9). The heights are the build box's Chrome: where a font wraps a word otherwise, the
+/// setup's assert fails and prints them.
 #[test]
 #[ignore = "needs a local Chrome"]
 fn classic_page_a_turn_hold_kept_across_a_turn_by_a_pickup_names_the_turn_at_its_place() {
