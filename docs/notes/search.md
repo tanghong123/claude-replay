@@ -121,7 +121,13 @@ counts, where a search mark counts whole: upright, wherever the target's first l
 keyboard stays, at the page's end too, where a whole-rect test put it down under a tall turn
 (`classic_page_a_tall_turn_at_the_end_upright_keeps_the_keyboard_up_while_its_first_line_shows`). The app shell's
 step lands above its find pill, which rides the keyboard
-(`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`).
+(`app_shell_a_phone_search_step_moves_a_hit_from_under_the_keyboard`). Its search step, its filter's
+landing as it is set and each step of the filter hold the turn bar and the Turns pane on the turn
+that holds the hit while the hit's unit stays where the landing left it, as a turn step holds its
+turn (#s1041, `holdLandedTurn` in `session-view.js`): the shell's end rule (#199) names the last
+turn within 80px of the end, so a hit in the turn before a short last one named the last turn
+(`app_shell_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar`,
+`app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar`).
 
 **The query is
 ONE prefix at the start of the box** (#367, `design/in-session-search.md` §9): letters u a t o w
