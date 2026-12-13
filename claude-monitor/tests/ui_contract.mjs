@@ -5473,6 +5473,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /function holdLandedTurn\(recordIndex\) \{\n  const units = recordState\.units, at = unitAt\(recordIndex\);\n  let k = at;\n  while \(k >= 0 && units\[k\]\.type !== "user"\) k--;\n  if \(k >= 0\) holdTurn\(units\[at\], units\[k\]\);\n\}/, "…kept by the hit's own unit and naming the nearest user turn at or above it");
   assert.match(viewSrc, /stepLanded = \{ session: recordState\.session, key: unit\.key, top: [^\n]*, turn: turn\.key \};/, "…a hold keyed by one unit's row and naming a turn");
   assert.match(viewSrc, /if \(unit\.key === at\.turn\) return index;/, "…which the bar reads (#s1041)");
+  assert.match(viewSrc, /SCROLL_KEYS\.has\(event\.key\) && !editable\(target\)\)\) \{ letGoOfTheTurn\(\); setTurnsFollow\(true\); \}/, "…and the reader's input on the transcript ends, repainting the bar where it moved nothing (#s1041)");
   assert.equal((viewSrc.match(/viewport\.jumpToRecord\(/g) || []).length, 2, "…which every jump to a record but the turn step's own goes through");
   assert.equal((viewSrc.match(/viewport\.reveal\(/g) || []).length, 2, "…and every reveal but a head step's, which moves within the turns");
   assert.match(classic, /function goTo\(target, instant, keepIfVisible, pin, band\) \{\n\s*if \(!target\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(pin !== "acquire"\) stepLanded = null;/, "…the classic page's in goTo");
@@ -6389,7 +6390,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSource, /afterTransaction: \(\) => \{[\s\S]{0,250}?const p = viewport\.position; if \(p && p\.key\) queueTurn\(updateTurnBar\(p\.key\)\); wantWindow\(\);\s*\}/, "after a transaction");
   assert.match(viewSource, /updateStickyHeaders\(\); updateOutlineFocus\(\); queueTurn\(updateTurnBar\(\)\);/, "after a scroll");
   assert.match(viewSource, /stepLanded = \{ session: recordState\.session, key: unit\.key, top: [^\n]*\n(?:  \/\/[^\n]*\n)*  queueTurn\(updateTurnBar\(\)\);/, "after a turn step or a click on a turn has landed, which a landing the bottom clamped never scrolls to say (#s487)");
-  assert.equal((viewSource.match(/queueTurn\(/g) || []).length, 6, "and nowhere else but open and close, which say none (with the definition)");
+  assert.match(viewSource, /function letGoOfTheTurn\(\) \{\n  if \(!stepLanded\) return;\n  stepLanded = null;\n  queueTurn\(updateTurnBar\(\)\);\n  updateOutlineFocus\(\);\n\}/, "after the reader's input ends a hold, which a wheel at the session's end never scrolls to say (#s1041)");
+  assert.equal((viewSource.match(/queueTurn\(/g) || []).length, 7, "and nowhere else but open and close, which say none (with the definition)");
   assert.doesNotMatch(/^function updateTurnBar\(atKey\) \{[\s\S]*?\n\}/m.exec(viewSource)[0], /sayTurn|queueTurn/, "never from the bar itself, which afterRender paints before the placement");
   assert.match(viewSource, /recordState\.units = projection\.units;\n  unitsSession = recordState\.session \|\| "";/, "the units are the session's once its records apply");
   assert.match(viewSource, /const session = recordState\.session \|\| "", known = !!unit && unitsSession === session;/, "until then its turn is none");
