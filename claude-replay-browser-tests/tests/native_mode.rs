@@ -1685,6 +1685,161 @@ fn native_desktop_search_step_never_leaves_a_match_under_the_composer() {
         seen,
     );
 }
+/// #s1042 (review): a phone's search step puts the keyboard down where the transcript's end leaves
+/// its hit under the find pill and the keyboard, but only under a software keyboard. The view's
+/// phone family also holds a desktop window whose view is under 490px (460px here; an iPad's split
+/// view is another), whose hardware keyboard covers nothing. There native mode's runtime panel,
+/// grown tall, covers the transcript's end; Return steps from the end to the last hit, which stays
+/// under the panel at the view's end (#s257 counts it seen), and the search field must keep the
+/// focus, or the next Return goes to the page's keymap instead of stepping.
+#[test]
+#[ignore = "requires release native Monitor and Chrome"]
+fn native_narrow_search_step_at_the_end_keeps_the_field_focused_with_no_software_keyboard() {
+    let _serial = serial();
+    let root = base("native-narrow-search-end");
+    let stores = Stores::new(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut items = vec![
+        serde_json::json!({"type":"session_meta","payload":{"id":"native-narrow","cwd":project,"originator":"codex_cli_rs"}}),
+    ];
+    let filler = "plain words in between. ".repeat(10);
+    let mut turns = vec![(
+        "where is the first one".to_string(),
+        "needle first sits in this answer.".to_string(),
+    )];
+    for k in 0..5 {
+        turns.push((format!("filler {k}"), filler.clone()));
+    }
+    turns.push((
+        "the last one".into(),
+        "needle last ends the session.".into(),
+    ));
+    for (k, (ask, answer)) in turns.iter().enumerate() {
+        items.push(serde_json::json!({"timestamp":format!("2026-10-19T04:0{k}:00Z"),"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":ask}]}}));
+        items.push(serde_json::json!({"timestamp":format!("2026-10-19T04:0{k}:01Z"),"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":answer}]}}));
+    }
+    let history = items
+        .iter()
+        .map(|value| value.to_string() + "\n")
+        .collect::<String>();
+    let rollout = stores.codex_session("native-narrow", &history);
+    let native = native::NativeServer::start(&project, &root.join("state-19853"), &rollout);
+    let endpoint = native.endpoint.clone();
+    let args = vec![
+        "--codex-server-url",
+        endpoint.as_str(),
+        "--codex-allowed-root",
+        project.to_str().unwrap(),
+    ];
+    let monitor = Monitor::spawn_with_args(
+        Kind::V1,
+        19853,
+        &root,
+        Some(&stores),
+        true,
+        &[
+            ("HOME", root.to_str().unwrap()),
+            (
+                "CODEX_NATIVE_BINARY",
+                "/nonexistent/native-fixture-must-not-launch-codex",
+            ),
+        ],
+        &args,
+    );
+    let (_browser, tab) = chrome_tab();
+    harness::resize(&tab, 1280.0, 900.0);
+    monitor.pair(&tab);
+    monitor.open(&tab, "/?ui=app");
+    wait(
+        &tab,
+        "!!document.getElementById('codexNativeButton') && innerWidth >= 1200",
+    );
+    click(&tab, "#filterBtn");
+    click(&tab, "[data-filter-reset]");
+    click(&tab, "#filterBtn");
+    click(&tab, "#writeSwitch");
+    wait(&tab, "!document.getElementById('codexNativeButton').hidden");
+    click(&tab, "#codexNativeButton");
+    wait(
+        &tab,
+        "document.getElementById('nativeEnable')?.getAttribute('aria-checked') === 'false'",
+    );
+    click(&tab, "#nativeEnable");
+    wait(
+        &tab,
+        "document.getElementById('codexNativeButton')?.dataset.nativeEnabled === 'true'",
+    );
+    wait(
+        &tab,
+        "!!document.querySelector('[data-session=rollout-native-narrow]')",
+    );
+    tab.press_key("Escape").unwrap();
+    click(&tab, "[data-session=rollout-native-narrow]");
+    wait(&tab, "document.body.dataset.sharedCodex === 'true' && document.getElementById('composer').classList.contains('production-show') && document.getElementById('transcript').innerText.includes('needle last')");
+    harness::resize(&tab, 460.0, 900.0);
+    wait(
+        &tab,
+        "innerWidth <= 490 && document.getElementById('sessionView').classList.contains('pl-phone')",
+    );
+    // A phone's native view keeps its dock behind the reader's tools: open them, for the search.
+    let shown = "document.querySelector('.header-searchbox').getBoundingClientRect().width > 0";
+    click(&tab, "#sharedReaderTools");
+    until(
+        &tab,
+        &format!("{shown} && document.getElementById('transcript').innerText.includes('needle last')"),
+        "the session open in the narrow window, its search box drawn",
+        Duration::from_secs(15),
+        "JSON.stringify({ app: document.getElementById('app').className, boxes: [...document.querySelectorAll('.header-searchbox')].map(b => { const r = b.getBoundingClientRect(); let p = b, chain = []; while (p && chain.length < 6) { chain.push(p.id || p.className.toString().slice(0, 30)); p = p.parentElement; } return { r: [r.left, r.top, r.width, r.height], d: getComputedStyle(b).display, chain }; }), dock: document.getElementById('phoneDock') && document.getElementById('phoneDock').getBoundingClientRect().toJSON(), w: innerWidth, h: innerHeight })",
+    );
+    // The runtime panel grown to its cap (32dvh) by a tall queued row, over the transcript's end.
+    eval(&tab, "(() => { const q = document.querySelector('.shared-runtime .shared-queue'); const d = document.createElement('div'); d.style.height = '400px'; d.textContent = 'queued'; q.append(d); return true; })()");
+    wait(&tab, "getComputedStyle(document.querySelector('.shared-runtime')).display !== 'none' && document.querySelector('.shared-runtime').getBoundingClientRect().height > 100");
+    // A click on the search box opens the find pill with the field focused, as a phone's tap does.
+    eval(
+        &tab,
+        "(() => { document.querySelector('.header-searchbox').click(); return true; })()",
+    );
+    until(
+        &tab,
+        "document.querySelector('.header-searchbox').classList.contains('phone-open') && document.activeElement === document.getElementById('transcriptSearchInput')",
+        "a click on the search to open the find pill with the field focused",
+        Duration::from_secs(5),
+        "(() => { const r = document.querySelector('.header-searchbox').getBoundingClientRect(); return document.querySelector('.header-searchbox').className + ' | active ' + (document.activeElement && document.activeElement.id) + ' | box ' + JSON.stringify([r.left, r.top, r.width, r.height]) + ' | view ' + document.getElementById('sessionView').className; })()",
+    );
+    eval(&tab, "(() => { const b = document.getElementById('transcriptSearchInput'); b.value = 'needle'; b.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    until(
+        &tab,
+        "/^2\\b/.test(document.getElementById('transcriptSearchCount').textContent) && document.activeElement === document.getElementById('transcriptSearchInput')",
+        "the query to count its two hits, the field still focused",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent + ' ' + (document.activeElement && document.activeElement.id)",
+    );
+    harness::pause("the search to settle", Duration::from_millis(600));
+    // From the end, as the reader stepping from the keyboard.
+    eval(&tab, "(() => { const t = document.getElementById('transcript'); t.scrollTop = t.scrollHeight; const i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()");
+    let seen = "(() => { const m = document.querySelector('.virtual-window mark.search-mark.current'), t = document.getElementById('transcript'), p = document.querySelector('.shared-runtime').getBoundingClientRect(); if (!m) return 'none'; const r = m.getBoundingClientRect(); return JSON.stringify({ text: (m.closest('[data-block-index]').textContent.match(/needle \\w+/) || [''])[0], mark: [Math.round(r.top), Math.round(r.bottom)], panel: Math.round(p.top), under: r.bottom > p.top, end: t.scrollHeight - t.clientHeight - t.scrollTop <= 1, focused: document.activeElement === document.getElementById('transcriptSearchInput'), keyboardUp: document.getElementById('sessionView').classList.contains('keyboard-up'), visible: Math.round(visualViewport.height), inner: innerHeight }); })()";
+    until(
+        &tab,
+        &format!("(() => {{ const g = {seen}; return g !== 'none' && JSON.parse(g).text === 'needle last'; }})()"),
+        "Return to land on the last hit",
+        Duration::from_secs(5),
+        seen,
+    );
+    harness::pause("the step to settle", Duration::from_millis(400));
+    let landed: serde_json::Value =
+        serde_json::from_str(eval(&tab, seen).as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["end"] == true && landed["under"] == true && landed["keyboardUp"] == false,
+        "premise: no software keyboard, the last hit at the view's end under the runtime panel: \
+         {landed}"
+    );
+    assert_eq!(
+        landed["focused"], true,
+        "Return onto the last hit under the runtime panel, with no software keyboard up, took the \
+         focus from the search field: {landed}"
+    );
+}
 /// #s259 (found by the review of #s257): in a short window native mode's composer and its runtime
 /// panel can reach the transcript's top, and then no match is ever in sight above them. Each step
 /// fell back to the hit nearest the top, which is the one the step before had just landed, so it

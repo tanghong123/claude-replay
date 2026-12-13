@@ -32133,7 +32133,7 @@ fn a_phone_search_with_the_keyboard_up_wraps_past_a_last_hit_under_the_dock() {
         "document.getElementById('transcriptSearchCount').textContent",
     );
     harness::pause("the query to settle", Duration::from_millis(400));
-    let current = "(function(){ var m = document.querySelector('.virtual-window mark.search-mark.current'); if (!m) return 'none'; var d = document.getElementById('phoneDock').getBoundingClientRect(), t = document.querySelector('.transcript'); return JSON.stringify({ text: m.closest('[data-block-index]').textContent.match(/needle \\w+/)[0], under: m.getBoundingClientRect().top >= d.top, end: t.scrollHeight - t.clientHeight - t.scrollTop <= 1, focused: document.activeElement === document.getElementById('transcriptSearchInput') }); })()";
+    let current = "(function(){ var m = document.querySelector('.virtual-window mark.search-mark.current'); if (!m) return 'none'; var d = document.getElementById('phoneDock').getBoundingClientRect(), t = document.querySelector('.transcript'); return JSON.stringify({ text: m.closest('[data-block-index]').textContent.match(/needle \\w+/)[0], under: m.getBoundingClientRect().top >= d.top, bottom: m.getBoundingClientRect().bottom, dockTop: d.top, end: t.scrollHeight - t.clientHeight - t.scrollTop <= 1, focused: document.activeElement === document.getElementById('transcriptSearchInput') }); })()";
     let step = |want: &str| -> serde_json::Value {
         harness::eval(&tab, "document.getElementById('findNext').click(); 'ok'");
         harness::until(
@@ -32150,14 +32150,45 @@ fn a_phone_search_with_the_keyboard_up_wraps_past_a_last_hit_under_the_dock() {
     step("needle high");
     let low = step("needle low");
     // Since #s1042 that step also puts the keyboard down (`keyboardHidesLandedHit`), as the
-    // classic page's does (#s996), and the dock goes back to its rest below the hit; the wrap is
-    // still the step rule's, which counted the hit as seen at the end.
+    // classic page's does (#s996): the dock goes back to its rest, below the hit.
     assert!(
-        low["end"] == true && (low["under"] == true || low["focused"] == false),
-        "premise: the last hit lands at the view's end, under the dock or with the keyboard put \
-         down over it: {low}"
+        low["end"] == true
+            && low["focused"] == false
+            && low["bottom"].as_f64().unwrap_or(f64::MAX) <= low["dockTop"].as_f64().unwrap_or(0.0),
+        "the step onto the last hit at the view's end puts the keyboard down, and the hit shows \
+         above the dock at its rest: {low}"
     );
-    step("needle first");
+    // The reader taps the field again: the keyboard comes back, the pill rides it, and the last hit
+    // is under the dock at the view's end, the state #s257's end rule is about.
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('transcriptSearchInput').focus(); return 'ok'; })()",
+    );
+    harness::until(
+        &tab,
+        "(function(){ var d = document.getElementById('phoneDock').getBoundingClientRect(); return document.activeElement === document.getElementById('transcriptSearchInput') && Math.abs(d.bottom - (innerHeight - 336 - 8)) <= 1; })()",
+        "the field focused again, the find pill riding the keyboard",
+        Duration::from_secs(5),
+        "document.getElementById('phoneDock').getBoundingClientRect().bottom",
+    );
+    let again: serde_json::Value =
+        serde_json::from_str(harness::eval(&tab, current).as_str().unwrap_or("{}"))
+            .unwrap_or_default();
+    assert!(
+        again["text"] == "needle low"
+            && again["under"] == true
+            && again["end"] == true
+            && again["focused"] == true,
+        "premise: the last hit is current, at the view's end, under the dock riding the keyboard: \
+         {again} (before {low})"
+    );
+    // The step counts it as seen there (#s257) and wraps to the first hit, mid-page, where the
+    // keyboard stays.
+    let first = step("needle first");
+    assert_eq!(
+        first["focused"], true,
+        "the wrap to the first hit keeps the keyboard up: {first} (before {again})"
+    );
 }
 
 /// #s237: the page's own world for a session in a herdr pane — `/api/sessions` says the phone's
