@@ -2109,6 +2109,10 @@
     // A filter's step keeps the pin nowhere, as a search's does (#s762).
     goToId(id, "drop", band);
     setFilterCur(id);
+    // The hit's turn is the bar's while the view stays where the landing left it (#s1038): the
+    // filtered page often ends just below its last hits, and at the end the bar's end rule (#89)
+    // names the last turn, whatever the landing put in sight.
+    holdLandedTurn(id);
   }
 
   // Enter/leave/toggle the filter. `sel` is a selector; re-selecting the active one clears.
@@ -4195,20 +4199,27 @@
   // within the end rule's slack the bar named the LAST turn, and a step that moved nothing (N-1
   // already in view at the end) would have counted from N again. `stepLanded` is that turn's id
   // and its header's top as it landed; the reader's input on the transcript, the jump to the
-  // latest, the next step and every other commanded move (`goTo`, `goToId`, `landOn`: search, the
-  // filter, a deep link, the restore) end it, and so does any move of the view, read by the
+  // latest, the next step and every other commanded move (`goTo`, `goToId`, `landOn`: search, a
+  // deep link, the restore) end it, and so does any move of the view, read by the
   // header's place. A commanded move that moves nothing leaves the header where it was, so only
   // ending it there keeps the bar from naming a turn the reader moved away from. A click on a turn
   // itself, in the sidebar or on the bar (`goToTurn`), SETS it to that turn instead: where the end
   // of the session holds the view the click moves nothing, and the end rule would name the last
-  // turn again, so the next `[` landed where the reader already was.
+  // turn again, so the next `[` landed where the reader already was. A filter's landing, set or
+  // stepped (`filterNav`), SETS it too, to the turn that holds its hit (#s1038, `holdLandedTurn`):
+  // the filtered page often ends just below its last hits, and at the end the end rule named the
+  // last turn over a hit in the turn before it. In walk29 on an iPhone 17 Pro held sideways as a
+  // Home Screen app, the Bash filter set from the session's end landed turn 39's call at 120..239,
+  // 3px from the page's end, and the bar read Turn 40. Such a hold is kept by the hit's own record,
+  // which is mounted where the turn's header may not be (a hit deep in a tall turn), and names that
+  // record's turn (`turn`).
   var stepLanded = null;
   function landedTurn() {
     var at = stepLanded;
     if (!at) return null;
     var e = document.getElementById(at.id);
     if (!e || e.dataset.idx == null || Math.abs(e.getBoundingClientRect().top - at.top) > 1) return null;
-    var rec = records[idIndex[at.id]];
+    var rec = records[idIndex[at.turn || at.id]];
     return rec && rec.turn != null ? rec : null;
   }
   // Input on the transcript only, as the app shell's (`readerMoves`): here the WINDOW is the
@@ -4283,6 +4294,17 @@
     var e = document.getElementById(id);
     if (!rec || rec.turn == null || !e) return;
     stepLanded = { id: id, top: e.getBoundingClientRect().top };
+    spy();
+  }
+  // The turn that holds the record `id` landed, now where the move put that record, becomes the
+  // bar's (`landedTurn`, #s1038): the nearest turn record at or above it.
+  function holdLandedTurn(id) {
+    var ti = idIndex[id];
+    if (ti == null) return;
+    var e = document.getElementById(records[ti].id), tk = ti;
+    while (tk >= 0 && records[tk].turn == null) tk--;
+    if (!e || tk < 0) return;
+    stepLanded = { id: records[ti].id, top: e.getBoundingClientRect().top, turn: records[tk].id };
     spy();
   }
   document.addEventListener("keydown", function (e) {

@@ -102,7 +102,13 @@ list, the lit turn bar, the turn step, the filter's step and a deep link
 turn bar twin). Setting a filter shrinks the page and moves its scroll before `goToId` runs, so it
 reads the band before its first write and hands it to `goToId` (#s1036; walk28 from the session's
 end: 14277 to 4004px, the first hit asked for −6599 and sat at 3719,
-`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). With the
+`classic_page_a_filter_set_from_the_end_sideways_as_a_home_screen_app_lands_in_sight`). A filter's
+landing, set or stepped, then holds the lit turn bar on the turn of its hit while the view stays
+where it left it, as a turn step holds its turn (#s1038, `holdLandedTurn`): the filtered page often
+ends just below its last hits, and at the end the bar's end rule named the last turn (walk29, held
+sideways: turn 39's hit at 120, 3px from the end, under "Turn 40";
+`classic_page_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar` and its sideways
+twin). With the
 search field focused, `goToId` puts the keyboard down where its target's first line would not
 show, by a search step's rule and the band it read first (#s1037, the maintainer's option (a)):
 held sideways as a Home Screen app, its target landed at 120 with 6px inside the keyboard's 126px
