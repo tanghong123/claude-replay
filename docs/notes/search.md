@@ -7,6 +7,7 @@ dock, an open compose box (native mode's is resident) and native mode's runtime 
 while it is drawn, at any width. A match under one is neither counted as already seen nor left there
 by a landing, except at the view's end, where nothing can lift it (a phone's keyboard, a tall
 panel): there it counts as seen, or the steps bounce between the last two hits and never wrap.
+Under a phone's keyboard the step then puts the keyboard down, so the hit shows (#s1042, `phone.md`).
 A landing also keeps the match below the turn bar sticking over a desktop's transcript top, drawn
 or faded (`searchCeiling`, #s263): it puts the match a third of the way down the space between the
 bar and the cover, at most 120px down. Measured from the column's top, a cover within 93px of it (a
