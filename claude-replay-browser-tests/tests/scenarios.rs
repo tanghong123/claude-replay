@@ -2966,6 +2966,93 @@ fn classic_page_a_sidebar_turn_upright_with_the_keyboard_up_keeps_it_up_where_th
     );
 }
 
+/// Twelve turns, then a last one whose prompt is taller than the page draws a prompt (it clamps
+/// it, about 350px at 402px wide), with an answer of `answer` sentences: at the session's end the
+/// prompt starts in the window's top half and runs on below the keyboard.
+fn tall_last_prompt_fixture(name: &str, answer: usize) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at(
+        &format!(
+            "the tall prompt: {}",
+            "plain words in a tall prompt. ".repeat(36)
+        ),
+        &now_minus(33),
+    );
+    transcript += &assistant_at(
+        &format!(
+            "the answer: {}",
+            "plain words in the answer. ".repeat(answer)
+        ),
+        &now_minus(32),
+    );
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// Upright with the keyboard up and the page at its end, a turn chosen in the side list whose
+/// prompt is taller than the band left below its landing keeps the keyboard up while the prompt's
+/// first line shows above it (#s1037). The page cannot scroll further there, so the keyboard stays
+/// only by the first-line rule `goToId`'s target is judged by: a search mark is a line tall, a
+/// record can run on below the keyboard.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_tall_turn_at_the_end_upright_keeps_the_keyboard_up_while_its_first_line_shows() {
+    let _serial = serial();
+    let fx = tall_last_prompt_fixture("scenario-goto-keyboard-tall-classic", 10);
+    let page = open_page_as(Surface::Classic, &fx, 0, "", Some((402, 874)), false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    shadow_visual_viewport(tab, 376, 0);
+    settle();
+    assert_eq!(
+        eval(
+            tab,
+            "(function(){ var q = document.getElementById('q'); q.focus(); return document.activeElement === q; })()"
+        ),
+        true,
+        "setup: the search field takes the focus"
+    );
+    let clicked = eval(
+        tab,
+        "(function(){ var btn = document.getElementById('btn-turns'); if (btn) btn.click(); var si = [...document.querySelectorAll('#turnlist .side-item')].find(function (x) { return x.textContent.indexOf('the tall prompt') >= 0; }); if (!si) return '{}'; si.click(); return JSON.stringify({ id: si.dataset.t }); })()",
+    );
+    let clicked: serde_json::Value =
+        serde_json::from_str(clicked.as_str().unwrap_or("{}")).unwrap_or_default();
+    let id = clicked["id"].as_str().unwrap_or("").to_string();
+    assert!(
+        !id.is_empty(),
+        "setup: the side list has the tall turn ({clicked})"
+    );
+    settle();
+    const JS: &str = "(function(){ var e = document.getElementById(__ID__); if (!e) return '{}'; var r = e.getBoundingClientRect(), s = document.scrollingElement || document.documentElement, b = document.getElementById('topbar').getBoundingClientRect(), t = document.getElementById('stickybar'), tr = t.getBoundingClientRect(); var end = Math.max(0, s.scrollHeight - Math.min(innerHeight, s.clientHeight)); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), bars: Math.round(Math.max(b.bottom, t.classList.contains('on') && tr.height > 0 ? tr.bottom : 0)), gap: Math.round(end - s.scrollTop), focused: document.activeElement === document.getElementById('q') }); })()";
+    let landed = eval(tab, &JS.replace("__ID__", &format!("{id:?}")));
+    let landed: serde_json::Value =
+        serde_json::from_str(landed.as_str().unwrap_or("{}")).unwrap_or_default();
+    assert!(
+        landed["top"].is_i64()
+            && num(&landed, "gap") <= 1
+            && num(&landed, "top") >= num(&landed, "bars")
+            && num(&landed, "top") + 24 <= 376
+            && num(&landed, "bottom") > 376,
+        "setup: at the page's end the tall turn's first line shows above the 376px the keyboard \
+         leaves and the turn runs on below it ({landed})"
+    );
+    assert_eq!(
+        landed["focused"],
+        true,
+        "the tall turn's first line shows at {} above the keyboard, and the keyboard went down \
+         anyway ({landed})",
+        num(&landed, "top")
+    );
+}
+
 /// The app shell's twin of the #s1000 case (#s1001): with the keyboard up the find pill rides it,
 /// and a step onto a hit mounted under the pill or the keyboard lifts it above the pill
 /// (`searchFloor`). The keyboard is a shadowed `visualViewport.height` of 376px (an iPhone 17 Pro
