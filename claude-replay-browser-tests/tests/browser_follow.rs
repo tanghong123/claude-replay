@@ -26664,6 +26664,15 @@ fn a_finger_resting_on_the_classic_turn_list_does_not_hold_a_transcript_glide() 
         &tab,
         "window.__s960t = performance.now(); window.dispatchEvent(new Event('scroll')); true",
     );
+    // The scroll's transaction first, then what follows it settles (#s1035): a fixed 400ms alone
+    // once saw no transaction yet, in the whole suite on a loaded box.
+    harness::until(
+        &tab,
+        "(window.__viewportHistory.states || []).some(function (s) { return s.t >= window.__s960t; })",
+        "the scroll ran a transaction",
+        Duration::from_secs(10),
+        "(window.__viewportHistory.states || []).length",
+    );
     std::thread::sleep(Duration::from_millis(400));
     let last: serde_json::Value = serde_json::from_str(
         harness::eval(
@@ -26796,6 +26805,14 @@ fn a_finger_resting_on_the_app_shell_session_list_does_not_hold_a_transcript_gli
     harness::eval(
         &tab,
         "window.__s984t = performance.now(); document.querySelector('.transcript').dispatchEvent(new Event('scroll')); true",
+    );
+    // The scroll's transaction first, then what follows it settles (#s1035, as #s960's twin).
+    harness::until(
+        &tab,
+        "(window.__viewportHistory.states || []).some(function (s) { return s.t >= window.__s984t; })",
+        "the scroll ran a transaction",
+        Duration::from_secs(10),
+        "(window.__viewportHistory.states || []).length",
     );
     std::thread::sleep(Duration::from_millis(400));
     let last: serde_json::Value = serde_json::from_str(
