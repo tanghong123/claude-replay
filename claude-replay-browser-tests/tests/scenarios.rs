@@ -3036,6 +3036,141 @@ fn classic_page_a_filter_sets_hold_on_its_hits_turn_ends_when_the_reader_scrolls
     );
 }
 
+/// `FILTER_HIT_AND_TURN_BAR` for the search's current mark: the same readings, `top` and `bottom`
+/// the mark's own.
+const SEARCH_HIT_AND_TURN_BAR: &str = "(function(){ var m = document.querySelector('#stream mark.hl.cur'); if (!m) return JSON.stringify({ hit: false }); var rec = m.closest('#vwin > *'), t = rec, n = rec.nextElementSibling; while (t && !t.hasAttribute('data-turn')) t = t.previousElementSibling; while (n && !n.hasAttribute('data-turn')) n = n.nextElementSibling; var s = document.scrollingElement || document.documentElement, r = m.getBoundingClientRect(), under = null; document.querySelectorAll('#vwin > [data-turn]').forEach(function (u) { if (u.getBoundingClientRect().top <= 130) under = +u.dataset.turn; }); return JSON.stringify({ hit: true, text: (m.parentElement.textContent.match(/needle \\w+/) || [''])[0], hitTurn: t ? +t.dataset.turn : null, underBars: under, turnTop: t ? Math.round(t.getBoundingClientRect().top) : null, top: Math.round(r.top), bottom: Math.round(r.bottom), nextTurn: n ? +n.dataset.turn : null, nextTop: n ? Math.round(n.getBoundingClientRect().top) : null, gap: Math.round(s.scrollHeight - Math.min(innerHeight, s.clientHeight) - s.scrollTop), page: Math.round(s.scrollTop) }); })()";
+
+/// Twelve turns, one whose answer says "needle alpha", twenty plain exchanges, then a turn whose
+/// long answer ends with "needle omega", and a short last turn: from the session's end, "needle
+/// omega" is in sight a little above the page's end.
+fn search_hit_at_the_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    let between = 20u64;
+    let mut at = 31 + 2 * (between + 3);
+    transcript += &user_at("the first one", &now_minus(at));
+    transcript += &assistant_at("needle alpha is here.", &now_minus(at - 1));
+    at -= 2;
+    for k in 0..between {
+        transcript += &user_at(&format!("plain question {k}"), &now_minus(at));
+        transcript += &assistant_at(&"plain words between. ".repeat(6), &now_minus(at - 1));
+        at -= 2;
+    }
+    transcript += &user_at("the turn that ends with the hit", &now_minus(at));
+    transcript += &assistant_at(
+        &format!(
+            "{}needle omega is here.",
+            "plain words before the hit. ".repeat(120)
+        ),
+        &now_minus(at - 1),
+    );
+    at -= 2;
+    transcript += &user_at("the last turn", &now_minus(at));
+    transcript += &assistant_at("done.", &now_minus(at - 1));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 35,
+    }
+}
+
+/// A search step from the session's end lands "needle omega", the last sentence of the next to last
+/// turn, at the page's end, and the lit turn bar names that turn (#s1039). In walk30 on an iPhone 17
+/// Pro, held sideways as a Home Screen app with the keyboard up, the hit sat at 158..177 with the page
+/// 0px from its end, and the bar read Turn 40 over turn 39's hit: `goTo` ends the turn hold, and at
+/// the end the bar's end rule (#89) names the last turn. The steps after it, forward to "needle
+/// alpha", forward onto "needle omega" at the end and back to "needle alpha", each name the hit's
+/// turn too.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-classic");
+    scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, None);
+}
+
+/// Its twin in walk30's window: held sideways as a Home Screen app (874×402) with the keyboard up
+/// over all but 126px, where the step lands the hit by the band's fallback and puts the keyboard down.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_at_the_end_sideways_names_the_hits_turn_on_the_turn_bar() {
+    let _serial = serial();
+    let fx = search_hit_at_the_end_fixture("scenario-search-turnbar-sideways-classic");
+    scenario_a_search_step_at_the_end_names_the_hits_turn(&fx, Some((874, 402)));
+}
+
+fn scenario_a_search_step_at_the_end_names_the_hits_turn(fx: &Fixture, phone: Option<(u32, u32)>) {
+    let page = open_page_as(Surface::Classic, fx, 0, "", phone, false);
+    watch_for_settle(&page.tab);
+    let tab = &page.tab;
+    settle();
+    if phone.is_some() {
+        shadow_visual_viewport(tab, 126, 0);
+        settle();
+    }
+    assert_eq!(
+        harness::search(tab, Surface::Classic, "needle"),
+        2,
+        "setup: the query counts its two hits"
+    );
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, SEARCH_HIT_AND_TURN_BAR).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let turns = fx.turns as i64;
+    let mut step = |js: &str, what: &str, text: &str| {
+        eval(tab, js);
+        std::thread::sleep(Duration::from_millis(500));
+        settle();
+        until_engine_quiet(tab);
+        let landed = read();
+        let bar = harness::sticky_turn(tab, Surface::Classic);
+        assert_eq!(
+            landed["text"], text,
+            "setup: {what} lands \"{text}\" ({landed})"
+        );
+        if text == "needle omega" {
+            assert!(
+                num(&landed, "hitTurn") == turns - 1
+                    && num(&landed, "nextTurn") == turns
+                    && num(&landed, "gap") <= 80,
+                "setup: {what} leaves \"needle omega\", in turn {}, within 80px of the page's end, \
+                 the last turn's prompt after it ({landed})",
+                turns - 1
+            );
+        }
+        assert_eq!(
+            bar.as_ref().map(|b| b.0),
+            Some(num(&landed, "hitTurn")),
+            "{what} landed \"{text}\", in turn {} (whose prompt starts at {}), at {}..{}, and the \
+             lit turn bar names {:?}: the turn after it starts at {}, the turn at the bar's line is \
+             {}, and the page is {} from its end ({landed})",
+            num(&landed, "hitTurn"),
+            num(&landed, "turnTop"),
+            num(&landed, "top"),
+            num(&landed, "bottom"),
+            bar,
+            num(&landed, "nextTop"),
+            num(&landed, "underBars"),
+            num(&landed, "gap")
+        );
+    };
+    const NEXT: &str = "(function(){ var q = document.getElementById('q'); q.focus(); q.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); return 'ok'; })()";
+    const PREV: &str = "(function(){ document.getElementById('qprev').click(); return 'ok'; })()";
+    // From the end a backward step takes the hit above the view's top, "needle omega", whose record
+    // starts thousands of pixels up; a forward one would wrap to "needle alpha".
+    step(PREV, "the first step back from the end", "needle omega");
+    step(NEXT, "the step forward, wrapping", "needle alpha");
+    step(
+        NEXT,
+        "the step forward onto the hit at the end",
+        "needle omega",
+    );
+    step(PREV, "the step back from it", "needle alpha");
+}
+
 /// From the session's end, `phone` (a window size, else a desktop's), the Bash filter set lands its
 /// hit in the next to last turn, and the lit turn bar names that turn; the step back to the hit
 /// before names its own (#s1038).
