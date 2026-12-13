@@ -1380,6 +1380,7 @@ function landHeldJump() {
     if (at >= 0) recordState.match = at;
   }
   if (reveal === "search") { markSearch(); landOnCurrentMark(); }
+  if (reveal === "search" && keyboardHidesLandedHit()) byId("transcriptSearchInput").blur(); // as a step's own landing (#s1042)
   if (reveal === "search" || reveal === "filter") holdLandedTurn(record);
 }
 
@@ -2798,6 +2799,11 @@ function stepSearch(delta) {
  *  brings the keyboard back. Mid-page the landing lifts the hit above the pill and the keyboard
  *  stays. */
 function keyboardHidesLandedHit() {
+  // Only under a software keyboard the ride counted (`keyboard-up`, read without a layout): the
+  // phone query also matches a narrow desktop window or an iPad's split view, whose hardware
+  // keyboard covers nothing, and there a blur would hand the next Return to the page's keymap
+  // while native mode's composer or runtime panel covered the hit (#s1042 review).
+  if (!sessionView.classList.contains("keyboard-up")) return false;
   if (!phoneSearch.matches || viewRoot.active() !== byId("transcriptSearchInput") || viewport.gapToBottom() > 1) return false;
   const mark = viewport.window.querySelector("mark.search-mark.current");
   return !!mark && mark.getBoundingClientRect().bottom > searchFloor(viewport.scroller.getBoundingClientRect());
@@ -3075,7 +3081,8 @@ byId("transcriptSearchInput").onkeydown = event => {
   // the hit just landed is out of sight; the Home Screen app held sideways keeps 126px, where the pill
   // fits and no line of the transcript does above it. There Return also puts the keyboard down, and
   // the reader sees the hit, the count and the steps; a tap on the field brings it back. Wherever a
-  // line shows above the pill, the keyboard stays.
+  // line shows above the pill, the keyboard stays, unless the step itself put it down over a hit
+  // the transcript's end left under the pill (#s1042, `keyboardHidesLandedHit`).
   if (phoneSearch.matches && noLineAboveFindPill()) event.currentTarget.blur();
 };
 /** Whether the keyboard leaves no room for a line of the transcript between the column's top and the
