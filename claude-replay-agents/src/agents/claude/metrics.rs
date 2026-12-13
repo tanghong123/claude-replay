@@ -1924,7 +1924,11 @@ mod tests {
             .per_model
             .get("ultimate")
             .expect("compaction attributed to the last real model");
-        assert_eq!(t.input, 100 + (168685 - 167287), "the cache read counted once");
+        assert_eq!(
+            t.input,
+            100 + (168685 - 167287),
+            "the cache read counted once"
+        );
         assert_eq!(t.output, 10 + 9309);
         assert_eq!(t.cache_read, 167287);
         assert_eq!(m.per_model.len(), 1, "no phantom model bucket");
