@@ -127,7 +127,10 @@ that holds the hit while the hit's unit stays where the landing left it, as a tu
 turn (#s1041, `holdLandedTurn` in `session-view.js`): the shell's end rule (#199) names the last
 turn within 80px of the end, so a hit in the turn before a short last one named the last turn
 (`app_shell_a_filter_set_from_the_end_names_the_hits_turn_on_the_turn_bar`,
-`app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar`).
+`app_shell_a_search_step_at_the_end_names_the_hits_turn_on_the_turn_bar`). The reader's input on
+the transcript ends the hold and paints the bar afresh (`letGoOfTheTurn`): a wheel down at the end
+moves nothing, so no scroll event did, and the bar went on naming the hit's turn
+(`app_shell_a_search_steps_hold_on_its_hits_turn_ends_when_the_reader_wheels`).
 
 **The query is
 ONE prefix at the start of the box** (#367, `design/in-session-search.md` §9): letters u a t o w

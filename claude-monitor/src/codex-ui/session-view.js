@@ -4918,7 +4918,7 @@ function readerMoves(event) {
   // The session first, reading no layout: wheels and touchmoves over the transcript arrive at the
   // engine's own rate, and a glide is no place to make the browser lay out the outline (#372).
   if (transcript.contains(target) || (type === "keydown" && target === page.body())) {
-    if (type === "wheel" || type === "touchmove" || (type === "pointerdown" && target === transcript) || (type === "keydown" && SCROLL_KEYS.has(event.key) && !editable(target))) { stepLanded = null; setTurnsFollow(true); }
+    if (type === "wheel" || type === "touchmove" || (type === "pointerdown" && target === transcript) || (type === "keydown" && SCROLL_KEYS.has(event.key) && !editable(target))) { letGoOfTheTurn(); setTurnsFollow(true); }
     return;
   }
   // Only then the list, and only for input in or around it.
@@ -4934,6 +4934,16 @@ function readerMoves(event) {
   } else if (type === "touchmove" || (type === "keydown" && SCROLL_KEYS.has(event.key)) || (type === "pointerdown" && target === scroller)) setTurnsFollow(false);
 }
 for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) document.addEventListener(kind, readerMoves, { capture: true, passive: true, signal });
+/** The reader's input on the transcript ends a hold on the current turn (#s487, #s1041). Where it
+ *  moves nothing (a wheel down at the session's end) no scroll event repaints, and the bar and the
+ *  Turns pane went on naming the held turn over the end rule's (#199), so they are painted afresh
+ *  here: once per hold, since the wheel's own path reads no layout (#372). */
+function letGoOfTheTurn() {
+  if (!stepLanded) return;
+  stepLanded = null;
+  queueTurn(updateTurnBar());
+  updateOutlineFocus();
+}
 
 /** Every commanded move the view makes to a record or an element goes through these two but the
  *  turn step's own (#s487 review): each ends the step's hold on the current turn. A move that
