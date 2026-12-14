@@ -1957,7 +1957,12 @@ mod tests {
             "taskq claim s73 --unwait",
             &rec("rc1", "unwait", "s73"),
         );
-        fold_call(&mut fold, "c2", "taskq claim s73 -m x", &rec("rc2", "wait", "s73"));
+        fold_call(
+            &mut fold,
+            "c2",
+            "taskq claim s73 -m x",
+            &rec("rc2", "wait", "s73"),
+        );
         for (call, op) in [
             ("w1", "archive"),
             ("w2", "evidence"),
