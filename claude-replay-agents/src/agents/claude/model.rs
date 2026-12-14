@@ -15159,6 +15159,14 @@ mod tests {
             Vec::<&str>::new(),
             "{moved_for_report}"
         );
+        // #s1048 (client 2.1.346): a command moved after the foreground's time limit, with the
+        // background budget the client gave it, the keys in the measured order.
+        let moved_with_budget = serde_json::json!({"stdout": "compiling\n", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false, "backgroundTaskId": "bq7x2k", "backgroundOutputPath": "/private/tmp/claude-502/-w/s1/tasks/bq7x2k.output", "timedOutAfterMs": 600_000, "backgroundLimitMs": 1_800_000});
+        assert_eq!(
+            unknown_tool_result_keys(&moved_with_budget),
+            Vec::<&str>::new(),
+            "{moved_with_budget}"
+        );
         // #s62: an Artifact list result's `pins_enabled` is known in the list's shape, and only there.
         let list = serde_json::json!({"artifacts": [], "scope": "all", "pins_enabled": true});
         assert_eq!(
@@ -19663,6 +19671,8 @@ mod tests {
     /// (its `stdout` empty, so the card's output is the client's sentence naming the file), with a
     /// `backgroundCwdHint`, moved there after a time limit having printed something (`stdout`
     /// kept), and moved there to deliver a message. A command run in the foreground carries none.
+    /// #s1048: the move after the time limit with its background budget (`backgroundLimitMs`,
+    /// 2.1.346) draws the same, and the budget is known and unread.
     #[test]
     fn a_bash_command_run_in_the_background_names_its_output_file() {
         let call = |id: &str| {
@@ -19734,6 +19744,21 @@ mod tests {
                         "backgroundedToDeliverMessage": true}),
                 ),
             ),
+            // #s1048 (client 2.1.346): a call asking for more than the foreground's 600000, run
+            // there to that cap and moved, its background budget last, the key order as measured.
+            serde_json::json!({"type": "assistant", "version": "2.1.346", "sessionId": "s-s808",
+                "message": {"content": [{"type": "tool_use", "id": "b5", "name": "Bash",
+                "input": {"command": "cargo test", "timeout": 1_900_000}}]}})
+            .to_string(),
+            result(
+                "b5",
+                "Command was moved to the background with ID: b5.",
+                with(
+                    base("compiling\n"),
+                    serde_json::json!({"backgroundTaskId": "b5", "backgroundOutputPath": path("b5"),
+                        "timedOutAfterMs": 600_000, "backgroundLimitMs": 1_800_000}),
+                ),
+            ),
             call("f1"),
             result("f1", "ok", base("ok\n")),
         ]
@@ -19767,6 +19792,7 @@ mod tests {
                 Some(path("b2")),
                 Some(path("b3")),
                 Some(path("b4")),
+                Some(path("b5")),
                 None,
             ]
         );
@@ -19779,6 +19805,7 @@ mod tests {
                 Some(started("b2")),
                 Some("building\n".to_string()),
                 Some(started("b4")),
+                Some("compiling\n".to_string()),
                 Some("ok\n".to_string()),
             ]
         );
