@@ -733,6 +733,14 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    than behind it. It keeps its space when off (as the classic page's does), so the transcript
    does not jump as it appears. */
 .transcript{scroll-padding-top:52px}
+/* #s1054: the band the turn bar takes, which a process group's head sticks BELOW. Both stuck at the
+   transcript's top, and the bar (z-index 26) lay over the head (12), so a reader who landed inside a
+   group had the head's controls, its count of failed calls among them, under the bar. The bar's
+   height is the band (its padding and one 12.5px line at 1.35 fit inside it); a phone draws no bar
+   and makes it 0. viewport.js and the search's landing read the head's own `top`. */
+.transcript{--turn-band:31px}
+.turn-stickybar{height:var(--turn-band)}
+#sessionView .process-surface-headbar{top:var(--turn-band)}
 /* #s488: a mouse's press in the transcript focuses the box itself (`tabindex=-1`, session-view.js), so
    the page's keys scroll it whatever the growth redraws. It is never in the Tab order, and a ring
    round the whole session after a click (or after a key, where Chrome turns a mouse's focus visible)
@@ -1385,7 +1393,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .process-surface-summary:has(>.process-fail){grid-template-columns:13px max-content minmax(0,1fr) minmax(0,max-content) auto 25px}
 .process-fail>.fail-sum{display:none}
 @media(max-width:620px){.process-fail>.fail-words{display:none}.process-fail>.fail-sum{display:inline}}
-.process-fail{height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.process-fail{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
+/* The words are cut with an ellipsis, not the control: a control that clips clips its own 44px
+   on a phone (its `::after`), and a finger off its centre met nothing. */
+.process-fail>.fail-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .process-fail:focus-visible,.renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){.process-fail:hover,.renderer-change>.failcount:hover,#sessionView .outline-fail:hover{background:color-mix(in srgb,var(--red) 18%,var(--bg))}}
 #sessionView .outline-fail{display:inline-flex;align-items:center;gap:3px;justify-self:end;padding:0 6px;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10px/18px var(--mono);white-space:nowrap;cursor:pointer}
@@ -1820,7 +1831,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
   #sessionView .session-heading>.status-chip{height:auto;min-height:0;padding:0;line-height:1.25;font-size:12.5px}
   #sessionView .session-heading>.turn-subtitle:not([hidden]){display:block;flex:0 0 100%;min-width:0;padding:1px 0 0;color:var(--faint);font:12.5px/1.25 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
   #sessionView .turn-stickybar{display:none}
-  #sessionView .transcript{scroll-padding-top:12px}
+  #sessionView .transcript{scroll-padding-top:12px;--turn-band:0px}
   #sessionView .workspace>.topbar>.session-heading>#sessionTitle{max-width:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
   /* #322: the way back to a parent session was the one control the rows did not place, so it kept
      order 0 and sat under the handle. It takes the slot after the handle — the heading gives up the

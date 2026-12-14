@@ -62,6 +62,12 @@ const USER_INTENT_MS = 320;
 // lands any record below the transcript's top (its `scroll-padding-top`).
 const GROUP_HEAD_GAP = 12;
 
+/** How far below the transcript's top a process group's head sticks (#s1054): its own `top`, the
+ *  turn bar's band where the bar is drawn and 0 on a phone, which draws none. */
+export function stuckTop(head) {
+  return head ? parseFloat(getComputedStyle(head).top) || 0 : 0;
+}
+
 export class Viewport extends VirtualWindow {
   constructor(scroller, inner, state, actions) {
     const top = document.createElement("div");
@@ -383,13 +389,15 @@ export class Viewport extends VirtualWindow {
    *  an iPhone 17 Pro). A search hit keeps the plain landing: its mark is landed after it, below the
    *  same head (`searchCeiling`, #s267). The head's height is measured, the record's own group's
    *  where it is drawn and else any group's (one stylesheet draws every head); null where no group's
-   *  head is drawn to measure. */
+   *  head is drawn to measure. The head sticks at its own `top`, below the turn bar where one is
+   *  drawn (#s1054: under the bar its controls could not be pressed), so the landing is below that. */
   groupLanding(index, recordIndex, reveal) {
     const landing = this.landing;
     if (reveal === "search" || this.units[index]?.type !== "process") return landing;
     const own = this.window.querySelector(`[data-block-index="${recordIndex}"]`)?.closest("[data-process-surface]");
-    const height = (own || this.window).querySelector(".process-surface-headbar")?.getBoundingClientRect().height || 0;
-    return height > 0 ? Math.max(landing, Math.ceil(height) + GROUP_HEAD_GAP) : null;
+    const head = (own || this.window).querySelector(".process-surface-headbar");
+    const height = head?.getBoundingClientRect().height || 0;
+    return height > 0 ? Math.max(landing, Math.ceil(stuckTop(head) + height) + GROUP_HEAD_GAP) : null;
   }
 
   jumpToRecord(recordIndex, reveal = "record", pin = undefined) {

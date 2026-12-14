@@ -265,10 +265,11 @@ export const changeBadgeHtml = change => change?.length
 
 /** A count of failed calls that goes to them (#s1054): `ids` are the calls in document order, and
  *  each press lands the next one, opening whatever folds it (`landOnFailure` in session-view.js).
- *  Inside a run's head, itself a button, it is a span with a button's role, as Open all is (#s222). */
+ *  Inside a run's head, itself a button, it is a span with a button's role, as Open all is (#s222),
+ *  in the Tab order, and Enter or Space presses it (session-view.js). */
 export function failJumpHtml(cls, ids, text, where, tag = "span", short = false) {
   const go = ids.length > 1 ? "go to each in turn" : "go to it";
-  const role = tag === "button" ? ' type="button"' : ' role="button"';
+  const role = tag === "button" ? ' type="button"' : ' role="button" tabindex="0"';
   // `short`: the words and a ✕ with the number, of which a narrow head shows the second (CSS), so a
   // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card.
   const inner = short

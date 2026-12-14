@@ -10889,11 +10889,12 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
     // #s988: the row lands where the page lands a record, below the bars over the view's top, and
     // its head is what the screen shows there: the classic page's `GOTO_Y`; the app shell's
     // `landing` (its scroll-padding-top), or below a process's own head where the row sits inside
-    // one (`groupLanding`: the head's height and 12px, which a phone's 12px landing is below). The
+    // one (`groupLanding`: where the head sticks, its height and 12px, which a phone's 12px landing
+    // is below; at a desk the head sticks below the turn bar since #s1054, so 31 + 40 + 12). The
     // app shell landed it at a fixed 18px, under its turn bar, and held it there.
     let head = match surface {
         Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var d = document.scrollingElement || document.documentElement; return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit), atEnd: d.scrollTop >= d.scrollHeight - d.clientHeight - 2 }; })()",
-        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2 }; })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0, ht = hb ? parseFloat(getComputedStyle(hb).top) || 0 : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(ht + hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2 }; })()",
     };
     settle();
     settle();
@@ -31833,39 +31834,43 @@ fn classic_page_jumps_to_the_end_with_a_horizontal_scrollbar() {
 
 // ── scenario: failed calls show on the folds that hide them, and a press lands each (#s1054) ──
 
-/// Twelve turns, then a turn whose four Bash calls fold into one run: the second and the fourth
-/// exit 1 (`is_error`), the others succeed. The session ends with an answer, so it reads Done.
+/// The second failed call's error: the last of its 62 lines, behind the page's 12-line cap.
+const NESTS_ERROR: &str = "wc: south/nests.csv: No such file or directory";
+
+/// Twelve turns, then a turn whose six Bash calls fold into one run: the second and the fifth exit
+/// 1 (`is_error`), the sixth is declined at its permission prompt (`toolDenialKind`), and the
+/// fourth edits files (`bashEditDiff`), so the run's head carries its +N −N beside the count. The
+/// fifth's output is 62 lines, its error the last. The session ends with an answer: it reads Done.
 fn failed_calls_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
     let mut transcript = long_session(12, Shape::default());
     transcript += &user_at("Count the nests in every colony.", &now_minus(120));
-    for (id, cmd, out, failed, ago) in [
-        ("toolu_ok1", "ls colonies", "north\\nsouth", false, 118u64),
-        (
-            "toolu_bad1",
-            "cat north/counts.txt",
-            "Exit code 1\\ncat: north/counts.txt: No such file or directory",
-            true,
-            116,
-        ),
-        ("toolu_ok2", "ls south", "nests.txt", false, 114),
-        (
-            "toolu_bad2",
-            "wc -l south/nests.csv",
-            "Exit code 1\\nwc: south/nests.csv: No such file or directory",
-            true,
-            112,
-        ),
-    ] {
-        transcript += &harness::bash_call_at(cmd, id, &now_minus(ago));
-        transcript += &if failed {
-            harness::error_result_at(id, out, &now_minus(ago - 1))
-        } else {
-            tool_result_text(id, out, &now_minus(ago - 1))
-        };
-    }
-    transcript += &assistant_at("Two of the count files are missing.", &now_minus(100));
+    let counting: Vec<String> = (1..=60).map(|i| format!("counting colony {i}")).collect();
+    let long = format!("Exit code 1\\n{}\\n{NESTS_ERROR}", counting.join("\\n"));
+    transcript += &harness::bash_call_at("ls colonies", "toolu_ok1", &now_minus(118));
+    transcript += &tool_result_text("toolu_ok1", "north\\nsouth", &now_minus(117));
+    transcript += &harness::bash_call_at("cat north/counts.txt", "toolu_bad1", &now_minus(116));
+    transcript += &harness::error_result_at(
+        "toolu_bad1",
+        "Exit code 1\\ncat: north/counts.txt: No such file or directory",
+        &now_minus(115),
+    );
+    transcript += &harness::bash_call_at("ls south", "toolu_ok2", &now_minus(114));
+    transcript += &tool_result_text("toolu_ok2", "nests.txt", &now_minus(113));
+    transcript += &harness::bash_call_at("python3 tidy.py", "toolu_edit", &now_minus(112));
+    transcript += &harness::bash_edit_diff_at("toolu_edit", &now_minus(111));
+    transcript += &harness::bash_call_at("wc -l south/nests.csv", "toolu_bad2", &now_minus(110));
+    transcript += &harness::error_result_at("toolu_bad2", &long, &now_minus(109));
+    transcript += &harness::bash_call_at("rm -rf south/tmp", "toolu_dec", &now_minus(108));
+    transcript += &format!(
+        "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_dec\",\"is_error\":true,\"content\":\"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\"}}]}},\"toolDenialKind\":\"user-rejected\",\"toolDenialBeforeRun\":true,\"timestamp\":\"{}\"}}\n",
+        now_minus(107)
+    );
+    transcript += &assistant_at(
+        "Two of the count files are missing, and the clean-up was declined.",
+        &now_minus(100),
+    );
     let path = stores.claude_session(SID, &transcript);
     Fixture {
         base,
@@ -31874,32 +31879,43 @@ fn failed_calls_fixture(name: &str) -> Fixture {
     }
 }
 
-/// A1 90324448: a session reads Done while calls inside it failed, and a failed call was red on
-/// its own row only, which a folded run and a folded Agent process hide. Now the run's head counts
-/// the failed calls nested in it, the section's head counts every one in the section (a control
-/// that stays on a phone, where the section's event count is hidden), and the turn's row in the
-/// Turns pane carries a red mark with the count. Pressing the section's count, or the turn's mark,
-/// opens what is folded and lands the failed calls one per press, each open and flashed below the
-/// section's head. With the change taken away there is no count to read and nothing to press.
+/// #s1054: a session reads Done while calls inside it failed, and a failed call was red on its own
+/// row only, which a folded run and a folded Agent process hide. Now the run's head counts the
+/// failed calls nested in it, by each one's own word, ahead of its +N −N; the section's head counts
+/// every one in the section (a control that stays on a phone, where the section's event count is
+/// hidden); and the turn's row in the Turns pane carries a red mark with the count. Each count,
+/// pressed (or, drawn inside a button, focused and given Enter), opens what is folded and lands
+/// the failed calls one per press, each open with its whole output and flashed below the section's
+/// head, which sticks BELOW the desktop's turn bar so its count can be pressed again. On a phone the
+/// count takes a finger's 44px, off its drawn 20px too. With the change taken away there is no
+/// count to read and nothing to press.
 fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, phone: bool) {
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
     settle();
-    // The last section, its run, the failed rows inside it and the Turns pane's marks.
+    // The last section, its run and the run's head, the failed rows, the Turns pane's marks, and
+    // where the section's head and the turn bar are drawn.
     let read = "(function(){ \
         var vis = function(e){ if (!e) return null; var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] : null; }; \
+        var under = function(e, x, y){ var h = document.elementFromPoint(x, y); return !!h && e.contains(h); }; \
         var s = [...document.querySelectorAll('[data-process-surface]')].pop(); \
         if (!s) return JSON.stringify({none: true}); \
         var chip = s.querySelector('.process-fail'); \
         var badge = s.querySelector('.renderer-change > .failcount'); \
         var failed = [...s.querySelectorAll('.renderer[data-state=\"failed\"]')]; \
         var rows = {}; document.querySelectorAll('.outline-turn-row').forEach(function(r){ var m = r.querySelector('.outline-fail'); rows[r.dataset.turnNumber] = m ? m.textContent.trim() : ''; }); \
-        var hit = null; if (vis(chip)) { var c = chip.getBoundingClientRect(); var h = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2); hit = !!h && chip.contains(h); } \
+        var hit = null, edge = null; if (vis(chip)) { var c = chip.getBoundingClientRect(); hit = under(chip, c.left + c.width / 2, c.top + c.height / 2); edge = under(chip, c.left + c.width / 2, c.top - 10); } \
         var card = s.getBoundingClientRect(), last = s.querySelector('.process-surface-summary > :last-child').getBoundingClientRect(); \
-        return JSON.stringify({ closed: s.classList.contains('closed'), chip: chip ? chip.innerText.trim() : null, chipAt: vis(chip), chipHit: hit, \
+        var runHead = badge ? badge.closest('.renderer-head') : null, runBadges = [], runFits = null; \
+        if (runHead && vis(badge)) { var hr = runHead.getBoundingClientRect(), boxes = [...badge.parentElement.children].map(function(b){ runBadges.push(b.className + ' ' + b.textContent.trim()); return b.getBoundingClientRect(); }); \
+          runFits = boxes.every(function(b, i){ return b.left >= hr.left - 0.5 && b.right <= Math.min(hr.right, innerWidth) + 0.5 && boxes.every(function(o, j){ return i === j || b.right <= o.left + 0.5 || o.right <= b.left + 0.5 || b.bottom <= o.top + 0.5 || o.bottom <= b.top + 0.5; }); }); } \
+        var bar = document.getElementById('turnStickyBar'), barShown = !!bar && getComputedStyle(bar).display !== 'none' && bar.classList.contains('on'); \
+        return JSON.stringify({ closed: s.classList.contains('closed'), chip: chip ? chip.innerText.trim() : null, chipAt: vis(chip), chipHit: hit, chipEdge: edge, \
           lastInside: last.width > 0 && last.left >= card.left && last.right <= card.right + 0.5, \
           chipBg: chip ? getComputedStyle(chip).backgroundColor : null, ids: chip ? chip.dataset.failJump : null, \
-          badge: badge ? badge.textContent.trim() : null, badgeAt: vis(badge), \
+          badge: badge ? badge.textContent.trim() : null, badgeAt: vis(badge), runBadges: runBadges, runFits: runFits, \
+          headTop: Math.round(s.querySelector('.process-surface-headbar').getBoundingClientRect().top * 10) / 10, \
+          barBottom: barShown ? Math.round(bar.getBoundingClientRect().bottom * 10) / 10 : null, \
           failedShown: failed.filter(function(f){ return !!vis(f); }).length, failedAll: failed.length, rows: rows, w: innerWidth }); \
       })()";
     let take = || -> serde_json::Value {
@@ -31908,21 +31924,44 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
     let before = take();
     // A narrow head (620px and less, where the section's own count is hidden) shows the ✕ and
     // the number; the words stay its accessible name and title.
-    let chip = if phone { "✕2" } else { "2 failed" };
+    let chip = if phone {
+        "✕3"
+    } else {
+        "2 failed · 1 declined"
+    };
     assert_eq!(
         before["chip"], chip,
-        "the section's head counts its failed calls: {before}"
+        "the section's head counts its failed calls, each by its own word: {before}"
     );
     assert_eq!(
-        before["badge"], "2 failed",
+        before["badge"], "2 failed · 1 declined",
         "the folded run's head counts the failed calls nested in it: {before}"
+    );
+    let classes: Vec<String> = before["runBadges"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|b| {
+            b.as_str()
+                .unwrap_or("")
+                .split(' ')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    assert!(
+        classes == ["failcount", "add", "del"] && before["runFits"] == true,
+        "the run's head carries its count ahead of its +N −N, each whole, apart and inside the \
+         head (phone {phone}): {before}"
     );
     assert!(
         before["badgeAt"].is_array() && before["failedShown"] == 0,
         "with the run folded its count shows and its failed rows do not: {before}"
     );
     assert_eq!(
-        before["rows"]["13"], "✕2",
+        before["rows"]["13"], "✕3",
         "the turn's row in the Turns pane carries the count: {before}"
     );
     assert_eq!(
@@ -31936,7 +31975,92 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
-    assert_eq!(ids.len(), 2, "the count lands two calls: {before}");
+    assert!(
+        ids.len() == 3 && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2],
+        "the count names three calls to land: {before}"
+    );
+    // Which call each landing is: the command its row shows, in the run's order.
+    const COMMANDS: [&str; 3] = [
+        "cat north/counts.txt",
+        "wc -l south/nests.csv",
+        "rm -rf south/tmp",
+    ];
+
+    // A landing is the call the press meant, open, flashed and in the top 60% of the view; or
+    // lower where the session ends too soon after it to bring it up there (the declined call is the
+    // turn's last, and a phone's view is short), as the deep link's case allows (#s988).
+    let landed = |id: &str, what: &str| {
+        let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
+        let at = ids
+            .iter()
+            .position(|i| i == id)
+            .expect("a landed id is one the count names");
+        let cmd = serde_json::to_string(COMMANDS[at]).unwrap();
+        until(
+            tab,
+            &format!(
+                "(function(){{ var e = document.querySelector({sel}); if (!e || !e.textContent.includes({cmd})) return false; \
+                   var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
+                   var body = e.querySelector(':scope > .renderer-body'), t = document.querySelector('.transcript'); \
+                   var end = t.scrollTop >= t.scrollHeight - t.clientHeight - 2; \
+                   return e.dataset.state === 'failed' && !e.classList.contains('closed') && !!body && body.getBoundingClientRect().height > 0 \
+                     && r.top >= sc.top - 1 && (r.top <= sc.top + sc.height * 0.6 || (end && r.top < sc.top + sc.height * 0.8)) \
+                     && !!e.closest('.renderer-turn') && e.closest('.renderer-turn').classList.contains('source-flash'); }})()"
+            ),
+            what,
+            Duration::from_secs(10),
+            &format!(
+                "(function(){{ var e = document.querySelector({sel}); if (!e) return 'not drawn'; var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
+                   var t = document.querySelector('.transcript'); \
+                   return JSON.stringify({{ command: e.textContent.includes({cmd}), end: t.scrollTop >= t.scrollHeight - t.clientHeight - 2, state: e.dataset.state, closed: e.classList.contains('closed'), top: Math.round(r.top - sc.top), height: Math.round(sc.height), flash: !!e.closest('.source-flash') }}); }})()"
+            ),
+        );
+    };
+    // A press is a real one, where the reader's pointer would land: a finger on the phone, the
+    // mouse at a desk, and only on a control nothing covers there. `above` presses 10px above the
+    // control's drawn top, inside the 44px a finger gets on a phone. Every flash goes first, so a
+    // landing is told by its own.
+    let press = |selector: &str, what: &str, above: bool| {
+        eval(
+            tab,
+            "document.querySelectorAll('.source-flash').forEach(function(e){ e.classList.remove('source-flash'); }); 1",
+        );
+        let sel = serde_json::to_string(selector).unwrap();
+        let point = format!(
+            "var b = [...document.querySelectorAll({sel})].pop(); var r = b ? b.getBoundingClientRect() : null; \
+             var x = r ? r.left + r.width / 2 : 0, y = r ? ({above} ? r.top - 10 : r.top + r.height / 2) : 0;"
+        );
+        until(
+            tab,
+            &format!("(function(){{ {point} if (!b) return false; var h = document.elementFromPoint(x, y); return r.width > 0 && !!h && b.contains(h); }})()"),
+            what,
+            Duration::from_secs(10),
+            &format!("(function(){{ {point} if (!b) return 'none'; var h = document.elementFromPoint(x, y); return JSON.stringify({{ rect: [r.left, r.top, r.width, r.height].map(Math.round), at: [x, y].map(Math.round), hit: h ? h.tagName + '.' + h.className : null }}); }})()"),
+        );
+        let at = eval(
+            tab,
+            &format!("(function(){{ {point} return JSON.stringify([x, y]); }})()"),
+        );
+        let xy: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+        if phone {
+            harness::finger_tap(tab, xy[0], xy[1]);
+        } else {
+            harness::mouse_click(tab, xy[0], xy[1]);
+        }
+    };
+
+    // The run's own count, inside the run's head (itself a button): it lands the first failed
+    // call and never folds or unfolds the run it sits in.
+    press(
+        "[data-process-surface] .renderer-change > .failcount",
+        "the run's count to take a press",
+        false,
+    );
+    landed(
+        &ids[0],
+        "the run's count to open the run and land its first failed call",
+    );
+    settle();
 
     // Fold the whole section: its count stays on its head, at every width.
     eval(
@@ -31965,72 +32089,58 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
          its own press, and the head's last control stays inside its card (phone {phone}): {folded}"
     );
     assert!(
+        !phone || folded["chipEdge"] == true,
+        "on a phone a finger 10px above the 20px count still meets it: the control clips nothing \
+         of its 44px: {folded}"
+    );
+    assert!(
         folded["badgeAt"].is_null() && folded["failedShown"] == 0,
         "folded, nothing inside the section shows: {folded}"
     );
 
-    let landed = |id: &str, what: &str| {
-        let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
-        until(
-            tab,
-            &format!(
-                "(function(){{ var e = document.querySelector({sel}); if (!e) return false; \
-                   var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
-                   var body = e.querySelector(':scope > .renderer-body'); \
-                   return e.dataset.state === 'failed' && !e.classList.contains('closed') && !!body && body.getBoundingClientRect().height > 0 \
-                     && r.top >= sc.top - 1 && r.top <= sc.top + sc.height * 0.6 \
-                     && !!e.closest('.renderer-turn') && e.closest('.renderer-turn').classList.contains('source-flash'); }})()"
-            ),
-            what,
-            Duration::from_secs(10),
-            &format!(
-                "(function(){{ var e = document.querySelector({sel}); if (!e) return 'not drawn'; var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
-                   return JSON.stringify({{ state: e.dataset.state, closed: e.classList.contains('closed'), top: Math.round(r.top - sc.top), height: Math.round(sc.height), flash: !!e.closest('.source-flash') }}); }})()"
-            ),
-        );
-    };
-    // A press is a real one, where the reader's pointer would land: a finger on the phone, the
-    // mouse at a desk, and only on a control nothing covers there.
-    let press = |selector: &str, what: &str| {
-        let sel = serde_json::to_string(selector).unwrap();
-        until(
-            tab,
-            &format!("(function(){{ var b = [...document.querySelectorAll({sel})].pop(); if (!b) return false; var r = b.getBoundingClientRect(); var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width > 0 && !!h && b.contains(h); }})()"),
-            what,
-            Duration::from_secs(10),
-            &format!("(function(){{ var b = [...document.querySelectorAll({sel})].pop(); if (!b) return 'none'; var r = b.getBoundingClientRect(); var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({{ rect: [r.left, r.top, r.width, r.height].map(Math.round), hit: h ? h.tagName + '.' + h.className : null }}); }})()"),
-        );
-        let at = eval(
-            tab,
-            &format!("(function(){{ var b = [...document.querySelectorAll({sel})].pop(); var r = b.getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); }})()"),
-        );
-        let xy: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
-        if phone {
-            harness::finger_tap(tab, xy[0], xy[1]);
-        } else {
-            harness::mouse_click(tab, xy[0], xy[1]);
-        }
-    };
+    // The section's count goes on from the call the run's count landed (the same three calls).
+    // On a phone the finger is off the control's drawn top.
     press(
         "[data-process-surface] .process-fail",
         "the folded section's count to take a press",
+        phone,
     );
     landed(
-        &ids[0],
-        "the first failed call to open and land below the section's head",
+        &ids[1],
+        "the section's count to open the section and land the second failed call",
     );
     settle();
+    // Its whole output shows: the error is its last line, which waited behind "N more lines".
+    let whole = format!(
+        "(function(){{ var e = document.querySelector('[data-record-id=\"{}\"]'); if (!e) return 'not drawn'; \
+           var caps = [...e.querySelectorAll('.cap-more')]; \
+           return JSON.stringify({{ more: e.querySelectorAll('[data-cap-more]').length, caps: caps.length, shown: caps.filter(function(c){{ return c.classList.contains('shown') && c.getBoundingClientRect().height > 0; }}).length, last: e.textContent.indexOf({}) >= 0 }}); }})()",
+        ids[1],
+        serde_json::to_string(NESTS_ERROR).unwrap()
+    );
+    until(
+        tab,
+        &format!("(function(){{ var s = {whole}; if (s.charAt(0) !== '{{') return false; var v = JSON.parse(s); return v.more === 0 && v.caps > 0 && v.shown === v.caps && v.last; }})()"),
+        "the landed call to show its whole output, the error on its last line",
+        Duration::from_secs(10),
+        &whole,
+    );
 
-    // The next press lands the second. On a phone the section's head stays in sight above the
-    // landing (no turn bar covers it there); at a desk the head sticks under the transcript's turn
-    // bar, and the turn's mark in the Turns pane, always in sight, goes on from the same place.
-    let mark = if phone {
-        "[data-process-surface] .process-fail"
-    } else {
-        "#navigatorTurns .outline-fail"
-    };
-    press(mark, "the next failed call's control to take a press");
-    landed(&ids[1], "the next press to land the second failed call");
+    // The next press lands the third, from the section's count again: at a desk its head sticks
+    // below the turn bar now (it stuck under it, and only the Turns pane's mark went on).
+    if !phone {
+        let stuck = take();
+        assert!(
+            stuck["barBottom"].is_number() && n(&stuck["headTop"]) >= n(&stuck["barBottom"]) - 0.5,
+            "the section's head sticks below the turn bar, not under it: {stuck}"
+        );
+    }
+    press(
+        "[data-process-surface] .process-fail",
+        "the section's count to take its next press",
+        phone,
+    );
+    landed(&ids[2], "the next press to land the declined call");
     settle();
 
     // The Turns pane's mark wraps to the first.
@@ -32047,17 +32157,36 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
         press(
             "#phonePaneMenu .outline-fail",
             "the Turns sheet's mark to take a press",
+            false,
         );
     } else {
         press(
             "#navigatorTurns .outline-fail",
             "the Turns pane's mark to take a press",
+            false,
         );
     }
     landed(
         &ids[0],
         "the turn's mark to land the first failed call again",
     );
+    settle();
+
+    // At a desk the mark, a span inside the turn's row, is in the Tab order: focused, Enter
+    // presses it, and it goes on to the second.
+    if !phone {
+        let focused = eval(
+            tab,
+            "document.querySelectorAll('.source-flash').forEach(function(e){ e.classList.remove('source-flash'); }); \
+             var m = document.querySelector('#navigatorTurns .outline-fail'); m.focus(); document.activeElement === m",
+        );
+        assert_eq!(focused.as_bool(), Some(true), "the turn's mark takes focus");
+        tab.press_key("Enter").expect("Enter");
+        landed(
+            &ids[1],
+            "Enter on the focused mark to land the second failed call",
+        );
+    }
 }
 
 #[test]

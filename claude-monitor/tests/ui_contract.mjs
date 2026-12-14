@@ -3430,7 +3430,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /function landOnCurrentMark\(\) \{/, "the landing brings the term into view");
   assert.match(viewSrc, /if \(box\.top >= ceiling && box\.bottom <= floor\) return;\n(?:[^\n]*\n){4}\s*const space = Math\.max\(0, floor - ceiling\);\n(?:\s*\/\/[^\n]*\n)*\s*revealElement\(mark, \{ top: Math\.min\(120, ceiling - view\.top \+ Math\.min\(space \/ 3, Math\.max\(0, space - box\.height\)\)\), pin: "drop" \}\);/, "…between the turn bar and the cover, a third of the way down the space between them (#s263), never crossing the cover (#s267)");
   assert.match(viewSrc, /function searchCeiling\(view, mark\) \{\n\s*let ceiling = view\.top;\n\s*if \(getComputedStyle\(turnStickyBar\)\.display !== "none"\) \{/, "…the bar counted wherever it is drawn, on or off; on a phone it is not");
-  assert.match(viewSrc, /const head = mark\?\.closest\("\[data-process-surface\]"\)\?\.querySelector\("\.process-surface-headbar"\);\n\s*if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ head\.getBoundingClientRect\(\)\.height\);/, "…and the head of the process group holding the mark, which sticks there once the match is revealed (#s267)");
+  assert.match(viewSrc, /const head = mark\?\.closest\("\[data-process-surface\]"\)\?\.querySelector\("\.process-surface-headbar"\);\n\s*if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ stuckTop\(head\) \+ head\.getBoundingClientRect\(\)\.height\);/, "…and the head of the process group holding the mark, which sticks there once the match is revealed (#s267), below the turn bar where one is drawn (#s1054)");
   assert.match(viewSrc, /const floor = searchFloor\(view\), ceiling = searchCeiling\(view, mark\);/, "…asked for the mark being landed");
   const vp = readFileSync(new URL("../../claude-monitor/src/codex-ui/viewport.js", import.meta.url), "utf8");
   assert.match(vp, /if \(reveal === "search" \|\| reveal === "hash"\) \{\n\s*const openAll = view =>/, "a search or deep-link reveal opens the nested chain and its caps");
@@ -5441,7 +5441,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // The pages call, exactly where the old code stamped.
   assert.match(shell, /const top = this\.groupLanding\(index, recordIndex, reveal\);\n\s*const refine = top == null && !this\.transacting;\n\s*this\.jumpTo\(\{ index, block: recordIndex, top: top \?\? this\.landing \}, \{ dirtyFrom: index, intent: true, pin, decide: refine \? false : undefined \}\);\n\s*if \(refine\) this\.jumpTo\(\{ index, block: recordIndex, top: this\.groupLanding\(index, recordIndex, reveal\) \?\? this\.landing \}, \{ intent: true, pin \}\);/, "the shell's jump lands the record row at the landing, stamped as before, and inside a process group below the group's head (#s759), a landing measured only once the jump has mounted the group leaving the pin to the second");
   assert.match(shell, /if \(reveal === "search" \|\| this\.units\[index\]\?\.type !== "process"\) return landing;/, "…a search hit keeping the plain landing, its mark landed below the head afterwards (#s267)");
-  assert.match(shell, /return height > 0 \? Math\.max\(landing, Math\.ceil\(height\) \+ GROUP_HEAD_GAP\) : null;/, "…and never above the plain landing, which the desktop's turn bar already keeps below the head");
+  assert.match(shell, /return height > 0 \? Math\.max\(landing, Math\.ceil\(stuckTop\(head\) \+ height\) \+ GROUP_HEAD_GAP\) : null;/, "…below the head where it sticks, under the desktop's turn bar since #s1054, and never above the plain landing");
   assert.match(viewSrc, /viewport\.jumpToRecord\(turns\[next\]\.from, "turn", "acquire"\)/, "…and a turn step keeps following only where it lands at the end (#s502)");
   assert.match(classic, /goToId\(id, "acquire"\);/, "…on the classic page too");
   // A search's or a filter's step keeps the pin nowhere (#s762): kept at the end of a live session,
@@ -7607,7 +7607,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
 
 // ── #s1054: the failed calls a fold hides are counted where the fold shows ─────────────────────
 {
-  // A1 90324448: a session reads Done while calls inside it failed, and a failed call was red on
+  // #s1054: a session reads Done while calls inside it failed, and a failed call was red on
   // its own row only, which a folded run or Agent process hides. A run's head now counts the failed
   // calls nested in it, by the word each one's own pill shows, and the section's head counts every
   // one in the section; each count names the calls it lands, in document order.
@@ -7625,7 +7625,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.deepEqual(run.change[0], { kind: "failcount", text: "2 failed · 1 declined", ids: ["b12", "b13", "b14"] }, "the count leads the run's badges");
   assert.deepEqual(run.change.slice(1).map(c => c.text), ["+2", "−0"], "…and the change counts follow it");
   const badge = changeBadgeHtml(run.change);
-  assert.match(badge, /^<span class="renderer-change"><span class="failcount" role="button" data-fail-jump="b12 b13 b14" title="2 failed · 1 declined in this run: go to each in turn" aria-label="2 failed · 1 declined in this run, go to each in turn">2 failed · 1 declined<\/span><span class="add">\+2<\/span>/, "a badge that names the calls it lands");
+  assert.match(badge, /^<span class="renderer-change"><span class="failcount" role="button" tabindex="0" data-fail-jump="b12 b13 b14" title="2 failed · 1 declined in this run: go to each in turn" aria-label="2 failed · 1 declined in this run, go to each in turn">2 failed · 1 declined<\/span><span class="add">\+2<\/span>/, "a badge that names the calls it lands");
   const clean = viewRecord({ t: "block", id: "b20", kind: "act", fold: true, open: 0, head: { summary: "✻ Ran 1 shell command" }, body: [{ p: "blocks", items: [bash("b21", [{ x: "exit 0" }])] }] });
   assert.deepEqual(clean.change, [], "a run with no failed call has no count");
   // The section's head: a button with the section's tally, the run's nested calls and a top-level one.
@@ -7655,5 +7655,42 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
   assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) minmax\(0,max-content\) auto 25px\}/, "the section's count has a column of its own, which gives way before the head's last control");
   assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
+
+  // Review of 207046b9. (1) A group's head sticks BELOW the turn bar where one is drawn: both stuck
+  // at the top, the bar covered the head, and a reader who landed inside the group could not press
+  // its count again. The band is the bar's own height, 0 on a phone (which draws no bar).
+  assert.match(css, /\.transcript\{--turn-band:31px\}\n\.turn-stickybar\{height:var\(--turn-band\)\}\n#sessionView \.process-surface-headbar\{top:var\(--turn-band\)\}/, "the bar is the band, and a group's head sticks below it");
+  assert.match(css, /  #sessionView \.turn-stickybar\{display:none\}\n  #sessionView \.transcript\{scroll-padding-top:12px;--turn-band:0px\}/, "a phone hides the bar and its band with it");
+  // …and a landing inside a group is below the head where it sticks, measured off the head's `top`.
+  const savedStyle = globalThis.getComputedStyle;
+  const groupLandingAt = (pad, band) => {
+    const scroller = {}, head = { getBoundingClientRect: () => ({ height: 40 }) };
+    globalThis.getComputedStyle = el => el === scroller ? { scrollPaddingTop: pad } : { top: band };
+    try {
+      const vp = Object.assign(Object.create(Viewport.prototype), { scroller, units: [{ type: "process" }], window: { querySelector: sel => sel === ".process-surface-headbar" ? head : null } });
+      return vp.groupLanding(0, 3, "failure");
+    } finally { globalThis.getComputedStyle = savedStyle; }
+  };
+  assert.equal(groupLandingAt("52px", "31px"), 83, "at a desk: the 31px band, the 40px head stuck below it and the gap");
+  assert.equal(groupLandingAt("12px", "0px"), 52, "on a phone the head sticks at the top, as before");
+  assert.match(view, /if \(head && !head\.contains\(mark\)\) ceiling = Math\.max\(ceiling, view\.top \+ stuckTop\(head\) \+ head\.getBoundingClientRect\(\)\.height\);/, "a search's landing keeps a match below the head where it sticks");
+  assert.match(view, /function updateStickyHeaders\(\) \{ const top = transcript\.getBoundingClientRect\(\)\.top \+ stuckTop\(/, "a group is stuck once it crosses the head's own line");
+  // (2) The count's 44px on a phone is its `::after`, which the control itself must not clip: the
+  // words carry the ellipsis.
+  const failRule = css.match(/\n\.process-fail\{[^}]*\}/)?.[0] || "";
+  assert.ok(failRule && !/overflow:hidden|text-overflow/.test(failRule), `the section's count clips nothing: ${failRule}`);
+  assert.match(css, /\.process-fail>\.fail-words\{min-width:0;overflow:hidden;text-overflow:ellipsis\}/, "its words are cut, with an ellipsis");
+  // (3) A press that cannot land spends no step: the cursor moves after the landing, and the Turns
+  // pane counts no turn still on its way, where `jumpToRecord` refuses to land.
+  const landing = view.slice(view.indexOf("function landOnFailure(ids) {"), view.indexOf("/** The ids from `record` down to the record"));
+  assert.ok(landing.indexOf("failCursor = {") > landing.indexOf('if (!jumpToRecord(index, "failure")) return false;'), "the cursor moves only once the call has landed");
+  assert.match(landing, /const goesOn = failCursor\?\.session === recordState\.session && failCursor\.ids\.every\(id => ids\.includes\(id\)\);/, "a count grown by a new failure goes on from the call it landed last");
+  assert.match(view, /if \(unit\.type !== "process" \|\| !unit\.views\?\.length \|\| placeholderUnit\(unit\)\) continue;/, "a turn still on its way carries no mark");
+  // (4) A landed call shows its whole output: its own caps are pressed, never a nested call's.
+  assert.match(landing, /row\?\.querySelectorAll\("\[data-cap-more\]"\)\.forEach\(more => \{ if \(more\.closest\("\[data-record-id\]"\) === row\) more\.click\(\); \}\);/, "the rows behind its own \"N more lines\" show");
+  // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space.
+  assert.match(badge, /<span class="failcount" role="button" tabindex="0" data-fail-jump=/, "the run's count takes focus");
+  assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");
+  assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys");
   console.log("#s1054 failed call count cases passed");
 }

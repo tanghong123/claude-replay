@@ -1665,6 +1665,9 @@
 :where(#sessionView) .fleet-dot.on{animation:none}
 }
 :where(#sessionView) .transcript{scroll-padding-top:52px}
+:where(#sessionView) .transcript{--turn-band:31px}
+:where(#sessionView) .turn-stickybar{height:var(--turn-band)}
+#sessionView .process-surface-headbar{top:var(--turn-band)}
 :where(#sessionView) .transcript:focus{outline:0}
 :where(#sessionView) .turn-stickybar{position:sticky;top:0;z-index:26;display:flex;align-items:center;gap:8px;width:calc(100% - 32px);margin:0 16px;padding:7px 12px;border:0;border-radius:0 0 10px 10px;background:color-mix(in srgb,var(--bg) 92%,transparent);-webkit-backdrop-filter:saturate(140%) blur(10px);backdrop-filter:saturate(140%) blur(10px);box-shadow:0 1px 0 var(--line);color:var(--sub);font:12.5px/1.35 var(--sans);text-align:left;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .15s}
 :where(#sessionView) .turn-stickybar.on{opacity:1;pointer-events:auto}
@@ -1920,7 +1923,8 @@
 :where(#sessionView) .process-fail>.fail-sum{display:none}
 :where(#sessionView.pl-max-w-620) .process-fail>.fail-words{display:none}
 :where(#sessionView.pl-max-w-620) .process-fail>.fail-sum{display:inline}
-:where(#sessionView) .process-fail{height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+:where(#sessionView) .process-fail{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border:0;border-radius:999px;background:var(--red-bg);color:var(--red);font:600 10.5px/20px var(--mono);white-space:nowrap;cursor:pointer}
+:where(#sessionView) .process-fail>.fail-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
 :where(#sessionView) .process-fail:focus-visible,:where(#sessionView) .renderer-change>.failcount:focus-visible,#sessionView .outline-fail:focus-visible{outline:2px solid color-mix(in srgb,var(--red) 48%,transparent);outline-offset:1px}
 @media(hover:hover){
 :where(#sessionView) .process-fail:hover,:where(#sessionView) .renderer-change>.failcount:hover,#sessionView .outline-fail:hover{background:color-mix(in srgb,var(--red) 18%,var(--bg))}
@@ -2090,7 +2094,7 @@
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .session-heading>.status-chip{height:auto;min-height:0;padding:0;line-height:1.25;font-size:12.5px}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .session-heading>.turn-subtitle:not([hidden]){display:block;flex:0 0 100%;min-width:0;padding:1px 0 0;color:var(--faint);font:12.5px/1.25 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .turn-stickybar{display:none}
-#sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .transcript{scroll-padding-top:12px}
+#sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .transcript{scroll-padding-top:12px;--turn-band:0px}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .workspace>.topbar>.session-heading>#sessionTitle{max-width:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .workspace>.topbar>#sessionParent.is-live{order:0;margin-left:0;width:44px;height:44px;padding:0;border:0;justify-content:center}
 #sessionView:where(.pl-max-w-760,.pl-coarse.pl-max-h-500) .workspace>.topbar>#sessionParent.is-live .session-parent-label{display:none}
