@@ -1796,4 +1796,65 @@ mod tests {
         }
         assert_eq!(replay.snapshot(), fold.snapshot());
     }
+
+    /// **#s1053 round 3: an update record that moves one text field alone reaches the panel,
+    /// and a cut copy of any of them never replaces the whole text the command gave.** taskq cuts
+    /// an active form and a subject at 120 characters in its record (Python counts characters,
+    /// not bytes), so a 150-character `--active-form` came back as 119 characters and an
+    /// ellipsis, and now that a record applies without a status, that copy replaced the whole.
+    #[test]
+    fn an_update_record_of_one_text_field_lands_and_its_cut_copy_does_not() {
+        let create =
+            "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s60\",\"subject\":\"Start\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
+        let update = |rid: &str, field: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s60\",\"subject\":\"Start\",\
+                 \"changes\":{{\"{field}\":{{\"from\":\"\",\"to\":{}}}}}}}",
+                serde_json::Value::String(to.to_string())
+            )
+        };
+        let row = |fold: &crate::engine::tasks::TaskFold| fold.snapshot().items[0].clone();
+        // The record alone, carrying only the subject, then only the active form.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_ops("a0", create)
+            .into_iter()
+            .chain(taskq_ops("a1", &update("r2", "subject", "Renamed")))
+            .chain(taskq_ops("a2", &update("r3", "activeForm", "Renaming it")))
+        {
+            fold.apply(&op);
+        }
+        let t = row(&fold);
+        assert_eq!(
+            (t.subject.as_str(), t.active_form.as_str()),
+            ("Renamed", "Renaming it"),
+            "a record that moves only the subject, or only the active form, lands"
+        );
+        // A literal past 120 characters, none of them ASCII: the command has it whole, the
+        // record cuts it to 119 characters and an ellipsis.
+        let whole: String = "正在处理任务".chars().cycle().take(150).collect();
+        let cut = format!("{}…", whole.chars().take(119).collect::<String>());
+        fold_call(
+            &mut fold,
+            "a3",
+            &format!("taskq update s60 --active-form '{whole}'"),
+            &update("r4", "activeForm", &cut),
+        );
+        assert_eq!(
+            row(&fold).active_form.chars().count(),
+            150,
+            "the record's cut copy of the active form does not replace the whole text"
+        );
+        fold_call(
+            &mut fold,
+            "a4",
+            &format!("taskq update s60 --subject '{whole}'"),
+            &update("r5", "subject", &cut),
+        );
+        assert_eq!(
+            row(&fold).subject.chars().count(),
+            150,
+            "…nor of the subject"
+        );
+    }
 }
