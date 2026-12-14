@@ -1078,6 +1078,31 @@ mod tests {
         assert_eq!(m.items[1].id, "7", "op-log fills the pruned file");
     }
 
+    /// #s1053 round 3: the calls whose `taskq` records were lost are the op-log's alone (no task
+    /// file names them), so a session with native task files keeps them through the merge. The
+    /// panel side (#s1051) reads them from what `merged` returns.
+    #[test]
+    fn merged_keeps_the_calls_whose_records_were_lost() {
+        let mut f = TaskFold::default();
+        f.apply(&TaskOp::TaskqExpect {
+            tool_use_id: "c1".into(),
+            anon: 0,
+            tasks: vec!["5".into()],
+        });
+        f.on_tool_result("c1", "");
+        assert_eq!(f.snapshot().unheard, ["c1"]);
+        let disk = TaskList {
+            items: vec![TaskItem {
+                id: "3".into(),
+                subject: "a native task".into(),
+                ..TaskItem::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(merged(f.snapshot(), Some(disk)).unheard, ["c1"]);
+        assert_eq!(merged(f.snapshot(), None).unheard, ["c1"]);
+    }
+
     /// #125: an UPDATE for a task this transcript never created yields a stub whose
     /// subject stays EMPTY — the fold must never invent one, because the only place a
     /// title could come from is another queue whose integer ids mean different tasks.
