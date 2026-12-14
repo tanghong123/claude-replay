@@ -463,7 +463,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 ///   append-only fold cannot express (the same reason `Snapshot` exists for `TodoWrite`).
 ///
 /// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
-/// names, which the fold sets against what the call expected.
+/// names, a `log`'s aside, which the fold sets against what the call expected.
 ///
 /// Re-seeing a record is HARMLESS and needs no dedupe state, which is what keeps this a
 /// per-line decode like every other: `taskq list --with-history` echoes other agents' records
@@ -532,9 +532,13 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         if task.is_empty() {
             continue; // nothing to address
         }
-        // Every record counts toward what the result held, a `log` and an echo included: the
-        // fold sets them against the tasks the call named (#s1053).
-        heard.push(task_key(task));
+        // A record counts toward what the result held, an echo included: the fold sets them
+        // against the tasks the call named (#s1053). A `log` does not: no verb a call is
+        // expected for prints one as its own record, so a note that came back says nothing of
+        // a claim, a done or an update beside it whose record went to `/dev/null`.
+        if str_of("op") != "log" {
+            heard.push(task_key(task));
+        }
         // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
         let to = |field: &str| {
             rec.pointer(&format!("/changes/{field}/to"))
