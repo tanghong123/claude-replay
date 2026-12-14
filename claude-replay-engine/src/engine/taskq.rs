@@ -457,13 +457,13 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 /// * `claim`/`done`/`cancel`/`release`/`update` → [`TaskOp::Update`], with the status taken
 ///   from `changes.status.to` — the record states the transition rather than implying it — and
 ///   the text an `update` record states, with or without a status (#s1053).
-///
-/// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
-/// names, which the fold sets against what the call expected.
 /// * `log` → a no-op here: a progress note changes no field the panel shows, and mapping it to
 ///   an `Update` would be recording a change that did not happen.
 /// * `archive`/`delete`/`renumber` → left alone for now; they mean "leave the list", which the
 ///   append-only fold cannot express (the same reason `Snapshot` exists for `TodoWrite`).
+///
+/// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
+/// names, which the fold sets against what the call expected.
 ///
 /// Re-seeing a record is HARMLESS and needs no dedupe state, which is what keeps this a
 /// per-line decode like every other: `taskq list --with-history` echoes other agents' records

@@ -597,10 +597,21 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             // ran and the records it printed — so the drafts and the ids they resolve are
             // built together, before either branch shapes the command into blocks. Ordinals
             // are namespaced by the item id, which both halves share.
-            let task_ops = taskq_create_ops(id, &command)
-                .into_iter()
-                .chain(taskq_ops(id, &output))
-                .map(Message::TaskOp);
+            let mut task_ops = taskq_create_ops(id, &command);
+            task_ops.extend(taskq_ops(id, &output));
+            // An item with no output brings no result to the fold, which is where a call that
+            // expected records learns it heard none (#s1053). Its records went where its
+            // output did, so the item says so itself.
+            if output.trim().is_empty()
+                && task_ops
+                    .iter()
+                    .any(|op| matches!(op, TaskOp::TaskqExpect { .. }))
+            {
+                task_ops.push(TaskOp::TaskqUnheard {
+                    tool_use_id: id.to_string(),
+                });
+            }
+            let task_ops = task_ops.into_iter().map(Message::TaskOp);
             if let Some(mut exploration) = command_exploration_messages(item, id, &command, &cwd) {
                 exploration.splice(
                     0..0,
