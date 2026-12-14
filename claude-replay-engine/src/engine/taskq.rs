@@ -548,6 +548,8 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
             "create"
                 | "update"
                 | "claim"
+                | "unwait"
+                | "wait"
                 | "done"
                 | "run"
                 | "release"
