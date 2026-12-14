@@ -2267,6 +2267,20 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // out of this list on purpose, so it keeps reporting as its own row.
             "interruptedByCancel",
             "sourceToolUseID",
+            // #s1049 (client 2.1.346): an object `{name, path}` on the record carrying a skill's
+            // body (`isMeta`, `turnCompanion` true, text opening "Base directory for this skill:"),
+            // after `turnCompanion`; `sourceToolUseID` names its `Skill` call. Measured 2026-12-14
+            // on denali, hong-devserver and diablo: 1 record, on denali, in a main session, the
+            // only skill body any box holds from 2.1.341 on. `name` is the call's own `skill`
+            // input, which its result's `commandName` repeats, and `path` is not a file: it is
+            // `userSettings:` and the name, where the skill was found and what it is called. No
+            // other skill body on the three boxes, from earlier clients up to 2.1.340, has the key.
+            // Nothing drawn: the body nests into the `Skill` card (#s1049 case), whose target is
+            // the skill's name and whose body's first line names its folder.
+            // Unread. REVISIT if `path` names something other than a settings source and the name
+            // (a plugin's or a project's skill, a file), `name` differs from the call's `skill`,
+            // or the key arrives on a record that is not a skill body.
+            "invokedSkill",
             "classifierBoundary",
             "mcpMeta",
             "toolEndsTurn",
@@ -22421,7 +22435,8 @@ mod tests {
         assert_eq!(target, "dump-tasks");
         let out = output.as_deref().unwrap_or("");
         assert!(
-            out.contains("Launching skill: dump-tasks") && out.contains("Base directory for this skill:"),
+            out.contains("Launching skill: dump-tasks")
+                && out.contains("Base directory for this skill:"),
             "the result and the body, nested into the call: {out:?}"
         );
         let seen: Vec<_> = unknown_shapes()
