@@ -1867,6 +1867,21 @@ mod tests {
         assert_eq!(replay.snapshot(), fold.snapshot());
     }
 
+    /// A call for taskq's help changes nothing, so it names no task and expects no record.
+    /// Measured on a real session (2026-12-14, #s1051): `taskq claim -h` put a row named `-h`
+    /// on the panel, in progress, and named the call lost.
+    #[test]
+    fn a_help_call_names_no_task_and_expects_no_record() {
+        for cmd in [
+            "taskq claim -h",
+            "taskq done s5 --help",
+            "taskq done s5 -h",
+            "taskq create -h",
+        ] {
+            assert_eq!(taskq_create_ops("h1", cmd), Vec::new(), "{cmd}");
+        }
+    }
+
     /// A journal's records for one session put back what its transcript lost (#s1051). A
     /// create piped away comes back whole, status and description included; a row the
     /// transcript heard only gets text it lacked, and keeps the status it heard, though the
