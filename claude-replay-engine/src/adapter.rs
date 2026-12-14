@@ -112,6 +112,34 @@ pub trait MetricsAccumulator: Send {
         None
     }
 
+    /// Credits the most recent push added to `extra["credits_micro"]`, as
+    /// `(resolved_model, micro_credits)` — for credit-billed agents (Qoder / QoderWork) whose
+    /// cost comes from per-call `credits` rather than token counts, including turns with zero or
+    /// omitted token counts and compactions' `compactUsage`.
+    ///
+    /// Single-model-per-push rule: if a single record carries credits in more than one usage
+    /// block, their micro-credits accumulate under the first attributed model so
+    /// `push_credits().1` always equals `Δextra["credits_micro"]` for that push.
+    ///
+    /// `resolved_model` is the model name the fold attributed the call to (`""` when no model
+    /// was named):
+    /// - on an assistant line it is `named_model(recorded.unwrap_or(&self.model))`, keeping
+    ///   `<synthetic>` verbatim if recorded; an assistant line omitting `message.model` after a
+    ///   `<synthetic>` record likewise inherits `<synthetic>` via `self.model` (matching token
+    ///   attribution);
+    /// - on a compaction (`compactUsage`), model resolution uses `last_real_model`, else
+    ///   `runtime.model` filtered by `names_a_model` (excluding `""` and `<synthetic>`), else
+    ///   `""`.
+    ///
+    /// `None` when the push credited no micro-credits (non-billable, zero, sub-micro rounding to
+    /// 0, or a non-credit agent). Valid only after a push: the adapter clears it on every push
+    /// (as [`usage_id`](Self::usage_id) and [`request_pricing`](Self::request_pricing)), and a
+    /// line that could not be parsed is not a push. Transient — never part of
+    /// [`state`](Self::state).
+    fn push_credits(&self) -> Option<(&str, u64)> {
+        None
+    }
+
     /// The answer the most recent push ENDED (#s341): one request to a model, timed — see
     /// [`AnswerTiming`](crate::metrics::AnswerTiming). An agent that writes an answer over several
     /// lines ends it at the first line of the next answer, so the session's last answer is still

@@ -143,6 +143,10 @@ pub(crate) struct MetricsAcc {
     /// The billing class of the most recent push's credit — the seam's `request_pricing`,
     /// cleared on every push. Transient: never in the cursor.
     request_pricing: Option<RequestPricing>,
+    /// The `(resolved_model, micro_credits)` added to `extra["credits_micro"]` by the most
+    /// recent push — the seam's `push_credits`, cleared on every push. Transient: never in the
+    /// cursor.
+    push_credits: Option<(String, u64)>,
     /// The latest runtime facts the transcript recorded (#62): Claude Code writes the reasoning
     /// `effort` on each assistant record, a `permission-mode` record whenever the mode is set,
     /// and its `version` on every record — each changes mid-session (effort per request, the
@@ -186,9 +190,23 @@ impl MetricsAcc {
         *self.extra.entry(key.to_string()).or_default() += n;
     }
 
+    /// Record per-push credits while keeping `push_credits.1 == Δextra["credits_micro"]`
+    /// even if a single record carries credits in more than one usage block (e.g. both
+    /// `compactUsage` and `/message/usage`). Keeps the first model seen on that push.
+    fn record_push_credits(&mut self, model: String, micro: u64) {
+        if micro == 0 {
+            return;
+        }
+        match &mut self.push_credits {
+            Some((_, prev)) => *prev += micro,
+            slot => *slot = Some((model, micro)),
+        }
+    }
+
     pub(crate) fn push(&mut self, v: &Value) {
         self.usage_id = None;
         self.request_pricing = None;
+        self.push_credits = None;
         let field = |u: &Value, k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
         // The runtime snapshot (#62): last value wins. `permission-mode` is its own record type
         // (`{"type":"permission-mode","permissionMode":"bypassPermissions"}`); `effort` rides on
@@ -259,6 +277,23 @@ impl MetricsAcc {
                 if let Some(uuid) = v.get("uuid").and_then(Value::as_str) {
                     self.usage_id = Some(format!("compact:{uuid}"));
                 }
+                // The line names no model. Prefer the last real model seen; before any
+                // assistant line, the head's pick. `self.model` is unusable here: it can
+                // hold the API-error placeholder `<synthetic>` or still be empty. Resolved
+                // before checking token counts so credits-only compactions (with omitted
+                // token fields) still attribute `push_credits` to the same model. With
+                // neither a real model nor a pick, leave tokens uncounted (the credits
+                // below still land, attributed to "") rather than invent a phantom bucket.
+                let compact_model = if !self.last_real_model.is_empty() {
+                    self.last_real_model.clone()
+                } else {
+                    self.runtime
+                        .model
+                        .as_deref()
+                        .filter(|p| names_a_model(p))
+                        .map(|p| self.named_model(p))
+                        .unwrap_or_default()
+                };
                 // Its `input_tokens` is the whole prompt, as a Qoder CLI answer's is (#s1047), so
                 // the cached part comes out of it: only the Qoder family writes `compactUsage`
                 // (`qoderwork::discover`, which keeps it off Claude's record keys), and the one
@@ -267,24 +302,9 @@ impl MetricsAcc {
                 // (168,685 against `preTokens` 167,713) beside a cache read of 167,287
                 // (`compaction_usage_folds_its_tokens_and_credits`).
                 if let Some(tokens) = usage_counts(cu).map(cached_part_out) {
-                    // The line names no model. Prefer the last real model seen; before any
-                    // assistant line, the head's pick. `self.model` is unusable here: it can
-                    // hold the API-error placeholder `<synthetic>` or still be empty. With
-                    // neither a real model nor a pick, leave the tokens uncounted (the
-                    // credits below still land) rather than invent a phantom bucket.
-                    let m = if !self.last_real_model.is_empty() {
-                        self.last_real_model.clone()
-                    } else {
-                        self.runtime
-                            .model
-                            .as_deref()
-                            .filter(|p| names_a_model(p))
-                            .map(|p| self.named_model(p))
-                            .unwrap_or_default()
-                    };
-                    if names_a_model(&m) {
+                    if names_a_model(&compact_model) {
                         if tokens != TokenCounts::default() {
-                            let bucket = self.credit_to(&m, true, tokens);
+                            let bucket = self.credit_to(&compact_model, true, tokens);
                             // #s883: the summarization is a call of its own, US-only only where
                             // its own usage says so.
                             if us_inference(cu) {
@@ -293,7 +313,7 @@ impl MetricsAcc {
                         } else {
                             // Counts read at zero open no bucket here, as before, and are still
                             // usage reported (#s869).
-                            self.usage_reported_for(&m);
+                            self.usage_reported_for(&compact_model);
                         }
                     }
                 }
@@ -303,7 +323,9 @@ impl MetricsAcc {
                     // Qoder CLI >= 1.1.86 the credits live ONLY here.
                     self.saw_readable_usage = true;
                     if billable && c > 0.0 {
-                        self.bump("credits_micro", (c * 1e6).round() as u64);
+                        let micro = (c * 1e6).round() as u64;
+                        self.bump("credits_micro", micro);
+                        self.record_push_credits(compact_model, micro);
                     }
                 }
             }
@@ -514,7 +536,9 @@ impl MetricsAcc {
                 // Read before the guard: a zero or unbillable credit is reported (#s869).
                 self.saw_readable_usage = true;
                 if billable && c > 0.0 {
-                    self.bump("credits_micro", (c * 1e6).round() as u64);
+                    let micro = (c * 1e6).round() as u64;
+                    self.bump("credits_micro", micro);
+                    self.record_push_credits(m.clone(), micro);
                 }
             }
             // #s662: what the agent itself figured a call cost, in US dollars, as the Qwenwork
@@ -730,6 +754,11 @@ impl MetricsAcc {
         self.request_pricing
     }
 
+    /// The seam's `push_credits` for the most recent push.
+    pub(crate) fn push_credits(&self) -> Option<(&str, u64)> {
+        self.push_credits.as_ref().map(|(m, c)| (m.as_str(), *c))
+    }
+
     pub(crate) fn state(&self) -> Value {
         serde_json::json!({
             "totals": self.totals(),
@@ -756,6 +785,7 @@ impl MetricsAcc {
     /// Restore [`state`](Self::state). Unrecognized input is ignored — a cursor is a cache,
     /// and an unreadable one is a cold start, never an error.
     pub(crate) fn restore(&mut self, state: &Value) {
+        self.push_credits = None;
         // Cursors parked by <= v1.69.0 hold a bare `MetricsTotals`, not this object. They
         // must still reseed: silently restoring NOTHING would leave a resumed fold counting
         // only the tail of its transcript, which is a worse (and invisible) error than the
@@ -4074,5 +4104,434 @@ mod inclusive_input_tests {
         let line = answer("m1", 150_000, 140_000, 2_000, Some(0.75));
         let m = fold(&[line.clone(), line]);
         assert_eq!(counts(&m), (8_000, 140_000, 2_000, 1_000));
+    }
+}
+
+#[cfg(test)]
+mod push_credits_tests {
+    use super::*;
+
+    #[test]
+    fn assistant_turn_with_tokens_reports_push_credits_and_clears_on_next_push() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_1",
+            "timestamp": "2026-12-14T10:00:00Z",
+            "message": {
+                "id": "msg_1",
+                "model": "ultimate",
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 300,
+                    "credits": 1.25,
+                    "billable": true
+                }
+            }
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 1_250_000)));
+        assert!(
+            !acc.state().to_string().contains("push_credits"),
+            "push_credits is strictly transient and never serialized in state()"
+        );
+
+        // Next non-credit user push clears it.
+        acc.push(&serde_json::json!({
+            "type": "user",
+            "timestamp": "2026-12-14T10:00:05Z",
+            "message": {"role": "user", "content": "next"}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Next credit-bearing push sets it again, and a non-credit assistant push clears it.
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_2",
+            "timestamp": "2026-12-14T10:00:10Z",
+            "message": {
+                "id": "msg_2",
+                "model": "ultimate",
+                "usage": {"input_tokens": 500, "output_tokens": 100, "credits": 0.5}
+            }
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 500_000)));
+
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_3",
+            "timestamp": "2026-12-14T10:00:15Z",
+            "message": {
+                "id": "msg_3",
+                "model": "ultimate",
+                "usage": {"input_tokens": 500, "output_tokens": 100}
+            }
+        }));
+        assert_eq!(acc.push_credits(), None);
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&1_750_000));
+    }
+
+    #[test]
+    fn assistant_turn_with_all_zero_or_omitted_tokens_still_reports_push_credits() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_z1",
+            "timestamp": "2026-12-14T10:00:00Z",
+            "message": {
+                "id": "msg_z1",
+                "model": "ultimate",
+                "usage": {
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "credits": 2.75,
+                    "billable": true
+                }
+            }
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 2_750_000)));
+        assert_eq!(acc.usage_id().as_deref(), Some("msg_z1/req_z1"));
+
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_z2",
+            "timestamp": "2026-12-14T10:00:10Z",
+            "message": {
+                "id": "msg_z2",
+                "model": "ultimate",
+                "usage": {"credits": 0.25}
+            }
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 250_000)));
+
+        let m = acc.finish();
+        assert_eq!(m.extra.get("credits_micro"), Some(&3_000_000));
+        assert_eq!(m.input_tokens + m.output_tokens, 0);
+    }
+
+    #[test]
+    fn multi_model_session_attributes_each_push_and_sums_to_credits_micro() {
+        // Explicit model switch (`auto` -> `ultimate`).
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        let lines = [
+            serde_json::json!({
+                "type": "assistant",
+                "requestId": "r1",
+                "message": {"id": "m1", "model": "auto", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 1.25}}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "requestId": "r2",
+                "message": {"id": "m2", "model": "ultimate", "usage": {"input_tokens": 100, "output_tokens": 20, "credits": 3.5}}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "requestId": "r3",
+                "message": {"id": "m3", "model": "auto", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 0.75}}
+            }),
+        ];
+        let mut seen = Vec::new();
+        for line in &lines {
+            acc.push(line);
+            if let Some((model, micro)) = acc.push_credits() {
+                seen.push((model.to_string(), micro));
+            }
+        }
+        assert_eq!(
+            seen,
+            vec![
+                ("auto".to_string(), 1_250_000),
+                ("ultimate".to_string(), 3_500_000),
+                ("auto".to_string(), 750_000),
+            ]
+        );
+        let sum: u64 = seen.iter().map(|(_, c)| *c).sum();
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&sum));
+
+        // Router rename via mid-session `runtime-config` (`auto` renamed to `ultimate`).
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        let routed = [
+            serde_json::json!({"type": "runtime-config", "sessionId": "s", "model": "auto", "timestamp": 1}),
+            serde_json::json!({
+                "type": "assistant",
+                "requestId": "r1",
+                "message": {"id": "m1", "model": "auto", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 1.0}}
+            }),
+            serde_json::json!({"type": "runtime-config", "sessionId": "s", "model": "ultimate", "timestamp": 2}),
+            serde_json::json!({
+                "type": "assistant",
+                "requestId": "r2",
+                "message": {"id": "m2", "model": "auto", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 2.5}}
+            }),
+        ];
+        let mut seen = Vec::new();
+        for line in &routed {
+            acc.push(line);
+            if let Some((model, micro)) = acc.push_credits() {
+                seen.push((model.to_string(), micro));
+            }
+        }
+        assert_eq!(
+            seen,
+            vec![
+                ("auto".to_string(), 1_000_000),
+                ("ultimate".to_string(), 2_500_000),
+            ]
+        );
+        let sum: u64 = seen.iter().map(|(_, c)| *c).sum();
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&sum));
+    }
+
+    #[test]
+    fn empty_and_synthetic_models_follow_named_model_verbatim() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        // No model seen yet and none recorded -> `""`.
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m1", "usage": {"credits": 1.0}}
+        }));
+        assert_eq!(acc.push_credits(), Some(("", 1_000_000)));
+
+        // `<synthetic>` recorded on the line -> kept verbatim as `"<synthetic>"`.
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m2", "model": "<synthetic>", "usage": {"credits": 0.5}}
+        }));
+        assert_eq!(acc.push_credits(), Some(("<synthetic>", 500_000)));
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&1_500_000));
+    }
+
+    #[test]
+    fn compact_usage_with_zero_or_omitted_tokens_resolves_model_for_push_credits() {
+        // 1. After an assistant turn and an intervening `<synthetic>` API error, both zero-token
+        //    and omitted-token `compactUsage` attribute to `last_real_model`.
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "a1", "model": "ultimate", "usage": {"input_tokens": 100, "output_tokens": 10, "credits": 1.0}}
+        }));
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "API Error"}]}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Zero token fields.
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c-zero",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"input_tokens": 0, "output_tokens": 0, "credits": 1.75, "billable": true}
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 1_750_000)));
+        assert_eq!(acc.usage_id().as_deref(), Some("compact:c-zero"));
+
+        // Completely omitted token fields (`usage_counts(cu)` is `None`).
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c-omitted",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 2.25, "billable": true}
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 2_250_000)));
+        assert_eq!(acc.usage_id().as_deref(), Some("compact:c-omitted"));
+
+        // Resumed accumulator restores `last_real_model` and keeps attributing compactions.
+        let parked = acc.state();
+        assert!(!parked.to_string().contains("push_credits"));
+        let mut resumed = MetricsAcc::recording(&["context", "effort"]);
+        resumed.restore(&parked);
+        assert_eq!(resumed.push_credits(), None);
+        resumed.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c-resumed",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 0.5}
+        }));
+        assert_eq!(resumed.push_credits(), Some(("ultimate", 500_000)));
+        assert_eq!(
+            resumed.finish().extra.get("credits_micro"),
+            Some(&(1_000_000 + 1_750_000 + 2_250_000 + 500_000))
+        );
+
+        // 2. Compaction before any assistant turn falls back to `runtime.model` even with
+        //    completely omitted token fields.
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "runtime-config",
+            "sessionId": "q",
+            "model": "qmodel_latest",
+            "timestamp": 1
+        }));
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c-head",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 1.5, "billable": true}
+        }));
+        assert_eq!(acc.push_credits(), Some(("qmodel_latest", 1_500_000)));
+
+        // 3. Compaction with no prior assistant model and no runtime pick (or `<synthetic>`)
+        //    attributes credits to `""` so sums still match `extra["credits_micro"]`.
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "runtime-config",
+            "sessionId": "q",
+            "model": "<synthetic>",
+            "timestamp": 1
+        }));
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c-none",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 1.25}
+        }));
+        assert_eq!(acc.push_credits(), Some(("", 1_250_000)));
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&1_250_000));
+    }
+
+    #[test]
+    fn non_billable_zero_sub_micro_and_copied_credits_return_none() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+
+        // Assistant: billable: false
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m1", "model": "ultimate", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 99.0, "billable": false}}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Assistant: credits == 0
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m2", "model": "ultimate", "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 0.0, "billable": true}}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Assistant: negative credits
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m3", "model": "ultimate", "usage": {"credits": -2.0, "billable": true}}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Assistant: sub-micro rounds to 0 micro-credits
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m4", "model": "ultimate", "usage": {"credits": 1e-9, "billable": true}}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Assistant: copied reply from another session
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "sessionId": "child-session",
+            "requestSessionId": "parent-session",
+            "message": {"id": "m5", "model": "ultimate", "usage": {"credits": 5.0, "billable": true}}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        // Compaction: billable: false and credits == 0
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c1",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 10.0, "billable": false}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "c2",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 0.0, "billable": true}
+        }));
+        assert_eq!(acc.push_credits(), None);
+
+        assert_eq!(
+            acc.finish()
+                .extra
+                .get("credits_micro")
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+    }
+
+    #[test]
+    fn hybrid_line_with_compact_and_message_credits_accumulates_without_overwriting() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "a1", "model": "ultimate", "usage": {"input_tokens": 10, "output_tokens": 5, "credits": 1.0}}
+        }));
+        let before = acc.totals().1.get("credits_micro").copied().unwrap_or(0);
+
+        // Synthetic hybrid line carrying both `compactUsage.credits` and `message.usage.credits`.
+        acc.push(&serde_json::json!({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": "cmp_hybrid",
+            "compactMetadata": {"trigger": "auto", "preTokens": 1000, "postTokens": 100},
+            "compactUsage": {"credits": 1.25, "billable": true},
+            "message": {
+                "id": "msg_hybrid",
+                "model": "auto",
+                "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 0.75, "billable": true}
+            }
+        }));
+        let after = acc.totals().1.get("credits_micro").copied().unwrap_or(0);
+        let delta = after - before;
+        assert_eq!(delta, 2_000_000);
+        assert_eq!(acc.push_credits(), Some(("ultimate", delta)));
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&3_000_000));
+    }
+
+    #[test]
+    fn streaming_repeat_lines_with_credits_keep_push_credits_and_credits_micro_in_sync() {
+        let mut acc = MetricsAcc::recording(&["context", "effort"]);
+        // First line of call `msg_rep/req_rep`: tokens + credits.
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_rep",
+            "timestamp": "2026-12-14T10:00:00Z",
+            "message": {
+                "id": "msg_rep",
+                "model": "ultimate",
+                "usage": {"input_tokens": 100, "output_tokens": 10, "credits": 0.5, "billable": true}
+            }
+        }));
+        assert_eq!(acc.push_credits(), Some(("ultimate", 500_000)));
+        assert_eq!(acc.usage_id().as_deref(), Some("msg_rep/req_rep"));
+
+        // Consecutive repeat of the same call (`repeat == true`) with zero token growth and
+        // additional credits: `push_credits` reports the line's credits and matches `Δcredits_micro`.
+        let before = acc.totals().1.get("credits_micro").copied().unwrap_or(0);
+        acc.push(&serde_json::json!({
+            "type": "assistant",
+            "requestId": "req_rep",
+            "timestamp": "2026-12-14T10:00:01Z",
+            "message": {
+                "id": "msg_rep",
+                "model": "ultimate",
+                "usage": {"input_tokens": 100, "output_tokens": 10, "credits": 0.75, "billable": true}
+            }
+        }));
+        let after = acc.totals().1.get("credits_micro").copied().unwrap_or(0);
+        assert_eq!(after - before, 750_000);
+        assert_eq!(acc.push_credits(), Some(("ultimate", 750_000)));
+        assert_eq!(acc.usage_id().as_deref(), Some("msg_rep/req_rep"));
+
+        // Reusing a previously-pushed accumulator across `restore()` clears stale `push_credits`.
+        let parked = acc.state();
+        acc.restore(&parked);
+        assert_eq!(acc.push_credits(), None);
+        assert_eq!(acc.finish().extra.get("credits_micro"), Some(&1_250_000));
     }
 }
