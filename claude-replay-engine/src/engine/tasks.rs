@@ -221,7 +221,7 @@ pub enum TaskOp {
         tasks: Vec<String>,
     },
     /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
-    /// counted verb prints, such as a `log` or a `wait` (#s1064), from
+    /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
     /// [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
     /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
     TaskqHeard {

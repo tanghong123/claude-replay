@@ -463,7 +463,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 ///   append-only fold cannot express (the same reason `Snapshot` exists for `TodoWrite`).
 ///
 /// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
-/// names, except a record no counted verb prints (a `log`, a `wait`; #s1064), which the fold
+/// names, except a record no counted verb prints (a `log`, an `evidence`; #s1064), which the fold
 /// sets against what the call expected.
 ///
 /// Re-seeing a record is HARMLESS and needs no dedupe state, which is what keeps this a
@@ -535,15 +535,24 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         }
         // A record counts toward what the result held, an echo included: the fold sets them
         // against the tasks the call named (#s1053). Only the ops a counted verb prints count
-        // (#s1064; taskq 0.83.4's `build_records` calls): `create`, `update` and `claim` print
-        // their own, `done` prints `done` or `run` (a recurring task), and `stop` prints
-        // `release`, `retire` or `cancel`. Any other record (a `log`, a `wait`, an `evidence`,
-        // a `pass`, an `adopt`) is another command's, so it says nothing of a mutation beside
-        // it whose record went to `/dev/null`. An op taskq adds later reads as unheard, which
-        // costs one journal read; reading it as heard would lose the mutation.
+        // (#s1064; taskq 0.83.5's `build_records` calls): `create` and `update` print their
+        // own, `claim` prints `claim`, `unwait` (`--unwait` leaves a lock's line) or `wait` (a
+        // claim refused on a held lock joins the line), `done` prints `done` or `run` (a
+        // recurring task), and `stop` prints `release`, `retire` or `cancel`. Any other record
+        // (a `log`, an `evidence`, a `pass`, an `adopt`, an `archive`) is another command's, so
+        // it says nothing of a mutation beside it whose record went to `/dev/null`. An op taskq
+        // adds later reads as unheard, which costs one journal read; reading it as heard would
+        // lose the mutation.
         if matches!(
             str_of("op"),
-            "create" | "update" | "claim" | "done" | "run" | "release" | "retire" | "cancel"
+            "create"
+                | "update"
+                | "claim"
+                | "done"
+                | "run"
+                | "release"
+                | "retire"
+                | "cancel"
         ) {
             heard.push(task_key(task));
         }
@@ -1924,11 +1933,12 @@ mod tests {
         );
     }
 
-    /// **#s1064: only a record a counted verb prints answers for it.** taskq 0.83.4's
-    /// `build_records` calls: `create`, `update` and `claim` print their own op, `done` prints
-    /// `done` or, for a recurring task, `run`, and `stop` prints `release`, `retire` or
-    /// `cancel`. A `wait`, an `evidence`, a `pass` or an `adopt` for the same task is another
-    /// command's record, so it says nothing of the mutation beside it whose record was lost.
+    /// **#s1064: only a record a counted verb prints answers for it.** taskq 0.83.5's
+    /// `build_records` calls: `create` and `update` print their own op, `claim` prints `claim`,
+    /// `unwait` (`--unwait`) or `wait` (refused on a held lock), `done` prints `done` or, for a
+    /// recurring task, `run`, and `stop` prints `release`, `retire` or `cancel`. An `archive`,
+    /// an `evidence`, a `pass` or an `adopt` for the same task is another command's record, so
+    /// it says nothing of the mutation beside it whose record was lost.
     #[test]
     fn only_a_record_a_counted_verb_prints_answers_for_it() {
         let rec = |rid: &str, op: &str, task: &str| {
@@ -1938,8 +1948,16 @@ mod tests {
             )
         };
         let mut fold = crate::engine::tasks::TaskFold::default();
+        // A claim's own `unwait` and `wait` records answer for it.
+        fold_call(
+            &mut fold,
+            "c1",
+            "taskq claim s73 --unwait",
+            &rec("rc1", "unwait", "s73"),
+        );
+        fold_call(&mut fold, "c2", "taskq claim s73 -m x", &rec("rc2", "wait", "s73"));
         for (call, op) in [
-            ("w1", "wait"),
+            ("w1", "archive"),
             ("w2", "evidence"),
             ("w3", "pass"),
             ("w4", "adopt"),
