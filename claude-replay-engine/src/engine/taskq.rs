@@ -1826,7 +1826,10 @@ mod tests {
         let mut fold = crate::engine::tasks::TaskFold::default();
         for op in taskq_ops("a0", create)
             .into_iter()
-            .chain(taskq_ops("a1", &update("r2", "Renamed", "subject", "Renamed")))
+            .chain(taskq_ops(
+                "a1",
+                &update("r2", "Renamed", "subject", "Renamed"),
+            ))
             .chain(taskq_ops(
                 "a2",
                 &update("r3", "Renamed", "activeForm", "Renaming it"),
