@@ -633,7 +633,8 @@ impl TaskFold {
 
 /// Merge the live on-disk state over the op-log reconstruction: disk wins per task id
 /// (it is the queue's current truth and carries full detail); op-log items fill in for
-/// pruned/gc'd files. The result keeps id order.
+/// pruned/gc'd files. The result keeps id order, and the op-log's
+/// [`unheard`](TaskList::unheard) calls.
 /// **This viewer MIRRORS the agent's task store; it is not the archive of record.**
 ///
 /// Recorded because the tempting fix keeps presenting itself (owner decision, #155). Claude
@@ -652,6 +653,9 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
         return oplog.clone();
     };
     let mut out = disk;
+    // The calls whose `taskq` records were lost are the op-log's alone: no task file names
+    // them (#s1053).
+    out.unheard = oplog.unheard.clone();
     for t in &oplog.items {
         if !out.items.iter().any(|d| d.id == t.id) {
             out.items.push(t.clone());
