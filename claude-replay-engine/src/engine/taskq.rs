@@ -1915,4 +1915,64 @@ mod tests {
             "the log came back; the mutation's record did not"
         );
     }
+
+    /// **#s1064: only a record a counted verb prints answers for it.** taskq 0.83.4's
+    /// `build_records` calls: `create`, `update` and `claim` print their own op, `done` prints
+    /// `done` or, for a recurring task, `run`, and `stop` prints `release`, `retire` or
+    /// `cancel`. A `wait`, an `evidence`, a `pass` or an `adopt` for the same task is another
+    /// command's record, so it says nothing of the mutation beside it whose record was lost.
+    #[test]
+    fn only_a_record_a_counted_verb_prints_answers_for_it() {
+        let rec = |rid: &str, op: &str, task: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"{op}\",\"task\":\"{task}\",\
+                 \"subject\":\"S\",\"changes\":{{}}}}"
+            )
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for (call, op) in [
+            ("w1", "wait"),
+            ("w2", "evidence"),
+            ("w3", "pass"),
+            ("w4", "adopt"),
+        ] {
+            fold_call(
+                &mut fold,
+                call,
+                &format!("taskq update s5 --description \"$D\" > /dev/null && taskq {op} s5 x"),
+                &rec(&format!("r{call}"), op, "s5"),
+            );
+        }
+        // The records the counted verbs really print still answer for them.
+        let state = |rid: &str, op: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"{op}\",\"task\":\"s7\",\"subject\":\"S\",\
+                 \"changes\":{{\"status\":{{\"from\":\"in_progress\",\"to\":\"{to}\"}}}}}}"
+            )
+        };
+        fold_call(&mut fold, "h1", "taskq done s7", &state("q1", "run", "pending"));
+        fold_call(
+            &mut fold,
+            "h2",
+            "taskq stop s7 --retire -m why",
+            &state("q2", "retire", "completed"),
+        );
+        fold_call(
+            &mut fold,
+            "h3",
+            "taskq stop s7 --release -m x",
+            &state("q3", "release", "pending"),
+        );
+        fold_call(
+            &mut fold,
+            "h4",
+            "taskq stop s7 --cancel -m x",
+            &state("q4", "cancel", "cancelled"),
+        );
+        assert_eq!(
+            fold.snapshot().unheard,
+            vec!["w1", "w2", "w3", "w4"],
+            "another command's record came back; the update's did not"
+        );
+    }
 }
