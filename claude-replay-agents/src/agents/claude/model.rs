@@ -3837,6 +3837,22 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "attachments",
     "audience",
     "backgroundCwdHint",
+    // #s1048, Bash (client 2.1.346): a number, last after `timedOutAfterMs`, on the result of a
+    // command the client ran in the foreground up to its 600000 cap and then moved to the
+    // background: the client's budget for the command there, by its name. Measured 2026-12-14 on
+    // denali, hong-devserver and diablo: 3 results, all on denali, in 2 main sessions, each the
+    // call that asked for more than 600000 (960000, 1500000, 1900000), each `timedOutAfterMs`
+    // 600000 and `backgroundLimitMs` 1800000 whatever was asked; no such 2.1.346 call lacks it,
+    // 2.1.345 wrote none on the same calls, and a sub-agent's call is cut to 180000 without it.
+    // Bookkeeping like `timedOutAfterMs`, which no card shows either: the result's text says the
+    // command moved, but not the budget, and the card shows what the command printed and offers
+    // its output file (#s808). None of the three reached the budget (two finished, one the
+    // model stopped). Where a client cut a moved command at a limit (2.1.323, 2 results) its
+    // task notification said so, status `killed` and naming the limit, and that reaches the
+    // page. Unread. REVISIT if it carries another value (a setting a reader would want to see),
+    // arrives in a sub-agent or on a result other than Bash, or a command stopped at this budget
+    // leaves no notification saying it was stopped.
+    "backgroundLimitMs",
     "backgroundTaskId",
     "backgroundedByUser",
     // #s188, Bash (client 2.1.296): the boolean `true` on a result whose command the client moved
