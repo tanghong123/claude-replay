@@ -663,10 +663,11 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
 /// this never adds a task and never removes one. It fills text the transcript lacks, and it
 /// takes STATUS from disk outright, because the queue is where a task's current state lives.
 ///
-/// Why the transcript has gaps at all: a `taskq create`'s record carries no description, so
-/// the fold reads it from the COMMAND — and a description built in a shell variable, a
-/// heredoc or `$(cat …)` was consumed by the shell before taskq ran. There is nothing to
-/// recover from the transcript in that case; the queue's file has it.
+/// Why the transcript has gaps at all: a `taskq` record carries a description only up to 8 KB
+/// (taskq rev 5; none at all before it), a call whose output was piped away left no record,
+/// and a description built in a shell variable, a heredoc or `$(cat …)` was consumed by the
+/// shell before taskq ran, so the command does not have it either. The queue's file has it, and
+/// the journals have a lost record's (`recover_from_journal`, #s1051).
 ///
 /// Deliberately NOT [`merged`]'s "disk wins, and disk may add". That contract fits a
 /// SESSION-scoped store (`~/.claude/tasks/<session-id>/`), where every file belongs to the

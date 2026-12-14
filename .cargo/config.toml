@@ -29,3 +29,9 @@ TMPDIR = { value = "target", relative = true, force = true }
 # repository again, exactly as it was — for every test at once, rather than one `git init` per
 # fixture and a hazard waiting for the next one.
 GIT_CEILING_DIRECTORIES = { value = "target", relative = true, force = true }
+# The task panel reads a session's lost `taskq` records from the queue journals (#s1051), by
+# running `taskq history` and reading `tasks/journal.ndjson`. What a test renders must not vary
+# with this machine's queues, so no cargo run reads one: a case that wants the fallback names a
+# stand-in `taskq` (`session_task_view_with`). Not forced, so a shell that sets it for a
+# `cargo run` of the monitor still can.
+CLAUDE_REPLAY_TASKQ = "none"

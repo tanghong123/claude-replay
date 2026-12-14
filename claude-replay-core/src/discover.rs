@@ -247,19 +247,25 @@ pub fn session_tasks(agent: Agent, path: &Path) -> Option<crate::engine::tasks::
 }
 
 /// The task panel's state for the session at `path`: the transcript's op-log, overlaid by the
-/// live task files, then gap-filled from the repo's `taskq` queue. The ONE call every
-/// frontend makes — the three sources have different authority and getting the order wrong is
-/// how a panel starts inventing rows.
+/// live task files, then what the queue journals hold of this session's lost `taskq` records,
+/// then gap-filled from the repo's `taskq` queue. The ONE call every frontend makes — the
+/// sources have different authority and getting the order wrong is how a panel starts
+/// inventing rows (`docs/notes/task-panel.md`).
 ///
 /// 1. [`tasks::merged`](crate::engine::tasks::merged) — the agent's own SESSION-scoped store
 ///    wins per id and may add rows the op-log lost to pruning.
-/// 2. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
+/// 2. [`taskq::recover_from_journal`](crate::engine::taskq::recover_from_journal) (#s1051) —
+///    only when the fold named a `taskq` call that lost its records (`TaskList::unheard`): the
+///    records THIS session made, by its session id and within the transcript's span, read from
+///    the queues' journals ([`taskq_journal`](crate::taskq_journal)). They may add the rows a
+///    piped create left out, and fill empty text, but never move a status the transcript heard.
+/// 3. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
 ///    `taskq` queue fills empty text only, and only where the subject agrees. It never adds a
 ///    row: that queue belongs to the repository, not to this session.
 ///
-/// Step 2 costs nothing when there is nothing to fill: the queue is not even looked for unless
-/// some task is missing text a queue could supply, which is the usual case for a session that
-/// never touched `taskq`.
+/// Steps 2 and 3 cost nothing when there is nothing to find: no journal is read unless a call
+/// lost its records, and the queue is not even looked for unless some task is missing text a
+/// queue could supply, which is the usual case for a session that never touched `taskq`.
 ///
 /// The repository is located from [`project_path`], so a moved or renamed checkout still
 /// resolves. A session that `cd`s into a DIFFERENT repository mid-run is anchored to the one
@@ -285,8 +291,21 @@ pub fn session_task_view_with(
     oplog: &crate::engine::tasks::TaskList,
     taskq: Option<&Path>,
 ) -> crate::engine::tasks::TaskList {
-    let _ = taskq;
     let mut tasks = crate::engine::tasks::merged(oplog, session_tasks(agent, path));
+    if let Some(taskq) = taskq.filter(|_| !oplog.unheard.is_empty()) {
+        if let Some(session) = session_id(path) {
+            let span = crate::taskq_journal::transcript_span(agent, path);
+            let records: Vec<_> = crate::taskq_journal::session_records(
+                taskq,
+                project_path(path).as_deref(),
+                &session,
+            )
+            .into_iter()
+            .filter(|r| crate::taskq_journal::within(r, span))
+            .collect();
+            crate::engine::taskq::recover_from_journal(&mut tasks, &records);
+        }
+    }
     let wants_text = tasks
         .items
         .iter()

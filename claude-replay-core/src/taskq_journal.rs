@@ -7,12 +7,37 @@
 //! (`session.id`), so a session's own records can be read back from there
 //! ([`recover_from_journal`](crate::engine::taskq::recover_from_journal) says what they may
 //! change). `docs/notes/task-panel.md` has the whole of it.
+//!
+//! Discovery-side, like [`queue_tasks`](crate::engine::taskq::queue_tasks): what a journal holds
+//! is a fact about now, read where the answer is served, and only for a session whose fold named
+//! a lost call. The journals read:
+//! - the repository's own queue: `tasks/journal.ndjson` at the git root, a plain file;
+//! - its shared queue: `taskq history --shared --ndjson --repo <the session's folder>`;
+//! - the person's queues: `taskq history --user --ndjson`, and the same with `--local`.
+//!
+//! The shared journal of a busy repository is large (17k records, 15 MB, a quarter second to read
+//! on 2026-12-14), and the monitor builds the task view on every pull, so what one read of a
+//! journal finds for a session is kept for [`KEEP`].
+//!
+//! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
+//! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
+//! nothing they render varies with this machine's queues.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The environment variable naming the `taskq` the journal fallback runs.
 pub const TASKQ_ENV: &str = "CLAUDE_REPLAY_TASKQ";
+
+/// How long what a journal held for a session is kept before it is read again.
+pub const KEEP: Duration = Duration::from_secs(120);
+
+/// How long one `taskq history` may take before its answer is given up on: a read of the largest
+/// journal measured took a quarter second.
+const LIMIT: Duration = Duration::from_secs(5);
 
 /// The `taskq` the fallback runs: [`TASKQ_ENV`] when it names one, `taskq` on the `PATH` when it
 /// is unset, and `None` when it says `none` or is empty.
@@ -28,11 +53,155 @@ fn taskq_from(value: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     }
 }
 
+/// One journal: where it is read from.
+enum Journal {
+    File(PathBuf),
+    History(Vec<String>),
+}
+
+impl Journal {
+    /// The name what it held is kept under.
+    fn key(&self) -> String {
+        match self {
+            Journal::File(p) => format!("file {}", p.display()),
+            Journal::History(args) => format!("history {}", args.join(" ")),
+        }
+    }
+}
+
+/// The journals a session in `folder` may have written to.
+fn journals(folder: Option<&Path>) -> Vec<Journal> {
+    let history = |args: &[&str]| Journal::History(args.iter().map(|a| a.to_string()).collect());
+    let mut out = Vec::new();
+    if let Some(folder) = folder {
+        if let Some(root) = crate::engine::taskq::git_root(folder) {
+            let file = root.join("tasks").join("journal.ndjson");
+            if file.is_file() {
+                out.push(Journal::File(file));
+            }
+        }
+        // `--shared`: a plain `history` reads the local queue, and printed nothing in a
+        // repository whose queue is shared.
+        let folder = folder.display().to_string();
+        out.push(history(&[
+            "history", "--shared", "--ndjson", "--repo", &folder,
+        ]));
+    }
+    out.push(history(&["history", "--user", "--ndjson"]));
+    out.push(history(&["history", "--user", "--local", "--ndjson"]));
+    out
+}
+
+/// What each journal held for each session, and when it was read.
+type Kept = HashMap<(String, String), (Instant, Arc<Vec<Value>>)>;
+
+fn kept() -> &'static Mutex<Kept> {
+    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
+    KEPT.get_or_init(Default::default)
+}
+
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
-/// oldest first, each once.
+/// oldest first, each once. `taskq` is the program [`taskq_from_env`] names.
+///
+/// A journal that cannot be read gives nothing: a `taskq` that is missing, that refuses (a
+/// repository whose shared queue this machine never accepted), or that takes longer than five
+/// seconds (given up on through [`run_bounded_env`](crate::probe::run_bounded_env)). An empty
+/// answer never means the session made no records, only that none were found.
 pub fn session_records(taskq: &Path, folder: Option<&Path>, session_id: &str) -> Vec<Value> {
-    let _ = (taskq, folder, session_id);
-    Vec::new()
+    if session_id.is_empty() {
+        return Vec::new();
+    }
+    let mut all: Vec<Value> = Vec::new();
+    for journal in journals(folder) {
+        let key = (journal.key(), session_id.to_string());
+        let fresh = kept()
+            .lock()
+            .unwrap()
+            .get(&key)
+            .filter(|(at, _)| at.elapsed() < KEEP)
+            .map(|(_, records)| Arc::clone(records));
+        let records = match fresh {
+            Some(records) => records,
+            None => {
+                let text = match &journal {
+                    Journal::File(p) => std::fs::read_to_string(p).ok(),
+                    Journal::History(args) => {
+                        let program = taskq.to_string_lossy();
+                        let argv: Vec<&str> = std::iter::once(program.as_ref())
+                            .chain(args.iter().map(String::as_str))
+                            .collect();
+                        crate::probe::run_bounded_env(&argv, &[], LIMIT)
+                    }
+                };
+                let records = Arc::new(
+                    text.map(|t| crate::engine::taskq::journal_records(&t, session_id))
+                        .unwrap_or_default(),
+                );
+                kept()
+                    .lock()
+                    .unwrap()
+                    .insert(key, (Instant::now(), Arc::clone(&records)));
+                records
+            }
+        };
+        all.extend(records.iter().cloned());
+    }
+    // A record can sit in two journals (a queue moved from one tier to the other keeps its
+    // history): each counts once, by its record id.
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|r| {
+        let rid = r.get("rid").and_then(Value::as_str).unwrap_or_default();
+        rid.is_empty() || seen.insert(rid.to_string())
+    });
+    let ts = |r: &Value| {
+        r.get("ts")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    all.sort_by_key(ts);
+    all
+}
+
+/// The span a transcript covers, as epoch seconds: its first timestamp, and when it was last
+/// written. A record of its session outside it was made by another transcript of that session
+/// (a subagent shares its parent's id), or before this one began. Either end is `None` when it
+/// cannot be read.
+pub fn transcript_span(agent: crate::Agent, path: &Path) -> (Option<f64>, Option<f64>) {
+    use std::io::BufRead;
+    let field = crate::adapter::adapter(agent).timestamp_field();
+    let first = std::fs::File::open(path).ok().and_then(|f| {
+        std::io::BufReader::new(f)
+            .lines()
+            .take(50)
+            .map_while(Result::ok)
+            .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+            .find_map(|v| {
+                v.get(field)
+                    .and_then(Value::as_str)
+                    .and_then(crate::seam::epoch_secs)
+            })
+    });
+    let last = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64());
+    (first, last)
+}
+
+/// Whether a record was made within `span`, with two seconds to spare at either end: a record's
+/// time is whole seconds, a transcript's to the millisecond. A record without a readable time is
+/// left out.
+pub fn within(rec: &Value, span: (Option<f64>, Option<f64>)) -> bool {
+    let Some(at) = rec
+        .get("ts")
+        .and_then(Value::as_str)
+        .and_then(crate::seam::epoch_secs)
+    else {
+        return false;
+    };
+    span.0.is_none_or(|from| at >= from - 2.0) && span.1.is_none_or(|to| at <= to + 2.0)
 }
 
 #[cfg(test)]

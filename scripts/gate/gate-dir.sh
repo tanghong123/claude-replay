@@ -17,6 +17,10 @@ GATE_DIR="${SC_GATE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-replay-gate}"
 # differently on a machine whose home differs — measured 2026-10-04: 80 lines of one dump, `~/x` on
 # the recording machine and `/Users/<them>/x` on another. Every render runs with HOME set to it
 # (`render`), so one BASE serves every machine. Without the file, renders use the current HOME.
+#
+# Every render also reads no taskq journal (CLAUDE_REPLAY_TASKQ=none, #s1051). The frozen sessions
+# are real, and their session ids sit in the journals of the machines that ran them: a session that
+# piped a taskq call would otherwise render its recovered rows on one machine and not on another.
 RENDER_HOME="$HOME"
 if [ -f "$GATE_DIR/recorded-home" ]; then RENDER_HOME=$(head -1 "$GATE_DIR/recorded-home"); fi
-render() { HOME="$RENDER_HOME" "$@"; }
+render() { HOME="$RENDER_HOME" CLAUDE_REPLAY_TASKQ=none "$@"; }

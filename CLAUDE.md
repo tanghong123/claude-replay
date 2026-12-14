@@ -65,6 +65,8 @@ import of a note, which would load it into every session again.
 - The transcript format: `--unknown`, the key censuses, `--field-coverage`, the sweeps:
   `docs/notes/format-watch.md`
 - What a session costs in the special cases (data residency, no usage reported): `docs/notes/cost.md`
+- The task panel: its sources, the `taskq` records and commands, a call whose records were lost
+  and the journal fallback: `docs/notes/task-panel.md`
 - Messages the person did not type (another session's, pasted text, Hong's signed relays,
   agent-accounts notices, relay envelopes): `docs/notes/messages-from-others.md`
 - The QoderWork family and Qwenwork's mirrored chats: `docs/notes/qoderwork.md`

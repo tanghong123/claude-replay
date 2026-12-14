@@ -521,111 +521,10 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         let Ok(rec) = serde_json::from_str::<Value>(rest.trim()) else {
             continue; // a mangled or truncated line is skipped, never guessed at
         };
-        let str_of = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-        // The record id namespaces the synthetic `tool_use_id` below, so a create always
-        // pairs with its OWN resolve. A record without one is not trusted.
-        let rid = str_of("rid");
-        if rid.is_empty() {
-            continue;
-        }
-        let task = str_of("task");
-        if task.is_empty() {
-            continue; // nothing to address
-        }
         // Every record counts toward what the result held, a `log` and an echo included: the
         // fold sets them against the tasks the call named (#s1053).
-        heard.push(task_key(task));
-        // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
-        let to = |field: &str| {
-            rec.pointer(&format!("/changes/{field}/to"))
-                .and_then(|v| v.as_str())
-                .map(String::from)
-        };
-        match str_of("op") {
-            "create" => {
-                // rev 5 publishes the description (and active form) a create was given,
-                // bounded at 8 KB rather than the 120 chars everything else gets. That is
-                // the ONLY copy for text the shell ate before the transcript saw it — a
-                // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
-                // repo queues machine-local, the only copy at all when the transcript is read
-                // anywhere but the machine that owns the checkout.
-                //
-                // The COMMAND still wins when it produced text: it is unbounded and exact,
-                // while this is bounded. The record is the floor, not the authority.
-                // The record ALONE is enough to put the task on the list, correctly titled:
-                // it names its task, unlike a native "Created task #12". Emitted first so a
-                // draft that does exist replaces this stub wholesale (`join` retains the id
-                // out and pushes its own item), and so a create whose draft was lost — an
-                // echoed record, a `--with-history` tail, a command this decoder would not
-                // tokenize — still appears with its subject instead of vanishing.
-                out.push(TaskOp::Update {
-                    task_id: queue_id(task),
-                    status: to("status"),
-                    subject: Some(str_of("subject").to_string()).filter(|s| !s.is_empty()),
-                    description: to("description"),
-                    active_form: to("activeForm"),
-                    add_blocks: Vec::new(),
-                    add_blocked_by: Vec::new(),
-                });
-                // Then resolve the draft the COMMAND emitted, by ordinal within this call
-                // (`taskq_create_ops`) — that draft carries the description whole, where the
-                // shell left it alone.
-                out.push(TaskOp::Resolve {
-                    tool_use_id: format!("taskq:{call_id}#{nth_create}"),
-                    id: Some(queue_id(task)),
-                });
-                nth_create += 1;
-                // After the resolve, so the marks land on the row the draft became.
-                if let Some(op) = lineage(&rec, task) {
-                    out.push(op);
-                }
-            }
-            // Every other state-moving op says where it moved to, so one arm reads them all.
-            "claim" | "done" | "cancel" | "release" | "update" => {
-                let status = to("status");
-                let marks = lineage(&rec, task);
-                let (description, active_form, renamed) =
-                    (to("description"), to("activeForm"), to("subject"));
-                // An edit of the text alone still reaches the panel (#s1053): for
-                // `taskq update 7 --description "$D"` the record has the only copy of the new
-                // text, since the command's value is the shell's. A record that moves neither
-                // the status nor the text gives only the marks it moved (an
-                // `update --follows-up`, #s606).
-                if status.is_none()
-                    && description.is_none()
-                    && active_form.is_none()
-                    && renamed.is_none()
-                {
-                    out.extend(marks);
-                    continue;
-                }
-                // The subject comes from the record's TOP-LEVEL field, which every record
-                // carries, not from `changes.subject.to`, which appears only when the subject
-                // itself was edited. That distinction is load-bearing: an update for a task
-                // this transcript never saw created materializes a stub (#125), and for the
-                // native tools that stub is necessarily titleless — "Updated task #5 status"
-                // says nothing more. A taskq record DOES name its task, so passing the subject
-                // on every state op is what keeps a resumed or mid-session view from rendering
-                // a row with no content.
-                // A rename states its new subject in `changes` as well; either is the subject
-                // the task has after this record.
-                let subject = renamed
-                    .or_else(|| Some(str_of("subject").to_string()).filter(|s| !s.is_empty()));
-                out.push(TaskOp::Update {
-                    task_id: queue_id(task),
-                    status,
-                    subject,
-                    // rev 5: an edit publishes its new text at 8 KB. Before it, the record
-                    // truncated to 120 and the command was the only full copy. A cut copy
-                    // never replaces the whole text a command gave (the fold's `cut_of`).
-                    description,
-                    active_form,
-                    add_blocks: Vec::new(),
-                    add_blocked_by: Vec::new(),
-                });
-                out.extend(marks);
-            }
-            _ => {}
+        if let Some(task) = record_ops(call_id, &rec, &mut nth_create, &mut out) {
+            heard.push(task_key(&task));
         }
     }
     if !heard.is_empty() {
@@ -635,6 +534,121 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         });
     }
     out
+}
+
+/// One record's ops, onto `out` ([`taskq_ops`] says what each op becomes), and the task it
+/// names; `None` for a record not trusted (no record id) or naming no task, which gives none. A
+/// create resolves the `nth_create` draft of `call_id` and counts it on. The journal replay
+/// ([`recover_from_journal`]) reads its records through here too.
+fn record_ops(
+    call_id: &str,
+    rec: &Value,
+    nth_create: &mut usize,
+    out: &mut Vec<TaskOp>,
+) -> Option<String> {
+    let str_of = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+    // The record id namespaces the synthetic `tool_use_id` below, so a create always pairs with
+    // its OWN resolve. A record without one is not trusted.
+    if str_of("rid").is_empty() {
+        return None;
+    }
+    let task = str_of("task");
+    if task.is_empty() {
+        return None; // nothing to address
+    }
+    // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
+    let to = |field: &str| {
+        rec.pointer(&format!("/changes/{field}/to"))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+    };
+    match str_of("op") {
+        "create" => {
+            // rev 5 publishes the description (and active form) a create was given,
+            // bounded at 8 KB rather than the 120 chars everything else gets. That is
+            // the ONLY copy for text the shell ate before the transcript saw it — a
+            // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
+            // repo queues machine-local, the only copy at all when the transcript is read
+            // anywhere but the machine that owns the checkout.
+            //
+            // The COMMAND still wins when it produced text: it is unbounded and exact,
+            // while this is bounded. The record is the floor, not the authority.
+            // The record ALONE is enough to put the task on the list, correctly titled:
+            // it names its task, unlike a native "Created task #12". Emitted first so a
+            // draft that does exist replaces this stub wholesale (`join` retains the id
+            // out and pushes its own item), and so a create whose draft was lost — an
+            // echoed record, a `--with-history` tail, a command this decoder would not
+            // tokenize — still appears with its subject instead of vanishing.
+            out.push(TaskOp::Update {
+                task_id: queue_id(task),
+                status: to("status"),
+                subject: Some(str_of("subject").to_string()).filter(|s| !s.is_empty()),
+                description: to("description"),
+                active_form: to("activeForm"),
+                add_blocks: Vec::new(),
+                add_blocked_by: Vec::new(),
+            });
+            // Then resolve the draft the COMMAND emitted, by ordinal within this call
+            // (`taskq_create_ops`) — that draft carries the description whole, where the
+            // shell left it alone.
+            out.push(TaskOp::Resolve {
+                tool_use_id: format!("taskq:{call_id}#{nth_create}"),
+                id: Some(queue_id(task)),
+            });
+            *nth_create += 1;
+            // After the resolve, so the marks land on the row the draft became.
+            if let Some(op) = lineage(rec, task) {
+                out.push(op);
+            }
+        }
+        // Every other state-moving op says where it moved to, so one arm reads them all.
+        "claim" | "done" | "cancel" | "release" | "update" => {
+            let status = to("status");
+            let marks = lineage(rec, task);
+            let (description, active_form, renamed) =
+                (to("description"), to("activeForm"), to("subject"));
+            // An edit of the text alone still reaches the panel (#s1053): for
+            // `taskq update 7 --description "$D"` the record has the only copy of the new
+            // text, since the command's value is the shell's. A record that moves neither
+            // the status nor the text gives only the marks it moved (an
+            // `update --follows-up`, #s606).
+            if status.is_none()
+                && description.is_none()
+                && active_form.is_none()
+                && renamed.is_none()
+            {
+                out.extend(marks);
+                return Some(task.to_string());
+            }
+            // The subject comes from the record's TOP-LEVEL field, which every record
+            // carries, not from `changes.subject.to`, which appears only when the subject
+            // itself was edited. That distinction is load-bearing: an update for a task
+            // this transcript never saw created materializes a stub (#125), and for the
+            // native tools that stub is necessarily titleless — "Updated task #5 status"
+            // says nothing more. A taskq record DOES name its task, so passing the subject
+            // on every state op is what keeps a resumed or mid-session view from rendering
+            // a row with no content.
+            // A rename states its new subject in `changes` as well; either is the subject
+            // the task has after this record.
+            let subject =
+                renamed.or_else(|| Some(str_of("subject").to_string()).filter(|s| !s.is_empty()));
+            out.push(TaskOp::Update {
+                task_id: queue_id(task),
+                status,
+                subject,
+                // rev 5: an edit publishes its new text at 8 KB. Before it, the record
+                // truncated to 120 and the command was the only full copy. A cut copy
+                // never replaces the whole text a command gave (the fold's `cut_of`).
+                description,
+                active_form,
+                add_blocks: Vec::new(),
+                add_blocked_by: Vec::new(),
+            });
+            out.extend(marks);
+        }
+        _ => {}
+    }
+    Some(task.to_string())
 }
 
 /// The task's two marks as a record states them (#s606), or `None` when it says nothing of
@@ -680,8 +694,14 @@ fn lineage(rec: &Value, task: &str) -> Option<TaskOp> {
 /// guessed at. The id is looked for in the line before it is parsed, since a shared journal
 /// holds every agent's records and one session's are a few of them.
 pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
-    let _ = (text, session_id);
-    Vec::new()
+    if session_id.is_empty() {
+        return Vec::new();
+    }
+    text.lines()
+        .filter(|line| line.contains(session_id))
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter(|rec| rec.pointer("/session/id").and_then(Value::as_str) == Some(session_id))
+        .collect()
 }
 
 /// Put on `list` what this session's own records in a queue's journal say and its transcript
@@ -695,7 +715,33 @@ pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
 ///   than the transcript (a box that has not fetched, a transcript copied from elsewhere), and
 ///   its last record for a task would move a heard `done` back to in progress.
 pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
-    let _ = (list, records);
+    let mut fold = crate::engine::tasks::TaskFold::default();
+    let mut nth_create = 0usize;
+    for rec in records {
+        // No draft is waiting under this call id, so a create's resolve lands nothing and its
+        // record alone stands the row up, as it does for an echoed record.
+        let mut ops = Vec::new();
+        record_ops("journal", rec, &mut nth_create, &mut ops);
+        for op in &ops {
+            fold.apply(op);
+        }
+    }
+    for found in &fold.snapshot().items {
+        match list.items.iter_mut().find(|t| t.id == found.id) {
+            None => list.items.push(found.clone()),
+            Some(row) => {
+                for (into, from) in [
+                    (&mut row.subject, &found.subject),
+                    (&mut row.description, &found.description),
+                    (&mut row.active_form, &found.active_form),
+                ] {
+                    if into.is_empty() {
+                        *into = from.clone();
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The `taskq` QUEUE on disk, for the repository `anchor` sits in — `tasks/*.json` at the git
