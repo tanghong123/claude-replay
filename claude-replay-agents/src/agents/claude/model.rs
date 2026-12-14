@@ -6554,7 +6554,8 @@ fn decode_record(
                             msgs.push(Message::TaskOp(op));
                         }
                         // A `taskq create` in a Bash command: the draft, awaiting the id its
-                        // result will announce. Only the command carries the description.
+                        // result will announce. The command carries the description whole; the
+                        // record cuts it at 8192 characters (taskq rev 5; none before).
                         // The decode itself is the engine's (`seam::taskq_create_ops`) —
                         // Claude's part is knowing that the command lives at `input.command`.
                         if name == "Bash" {

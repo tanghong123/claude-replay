@@ -1442,7 +1442,8 @@ fn decode_value(value: Value, cwd: &mut String, msgs: &mut Vec<Message>) {
                         msgs.push(Message::TaskOp(op));
                     }
                     // A `taskq create` in a shell command: the draft, awaiting the id its
-                    // output will announce. Only the command carries the description.
+                    // output will announce. The command carries the description whole; the
+                    // record cuts it at 8192 characters (taskq rev 5; none before).
                     if let Some(cmd) = codex_shell_script(raw_name, &input) {
                         for op in taskq_create_ops(call_id, &cmd) {
                             msgs.push(Message::TaskOp(op));
@@ -2783,7 +2784,8 @@ mod tests {
     /// output on the SAME item, which is why that half pairs create to id within one item.
     ///
     /// Both halves matter and they carry different things: the record announces the id, and
-    /// only the command line carries the description.
+    /// the command line carries the description whole (these records, like those from before
+    /// taskq rev 5, carry none; a rev 5 record carries it cut at 8192 characters).
     #[test]
     fn taskq_records_build_a_task_panel_from_either_codex_shell_shape() {
         let record = |op: &str, task: &str, subject: &str, from: &str, to: &str| {
@@ -2880,7 +2882,8 @@ mod tests {
         assert_eq!(
             rows,
             [
-                // The id came from the record, the description only from the command, and
+                // The id came from the record, the description from the command (the
+                // records here carry none), and
                 // the `done` — which arrived by the OTHER shape entirely — still landed.
                 "#q1 Land the seam move [completed] move the decode into the engine".to_string(),
                 "#q2 Wire codex [pending] both shapes".to_string(),

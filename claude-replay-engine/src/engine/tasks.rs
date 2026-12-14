@@ -670,10 +670,12 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
 /// this never adds a task and never removes one. It fills text the transcript lacks, and it
 /// takes STATUS from disk outright, because the queue is where a task's current state lives.
 ///
-/// Why the transcript has gaps at all: a `taskq create`'s record carries no description, so
-/// the fold reads it from the COMMAND — and a description built in a shell variable, a
-/// heredoc or `$(cat …)` was consumed by the shell before taskq ran. There is nothing to
-/// recover from the transcript in that case; the queue's file has it.
+/// Why the transcript has gaps at all: since taskq rev 5 a create's or an update's record
+/// carries the description, cut at 8192 characters, but a record from before rev 5 carries
+/// none, and a record piped or redirected away never reached the transcript. Then the fold has
+/// only the COMMAND, and a description built in a shell variable, a heredoc or `$(cat …)` was
+/// consumed by the shell before taskq ran. There is nothing to recover from the transcript in
+/// that case; the queue's file has it, where this machine holds the queue.
 ///
 /// Deliberately NOT [`merged`]'s "disk wins, and disk may add". That contract fits a
 /// SESSION-scoped store (`~/.claude/tasks/<session-id>/`), where every file belongs to the
@@ -923,8 +925,9 @@ mod tests {
 
     /// Disk wins per id; op-log items survive for pruned files; order holds.
     /// The repo queue fills GAPS, and nothing else. A `taskq create` whose description was
-    /// built in a shell variable leaves the op-log with a subject and no text; the queue's
-    /// file has the text. Everything else about the row stays the transcript's.
+    /// built in a shell variable, and whose record carries none (one from before taskq rev 5),
+    /// leaves the op-log with a subject and no text; the queue's file has the text. Everything
+    /// else about the row stays the transcript's.
     ///
     /// The subject is the discriminator, not the id: a taskq queue is REPO-scoped, so a bare
     /// numeric id collides across queues and across a session's own native tasks. Each guard
@@ -940,7 +943,8 @@ mod tests {
         };
         let mut list = TaskList {
             items: vec![
-                // The reported case: subject survived, description was eaten by the shell.
+                // The reported case: subject survived, description was eaten by the shell,
+                // and the record (before rev 5) carried none.
                 item("1", "Land the seam move", "", ""),
                 // Half a row: the description survived, the active form did not. Pins
                 // FILL rather than OVERWRITE — the queue supplies the missing half and

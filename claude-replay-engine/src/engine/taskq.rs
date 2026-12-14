@@ -547,8 +547,9 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         };
         match str_of("op") {
             "create" => {
-                // rev 5 publishes the description (and active form) a create was given,
-                // bounded at 8 KB rather than the 120 chars everything else gets. That is
+                // rev 5 publishes the description (and active form) a create was given, the
+                // description cut at 8192 characters rather than the 120 everything else gets
+                // (the active form included). That is
                 // the ONLY copy for text the shell ate before the transcript saw it — a
                 // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
                 // repo queues machine-local, the only copy at all when the transcript is read
