@@ -39153,7 +39153,7 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A1 90324222 (#s1056): in a 390x844 viewport the box said "1 hit" while the hit sat past the right
+/// #s1056: in a 390x844 viewport the box said "1 hit" while the hit sat past the right
 /// edge of its line, or half across it. The box searches as the reader types and moves the
 /// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
 /// their blocks stayed at the line's start. Now each hit the search marks is brought into sight

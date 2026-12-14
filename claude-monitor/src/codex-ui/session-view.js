@@ -2924,7 +2924,7 @@ function revealSideways(mark) {
     return;
   }
 }
-/** A1 90324222 (#s1056): the hits a search marks are brought into sight SIDEWAYS as it marks them,
+/** #s1056: the hits a search marks are brought into sight SIDEWAYS as it marks them,
  *  not only the current one a step lands on. The box searches as the reader types and moves the
  *  transcript only on a step, so a hit far along an unwrapped line (an output, a file view, a code
  *  block: the shell's default, #354) sat past its block's right edge, or half across it, while the box
