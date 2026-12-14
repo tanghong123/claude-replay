@@ -39153,7 +39153,7 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// #s1059 (A1 90112294): an agent the monitor reads and finds no session for has no group in the
+/// #s1059: an agent the monitor reads and finds no session for has no group in the
 /// tree, which a tester read as "not supported" while the help listed it. The list's foot now names
 /// each such agent in one plain line, with nothing to open and no folder named, in Chinese for a
 /// browser whose first language is Chinese and in English otherwise; it stays through the tree's
