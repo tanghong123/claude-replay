@@ -23,10 +23,10 @@
 //! ```
 //!
 //! Both halves are needed because they carry different things — the record has the id, and
-//! the command has the description WHOLE, where the record carries it to 8 KB (taskq rev 5)
+//! the command has the description WHOLE, where the record carries it to 8192 characters (taskq rev 5)
 //! and every other text to 120 characters. The command loses where the shell rewrote its
 //! text (`--description "$D"`): the record then has the only copy. An adapter that wires only
-//! the result half still gets correctly-titled tasks with their briefs to 8 KB.
+//! the result half still gets correctly-titled tasks with their briefs to 8192 characters.
 //!
 //! The two halves also say which calls LOST their records (#s1053): the call states the
 //! mutations it runs ([`TaskOp::TaskqExpect`]), the result the records it holds
@@ -183,7 +183,7 @@ const VALUELESS: &[&str] = &[
 
 /// The `taskq` calls in one Bash command, in order — subject, description, active form.
 ///
-/// The COMMAND has a create's text whole, where its record cuts the description at 8 KB and
+/// The COMMAND has a create's text whole, where its record cuts the description at 8192 characters and
 /// carried none before taskq rev 5, which is why this reads both halves. Pairing is by ORDINAL
 /// within the one Bash call: the k-th `create` in the command produced the k-th create record
 /// in its output. Verified across the motivating session — 31 batched calls, every one
@@ -392,7 +392,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
                 });
             }
             // An `update --description` carries the WHOLE new text; the record it prints cuts
-            // it at 8 KB with an ellipsis (taskq rev 5; 120 characters before), so the command
+            // it at 8192 characters with an ellipsis (taskq rev 5; 120 characters before), so the command
             // is applied here, and the fold keeps it when the record's cut copy lands after.
             // Where the shell rewrote the value, the command says nothing and the record's
             // text stands (#s1053).
@@ -452,7 +452,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 /// * `create` → a [`TaskOp::Resolve`] for the draft the COMMAND side emitted
 ///   ([`taskq_create_ops`]), paired by ordinal within the same Bash call. The two halves are
 ///   read because they carry different things: the record has the id, and the command has the
-///   description whole, where the record cuts it at 8 KB (taskq rev 5; before it, a create's
+///   description whole, where the record cuts it at 8192 characters (taskq rev 5; before it, a create's
 ///   record carried none).
 /// * `claim`/`done`/`cancel`/`release`/`update` → [`TaskOp::Update`], with the status taken
 ///   from `changes.status.to` — the record states the transition rather than implying it — and
@@ -463,7 +463,8 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 ///   append-only fold cannot express (the same reason `Snapshot` exists for `TodoWrite`).
 ///
 /// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
-/// names, a `log`'s aside, which the fold sets against what the call expected.
+/// names, except a record no counted verb prints (a `log`, a `wait`; #s1064), which the fold
+/// sets against what the call expected.
 ///
 /// Re-seeing a record is HARMLESS and needs no dedupe state, which is what keeps this a
 /// per-line decode like every other: `taskq list --with-history` echoes other agents' records
@@ -533,10 +534,17 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
             continue; // nothing to address
         }
         // A record counts toward what the result held, an echo included: the fold sets them
-        // against the tasks the call named (#s1053). A `log` does not: no verb a call is
-        // expected for prints one as its own record, so a note that came back says nothing of
-        // a claim, a done or an update beside it whose record went to `/dev/null`.
-        if str_of("op") != "log" {
+        // against the tasks the call named (#s1053). Only the ops a counted verb prints count
+        // (#s1064; taskq 0.83.4's `build_records` calls): `create`, `update` and `claim` print
+        // their own, `done` prints `done` or `run` (a recurring task), and `stop` prints
+        // `release`, `retire` or `cancel`. Any other record (a `log`, a `wait`, an `evidence`,
+        // a `pass`, an `adopt`) is another command's, so it says nothing of a mutation beside
+        // it whose record went to `/dev/null`. An op taskq adds later reads as unheard, which
+        // costs one journal read; reading it as heard would lose the mutation.
+        if matches!(
+            str_of("op"),
+            "create" | "update" | "claim" | "done" | "run" | "release" | "retire" | "cancel"
+        ) {
             heard.push(task_key(task));
         }
         // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
@@ -620,7 +628,7 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
                     task_id: queue_id(task),
                     status,
                     subject,
-                    // rev 5: an edit publishes its new text at 8 KB. Before it, the record
+                    // rev 5: an edit publishes its new text at 8192 characters. Before it, the record
                     // truncated to 120 and the command was the only full copy. A cut copy
                     // never replaces the whole text a command gave (the fold's `cut_of`).
                     description,
@@ -950,7 +958,7 @@ mod tests {
             "the log note, the rid-less record and the mangled line contribute nothing"
         );
 
-        // The COMMAND half supplies the description whole; the record cuts it at 8 KB (120
+        // The COMMAND half supplies the description whole; the record cuts it at 8192 characters (120
         // characters before taskq rev 5), so the command is the source where the shell left
         // its text alone.
         let cmd = "TQ=/x/taskq\n\"$TQ\" create --subject \"Scaffold the monorepo\" \
@@ -968,7 +976,7 @@ mod tests {
                     .to_string(),
                 "create(taskq:b1#1, Engine: inline diffs, desc=the engine)".to_string(),
                 // An `update --description` carries the WHOLE text; the record's copy is cut
-                // at 8 KB, so this is where an edited brief comes from.
+                // at 8192 characters, so this is where an edited brief comes from.
                 "update(q1, , , desc=a longer, edited brief)".to_string(),
             ],
             "`gh issue create` is another tool's verb and must not become a task"
@@ -1195,7 +1203,7 @@ mod tests {
     /// recoverable from the transcript alone.**
     ///
     /// taskq rev 5 (agentdev 2d74e99) puts `changes.description` on a create and an update,
-    /// bounded at 8 KB where everything else stays at 120 — and made repo queues
+    /// bounded at 8192 characters where everything else stays at 120 — and made repo queues
     /// machine-local, so `queue_tasks` can no longer be the answer for a transcript read
     /// anywhere but the machine that owns the checkout. The record is now the portable copy.
     ///
@@ -1670,10 +1678,10 @@ mod tests {
     }
 
     /// **#s1053: an update that changes only the text reaches the panel.** taskq prints an
-    /// update's new description in its record (8 KB since rev 5), but a record whose changes
+    /// update's new description in its record (8192 characters since rev 5), but a record whose changes
     /// hold no status used to give only its marks, so `taskq update 7 --description "$D"`
     /// changed nothing on the panel: the command's value is the shell's, and the record's was
-    /// dropped. A record cut at 8 KB never replaces the whole text the command gave.
+    /// dropped. A record cut at 8192 characters never replaces the whole text the command gave.
     #[test]
     fn an_update_of_the_text_alone_reaches_the_panel() {
         let create =
@@ -1706,7 +1714,7 @@ mod tests {
             fold.apply(&op);
         }
         assert_eq!(fold.snapshot().items[0].description, "newer");
-        // A literal past 8 KB: the command has it whole, the record cuts it with an ellipsis.
+        // A literal past 8192 characters: the command has it whole, the record cuts it with an ellipsis.
         let whole = "w".repeat(9000);
         let cut = format!("{}…", &whole[..8191]);
         let mut fold = crate::engine::tasks::TaskFold::default();

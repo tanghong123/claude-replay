@@ -635,7 +635,10 @@ pub const COMPACT_AFTER: usize = 256;
 /// op log carries what each call expected and heard (`TaskqExpect`, `TaskqHeard`,
 /// `TaskqUnheard`), so the task list names the calls whose records were lost. A v135 fold shows
 /// `$D` in such a brief, drops a text-only update, and names no lost call.
-pub const FOLD_VERSION: u16 = 136;
+/// v137: #s1064 — only a record a counted `taskq` verb prints (`create`, `update`, `claim`,
+/// `done`, `run`, `release`, `retire`, `cancel`) answers for a call. A v136 fold lets a `wait`,
+/// an `evidence`, a `pass` or an `adopt` for the same task clear a mutation whose record was lost.
+pub const FOLD_VERSION: u16 = 137;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
