@@ -249,9 +249,9 @@ struct Expecting {
 }
 
 /// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
-/// cuts with `…` at 120 characters, or 8 KB for a description, and a cut copy never replaces
-/// the whole text a command gave. Only those two lengths count, so a real edit that happens to
-/// end in an ellipsis still lands.
+/// cuts with `…` at 120 characters (a subject, an active form), or 8192 for a description,
+/// counting characters, and a cut copy never replaces the whole text a command gave. Only those
+/// two lengths count, so a real edit that happens to end in an ellipsis still lands.
 fn cut_of(new: &str, old: &str) -> bool {
     new.strip_suffix('…').is_some_and(|head| {
         matches!(head.chars().count(), 119 | 8191)
@@ -399,7 +399,10 @@ impl TaskFold {
                 {
                     item.description = s.clone();
                 }
-                if let Some(s) = active_form {
+                if let Some(s) = active_form
+                    .as_ref()
+                    .filter(|s| !cut_of(s, &item.active_form))
+                {
                     item.active_form = s.clone();
                 }
                 for b in add_blocks {
