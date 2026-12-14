@@ -47,6 +47,11 @@ impl MetricsAccumulator for agents::claude::metrics::MetricsAcc {
     fn usage_kind(&self) -> Option<claude_replay_engine::seam::UsageKind> {
         Some(claude_replay_engine::seam::UsageKind::Call)
     }
+    /// Per-push `(model, micro_credits)` for a credit-billed push (Qoder / QoderWork),
+    /// cleared on every push and never persisted in `state()`.
+    fn push_credits(&self) -> Option<(&str, u64)> {
+        agents::claude::metrics::MetricsAcc::push_credits(self)
+    }
     /// Each answer timed by its `message.id` (#s341).
     fn answer(&self) -> Option<claude_replay_engine::seam::AnswerTiming> {
         agents::claude::metrics::MetricsAcc::answer(self)
