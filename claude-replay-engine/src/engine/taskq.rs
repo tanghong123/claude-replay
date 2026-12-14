@@ -145,7 +145,8 @@ struct TaskqCall {
     active_form: String,
     /// `update --status <s>`; empty for the verbs that imply their own.
     status: String,
-    /// `--dry-run`: taskq says what it would do and prints no record (#s1053).
+    /// `--dry-run`, `--help` or `-h`: taskq says what it would do, or how, changes nothing and
+    /// prints no record (#s1053, #s1051).
     dry_run: bool,
 }
 
@@ -238,15 +239,24 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
         };
         i += 1;
         // Every verb but `create` takes the id positionally, before its flags. An id the shell
-        // supplied (`taskq done "$T"`) names no task this transcript can see.
-        if call.verb != "create" && i < words.len() && !words[i].text.starts_with("--") {
+        // supplied (`taskq done "$T"`) names no task this transcript can see, and no task id
+        // starts with a dash: `taskq claim -h` asked for help, and once stood up a row named
+        // `-h` (#s1051).
+        if call.verb != "create" && i < words.len() && !words[i].text.starts_with('-') {
             if !words[i].expanded {
                 call.task = words[i].text.clone();
             }
             i += 1;
         }
-        while i < words.len() && (words[i].text.starts_with("--") || words[i].text == "-m") {
+        while i < words.len()
+            && (words[i].text.starts_with("--") || matches!(words[i].text.as_str(), "-m" | "-h"))
+        {
             let flag = words[i].text.as_str();
+            if matches!(flag, "-h" | "--help") {
+                call.dry_run = true;
+                i += 1;
+                continue;
+            }
             // `stop`'s directions take no value; `--retire` closes a lock as cancelled.
             if matches!(flag, "--cancel" | "--release" | "--retire") {
                 call.status = if flag == "--release" {

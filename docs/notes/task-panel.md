@@ -32,10 +32,11 @@ the monitor's served page) asks it, so the order of the sources below is decided
   records in it named. A result that comes back short records `TaskqUnheard`, and the call's id goes
   in `TaskList::unheard`. The usual cause is a pipe or a redirect (`| tail`, `| head`,
   `> /dev/null`), a call run in the background, or a chain that stopped; but a call taskq refused
-  (a claim of a blocked task, a title too long) and `taskq … -h` land there too, since they print no
-  record. So `unheard` is a trigger to look, not a list of losses, and the panel draws no mark for
-  it. A dry run expects nothing; a call still running is not yet unheard. On a Codex command item
-  the command and its output come together, and an item with no output says itself what it lost.
+  (a claim of a blocked task, a title too long) lands there too, since it prints no record. So
+  `unheard` is a trigger to look, not a list of losses, and the panel draws no mark for it. A dry
+  run and a call for help (`-h`, `--help`) expect nothing and name no task (a `taskq claim -h` once
+  stood up a row named `-h`); a call still running is not yet unheard. On a Codex command item the
+  command and its output come together, and an item with no output says itself what it lost.
 - **Before #s1053** a lost create left no row at all, a lost `claim --next` no status, and a lost
   `update --description "$D"` nothing. A lost `done s5` or `claim s5` was and is recovered from the
   command line, which names the task and the verb (v1.128.0).

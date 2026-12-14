@@ -635,7 +635,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// op log carries what each call expected and heard (`TaskqExpect`, `TaskqHeard`,
 /// `TaskqUnheard`), so the task list names the calls whose records were lost. A v135 fold shows
 /// `$D` in such a brief, drops a text-only update, and names no lost call.
-pub const FOLD_VERSION: u16 = 136;
+///
+/// v137: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record.
+/// A v136 fold stands up a row named `-h` for `taskq claim -h`, in progress, and names the call
+/// lost.
+pub const FOLD_VERSION: u16 = 137;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
