@@ -2924,12 +2924,74 @@ function revealSideways(mark) {
     return;
   }
 }
+/** A1 90324222 (#s1056): the hits a search marks are brought into sight SIDEWAYS as it marks them,
+ *  not only the current one a step lands on. The box searches as the reader types and moves the
+ *  transcript only on a step, so a hit far along an unwrapped line (an output, a file view, a code
+ *  block: the shell's default, #354) sat past its block's right edge, or half across it, while the box
+ *  said "1 hit" — at 390px every such hit, measured. A command on a card's head is cut by its ellipsis
+ *  the same way, and scrolls as well (overflow hidden, still a scroller to a script), clipped rather
+ *  than ellipsed while it is scrolled. Each block that
+ *  holds hits and shows none of them scrolls to its first (the current one where it holds it), with a
+ *  little of what precedes it; the transcript is not moved up or down. A block is looked at once per
+ *  query, so one the reader scrolls back stays where they put it, and one moved for a query it no
+ *  longer matches goes back where it was, unless the reader has moved it since. */
+const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before }
+const sidewaysMoved = new Set();
+const markBlock = new WeakMap(); // mark → the block that scrolls it sideways, or null
+function sidewaysBlockOf(mark) {
+  if (markBlock.has(mark)) return markBlock.get(mark);
+  let found = null;
+  for (let block = mark.parentElement; block && block !== viewport.window; block = block.parentElement) {
+    if (block.scrollWidth <= block.clientWidth + 1) continue;
+    const overflow = getComputedStyle(block).overflowX;
+    if (/(auto|scroll)/.test(overflow) || (overflow === "hidden" && block.classList.contains("renderer-target"))) { found = block; break; }
+  }
+  markBlock.set(mark, found);
+  return found;
+}
+function revealHitsSideways() {
+  const key = recordState.search ? `${recordState.search}\u0000${!!recordState.searchWhole}\u0000${recordState.searchMask || 0}\u0000${queryTools().map(t => `${t.prefix ? "^" : "="}${t.name}`).join("\u0001")}` : "";
+  for (const block of sidewaysMoved) {
+    const was = sidewaysShown.get(block);
+    if (!block.isConnected || !was) { sidewaysMoved.delete(block); continue; }
+    if (was.key === key || (key && block.querySelector("mark.search-mark"))) continue;
+    if (Math.abs(block.scrollLeft - was.left) < 2) block.scrollLeft = was.from;
+    block.classList.remove("hit-scrolled");
+    sidewaysMoved.delete(block);
+    sidewaysShown.delete(block);
+  }
+  if (!key) return;
+  const blocks = new Map();
+  for (const mark of viewport.window.querySelectorAll("mark.search-mark")) {
+    const block = sidewaysBlockOf(mark);
+    if (!block || sidewaysShown.get(block)?.key === key) continue;
+    if (!blocks.has(block)) blocks.set(block, []);
+    blocks.get(block).push(mark);
+  }
+  for (const [block, marks] of blocks) {
+    const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + block.clientWidth;
+    const prior = sidewaysShown.get(block);
+    const from = prior && Math.abs(block.scrollLeft - prior.left) < 2 ? prior.from : block.scrollLeft;
+    const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
+    if (!inSight) {
+      const mark = marks.find(m => m.classList.contains("current")) || marks[0];
+      // A head's command ends in an ellipsis, and Chrome and WebKit paint no glyph past the point
+      // the ellipsis cut the line, however far the box is scrolled (measured: the mark's background
+      // alone). Scrolled to a hit it is clipped instead (`hit-scrolled`, production.css).
+      if (block.classList.contains("renderer-target")) block.classList.add("hit-scrolled");
+      block.scrollLeft += mark.getBoundingClientRect().left - left - Math.min(48, block.clientWidth / 4);
+      sidewaysMoved.add(block);
+    }
+    sidewaysShown.set(block, { key, left: block.scrollLeft, from });
+  }
+}
 function markSearch() {
-  if (recordState.search) { markRoots(viewport.window); return; }
+  if (recordState.search) { markRoots(viewport.window); revealHitsSideways(); return; }
   // The query gone: only the roots holding marks are written.
   const held = new Set();
   viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
   held.forEach(root => unmarkRoot(root));
+  revealHitsSideways();
 }
 /** The outermost record root holding `node` in the window, or null. */
 function topRecordRoot(node) {

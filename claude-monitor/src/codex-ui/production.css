@@ -1005,6 +1005,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* A head's target shown in full (#129): the third step of the click cycle, where a long
    command stops being one clipped line and becomes the whole thing. */
 .renderer[data-target="full"]>.renderer-head>.renderer-target{white-space:pre-wrap;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+/* A1 90324222 (#s1056): a head's command the search scrolled sideways to its hit is clipped, not
+   ellipsed: Chrome and WebKit paint no glyph past the point an ellipsis cut the line, however far
+   the box is scrolled, so the hit showed as its mark's background alone. */
+.renderer-target.hit-scrolled{text-overflow:clip}
 
 /* A slash command's output is OUTPUT (#130): the same ⎿ body as any other result, in the
    command card's own measure — not the bordered code block `.markdown pre` would give it. */

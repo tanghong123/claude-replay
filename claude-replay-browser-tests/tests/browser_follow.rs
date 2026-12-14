@@ -39152,3 +39152,189 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
     drop(server);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A1 90324222 (#s1056): in a 390x844 viewport the box said "1 hit" while the hit sat past the right
+/// edge of its line, or half across it. The box searches as the reader types and moves the
+/// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
+/// their blocks stayed at the line's start. Now each hit the search marks is brought into sight
+/// sideways as it is marked, with no Enter and no step: wholly inside every element that clips it.
+/// A card head's command, cut by an ellipsis, is clipped instead while it is scrolled: Chrome and
+/// WebKit paint no glyph past an ellipsis however far its box scrolls. A block moved for a query it
+/// no longer matches goes back to its start; one the reader scrolls back is left where they put it
+/// for the rest of that query.
+fn sideways_world(
+    port: u16,
+    case: &str,
+    phone: bool,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
+    let base = harness::base(case);
+    let stores = harness::Stores::new(&base);
+    let pad = |n: usize| "x".repeat(n);
+    let mut t = harness::long_session(4, harness::Shape::default());
+    t += &harness::user_at("run the nightly ingest", &harness::now_minus(120));
+    let log: String = (0..6)
+        .map(|i| {
+            let tail = if i == 3 {
+                "status=quokka after 3 attempts"
+            } else {
+                "status=ok"
+            };
+            format!(
+                "2026-12-10T10:00:0{i}Z worker-3 job=ingest shard=17 {} {tail}\\n",
+                pad(150)
+            )
+        })
+        .collect();
+    t += &harness::bash_call_at(
+        "./bin/ingest --nightly",
+        "b1056_out",
+        &harness::now_minus(118),
+    );
+    t += &harness::tool_result_text("b1056_out", &log, &harness::now_minus(117));
+    t += &harness::bash_call_at(
+        &format!(
+            "grep -n shard=17 logs/ingest.log {} | sort | uniq -c # wombat",
+            pad(120)
+        ),
+        "b1056_cmd",
+        &harness::now_minus(116),
+    );
+    t += &harness::tool_result_text("b1056_cmd", "3 shard=17", &harness::now_minus(115));
+    t += &harness::assistant_at(
+        &format!(
+            "Shard 17 timed out:\\n\\n```\\nworker-3 job=ingest shard=17 {} status=numbat\\n```",
+            pad(160)
+        ),
+        &harness::now_minus(110),
+    );
+    stores.claude_session(SID, &t);
+    let m = harness::Monitor::spawn(harness::Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    if phone {
+        harness::phone(&tab, 390, 844);
+    } else {
+        harness::resize(&tab, 1280.0, 900.0);
+    }
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    harness::until(
+        &tab,
+        "!!document.querySelector('.transcript .turn.user') && !!document.querySelector('[data-process-surface]')",
+        "the session drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    (m, browser, tab)
+}
+
+fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, phone: bool) {
+    // Every detail of the last turn open, as a reader who expands them sees it; nothing else moves.
+    harness::eval(
+        tab,
+        "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function(b){ b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
+    );
+    harness::pause("the folds to open", Duration::from_millis(400));
+    harness::eval(
+        tab,
+        "(function(){ document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
+    );
+    harness::pause("the nested folds to open", Duration::from_millis(400));
+    // Typed, never submitted: the box searches as it is typed.
+    let type_query = |q: &str| {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var i = document.getElementById('transcriptSearchInput'); i.value = {q:?}; i.dispatchEvent(new Event('input', {{bubbles: true}})); return 1; }})()"),
+        );
+    };
+    // Each displayed mark of `word`, and the first element that clips it sideways, if one does.
+    let sight_js = |word: &str| {
+        format!("(function(){{ var out = []; document.querySelectorAll('.transcript mark.search-mark').forEach(function(m){{ if (m.textContent.toLowerCase() !== {word:?}) return; var r = m.getBoundingClientRect(); if (!r.width) return; var cut = r.left < -0.5 || r.right > innerWidth + 0.5 ? 'the window' : null; for (var e = m.parentElement; e && e !== document.documentElement && !cut; e = e.parentElement) {{ if (getComputedStyle(e).overflowX === 'visible') continue; var b = e.getBoundingClientRect(), cl = b.left + e.clientLeft, cr = cl + e.clientWidth; var tag = e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]; if (cl > r.left + 0.5 || cr < r.right - 0.5) cut = tag; else if (e.scrollLeft > 0 && getComputedStyle(e).textOverflow === 'ellipsis') cut = 'the ellipsis of ' + tag; }} out.push({{ cut: cut, left: Math.round(r.left), right: Math.round(r.right) }}); }}); return JSON.stringify({{ count: document.getElementById('transcriptSearchCount').textContent, marks: out, w: innerWidth }}); }})()")
+    };
+    let sight = |word: &str| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, &sight_js(word)).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let in_sight = |word: &str, what: &str| {
+        let ok = format!("(function(){{ var s = JSON.parse({}); return s.marks.length > 0 && s.marks.every(function(m){{ return !m.cut; }}); }})()", sight_js(word));
+        harness::until(tab, &ok, what, Duration::from_secs(10), &sight_js(word));
+    };
+    let block = "(function(){ var m = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return m ? Math.round(m.scrollLeft) : -1; })()";
+    let left = || harness::eval(tab, block).as_i64().unwrap_or(-1);
+    assert_eq!(
+        left(),
+        0,
+        "the output starts at its line's start (phone {phone})"
+    );
+
+    for (word, what) in [
+        (
+            "quokka",
+            "a hit far along an output line to come into sight as it is typed",
+        ),
+        (
+            "wombat",
+            "a hit far along a card head's command to come into sight as it is typed",
+        ),
+        (
+            "numbat",
+            "a hit far along a code block's line to come into sight as it is typed",
+        ),
+    ] {
+        type_query(word);
+        in_sight(word, &format!("{what} (phone {phone})"));
+        let seen = sight(word);
+        assert_eq!(
+            seen["count"], "1 hit",
+            "one hit, counted as it is typed: {seen}"
+        );
+        if word == "wombat" {
+            assert_eq!(left(), 0, "the output moved for an earlier query goes back to its start once the query no longer matches it (phone {phone})");
+        }
+    }
+
+    // A block the reader scrolls back keeps its place for the rest of the query.
+    type_query("quokka");
+    in_sight("quokka", "the output's hit in sight again");
+    assert!(left() > 0, "the output moved to its hit (phone {phone})");
+    harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.scrollLeft = 0; return 1; })()",
+    );
+    // A render of the window repaints the marks (`afterRender`): a scroll of the transcript brings one.
+    harness::eval(
+        tab,
+        "(function(){ var s = document.querySelector('.transcript'); s.scrollTop -= 40; return 1; })()",
+    );
+    harness::pause("a render of the window", Duration::from_millis(500));
+    harness::eval(
+        tab,
+        "(function(){ var s = document.querySelector('.transcript'); s.scrollTop += 40; return 1; })()",
+    );
+    harness::pause("a render of the window", Duration::from_millis(500));
+    assert_eq!(
+        left(),
+        0,
+        "a block the reader scrolled back is not moved again for the same query (phone {phone})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
+    let _serial = serial();
+    let (_m, _b, tab) = sideways_world(3466, "sideways-hits-phone", true);
+    sideways_hits_come_into_sight_as_they_are_marked(&tab, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_desktop_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
+    let _serial = serial();
+    let (_m, _b, tab) = sideways_world(3467, "sideways-hits-desk", false);
+    sideways_hits_come_into_sight_as_they_are_marked(&tab, false);
+}
