@@ -26,7 +26,7 @@ import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseRe
 import { COMMAND_KEY, KEYMAP, bindKeymap, hintFor, inGuest, isEditable, resolveKey } from "../../claude-replay-html/src/html/shared/keymap.js";
 import { isMarkdownName, standaloneFacts, standaloneHref } from "../../claude-monitor/src/codex-ui/mdrev-pane.js";
 import { DETACHED_OPTIONS, detachedKind, mountDetached } from "../../claude-monitor/src/codex-ui/detached.js";
-import { agentRecordTargets, currentTurnIndex, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
+import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHue, peerLabelRest, Projection, recordLink, taskRecordTargets, taskStatus, viewRecord, taskOrder, taskGroups, taskGroupKey, taskCenterTarget, taskDetails, artifactRoster, humanTokens, compactionTick, noticeTick } from "../../claude-monitor/src/codex-ui/view-model.js";
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
@@ -7603,4 +7603,57 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.equal(receiptNotice(read(95000, 0, { stale: true, ageSeconds: 86400 })).menu, "Last read 24 hours ago.");
   for (const notice of [full, stale, failed, failedFull]) assert.doesNotMatch(notice.menu + notice.detail, /Write menu/, `${notice.title}: the menu points at no menu`);
   console.log("#s771 receipt notice cases passed");
+}
+
+// ── #s1054: the failed calls a fold hides are counted where the fold shows ─────────────────────
+{
+  // A1 90324448: a session reads Done while calls inside it failed, and a failed call was red on
+  // its own row only, which a folded run or Agent process hides. A run's head now counts the failed
+  // calls nested in it, by the word each one's own pill shows, and the section's head counts every
+  // one in the section; each count names the calls it lands, in document order.
+  const bash = (id, chips) => ({ t: "block", id, kind: "bash", tool: "Bash", fold: true, open: 0, head: { name: "Bash", target: `cmd ${id}`, chips }, body: [] });
+  const run = viewRecord({ t: "block", id: "b10", kind: "act", fold: true, open: 0, head: { summary: "✻ Ran 4 shell commands", chips: [{ c: "add", x: "+2" }, { c: "del", x: "−0" }] }, body: [{ p: "blocks", items: [
+    bash("b11", [{ x: "exit 0" }]),
+    bash("b12", [{ c: "fail", x: "exit 1" }]),
+    bash("b13", [{ x: "declined" }]),
+    bash("b14", [{ c: "fail", x: "exit 2" }]),
+  ] }] });
+  assert.equal(run.error, false, "the run itself is no failed call");
+  assert.deepEqual(failedCalls([run]), [{ id: "b12", word: "failed" }, { id: "b13", word: "declined" }, { id: "b14", word: "failed" }], "every failed call nested in it, with its own word, in order");
+  assert.equal(failureTally(failedCalls([run])), "2 failed · 1 declined", "counted by word, never calling a declined call failed");
+  assert.equal(failureTally([]), "", "none, no words");
+  assert.deepEqual(run.change[0], { kind: "failcount", text: "2 failed · 1 declined", ids: ["b12", "b13", "b14"] }, "the count leads the run's badges");
+  assert.deepEqual(run.change.slice(1).map(c => c.text), ["+2", "−0"], "…and the change counts follow it");
+  const badge = changeBadgeHtml(run.change);
+  assert.match(badge, /^<span class="renderer-change"><span class="failcount" role="button" data-fail-jump="b12 b13 b14" title="2 failed · 1 declined in this run: go to each in turn" aria-label="2 failed · 1 declined in this run, go to each in turn">2 failed · 1 declined<\/span><span class="add">\+2<\/span>/, "a badge that names the calls it lands");
+  const clean = viewRecord({ t: "block", id: "b20", kind: "act", fold: true, open: 0, head: { summary: "✻ Ran 1 shell command" }, body: [{ p: "blocks", items: [bash("b21", [{ x: "exit 0" }])] }] });
+  assert.deepEqual(clean.change, [], "a run with no failed call has no count");
+  // The section's head: a button with the section's tally, the run's nested calls and a top-level one.
+  const lone = viewRecord(bash("b30", [{ c: "fail", x: "exit 1" }]));
+  const unit = { type: "process", key: "process:b10", turn: 4, from: 5, to: 6, owed: 0, views: [{ index: 5, view: run }, { index: 6, view: lone }] };
+  const saved = globalThis.document;
+  globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(html) { root.html = html; }, content: { firstElementChild: root } }; } };
+  const state = { processFolds: new Map([["process:b10", true]]), processExpanded: new Set(), processBulk: new Map(), processChosen: new Set(), folds: new Map(), capOpen: new Set(), rawTurns: new Map(), promptExpanded: new Set(), headSteps: new Map(), fullTargets: new Set(), noLinks: true };
+  let html;
+  try { html = renderUnit(unit, state).html; }
+  finally { globalThis.document = saved; }
+  assert.match(html, /<section class="process-surface process-failed closed"/, "a folded section");
+  assert.match(html, /<span class="process-surface-preview">[^<]*<\/span><button class="process-fail" type="button" data-fail-jump="b12 b13 b14 b30" title="3 failed · 1 declined in this section: go to each in turn"[^>]*><span class="fail-words">3 failed · 1 declined<\/span><span class="fail-sum" aria-hidden="true">✕4<\/span><\/button><span class="process-surface-count">/, "its head counts every failed call in it, as a control beside the count, in words and as a ✕ and the number");
+  const quiet = { ...unit, views: [{ index: 5, view: clean }] };
+  globalThis.document = { createElement: () => { const root = { querySelectorAll: () => [], dataset: {} }; return { set innerHTML(h) { root.html = h; }, content: { firstElementChild: root } }; } };
+  try { html = renderUnit(quiet, state).html; }
+  finally { globalThis.document = saved; }
+  assert.doesNotMatch(html, /process-fail/, "a section with no failed call has no count");
+  // The page wires the counts to the landing, the Turns pane draws its mark, and the styles keep both.
+  const comp = readFileSync(new URL("../../claude-monitor/src/codex-ui/components.js", import.meta.url), "utf8");
+  assert.match(comp, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{ event\.preventDefault\(\); actions\.landOnFailure\?\.\(/, "a press on a count lands, and never folds the head it sits in");
+  const view = readFileSync(new URL("../../claude-monitor/src/codex-ui/session-view.js", import.meta.url), "utf8");
+  assert.match(view, /landOnFailure: ids => landOnFailure\(ids\),/, "the transcript's counts reach the landing");
+  assert.match(view, /<span class="outline-label">\$\{escapeText\(r\.unit\.label\)\}<\/span>.*\$\{failMark\(r\.unit\)\}<\/button>/, "a turn's row carries its mark");
+  assert.match(view, /const failJump = event\.target\.closest\("\[data-fail-jump\]"\);\n\s*if \(failJump\) \{\n\s*setTurnsFollow\(true, false\);/, "the Turns pane's mark lands before the row's own jump");
+  const css = readFileSync(new URL("../../claude-monitor/src/codex-ui/production.css", import.meta.url), "utf8");
+  assert.match(css, /\.renderer-change>\.failcount\{color:var\(--red\);background:var\(--red-bg\)/, "in the failure colour");
+  assert.match(css, /\.process-surface-summary:has\(>\.process-fail\)\{grid-template-columns:13px max-content minmax\(0,1fr\) minmax\(0,max-content\) auto 25px\}/, "the section's count has a column of its own, which gives way before the head's last control");
+  assert.match(css, /\.process-fail>\.fail-sum\{display:none\}\n@media\(max-width:620px\)\{\.process-fail>\.fail-words\{display:none\}\.process-fail>\.fail-sum\{display:inline\}\}/, "a narrow head shows the ✕ and the number, where the section's own count is hidden");
+  console.log("#s1054 failed call count cases passed");
 }

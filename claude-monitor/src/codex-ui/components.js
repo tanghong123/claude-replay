@@ -5,7 +5,7 @@ import { backend } from "./backend.js";
 import { handOver } from "./attachment-viewer.js";
 import { svg } from "./icons.js";
 import { fleetGroups } from "./shared/fleet.js";
-import { BADGE_CLASSES, escapeText, literalText, partsHtml, peerHue, placeholderUnit } from "./view-model.js";
+import { BADGE_CLASSES, escapeText, failedCalls, failureTally, literalText, partsHtml, peerHue, placeholderUnit } from "./view-model.js";
 import { rememberCap, resultBodyHtml } from "./shared/parts.js";
 import { interactionHtml } from "./shared/interaction.js";
 import { headStepOf, headStepState, nextHeadStep } from "./shared/tool-head.js";
@@ -260,8 +260,22 @@ function besideHtml(view, h, capability) {
  *  that ride beside them (#s381 outside the sandbox, #s827 a failure the exit code hid). Empty for
  *  a record that has none. A kind it does not know is drawn as a count added. */
 export const changeBadgeHtml = change => change?.length
-  ? `<span class="renderer-change">${change.map(c => `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
+  ? `<span class="renderer-change">${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
   : "";
+
+/** A count of failed calls that goes to them (#s1054): `ids` are the calls in document order, and
+ *  each press lands the next one, opening whatever folds it (`landOnFailure` in session-view.js).
+ *  Inside a run's head, itself a button, it is a span with a button's role, as Open all is (#s222). */
+export function failJumpHtml(cls, ids, text, where, tag = "span", short = false) {
+  const go = ids.length > 1 ? "go to each in turn" : "go to it";
+  const role = tag === "button" ? ' type="button"' : ' role="button"';
+  // `short`: the words and a ✕ with the number, of which a narrow head shows the second (CSS), so a
+  // long tally ("2 failed · 1 declined") never pushes the head's last control out of its card.
+  const inner = short
+    ? `<span class="fail-words">${escapeText(text)}</span><span class="fail-sum" aria-hidden="true">✕${ids.length}</span>`
+    : escapeText(text);
+  return `<${tag} class="${cls}"${role} data-fail-jump="${escapeText(ids.join(" "))}" title="${escapeText(`${text} in ${where}: ${go}`)}" aria-label="${escapeText(`${text} in ${where}, ${go}`)}">${inner}</${tag}>`;
+}
 
 /** A call's state pill (#s628): a failure's own word (failed, blocked, declined, …) is drawn apart
  *  from the rest of its chips, which go in `renderer-state-more`, so a narrow row that keeps the
@@ -282,6 +296,9 @@ function renderProcess(unit, state) {
   const expanded = state.processExpanded.has(key);
   const visibleLimit = 7;
   const failed = unit.views.some(({ view }) => view.error);
+  // #s1054: every failed call in the section, nested ones included, counted on its head, which
+  // shows while the section is shut; a press lands each in turn.
+  const fails = failedCalls(unit.views.map(({ view }) => view));
   const running = unit.views.some(({ view }) => view.running);
   const queued = unit.views.some(({ view }) => view.renderer === "queue");
   const tone = failed ? "failed" : running ? "running" : queued ? "queued" : "completed";
@@ -317,7 +334,7 @@ function renderProcess(unit, state) {
   // Counted over GROUPS, not raw views (#254): a collapsed run is one event on screen, so
   // "Show N more" must agree with what the reader would actually reveal.
   const hidden = Math.max(0, groups.length - visibleLimit);
-  return `<section class="process-surface process-${tone} ${closed ? "closed" : ""}" data-process-surface data-process-key="${escapeText(key)}" data-process-state="${tone}" data-turn="${escapeText(unit.turn)}" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}" aria-label="Agent process"><div class="process-surface-headbar"><div class="process-surface-summary"><button class="process-section-toggle" type="button" data-process-toggle aria-expanded="${!closed}" title="${closed ? "Expand" : "Collapse"} this section">${svg("chev")}</button><span class="process-surface-label" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}">Agent process</span><span class="process-surface-preview">${escapeText(preview)}</span><span class="process-surface-count">${unit.views.length} events${updates ? ` · ${updates} updates` : ""}${unit.owed ? ` · ${unit.owed} earlier still loading` : ""}</span><button class="process-bulk-toggle" type="button" data-process-bulk aria-pressed="false" title="Expand every detail in this section">${svg("expandStack")}</button></div></div><div class="process-surface-body">${events}${hidden ? `<button class="process-more" type="button" data-process-more aria-expanded="${expanded}"><span>${expanded ? "Show fewer" : `Show ${hidden} more`}</span>${svg("chev")}</button>` : ""}</div></section>`;
+  return `<section class="process-surface process-${tone} ${closed ? "closed" : ""}" data-process-surface data-process-key="${escapeText(key)}" data-process-state="${tone}" data-turn="${escapeText(unit.turn)}" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}" aria-label="Agent process"><div class="process-surface-headbar"><div class="process-surface-summary"><button class="process-section-toggle" type="button" data-process-toggle aria-expanded="${!closed}" title="${closed ? "Expand" : "Collapse"} this section">${svg("chev")}</button><span class="process-surface-label" data-turn-label="${escapeText(String(unit.turn).padStart(2, "0"))}">Agent process</span><span class="process-surface-preview">${escapeText(preview)}</span>${fails.length ? failJumpHtml("process-fail", fails.map(call => call.id), failureTally(fails), "this section", "button", true) : ""}<span class="process-surface-count">${unit.views.length} events${updates ? ` · ${updates} updates` : ""}${unit.owed ? ` · ${unit.owed} earlier still loading` : ""}</span><button class="process-bulk-toggle" type="button" data-process-bulk aria-pressed="false" title="Expand every detail in this section">${svg("expandStack")}</button></div></div><div class="process-surface-body">${events}${hidden ? `<button class="process-more" type="button" data-process-more aria-expanded="${expanded}"><span>${expanded ? "Show fewer" : `Show ${hidden} more`}</span>${svg("chev")}</button>` : ""}</div></section>`;
 }
 
 /** A turn shown as the record the wire carried (parity #8) — the classic `{}` toggle. What the
@@ -662,6 +679,10 @@ export function bindComponentEvents(root, state, actions) {
     if (openAll) { actions.openAll?.(openAll.dataset.openAll.split(" ").filter(Boolean)); return; }
     const openFiles = event.target.closest("[data-open-files]");
     if (openFiles) { try { actions.openFiles?.(JSON.parse(openFiles.dataset.openFiles)); } catch (_) {} return; }
+    // #s1054: a count of failed calls, on a run's head or a section's, goes to them; it never
+    // folds or unfolds the head it sits in.
+    const failJump = event.target.closest("[data-fail-jump]");
+    if (failJump) { event.preventDefault(); actions.landOnFailure?.(failJump.dataset.failJump.split(" ").filter(Boolean)); return; }
     // #144: hand the clicked element over too. The card was rendered from data the view already
     // held, so whatever it is SHOWING is the truthful source; re-finding the record by id at
     // click time is a second, weaker path to the same value, and when it misses (a tail rewrite
