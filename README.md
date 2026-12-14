@@ -33,6 +33,27 @@ Antigravity CLI (`agy`) sessions are available for read-only viewing. Use
 `agent-monitor --agents antigravity` to filter the monitor, or
 `agent-replay --agent antigravity <conversation-id>` to open one session.
 
+### Where each agent's sessions are read
+
+Both tools read six agents, each from the folders below. A setting in the environment points
+a tool at another folder when an agent keeps its sessions somewhere else. `--agents` (the
+monitor) and `--agent` (agent-replay) take the names in the second column.
+
+| Agent | Name | Folders read | Setting |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `~/.claude/projects/` | `CLAUDE_PROJECTS_DIR` |
+| Codex | `codex` | `~/.codex/sessions/`, `~/.codex/archived_sessions/` | `CODEX_HOME`, or `CODEX_SESSIONS_DIR` for the sessions folder alone |
+| Qoder | `qoder` | `~/.qoder/projects/` | `QODER_PROJECTS_DIR` |
+| QoderWork | `qoderwork` | `~/.qoderwork/projects/` | `QODERWORK_PROJECTS_DIR` |
+| Qwenwork | `qwenwork` | `~/.qwenworkcn/projects/` | `QWENWORK_PROJECTS_DIR` |
+| Antigravity | `antigravity` (or `agy`) | `~/.gemini/antigravity-cli/brain/` (the CLI) and `~/.gemini/antigravity/brain/` (the IDE) | `ANTIGRAVITY_CLI_HOME`, a home whose `brain/` is read in place of both |
+
+An agent the monitor reads and finds no session for has no group in the tree. The foot of
+the session list then names it in one line ("No sessions found for Antigravity"), in Chinese
+when the browser's first language is Chinese and in English otherwise. If that agent does keep
+sessions on this machine, they are in another folder: the setting in the table points the
+monitor there.
+
 ## Why it exists
 
 - **Several kinds of agent, and no one place to look.** A TUI in a terminal, headless jobs in
@@ -195,8 +216,9 @@ for Claude Code.
 
 An interactive, **read-only** viewer for AI coding-agent session transcripts —
 *like `claude --resume`, but you can only read*: scroll, fold, search, and
-live-tail. Reads both **Claude Code** (`~/.claude/projects/`) and **Codex**
-(`~/.codex/sessions/`) transcripts, auto-detecting each. A Rust + [ratatui](https://ratatui.rs)
+live-tail. Reads the transcripts of the six agents agent-monitor reads (Claude Code, Codex, Qoder,
+QoderWork, Qwenwork and Antigravity; their folders are in
+[the table above](#where-each-agents-sessions-are-read)), auto-detecting each. A Rust + [ratatui](https://ratatui.rs)
 TUI that renders a session the way the agent does (assistant text, thinking,
 tool calls, `+/-` diffs, markdown, syntect-highlighted code) without ever
 continuing or mutating the session.
@@ -283,12 +305,11 @@ Dumps never touch it — except a JSON dump given `--cache`, which keeps an entr
 (`sessions/json/`) so a daily sweep folds only what each session appended since the last one.
 
 **Multi-agent.** With no argument, the picker merges this directory's sessions from
-**every agent** — Claude Code (`~/.claude/projects/`) and Codex
-(`~/.codex/sessions/`) — into one list, each row tagged with its agent; one session
-opens straight in. The agent for any opened file is auto-detected from its contents,
-so an explicit path or `--latest` just works. `--agent claude|codex` filters the
-picker/`--latest` to a single agent. (`CODEX_HOME` / `CODEX_SESSIONS_DIR` override
-the Codex root.)
+**every agent** (the six in [the table above](#where-each-agents-sessions-are-read)) into one
+list, each row tagged with its agent; one session opens straight in. The agent for any opened
+file is auto-detected from its contents, so an explicit path or `--latest` just works.
+`--agent claude|codex|qoder|qoderwork|qwenwork|antigravity` filters the picker/`--latest` to a
+single agent. (The settings in that table point each agent at another folder.)
 
 `--dump` renders through the same pipeline as the live viewer and applies the same
 default fold policy, so its output matches what the TUI shows (add `--full` to expand

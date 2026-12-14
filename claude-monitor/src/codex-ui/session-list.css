@@ -287,3 +287,4 @@
 :where(#sessionList).session-list{--primary-fill:var(--primary);--primary-fill-hover:var(--primary-hover)}
 :where(#sessionList).session-list[data-theme="dark"]{--primary-fill:color-mix(in srgb,var(--primary) 66%,#000);--primary-fill-hover:color-mix(in srgb,var(--primary-hover) 66%,#000)}
 :where(#sessionList) .scope-option.on .scope-check{border-color:var(--primary-fill);background:var(--primary-fill)}
+:where(#sessionList) .tree-empty-agents{margin:10px 12px 14px;color:var(--faint);font-size:12px;line-height:1.45;overflow-wrap:anywhere}

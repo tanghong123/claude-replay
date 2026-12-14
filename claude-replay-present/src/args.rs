@@ -5,8 +5,8 @@
 use claude_replay_core::fold::FoldPolicy;
 use claude_replay_core::Agent;
 
-/// clap `value_parser` for `--agent`: parse a `claude`/`codex` label into [`Agent`]. Keeps
-/// the `ValueEnum` derive (and thus clap) out of the core `Agent` type.
+/// clap `value_parser` for `--agent`: parse an agent's label into [`Agent`]. Keeps the
+/// `ValueEnum` derive (and thus clap) out of the core `Agent` type.
 pub fn parse_agent(s: &str) -> std::result::Result<Agent, String> {
     Agent::from_label(s).ok_or_else(|| {
         format!("unknown agent '{s}' (expected: claude, codex, qoder, qoderwork, qwenwork, antigravity)")
@@ -29,7 +29,8 @@ pub struct Args {
     /// Session id, or a path to a .jsonl transcript.
     pub target: Option<String>,
 
-    /// Only show sessions from this agent (claude or codex). Default: all agents.
+    /// Only show sessions from this agent: claude, codex, qoder, qoderwork, qwenwork or
+    /// antigravity. Default: all agents.
     #[cfg_attr(feature = "cli", arg(long, value_parser = parse_agent))]
     pub agent: Option<Agent>,
 
