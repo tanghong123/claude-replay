@@ -209,6 +209,55 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         follows_up: String,
     },
+    /// What a `taskq` call expects to hear back in its result (#s1053): a record for each task
+    /// it names (`tasks`, by number), and `anon` more for its creates and id-less calls, whose
+    /// task only the record names. Emitted at the CALL by
+    /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops).
+    TaskqExpect {
+        tool_use_id: String,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        anon: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<String>,
+    },
+    /// The tasks the records in a call's RESULT name, by number (#s1053), from
+    /// [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
+    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
+    TaskqHeard {
+        tool_use_id: String,
+        tasks: Vec<String>,
+    },
+    /// The call's result came back short of what it expected (#s1053): its records were piped
+    /// or redirected away, it ran in the background, or a chain stopped. Recorded by
+    /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
+    /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`].
+    TaskqUnheard { tool_use_id: String },
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A `taskq` call whose result has not yet answered for every record it expects (#s1053).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+struct Expecting {
+    tool_use_id: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    anon: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tasks: Vec<String>,
+}
+
+/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
+/// cuts with `…` at 120 characters, or 8 KB for a description, and a cut copy never replaces
+/// the whole text a command gave. Only those two lengths count, so a real edit that happens to
+/// end in an ellipsis still lands.
+fn cut_of(new: &str, old: &str) -> bool {
+    new.strip_suffix('…').is_some_and(|head| {
+        matches!(head.chars().count(), 119 | 8191)
+            && old.len() > head.len()
+            && old.starts_with(head)
+    })
 }
 
 /// One entry of a [`TaskOp::Snapshot`] — the neutral shape a `TodoWrite` item maps onto.
@@ -244,6 +293,12 @@ pub struct TaskFold {
     /// it in the same arm that applies the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     held: Option<(String, Vec<TaskItem>)>,
+    /// `taskq` calls whose results have not yet answered for every record they expect
+    /// (#s1053). A call leaves when its records are all heard, or when its result comes back
+    /// short and lands it in [`TaskList::unheard`]; one still running stays. Serialized with
+    /// the fold, like `held`, so a checkpoint between a call and its result still knows it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    expecting: Vec<Expecting>,
     /// Ops applied since the last [`drain_recorded`](Self::drain_recorded) — the meta record's
     /// delta. Not part of the fold's value, so it is skipped by serde and by `PartialEq`.
     #[serde(skip)]
@@ -334,10 +389,14 @@ impl TaskFold {
                 if let Some(s) = status {
                     item.status = TaskStatus::parse(s);
                 }
-                if let Some(s) = subject {
+                // A `taskq` record's cut copy never replaces the whole text (#s1053).
+                if let Some(s) = subject.as_ref().filter(|s| !cut_of(s, &item.subject)) {
                     item.subject = s.clone();
                 }
-                if let Some(s) = description {
+                if let Some(s) = description
+                    .as_ref()
+                    .filter(|s| !cut_of(s, &item.description))
+                {
                     item.description = s.clone();
                 }
                 if let Some(s) = active_form {
@@ -399,6 +458,49 @@ impl TaskFold {
                     item.follows_up = follows_up.clone();
                 }
             }
+            TaskOp::TaskqExpect {
+                tool_use_id,
+                anon,
+                tasks,
+            } => {
+                self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
+                if *anon > 0 || !tasks.is_empty() {
+                    self.expecting.push(Expecting {
+                        tool_use_id: tool_use_id.clone(),
+                        anon: *anon,
+                        tasks: tasks.clone(),
+                    });
+                }
+            }
+            // A record for a task the call named answers for it; any other record (a create's,
+            // an id-less claim's) answers for one of its anonymous ones. An echo of another
+            // call's record can stand in for a lost one only where the call left room for it.
+            TaskOp::TaskqHeard { tool_use_id, tasks } => {
+                let Some(pos) = self
+                    .expecting
+                    .iter()
+                    .position(|e| &e.tool_use_id == tool_use_id)
+                else {
+                    return;
+                };
+                let e = &mut self.expecting[pos];
+                for t in tasks {
+                    if let Some(i) = e.tasks.iter().position(|x| x == t) {
+                        e.tasks.remove(i);
+                    } else if e.anon > 0 {
+                        e.anon -= 1;
+                    }
+                }
+                if e.anon == 0 && e.tasks.is_empty() {
+                    self.expecting.remove(pos);
+                }
+            }
+            TaskOp::TaskqUnheard { tool_use_id } => {
+                self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
+                if !self.list.unheard.contains(tool_use_id) {
+                    self.list.unheard.push(tool_use_id.clone());
+                }
+            }
         }
     }
 
@@ -425,6 +527,14 @@ impl TaskFold {
     /// transcript data rather than in an op — without it a replay of the log strands every
     /// create in `pending` and rebuilds an empty list.
     pub fn on_tool_result(&mut self, tool_use_id: &str, text: &str) {
+        // A `taskq` call still expecting records when its result arrives has lost them
+        // (#s1053): its own records came as ops ahead of this result, and answered for what
+        // they could.
+        if self.expecting.iter().any(|e| e.tool_use_id == tool_use_id) {
+            self.apply(&TaskOp::TaskqUnheard {
+                tool_use_id: tool_use_id.to_string(),
+            });
+        }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {
             return; // not a create we are waiting on — record nothing
         }

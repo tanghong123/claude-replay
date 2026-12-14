@@ -21454,20 +21454,27 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Four, in this order: the command's draft; the HUMAN output line, which stands the
-        // task up even when the record was piped away; the record doing the same from the
-        // other side; and the resolve that lands the draft over both.
+        // Six, in this order: the command's draft, and what the call expects to hear back
+        // (#s1053); the HUMAN output line, which stands the task up even when the record was
+        // piped away; the record doing the same from the other side; the resolve that lands the
+        // draft over both; and what the result held, which answers the expectation.
         assert_eq!(
             ops.len(),
-            4,
-            "draft + human line + record stub + resolve: {ops:#?}"
+            6,
+            "draft + expect + human line + record stub + resolve + heard: {ops:#?}"
         );
         assert!(
             matches!(ops[0], TaskOp::Create { subject, .. } if subject == "Scaffold"),
             "{:#?}",
             ops[0]
         );
-        for k in [1, 2] {
+        assert!(
+            matches!(ops[1], TaskOp::TaskqExpect { tool_use_id, anon: 1, tasks }
+                if tool_use_id == "b1" && tasks.is_empty()),
+            "{:#?}",
+            ops[1]
+        );
+        for k in [2, 3] {
             assert!(
                 matches!(ops[k], TaskOp::Update { task_id, subject: Some(s), .. }
                     if task_id == "q1" && s == "Scaffold"),
@@ -21476,9 +21483,15 @@ mod tests {
             );
         }
         assert!(
-            matches!(ops[3], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
+            matches!(ops[4], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
             "{:#?}",
-            ops[3]
+            ops[4]
+        );
+        assert!(
+            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks }
+                if tool_use_id == "b1" && tasks == &["1"]),
+            "{:#?}",
+            ops[5]
         );
     }
 
