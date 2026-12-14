@@ -15,9 +15,11 @@
 //! - its shared queue: `taskq history --shared --ndjson --repo <the session's folder>`;
 //! - the person's queues: `taskq history --user --ndjson`, and the same with `--local`.
 //!
-//! The shared journal of a busy repository is large (17k records, 15 MB, a quarter second to read
-//! on 2026-12-14), and the monitor builds the task view on every pull, so what one read of a
-//! journal finds for a session is kept for [`KEEP`].
+//! The shared journal of a busy repository is large (here on 2026-12-14: 17k records and 15 MB,
+//! a quarter second to read, and 79 MB, 1.4 s, for another), and the monitor builds the task view
+//! on every pull, so what one read of a journal finds for a session is kept until the session
+//! loses another call, or for [`KEEP`] ([`session_records`]). Reading takes no lock on the queue
+//! and never fetches.
 //!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
@@ -32,11 +34,13 @@ use std::time::{Duration, Instant};
 /// The environment variable naming the `taskq` the journal fallback runs.
 pub const TASKQ_ENV: &str = "CLAUDE_REPLAY_TASKQ";
 
-/// How long what a journal held for a session is kept before it is read again.
-pub const KEEP: Duration = Duration::from_secs(120);
+/// How long what a journal held for a session is kept, while it loses no other call, before it
+/// is read again: what a script or a subagent of the session made out of the transcript's sight
+/// shows within this.
+pub const KEEP: Duration = Duration::from_secs(600);
 
 /// How long one `taskq history` may take before its answer is given up on: a read of the largest
-/// journal measured took a quarter second.
+/// journal measured (79 MB) took 1.4 s.
 const LIMIT: Duration = Duration::from_secs(5);
 
 /// The `taskq` the fallback runs: [`TASKQ_ENV`] when it names one, `taskq` on the `PATH` when it
@@ -92,8 +96,17 @@ fn journals(folder: Option<&Path>) -> Vec<Journal> {
     out
 }
 
-/// What each journal held for each session, and when it was read.
-type Kept = HashMap<(String, String), (Instant, Arc<Vec<Value>>)>;
+/// What one read of a journal found for a session.
+struct Read {
+    /// When it was read.
+    at: Instant,
+    /// How many of the session's calls had lost their records then.
+    lost: usize,
+    records: Arc<Vec<Value>>,
+}
+
+/// What each journal held for each session.
+type Kept = HashMap<(String, String), Read>;
 
 fn kept() -> &'static Mutex<Kept> {
     static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
@@ -101,12 +114,21 @@ fn kept() -> &'static Mutex<Kept> {
 }
 
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
-/// oldest first, each once. `taskq` is the program [`taskq_from_env`] names.
+/// oldest first, each once. `taskq` is the program [`taskq_from_env`] names, and `lost` how
+/// many of the session's calls have lost their records.
 ///
-/// A journal that cannot be read gives nothing: a `taskq` that is missing, that refuses (a
-/// repository whose shared queue this machine never accepted), or that takes longer than five
-/// seconds (given up on through [`run_bounded_env`](crate::probe::run_bounded_env)). An empty
-/// answer never means the session made no records, only that none were found.
+/// A journal is read again for a session only once `lost` has grown since its last read, or
+/// [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq 1.4 s
+/// to print (2026-12-14), and the monitor builds the task view on every pull. A record a lost
+/// call made is in the journal before its result reaches the transcript, so the read its loss
+/// starts finds it; one made out of the transcript's sight (a script's, a subagent's) is found
+/// at the next read.
+///
+/// A journal that cannot be read gives what its last read found, or nothing: a `taskq` that is
+/// missing, that refuses or prints nothing (a repository whose shared queue this machine never
+/// accepted), or that takes longer than five seconds (given up on through
+/// [`run_bounded_env`](crate::probe::run_bounded_env)). So recovered rows never blink out of a
+/// live page, and an empty answer never means the session made no records.
 pub fn session_records(
     taskq: &Path,
     folder: Option<&Path>,
@@ -123,19 +145,21 @@ fn records_kept(
     lost: usize,
     keep: Duration,
 ) -> Vec<Value> {
-    let _ = lost;
     if session_id.is_empty() {
         return Vec::new();
     }
     let mut all: Vec<Value> = Vec::new();
     for journal in journals(folder) {
         let key = (journal.key(), session_id.to_string());
-        let fresh = kept()
-            .lock()
-            .unwrap()
-            .get(&key)
-            .filter(|(at, _)| at.elapsed() < keep)
-            .map(|(_, records)| Arc::clone(records));
+        let (fresh, before) = {
+            let kept = kept().lock().unwrap();
+            let last = kept.get(&key);
+            (
+                last.filter(|r| lost <= r.lost && r.at.elapsed() < keep)
+                    .map(|r| Arc::clone(&r.records)),
+                last.map(|r| Arc::clone(&r.records)),
+            )
+        };
         let records = match fresh {
             Some(records) => records,
             None => {
@@ -149,14 +173,19 @@ fn records_kept(
                         crate::probe::run_bounded_env(&argv, &[], LIMIT)
                     }
                 };
-                let records = Arc::new(
-                    text.map(|t| crate::engine::taskq::journal_records(&t, session_id))
-                        .unwrap_or_default(),
+                // A journal is never empty, so a read that printed nothing failed.
+                let records = match text.filter(|t| !t.trim().is_empty()) {
+                    Some(t) => Arc::new(crate::engine::taskq::journal_records(&t, session_id)),
+                    None => before.unwrap_or_default(),
+                };
+                kept().lock().unwrap().insert(
+                    key,
+                    Read {
+                        at: Instant::now(),
+                        lost,
+                        records: Arc::clone(&records),
+                    },
                 );
-                kept()
-                    .lock()
-                    .unwrap()
-                    .insert(key, (Instant::now(), Arc::clone(&records)));
                 records
             }
         };

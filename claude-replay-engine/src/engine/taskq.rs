@@ -718,15 +718,23 @@ pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
 /// lost (#s1051), the records oldest first.
 ///
 /// The records are replayed into a scratch fold, the same decode a result's records get, and
-/// what that builds is laid over `list` by one rule:
+/// what that builds is laid over `list` by these rules:
 /// - a task the list lacks is added whole, its status included: a create whose output was piped
 ///   away left no row at all;
-/// - a row the list has only gets text it lacks, never its status. The journal may be older
-///   than the transcript (a box that has not fetched, a transcript copied from elsewhere), and
-///   its last record for a task would move a heard `done` back to in progress.
+/// - a row the list has gets text it lacks;
+/// - and its status moves to the journal's last only when the journal passed through the status
+///   the row shows and went on from it: the transcript missed what came after. A status the
+///   journal never reached stays, since the journal may be older than the transcript (a box that
+///   has not fetched, a transcript copied from elsewhere) and has not seen it. Measured on a real
+///   session (2026-12-14): 47 of the 48 rows whose status differed from the session's own last
+///   record were claims released since, often by a script whose taskq calls the transcript never
+///   shows. A stale journal can still move a task reopened since back to what it was before.
 pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
+    use crate::engine::tasks::TaskStatus;
     let mut fold = crate::engine::tasks::TaskFold::default();
     let mut nth_create = 0usize;
+    // Each task's statuses as the journal moved it, in order.
+    let mut moves: Vec<(String, Vec<TaskStatus>)> = Vec::new();
     for rec in records {
         // No draft is waiting under this call id, so a create's resolve lands nothing and its
         // record alone stands the row up, as it does for an echoed record.
@@ -734,12 +742,33 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
         record_ops("journal", rec, &mut nth_create, &mut ops);
         for op in &ops {
             fold.apply(op);
+            if let TaskOp::Update {
+                task_id,
+                status: Some(s),
+                ..
+            } = op
+            {
+                match moves.iter_mut().find(|(id, _)| id == task_id) {
+                    Some((_, seen)) => seen.push(TaskStatus::parse(s)),
+                    None => moves.push((task_id.clone(), vec![TaskStatus::parse(s)])),
+                }
+            }
         }
     }
     for found in &fold.snapshot().items {
         match list.items.iter_mut().find(|t| t.id == found.id) {
             None => list.items.push(found.clone()),
             Some(row) => {
+                let seen = moves
+                    .iter()
+                    .find(|(id, _)| id == &row.id)
+                    .map(|(_, s)| s.as_slice())
+                    .unwrap_or_default();
+                if let Some((last, before)) = seen.split_last() {
+                    if *last != row.status && before.contains(&row.status) {
+                        row.status = *last;
+                    }
+                }
                 for (into, from) in [
                     (&mut row.subject, &found.subject),
                     (&mut row.description, &found.description),

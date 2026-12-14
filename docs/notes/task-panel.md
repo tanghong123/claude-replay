@@ -55,14 +55,22 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   person's, `--user` and `--user --local`. A record without `session` (taskq before 2026-10-05)
   never matches.
 - **What they may change** (`taskq::recover_from_journal`): the records are replayed into a scratch
-  fold. A task the panel lacks is added whole, its status included. A row the panel has only gets
-  text it lacks: never its status, since the journal may be older than the transcript (a box that
-  has not fetched, a transcript copied from elsewhere) and would move a heard `done` back. A lost
-  `claim --next` on a row the session created therefore leaves its status as it was.
-- **Cost.** Only a session with an unheard call reads anything. Each journal is read once per two
-  minutes per session (`KEEP`): the shared journal here was 17k records and 15 MB, a quarter second
-  a read, and the monitor builds the view on every pull. A `taskq` that takes over five seconds is
-  given up on through `probe::run_bounded_env`.
+  fold. A task the panel lacks is added whole, its status included. A row the panel has gets text it
+  lacks, and its status moves to the journal's last only when the journal passed through the status
+  the row shows and went on from it. A status the journal never reached stays: the journal may be
+  older than the transcript (a box that has not fetched, a transcript copied from elsewhere) and
+  has not seen a `done` the transcript heard. Measured on one real session (2026-12-14): 95 rows
+  added, 81 of them creates whose records were piped away and 14 tasks the session moved with the
+  id in a variable; and of the 163 rows the session's journal covered, 48 showed a status other
+  than its last record's, 47 of them claims released since (often by a script whose taskq calls the
+  transcript never shows), which the rule moves. A stale journal can still move a task reopened
+  since back to what it was before.
+- **Cost.** Only a session with an unheard call reads anything. A journal is read again for a
+  session only once it has lost another call, or after ten minutes (`KEEP`): the shared journals
+  here were 15 MB (a quarter second a read) and 79 MB (1.4 s), and the monitor builds the view on
+  every pull. A read takes no lock on the queue and never fetches. A `taskq` that takes over five
+  seconds is given up on through `probe::run_bounded_env`, and a read that fails or prints nothing
+  keeps what the last one found, so recovered rows never blink out of a live page.
 - **Limits.** A queue in another repository the session wrote to (`cd ../x && taskq …`) is not
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
   the queue, as fresh as its last fetch, and a repository's own queue's are not. A subagent shares
