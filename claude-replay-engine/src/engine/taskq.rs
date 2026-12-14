@@ -1958,7 +1958,12 @@ mod tests {
                  \"changes\":{{\"status\":{{\"from\":\"in_progress\",\"to\":\"{to}\"}}}}}}"
             )
         };
-        fold_call(&mut fold, "h1", "taskq done s7", &state("q1", "run", "pending"));
+        fold_call(
+            &mut fold,
+            "h1",
+            "taskq done s7",
+            &state("q1", "run", "pending"),
+        );
         fold_call(
             &mut fold,
             "h2",
