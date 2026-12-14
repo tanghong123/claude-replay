@@ -22401,6 +22401,36 @@ mod tests {
         }
     }
 
+    /// #s1049 (client 2.1.346): the record carrying a skill's body names the skill it loads,
+    /// `invokedSkill` `{name, path}`, the record's keys in the measured order. The key is known, so
+    /// nothing is reported while the sweep asks, and the body still nests into its `Skill` call.
+    /// Removing the key from the user arm of the census turns this red.
+    #[test]
+    fn a_skill_body_s_invoked_skill_is_known_and_still_nests() {
+        unknown_watch_keys(true);
+        let jsonl = r##"
+{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"s1","name":"Skill","input":{"skill":"dump-tasks"}}],"stop_reason":"tool_use"},"requestId":"r1","uuid":"a1","timestamp":"2026-12-14T03:00:00.000Z","sessionId":"s-s1049","version":"2.1.346"}
+{"parentUuid":"a1","isSidechain":false,"promptId":"p1","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"Launching skill: dump-tasks"}]},"uuid":"t1","timestamp":"2026-12-14T03:00:01.000Z","toolUseResult":{"success":true,"commandName":"dump-tasks"},"sessionId":"s-s1049","version":"2.1.346"}
+{"parentUuid":"t1","isSidechain":false,"promptId":"p1","type":"user","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /Users/dev/.claude/skills/dump-tasks\n\n# dump-tasks\n\nTurn the work into a brief."}]},"isMeta":true,"turnCompanion":true,"invokedSkill":{"name":"dump-tasks","path":"userSettings:dump-tasks"},"uuid":"u2","timestamp":"2026-12-14T03:00:01.000Z","sourceToolUseID":"s1","session_id":"s-s1049","userType":"external","entrypoint":"cli","cwd":"/w","sessionId":"s-s1049","version":"2.1.346","gitBranch":"main","slug":"tidy-deck-s1049","dataFlowOn":true}
+"##;
+        let blocks = parse(jsonl);
+        assert_eq!(kinds(&blocks), vec!["skill"], "{blocks:?}");
+        let Block::ToolUse { target, output, .. } = &blocks[0] else {
+            panic!("expected the Skill call: {blocks:?}");
+        };
+        assert_eq!(target, "dump-tasks");
+        let out = output.as_deref().unwrap_or("");
+        assert!(
+            out.contains("Launching skill: dump-tasks") && out.contains("Base directory for this skill:"),
+            "the result and the body, nested into the call: {out:?}"
+        );
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s1049"))
+            .collect();
+        assert!(seen.is_empty(), "nothing reported: {seen:?}");
+    }
+
     /// With no preceding `Skill` block, a "Base directory…" body still folds on its own
     /// as a result block (the nesting is a best-effort attach, not a hard requirement).
     #[test]
