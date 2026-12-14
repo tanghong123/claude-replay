@@ -34,6 +34,16 @@ It is taken out on the reasoning that a whole prompt holds it. The cases are `in
 in `agents/claude/metrics.rs` and its two compaction cases, `compaction_usage_folds_its_tokens_and_credits`
 and `compaction_tokens_price_a_token_billed_session`.
 
+**A Qoder answer writes its credits on one line** (#s1061, found in the review of #s1060). The
+`credits` bump in `agents/claude/metrics.rs` sits outside the repeat guard the token counts have, so
+an answer that wrote `credits` on two lines would add them twice. Measured on 2026-12-14 over the
+Qoder stores of all three boxes: only denali's holds credits, 1,182 answers in 29 sessions, all
+written by 1.1.102-hotfix.6, and no answer (one message and request id) carries usage on a second
+line, credits or not. None of them holds a compaction with credits. So the bump stays unguarded. If
+a later client writes an answer's usage on more than one line, as Claude Code does, guard the
+credits as the tokens are and move `FOLD_VERSION`; the cases #s1060 added pin today's sum of two
+lines' credits, and change with it.
+
 **A NATIVE Qoder or Qwenwork answer reports no usage at all, and that is the client's doing**
 (#s860): both clients compute the four counts per answer — input, output, cache read, cache
 creation — and write them only into their own log segments (Qwenwork 813
