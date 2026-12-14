@@ -107,7 +107,23 @@ fn kept() -> &'static Mutex<Kept> {
 /// repository whose shared queue this machine never accepted), or that takes longer than five
 /// seconds (given up on through [`run_bounded_env`](crate::probe::run_bounded_env)). An empty
 /// answer never means the session made no records, only that none were found.
-pub fn session_records(taskq: &Path, folder: Option<&Path>, session_id: &str) -> Vec<Value> {
+pub fn session_records(
+    taskq: &Path,
+    folder: Option<&Path>,
+    session_id: &str,
+    lost: usize,
+) -> Vec<Value> {
+    records_kept(taskq, folder, session_id, lost, KEEP)
+}
+
+fn records_kept(
+    taskq: &Path,
+    folder: Option<&Path>,
+    session_id: &str,
+    lost: usize,
+    keep: Duration,
+) -> Vec<Value> {
+    let _ = lost;
     if session_id.is_empty() {
         return Vec::new();
     }
@@ -118,7 +134,7 @@ pub fn session_records(taskq: &Path, folder: Option<&Path>, session_id: &str) ->
             .lock()
             .unwrap()
             .get(&key)
-            .filter(|(at, _)| at.elapsed() < KEEP)
+            .filter(|(at, _)| at.elapsed() < keep)
             .map(|(_, records)| Arc::clone(records));
         let records = match fresh {
             Some(records) => records,
@@ -356,6 +372,78 @@ mod tests {
             ]
         );
         assert!(rows(None).is_empty(), "no taskq named, no journal read");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// When a journal is read again, and what a failed read keeps (#s1051). The shared journal of
+    /// one repository here is 79 MB and takes taskq 1.4 s to print, and the monitor builds the
+    /// task view on every pull: a session's records are read again only once it has lost another
+    /// call, or once [`KEEP`] has passed. A read that fails (a refusal, a `taskq` given up on)
+    /// keeps what the last one found, so recovered rows never blink out of a live page.
+    #[test]
+    fn a_journal_is_read_again_when_more_was_lost_and_a_failed_read_keeps_the_last() {
+        let sid = format!("sess-reread-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-reread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let (records, count, fail) = (
+            base.join("shared.ndjson"),
+            base.join("count"),
+            base.join("fail"),
+        );
+        std::fs::write(
+            &records,
+            serde_json::json!({"rid": "r1", "ts": "2026-12-14T10:00:00Z", "op": "create",
+                "task": "s1", "subject": "t", "session": {"id": sid}})
+            .to_string()
+                + "\n",
+        )
+        .unwrap();
+        let stand_in = base.join("taskq");
+        std::fs::write(
+            &stand_in,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *--shared*) echo x >> '{}'; \
+                 [ -f '{}' ] && exit 1; cat '{}' ;; esac\n",
+                count.display(),
+                fail.display(),
+                records.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let hour = Duration::from_secs(3600);
+        let read = |lost: usize, keep: Duration| {
+            records_kept(&stand_in, Some(&base), &sid, lost, keep).len()
+        };
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        assert_eq!((read(1, hour), reads()), (1, 1), "the first read");
+        assert_eq!((read(1, hour), reads()), (1, 1), "nothing more lost: kept");
+        assert_eq!(
+            (read(2, hour), reads()),
+            (1, 2),
+            "another call lost: read again"
+        );
+        std::fs::write(&fail, "").unwrap();
+        assert_eq!(
+            (read(3, hour), reads()),
+            (1, 3),
+            "a failed read keeps the last"
+        );
+        assert_eq!(
+            (read(3, Duration::ZERO), reads()),
+            (1, 4),
+            "and so does one past the keep time"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

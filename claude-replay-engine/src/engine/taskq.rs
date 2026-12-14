@@ -1877,6 +1877,55 @@ mod tests {
         assert_eq!(replay.snapshot(), fold.snapshot());
     }
 
+    /// A row's status moves to the journal's only when the journal passed through the status the
+    /// panel shows and went on from it: then the transcript missed what came after (#s1051).
+    /// Measured on a real session (2026-12-14): 47 of the 48 rows whose status differed from the
+    /// session's own last journal record were claims the panel showed in progress that the
+    /// session had since released, often through a script whose taskq calls the transcript
+    /// never shows. A status the journal never reached is the transcript's news, and stays:
+    /// the journal may be older than the transcript.
+    #[test]
+    fn a_status_the_journal_moved_on_from_moves_the_row() {
+        let rec = |rid: &str, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": "2026-12-14T10:00:00Z", "op": op, "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": to}},
+                "session": {"id": "sess-1"}})
+        };
+        let row = |id: &str, status: crate::engine::tasks::TaskStatus| TaskItem {
+            id: id.into(),
+            subject: "t".into(),
+            status,
+            ..TaskItem::default()
+        };
+        use crate::engine::tasks::TaskStatus::*;
+        let mut list = TaskList {
+            items: vec![
+                row("s20", InProgress),
+                row("s21", Completed),
+                row("s22", Pending),
+            ],
+            ..TaskList::default()
+        };
+        let records = [
+            rec("r1", "create", "s20", "pending"),
+            rec("r2", "claim", "s20", "in_progress"),
+            rec("r3", "release", "s20", "pending"),
+            // The journal has not seen the `done` the transcript heard.
+            rec("r4", "create", "s21", "pending"),
+            rec("r5", "claim", "s21", "in_progress"),
+            // Nor the reopening the transcript heard after this cancel.
+            rec("r6", "cancel", "s22", "cancelled"),
+        ];
+        recover_from_journal(&mut list, &records);
+        assert_eq!(
+            list.items
+                .iter()
+                .map(|t| format!("{} {:?}", t.id, t.status))
+                .collect::<Vec<_>>(),
+            ["s20 Pending", "s21 Completed", "s22 Pending"]
+        );
+    }
+
     /// A call for taskq's help changes nothing, so it names no task and expects no record.
     /// Measured on a real session (2026-12-14, #s1051): `taskq claim -h` put a row named `-h`
     /// on the panel, in progress, and named the call lost.

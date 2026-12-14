@@ -299,6 +299,7 @@ pub fn session_task_view_with(
                 taskq,
                 project_path(path).as_deref(),
                 &session,
+                oplog.unheard.len(),
             )
             .into_iter()
             .filter(|r| crate::taskq_journal::within(r, span))
