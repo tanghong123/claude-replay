@@ -3107,6 +3107,7 @@ mod tests {
                     ..TaskItem::default()
                 },
             ],
+            ..Default::default()
         });
         let txt = |b: &Buffer| {
             (0..b.area.height)

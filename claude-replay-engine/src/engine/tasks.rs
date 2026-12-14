@@ -108,6 +108,12 @@ pub struct TaskLogEntry {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TaskList {
     pub items: Vec<TaskItem>,
+    /// The `taskq` calls whose results came back without a record for every mutation they
+    /// ran, by call id, in the order their results came (#s1053): piped or redirected away,
+    /// run in the background, or cut short in a chain. The queue's journal still holds those
+    /// records, and the panel side reads it for a session that has any (#s1051). Not drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unheard: Vec<String>,
 }
 
 impl TaskList {
@@ -837,6 +843,7 @@ mod tests {
                     "",
                 ),
             ],
+            ..Default::default()
         };
         let mut queue = TaskList {
             items: vec![
@@ -858,6 +865,7 @@ mod tests {
                 // Present in the queue, absent from the transcript: never added.
                 item("9", "Someone else's task", "not this session's", ""),
             ],
+            ..Default::default()
         };
         // The queue also knows a status the transcript cannot: a task is usually FINISHED by
         // a later session than the one that filed it. Reported on a crux-web session holding
@@ -951,6 +959,7 @@ mod tests {
                 status: TaskStatus::Completed,
                 ..TaskItem::default()
             }],
+            ..Default::default()
         };
         let m = merged(f.snapshot(), Some(disk));
         assert_eq!(m.items.len(), 2);
@@ -991,6 +1000,7 @@ mod tests {
                 subject: "the real subject".into(),
                 ..TaskItem::default()
             }],
+            ..Default::default()
         };
         let m = merged(f.snapshot(), Some(disk));
         assert_eq!(m.items[0].subject, "the real subject");

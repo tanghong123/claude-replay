@@ -1020,7 +1020,10 @@ pub(crate) fn load_tasks_in(
             items.push(t);
         }
     }
-    (!items.is_empty()).then_some(claude_replay_engine::seam::TaskList { items })
+    (!items.is_empty()).then_some(claude_replay_engine::seam::TaskList {
+        items,
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]

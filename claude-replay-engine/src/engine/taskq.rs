@@ -645,7 +645,10 @@ pub fn queue_tasks(anchor: &Path) -> Option<TaskList> {
             }
         }
     }
-    (!items.is_empty()).then_some(TaskList { items })
+    (!items.is_empty()).then_some(TaskList {
+        items,
+        ..TaskList::default()
+    })
 }
 
 /// The repository root at or above `dir` — the first ancestor holding a `.git` entry.
@@ -1485,5 +1488,214 @@ mod tests {
         }))
         .unwrap();
         assert!(t.top_level && t.follows_up.is_empty());
+    }
+
+    /// The fold of one `taskq` call: its command at the call, then its result, as an adapter
+    /// feeds them, returning the fold so a case reads the row and what went unheard.
+    fn fold_call(
+        fold: &mut crate::engine::tasks::TaskFold,
+        call: &str,
+        cmd: &str,
+        result: &str,
+    ) {
+        for op in taskq_create_ops(call, cmd) {
+            fold.apply(&op);
+        }
+        for op in taskq_ops(call, result) {
+            fold.apply(&op);
+        }
+        fold.on_tool_result(call, result);
+    }
+
+    /// **#s1053: text the shell expanded is not the text taskq received.** Only a WHOLE-value
+    /// reference used to be dropped, so `--description "Intro: $D"` put the literal `$D` on
+    /// the panel while the record beside it carried the real text, and the command won. A
+    /// value is the shell's whenever a `$` that starts an expansion, or a backtick, stands
+    /// outside single quotes; single-quoted prose and an escaped `\$` are still text.
+    #[test]
+    fn text_the_shell_expanded_gives_way_to_the_record() {
+        let desc = |cmd: &str| {
+            taskq_create_ops("x1", cmd)
+                .into_iter()
+                .find_map(|op| match op {
+                    TaskOp::Create { description, .. } => Some(description),
+                    _ => None,
+                })
+                .expect("a create")
+        };
+        for form in [
+            "\"Intro: $D\"",
+            "\"Intro: ${D}\"",
+            "\"built at `date`\"",
+            "\"see $(cat f) here\"",
+            "Intro:$D",
+        ] {
+            assert_eq!(
+                desc(&format!("taskq create --subject S --description {form}")),
+                "",
+                "{form}: the shell rewrote it before taskq saw it"
+            );
+        }
+        for (form, text) in [
+            ("'Intro: $D'", "Intro: $D"),
+            ("\"costs \\$5\"", "costs $5"),
+            ("\"price in $\"", "price in $"),
+            ("\"a $ sign\"", "a $ sign"),
+        ] {
+            assert_eq!(
+                desc(&format!("taskq create --subject S --description {form}")),
+                text,
+                "{form} reached taskq as written"
+            );
+        }
+        // On the fold: the record's text stands where the command's was the shell's.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(
+            &mut fold,
+            "x2",
+            "taskq create --subject 'With a brief' --description \"Intro: $D\"",
+            "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s30\",\"subject\":\"With a brief\",\
+             \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"},\
+             \"description\":{\"from\":null,\"to\":\"Intro: the real brief\"}}}",
+        );
+        let t = &fold.snapshot().items[0];
+        assert_eq!(
+            (t.id.as_str(), t.description.as_str()),
+            ("s30", "Intro: the real brief")
+        );
+        // A task id the shell supplied names no task the transcript can see.
+        assert!(
+            taskq_create_ops("x3", "taskq done \"$T\" --outcome shipped")
+                .iter()
+                .all(|op| !matches!(op, TaskOp::Update { .. })),
+            "taskq done \"$T\": the id is the shell's"
+        );
+    }
+
+    /// **#s1053: an update that changes only the text reaches the panel.** taskq prints an
+    /// update's new description in its record (8 KB since rev 5), but a record whose changes
+    /// hold no status used to give only its marks, so `taskq update 7 --description "$D"`
+    /// changed nothing on the panel: the command's value is the shell's, and the record's was
+    /// dropped. A record cut at 8 KB never replaces the whole text the command gave.
+    #[test]
+    fn an_update_of_the_text_alone_reaches_the_panel() {
+        let create = "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s40\",\"subject\":\"Edited\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"},\
+                      \"description\":{\"from\":null,\"to\":\"old\"}}}";
+        let update = |rid: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s40\",\"subject\":\"Edited\",\
+                 \"changes\":{{\"description\":{{\"from\":\"old\",\"to\":{}}}}}}}",
+                serde_json::Value::String(to.to_string())
+            )
+        };
+        // With the command half, its value the shell's.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(&mut fold, "u0", "taskq create --subject Edited", create);
+        fold_call(
+            &mut fold,
+            "u1",
+            "taskq update s40 --description \"$D\"",
+            &update("r2", "new text"),
+        );
+        assert_eq!(fold.snapshot().items[0].description, "new text");
+        // The record alone.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_ops("u2", create)
+            .into_iter()
+            .chain(taskq_ops("u3", &update("r3", "newer")))
+        {
+            fold.apply(&op);
+        }
+        assert_eq!(fold.snapshot().items[0].description, "newer");
+        // A literal past 8 KB: the command has it whole, the record cuts it with an ellipsis.
+        let whole = "w".repeat(9000);
+        let cut = format!("{}…", &whole[..8191]);
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(&mut fold, "u4", "taskq create --subject Edited", create);
+        fold_call(
+            &mut fold,
+            "u5",
+            &format!("taskq update s40 --description '{whole}'"),
+            &update("r4", &cut),
+        );
+        assert_eq!(
+            fold.snapshot().items[0].description.len(),
+            9000,
+            "the record's cut copy does not replace the whole text"
+        );
+    }
+
+    /// **#s1053: the fold says which `taskq` calls lost their records.** A mutation piped or
+    /// redirected away, or run in the background, leaves its result without the record the
+    /// panel reads; the queue's journal still has it, and the panel side reads it only for a
+    /// session that needs it (#s1051). A call is unheard when its result came back with no
+    /// record for one of the mutations it ran; a call still running is not, nor is a dry run.
+    #[test]
+    fn the_fold_names_the_taskq_calls_whose_records_were_lost() {
+        let rec = |rid: &str, op: &str, task: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"{op}\",\"task\":\"{task}\",\"subject\":\"S\",\
+                 \"changes\":{{\"status\":{{\"from\":\"pending\",\"to\":\"in_progress\"}}}}}}"
+            )
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        // Heard: each record came back.
+        fold_call(
+            &mut fold,
+            "h1",
+            "taskq create --subject S --description d",
+            &rec("r1", "create", "s50"),
+        );
+        fold_call(&mut fold, "h2", "taskq claim s50", &rec("r2", "claim", "s50"));
+        fold_call(
+            &mut fold,
+            "h3",
+            "taskq claim --next -m go",
+            &rec("r3", "claim", "s51"),
+        );
+        // Not a mutation, or nothing printed by design.
+        fold_call(&mut fold, "n1", "taskq list --shared", "");
+        fold_call(&mut fold, "n2", "taskq claim --next --dry-run", "");
+        // Lost: piped away, redirected, half of a chain, a background run.
+        fold_call(
+            &mut fold,
+            "l1",
+            "taskq create --subject T --description d > /dev/null",
+            "",
+        );
+        fold_call(
+            &mut fold,
+            "l2",
+            "taskq done s50 --outcome ok 2>&1 | head -3",
+            "Ran task #s50",
+        );
+        fold_call(
+            &mut fold,
+            "l3",
+            "taskq claim s52 && taskq log s52 -m started",
+            &rec("r4", "log", "s53"),
+        );
+        fold_call(
+            &mut fold,
+            "l4",
+            "taskq update s50 --description \"$D\" &",
+            "Command running in background with ID: b1",
+        );
+        // Still running: its result has not come back.
+        for op in taskq_create_ops("r9", "taskq done s50") {
+            fold.apply(&op);
+        }
+        assert_eq!(
+            fold.snapshot().unheard,
+            vec!["l1", "l2", "l3", "l4"],
+            "the calls whose results came back without their records"
+        );
+        // A replay of the recorded log rebuilds the same list.
+        let mut replay = crate::engine::tasks::TaskFold::default();
+        for op in fold.drain_recorded() {
+            replay.apply_recorded(&op);
+        }
+        assert_eq!(replay.snapshot(), fold.snapshot());
     }
 }
