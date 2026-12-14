@@ -1807,10 +1807,12 @@ mod tests {
         let create =
             "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s60\",\"subject\":\"Start\",\
                       \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
-        let update = |rid: &str, field: &str, to: &str| {
+        // A record names its task by the subject it has AFTER the change, cut like any text.
+        let update = |rid: &str, subject: &str, field: &str, to: &str| {
             format!(
-                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s60\",\"subject\":\"Start\",\
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s60\",\"subject\":{},\
                  \"changes\":{{\"{field}\":{{\"from\":\"\",\"to\":{}}}}}}}",
+                serde_json::Value::String(subject.to_string()),
                 serde_json::Value::String(to.to_string())
             )
         };
@@ -1819,8 +1821,11 @@ mod tests {
         let mut fold = crate::engine::tasks::TaskFold::default();
         for op in taskq_ops("a0", create)
             .into_iter()
-            .chain(taskq_ops("a1", &update("r2", "subject", "Renamed")))
-            .chain(taskq_ops("a2", &update("r3", "activeForm", "Renaming it")))
+            .chain(taskq_ops("a1", &update("r2", "Renamed", "subject", "Renamed")))
+            .chain(taskq_ops(
+                "a2",
+                &update("r3", "Renamed", "activeForm", "Renaming it"),
+            ))
         {
             fold.apply(&op);
         }
@@ -1838,7 +1843,7 @@ mod tests {
             &mut fold,
             "a3",
             &format!("taskq update s60 --active-form '{whole}'"),
-            &update("r4", "activeForm", &cut),
+            &update("r4", "Renamed", "activeForm", &cut),
         );
         assert_eq!(
             row(&fold).active_form.chars().count(),
@@ -1849,13 +1854,25 @@ mod tests {
             &mut fold,
             "a4",
             &format!("taskq update s60 --subject '{whole}'"),
-            &update("r5", "subject", &cut),
+            &update("r5", &cut, "subject", &cut),
         );
         assert_eq!(
             row(&fold).subject.chars().count(),
             150,
             "…nor of the subject"
         );
+        // A later record names the task by that cut subject; the whole one stays.
+        for op in taskq_ops(
+            "a5",
+            &format!(
+                "##taskq/v1 {{\"rid\":\"r6\",\"op\":\"claim\",\"task\":\"s60\",\"subject\":{},\
+                 \"changes\":{{\"status\":{{\"from\":\"pending\",\"to\":\"in_progress\"}}}}}}",
+                serde_json::Value::String(cut.clone())
+            ),
+        ) {
+            fold.apply(&op);
+        }
+        assert_eq!(row(&fold).subject, whole);
     }
 
     /// **#s1053 round 3: a `log` record answers for no mutation.** A note is not the record a
