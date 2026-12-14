@@ -21495,6 +21495,71 @@ mod tests {
         );
     }
 
+    /// The whole fold, from the transcript (#s1053): the adapter must put a call's expectation
+    /// ahead of its result, and what the result held ahead of the result itself, or a call that
+    /// was heard is named lost and one that was lost never is. A create whose record printed is
+    /// heard; one redirected to `/dev/null`, its result empty, is named; a `done` piped through
+    /// `head` that kept the human line but not the record is named too.
+    #[test]
+    fn a_claude_session_names_its_taskq_calls_whose_records_were_lost() {
+        let call = |id: &str, ts: &str, cmd: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": cmd}}]}})
+            .to_string()
+        };
+        let result = |id: &str, ts: &str, text: &str| {
+            serde_json::json!({"type": "user", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                    "content": text}]}})
+            .to_string()
+        };
+        let record =
+            "##taskq/v1 {\"rid\":\"r1\",\"ts\":\"2026-12-14T10:00:01Z\",\"op\":\"create\",\
+                      \"task\":\"s7\",\"subject\":\"Heard\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
+        let lines = [
+            call(
+                "b1",
+                "2026-12-14T10:00:00Z",
+                "taskq create --subject 'Heard'",
+            ),
+            result(
+                "b1",
+                "2026-12-14T10:00:02Z",
+                &format!("Task #s7 created successfully: Heard\n{record}"),
+            ),
+            call(
+                "b2",
+                "2026-12-14T10:00:03Z",
+                "taskq create --subject 'Lost' > /dev/null",
+            ),
+            result("b2", "2026-12-14T10:00:04Z", ""),
+            call(
+                "b3",
+                "2026-12-14T10:00:05Z",
+                "taskq done s7 --outcome shipped | head -1",
+            ),
+            result("b3", "2026-12-14T10:00:06Z", "Completed task #s7"),
+        ];
+        let mut acc =
+            claude_replay_engine::seam::SessionAccumulator::new(&crate::adapters::ClaudeAdapter);
+        let jsonl = lines.join("\n") + "\n";
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard, ["b2", "b3"], "{tasks:#?}");
+        assert_eq!(
+            tasks
+                .items
+                .iter()
+                .map(|t| format!("{} {} {:?}", t.id, t.subject, t.status))
+                .collect::<Vec<_>>(),
+            ["s7 Heard Completed"],
+            "the lost create left no row, and the piped done still moved the status"
+        );
+    }
+
     /// An `Artifact` publish is lifted out of prose into a fact: the block is labelled by
     /// the ARTIFACT (`🧭 rowt-deck`, not the local `.html` that held its markup), carries the
     /// URL that only the RESULT knew, and drops that result — the rest of it is instructions to

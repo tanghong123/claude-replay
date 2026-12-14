@@ -2878,6 +2878,76 @@ mod tests {
         );
     }
 
+    /// The whole fold names a Codex call whose records were lost, on both shell shapes
+    /// (#s1053). On the raw call the result arrives on a line of its own; on the orchestration
+    /// item the command and its output come together, and an empty output — a call redirected
+    /// to `/dev/null` — is no result at all, so the item itself says what it lost. Calls whose
+    /// records printed are heard on either shape.
+    #[test]
+    fn a_codex_session_names_its_taskq_calls_whose_records_were_lost_on_either_shape() {
+        let record = |rid: &str, op: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"ts\":\"2026-12-14T10:00:00Z\",\"op\":\"{op}\",\
+                 \"task\":\"3\",\"subject\":\"Wire codex\",\
+                 \"changes\":{{\"status\":{{\"from\":null,\"to\":\"{to}\"}}}}}}"
+            )
+        };
+        let raw = |id: &str, cmd: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:01Z", "type": "response_item",
+                "payload": {"type": "function_call", "name": "exec_command", "call_id": id,
+                    "arguments": serde_json::json!({"cmd": cmd}).to_string()}})
+        };
+        let raw_out = |id: &str, output: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:02Z", "type": "response_item",
+                "payload": {"type": "function_call_output", "call_id": id, "output": output}})
+        };
+        let item = |id: &str, cmd: &str, output: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:03Z", "type": "event_msg",
+                "payload": {"type": "item_completed", "item": {
+                    "type": "CommandExecution", "id": id,
+                    "command": ["/bin/zsh", "-lc", cmd],
+                    "cwd": "file:///repo", "status": "completed", "exit_code": 0,
+                    "formatted_output": output}}})
+        };
+        let lines = [
+            serde_json::json!({"timestamp": "2026-12-14T10:00:00Z", "type": "session_meta",
+                "payload": {"cwd": "/repo", "originator": "codex-tui", "cli_version": "0.147.0"}}),
+            raw("call-1", "taskq create --subject 'Wire codex'"),
+            raw_out(
+                "call-1",
+                &format!("Task #3 created\n{}", record("r1", "create", "pending")),
+            ),
+            raw("call-2", "taskq create --subject 'Lost' > /dev/null"),
+            raw_out("call-2", ""),
+            item(
+                "exec-1",
+                "taskq claim 3",
+                &format!("{}\n", record("r2", "claim", "in_progress")),
+            ),
+            item("exec-2", "taskq done 3 > /dev/null", ""),
+        ];
+        let jsonl = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let mut acc = SessionAccumulator::new(&crate::adapters::CodexAdapter);
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard, ["call-2", "exec-2"], "{tasks:#?}");
+        assert_eq!(
+            tasks
+                .items
+                .iter()
+                .map(|t| format!("{} {:?}", t.id, t.status))
+                .collect::<Vec<_>>(),
+            ["q3 Completed"],
+            "the lost create left no row; the lost done still moved the status by its command"
+        );
+    }
+
     /// Codex 0.147's `functions.exec` transport is not a shell command. Its paired
     /// `item_completed` events are the semantic operations the real TUI renders; the adapter
     /// maps those to the existing Bash/Edit/TodoWrite vocabulary and drops wrapper receipts.
