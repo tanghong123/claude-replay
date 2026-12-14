@@ -674,6 +674,30 @@ fn lineage(rec: &Value, task: &str) -> Option<TaskOp> {
     })
 }
 
+/// The records `session_id` made, out of a `taskq` journal's text (#s1051): one JSON record a
+/// line, as the queue's `journal.ndjson` and `taskq history --ndjson` both print them, kept when
+/// the record's `session.id` is the session's. A line that is not a record is skipped, never
+/// guessed at. The id is looked for in the line before it is parsed, since a shared journal
+/// holds every agent's records and one session's are a few of them.
+pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
+    let _ = (text, session_id);
+    Vec::new()
+}
+
+/// Put on `list` what this session's own records in a queue's journal say and its transcript
+/// lost (#s1051), the records oldest first.
+///
+/// The records are replayed into a scratch fold, the same decode a result's records get, and
+/// what that builds is laid over `list` by one rule:
+/// - a task the list lacks is added whole, its status included: a create whose output was piped
+///   away left no row at all;
+/// - a row the list has only gets text it lacks, never its status. The journal may be older
+///   than the transcript (a box that has not fetched, a transcript copied from elsewhere), and
+///   its last record for a task would move a heard `done` back to in progress.
+pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
+    let _ = (list, records);
+}
+
 /// The `taskq` QUEUE on disk, for the repository `anchor` sits in — `tasks/*.json` at the git
 /// root, plus `tasks/archive/*.json` for tasks that have been archived out of the active set
 /// (taskq's own reader does the same, with an active file shadowing an archived one of the
@@ -751,7 +775,7 @@ pub fn queue_tasks(anchor: &Path) -> Option<TaskList> {
 /// a fixture under it is outside a repository, exactly as it was in the system temp. Without
 /// this, every scratch directory a test builds would sit inside claude-replay and inherit
 /// claude-replay's queue.
-fn git_root(dir: &Path) -> Option<PathBuf> {
+pub fn git_root(dir: &Path) -> Option<PathBuf> {
     let ceilings: Vec<PathBuf> = std::env::var("GIT_CEILING_DIRECTORIES")
         .unwrap_or_default()
         .split(':')
@@ -1795,5 +1819,99 @@ mod tests {
             replay.apply_recorded(&op);
         }
         assert_eq!(replay.snapshot(), fold.snapshot());
+    }
+
+    /// A journal's records for one session put back what its transcript lost (#s1051). A
+    /// create piped away comes back whole, status and description included; a row the
+    /// transcript heard only gets text it lacked, and keeps the status it heard, though the
+    /// journal's last record for it is older; another session's records, and lines that are
+    /// not records, are left alone.
+    #[test]
+    fn a_lost_record_comes_back_from_the_journal_without_moving_a_heard_status() {
+        let rec = |rid: &str, session: &str, op: &str, task: &str, subject: &str, changes: &str| {
+            format!(
+                "{{\"rid\":\"{rid}\",\"ts\":\"2026-12-14T10:00:0{}Z\",\"op\":\"{op}\",\
+                 \"task\":\"{task}\",\"subject\":\"{subject}\",\"changes\":{{{changes}}},\
+                 \"session\":{{\"id\":\"{session}\",\"name\":\"di-replay\"}}}}",
+                &rid[1..]
+            )
+        };
+        let journal = [
+            rec(
+                "r1",
+                "sess-1",
+                "create",
+                "s7",
+                "Heard",
+                "\"status\":{\"from\":null,\"to\":\"pending\"},\
+                 \"description\":{\"from\":null,\"to\":\"the brief\"}",
+            ),
+            rec(
+                "r2",
+                "sess-1",
+                "claim",
+                "s7",
+                "Heard",
+                "\"status\":{\"from\":\"pending\",\"to\":\"in_progress\"}",
+            ),
+            "not a record".to_string(),
+            rec(
+                "r3",
+                "sess-1",
+                "create",
+                "s8",
+                "Lost",
+                "\"status\":{\"from\":null,\"to\":\"pending\"},\
+                 \"description\":{\"from\":null,\"to\":\"Intro: the real brief\"}",
+            ),
+            rec(
+                "r4",
+                "sess-2",
+                "create",
+                "s9",
+                "Another session's",
+                "\"status\":{\"from\":null,\"to\":\"pending\"}",
+            ),
+            rec(
+                "r5",
+                "sess-1",
+                "done",
+                "s8",
+                "Lost",
+                "\"status\":{\"from\":\"pending\",\"to\":\"completed\"}",
+            ),
+        ]
+        .join("\n");
+        let records = journal_records(&journal, "sess-1");
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| r["rid"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            ["r1", "r2", "r3", "r5"],
+            "this session's records, in the journal's order"
+        );
+
+        // The transcript heard s7's create (without its description) and its `done`.
+        let mut list = TaskList {
+            items: vec![TaskItem {
+                id: "s7".into(),
+                subject: "Heard".into(),
+                status: crate::engine::tasks::TaskStatus::Completed,
+                ..TaskItem::default()
+            }],
+            ..TaskList::default()
+        };
+        recover_from_journal(&mut list, &records);
+        assert_eq!(
+            list.items
+                .iter()
+                .map(|t| format!("{} {} {:?} {}", t.id, t.subject, t.status, t.description))
+                .collect::<Vec<_>>(),
+            [
+                "s7 Heard Completed the brief",
+                "s8 Lost Completed Intro: the real brief"
+            ]
+        );
     }
 }

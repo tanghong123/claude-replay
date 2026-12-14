@@ -269,6 +269,23 @@ pub fn session_task_view(
     path: &Path,
     oplog: &crate::engine::tasks::TaskList,
 ) -> crate::engine::tasks::TaskList {
+    session_task_view_with(
+        agent,
+        path,
+        oplog,
+        crate::taskq_journal::taskq_from_env().as_deref(),
+    )
+}
+
+/// [`session_task_view`], with the `taskq` its journal fallback runs named outright (`None`
+/// reads no journal), as a test names a stand-in.
+pub fn session_task_view_with(
+    agent: Agent,
+    path: &Path,
+    oplog: &crate::engine::tasks::TaskList,
+    taskq: Option<&Path>,
+) -> crate::engine::tasks::TaskList {
+    let _ = taskq;
     let mut tasks = crate::engine::tasks::merged(oplog, session_tasks(agent, path));
     let wants_text = tasks
         .items

@@ -23,6 +23,7 @@ pub mod probe; // bounded probes of this computer's processes (moved from the mo
 mod session_entry;
 #[cfg(unix)]
 pub mod session_processes; // which sessions a live process runs now (#s889)
+pub mod taskq_journal; // the taskq journals, read for the records a transcript lost (#s1051)
 pub mod transcript; // the canonical `Transcript` source handle (parse/follow/attachment)
 
 pub use adapter::{
