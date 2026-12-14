@@ -1857,4 +1857,37 @@ mod tests {
             "…nor of the subject"
         );
     }
+
+    /// **#s1053 round 3: a `log` record answers for no mutation.** A note is not the record a
+    /// claim, a done or an update prints, so a chain whose mutation went to `/dev/null` and
+    /// whose log came back still lost that mutation's record, even when the log names the SAME
+    /// task (the case `l3` above names another), and even for a create, whose task only its
+    /// record names.
+    #[test]
+    fn a_log_record_does_not_answer_for_a_lost_mutation() {
+        let log = |rid: &str, task: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"log\",\"task\":\"{task}\",\"subject\":\"S\",\
+                 \"changes\":{{}}}}"
+            )
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(
+            &mut fold,
+            "g1",
+            "taskq update s5 --description \"$D\" > /dev/null && taskq log s5 -m x",
+            &log("r1", "s5"),
+        );
+        fold_call(
+            &mut fold,
+            "g2",
+            "taskq create --subject T > /dev/null && taskq log s9 -m x",
+            &log("r2", "s9"),
+        );
+        assert_eq!(
+            fold.snapshot().unheard,
+            vec!["g1", "g2"],
+            "the log came back; the mutation's record did not"
+        );
+    }
 }
