@@ -917,6 +917,12 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     }
 }
 
+/// How long after a background `taskq create`'s result came back its record may still be written,
+/// for [`placed`] (#s1076 review). taskq writes it once it has written the task, seconds after the
+/// call, longer where a shared queue is slow to commit. Five minutes is a margin chosen, not
+/// measured: room for a slow queue, and a subagent's create half an hour later stays off the call.
+const BACKGROUND_WRITE_SECS: f64 = 300.0;
+
 /// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
 /// by task, as the task's design says. A call's records are those made while it ran, from its
 /// start to its result's line, with two seconds spare at either end (a record's time is whole
@@ -933,7 +939,8 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 /// script's) never counts as the call's. The op is read only for a background create's later
 /// record; otherwise time and task tell a call's records from the rest. A task is matched by its
 /// number, whichever queue it is in: within one call's run, two queues' tasks of one number are
-/// not told apart. `known`: the panel's rows, by id.
+/// not told apart. `known`: the panel's rows, by id. A background create takes a create record
+/// only up to [`BACKGROUND_WRITE_SECS`] after its result came back.
 fn placed(records: &[Value], calls: &[LostCall], known: &[String]) -> Vec<bool> {
     let task_of = |r: &Value| {
         r.get("task")
@@ -1009,17 +1016,21 @@ fn placed(records: &[Value], calls: &[LostCall], known: &[String]) -> Vec<bool> 
     // the room its call still has for creates takes the earliest create records no call has
     // taken from its start on, once every call has taken what it made while it ran. Only a
     // create's record, and never one for a task the panel has (`known`): a record the transcript
-    // heard in between, or another command's (a subagent's `done`), is not the create's.
+    // heard in between, or another command's (a subagent's `done`), is not the create's. And
+    // only one made within `BACKGROUND_WRITE_SECS` of the call's result: its own record may have
+    // been heard through another call (the agent read the command's output file), and a create
+    // half an hour later is a subagent's, not this call's (#s1076 review).
     for (call, room) in calls.iter().zip(creates_left) {
         let Some(from) = call.called.filter(|_| call.background && room > 0) else {
             continue;
         };
+        let until = call.returned.unwrap_or(from).max(from) + BACKGROUND_WRITE_SECS;
         let later: Vec<usize> = (0..records.len())
             .filter(|&i| {
                 unnamed(call, &out, i)
                     && create(i)
                     && !known.contains(&queue_id(&task_of_raw(&records[i])))
-                    && at_of(&records[i]).is_some_and(|at| at >= from - 2.0)
+                    && at_of(&records[i]).is_some_and(|at| at >= from - 2.0 && at <= until)
             })
             .take(room)
             .collect();

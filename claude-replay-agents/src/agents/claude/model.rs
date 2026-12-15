@@ -3725,6 +3725,13 @@ const TOOL_RESULT_READ: &[&str] = &[
     // file the client writes its output into, `<scratch>/<session id>/tasks/<task id>.output`. Read
     // onto the call (`ToolUse::background_output`), which a page offers as a file.
     "backgroundOutputPath",
+    // #s1076: moved OFF the ignored list. A Bash command the client ran in the background, from its
+    // start or moved there (by the call, the person, the client's time limit, a sub-agent's cap or
+    // to deliver a message: #s188, #s374, #s810), names the task it runs as. A non-empty one is
+    // read as the command having gone to the background (`moved_to_background`), so a `taskq`
+    // call's records, printed after the result, are still placed on the panel
+    // (`TaskOp::TaskqMoved`). The card shows the result's text, as before.
+    "backgroundTaskId",
     "bashEditDiff",
     // #s17: a Qwenwork Bash result's exit code, shown on the tool head as Codex's is.
     "exitCode",
@@ -3881,7 +3888,6 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // arrives in a sub-agent or on a result other than Bash, or a command stopped at this budget
     // leaves no notification saying it was stopped.
     "backgroundLimitMs",
-    "backgroundTaskId",
     "backgroundedByUser",
     // #s188, Bash (client 2.1.296): the boolean `true` on a result whose command the client moved
     // to the background so that a message that arrived while it ran could reach the model; one
@@ -4888,7 +4894,9 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // false: a command that never started, which the card would draw as a call that ran.
     ("processStarted", QWENWORK_BASH_SHAPE),
     // #s375 (Qwenwork 1.1.59): a command the client moved to the background, one shape. `kind`
-    // ("backgrounded" in all 4) is the result's type tag. `backgroundReason` was "timeout" in all
+    // ("backgrounded" in all 4) is the result's type tag, READ since #s1076 as the command having
+    // gone to the background (`moved_to_background`: a `taskq` call's records, printed after the
+    // result, are still placed on the panel). `backgroundReason` was "timeout" in all
     // 4, which the notice the card shows states, and the client's source also names "model". `pid`
     // is the process's, which nothing on the page can use. `initialOutput` is what the command
     // printed before the move, empty in all 4; READ on Bash since #s925, which met it non-empty
