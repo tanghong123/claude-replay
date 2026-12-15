@@ -69,9 +69,20 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   starts that long before the line (round 4: the line's time alone left a window of four
   seconds, and `taskq claim s5 > /dev/null && cargo test` had its record half a minute before
   it). A call run in the background prints its record after its result came back, so a named task
-  with no record while it ran takes the first one after: the result says so (Claude Code's
-  `Command running in background with ID:`), or the command line ends in a lone `&`. A call run
-  in the foreground that has none made none (taskq refused it) and takes nothing, so a
+  with no record while it ran takes the first one after, and a create it left unheard takes the
+  earliest create record no call has taken from its start on, for a task the panel lacks, once
+  every call has taken what it made while it ran (#s1076). Only a create's record, only a new
+  task's, and only one made within five minutes of the call's result (`BACKGROUND_WRITE_SECS`):
+  the session hears other records while the create runs, the create's own may be heard through
+  another call (the agent read its output file), and a refused create made none, so the next
+  record after it may be anyone's (a subagent's claim, or its create half an hour on). A call ran
+  in the background when its result says so (Claude Code's `Command running in background with
+  ID:`), or the adapter says the client moved it there (`TaskqMoved`: Claude Code's
+  `backgroundTaskId` beside the text, the Qoder CLI's `kind` "backgrounded"), or the job the
+  `taskq` call is in ends with a lone `&` (`& disown` after it, a group or a loop sent there
+  whole, but not `2>&1`, `&>` or another job's `&`; a reserved word counts only where a command
+  starts, so `taskq done` closes no loop; `taskq::jobs`, #s1076). A call run in the foreground
+  that has none made none (taskq refused it) and takes nothing, so a
   subagent's or a script's record minutes later stays theirs (round 4; round 3 took the first
   record after any call). A call whose lines carry no time takes its named tasks' last records.
   Nothing else is placed. A task is matched by number, whichever queue it is in, so two queues'
@@ -92,11 +103,34 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   every record of the session (which also added 17 rows no lost call made), and round 2 a named
   task's records from the call on, and both moved them. A shared queue's task files are where
   those statuses belong to come from (#s1068), as the repository queue's are (`enrich_from_queue`).
-- **Cost.** Only a transcript with an unheard call reads anything: once per queue per load, as the
-  design set. A journal is read again for a transcript only once it has lost another call, or after
-  ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's losses read
-  for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
-  and the monitor builds the view on every pull. A read takes no lock on the queue and never
+- **Whole text** (#s1058, Hong's choice on #s1052). A mutation prints its record with a
+  description past 8 KB, and a subject or active form past 120 characters, cut with `…`, and that
+  is the copy a transcript hears; the journal's copy keeps every text whole since taskq 0.83.2
+  (agentdev#s1791; `history --ndjson` prints the journal's lines as they are). A row holding a
+  description cut at 8 KB (`taskq::cut_briefs`) makes the panel read the journals, whether or not a
+  call was lost, and whenever they are read, every row holding a cut text (`tasks::cut_head`, by
+  the two lengths only) takes the latest text of the same field that the session's records of the
+  same task give and that runs on past the cut (`taskq::whole_text_from_journal`). A text cut at
+  120 characters reads nothing of its own: taskq before rev 5 cut every description there, and
+  those journals hold only the cut copy. A journal written before 0.83.2 holds only the cut copy,
+  and the row keeps it. The row keeps no record id, so the latest such text wins even when the
+  transcript did not see it (a subagent's or a script's later edit of the same task). A cut copy
+  heard from another session's record (an echoed journal line) is never filled, since only this
+  session's records are read. Notes, outcomes and criteria are not on the panel's rows. No journal
+  here held a text past the cut when this was written (2026-12-15: none of about 114k records in
+  four journals), so what the panel shows today is unchanged.
+- **Cost.** Only a transcript with an unheard call, or a row holding a description cut at 8 KB,
+  reads anything: once per queue per load, as the design set. A journal is read again for a
+  transcript only once it has lost another call or heard another record cutting a description at
+  8 KB (the two counted apart; `TaskList::cut_heard`, #s1079), or after ten minutes (`KEEP`), kept
+  by the journal and the transcript's path, so a subagent's losses read for themselves: the shared
+  journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s), and the monitor builds the
+  view on every pull. The cut records are counted, not the rows holding a cut: counting rows kept
+  a stale read for up to ten minutes when a description was replaced by one that differs only past
+  the cut (the same cut copy, so the old whole text showed) or when the cut moved to another row
+  (as many rows cut, so the new one stayed cut). A row whose whole text no journal holds (one
+  written before taskq 0.83.2, an echoed record) stays cut, and reads the journals again every ten
+  minutes while it is viewed, as a lost call does. A read takes no lock on the queue and never
   fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,
   and every later read while it still runs gets no answer at once, so a hung queue holds a view up
   once. A read that fails or prints nothing keeps what the last one found, and one that printed
@@ -106,10 +140,17 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
 - **Limits.** A queue in another repository the session wrote to (`cd ../x && taskq …`) is not
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
   the queue, as fresh as its last fetch, and a repository's own queue's are not. A create run in
-  the background whose record came after its result is not placed (a create names no task to
-  follow). Text past 8 KB, and notes, outcomes and criteria past 120 characters, stay cut: Hong
-  chose the whole-text journal (#s1052, taskq 0.83.2, agentdev#s1791), and the panel takes it under
-  #s1058.
+  the background that taskq refused takes the next new task's create record within five minutes
+  of its result (a subagent's create), since a create names no task to follow, and one whose
+  record came later than that is not placed. Reading a command line for a job sent to the
+  background is a scan, not a shell: an `&` inside a group or loop that is not itself sent there
+  (`( taskq done s5 & )`, `{ taskq done s5 & }`) is missed, as before #s1076; `taskq done s5 &
+  wait`, an `&` in a comment and a heredoc's line are taken for one; a `$'…'` string holding `\'`
+  hides the `&` after it; and it holds for the whole line, so a refused create in the foreground
+  beside a background job is read as run in the background (the cases:
+  `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`). A cut text whose
+  whole copy is in no journal this machine reads (a journal written before taskq 0.83.2, a queue
+  in another repository) stays cut.
 - **Hermetic.** `CLAUDE_REPLAY_TASKQ` names the `taskq` to run; `none` reads no journal, the file
   included. `.cargo/config.toml` forces it for every cargo run, and `scripts/gate/gate-dir.sh`'s
   `render()` sets it for the byte gate, whose fixtures are real sessions whose ids sit in this

@@ -4803,7 +4803,7 @@ fn classic_page_the_call_carries_its_fleet() {
 fn app_shell_the_call_carries_its_fleet() {
     let _serial = serial();
     let fx = fixture_workflow("scenario-fleet-app");
-    let page = open(Surface::AppShell, &fx, 2908);
+    let page = open(Surface::AppShell, &fx, 9413);
     scenario_the_call_carries_its_fleet(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -4923,7 +4923,7 @@ fn classic_page_the_turn_bar_names_and_returns() {
 fn app_shell_the_turn_bar_names_and_returns() {
     let _serial = serial();
     let fx = fixture("scenario-turnbar-app", 40);
-    let page = open(Surface::AppShell, &fx, 2907);
+    let page = open(Surface::AppShell, &fx, 9412);
     scenario_the_turn_bar_names_and_returns(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -5100,7 +5100,7 @@ fn classic_page_text_fields_keep_the_zoom_keys() {
 fn app_shell_text_fields_keep_the_zoom_keys() {
     let _serial = serial();
     let fx = fixture("scenario-zoomkeys-app", 30);
-    let page = open(Surface::AppShell, &fx, 2916);
+    let page = open(Surface::AppShell, &fx, 9414);
     scenario_text_fields_keep_the_zoom_keys(&page.tab, Surface::AppShell);
 }
 
@@ -7646,7 +7646,7 @@ fn classic_page_holds_inside_a_long_open_turn_through_rewrites() {
 fn app_shell_holds_inside_a_long_open_turn_through_rewrites() {
     let _serial = serial();
     let fx = open_turn_fixture("scenario-open-turn-app");
-    let page = open(Surface::AppShell, &fx, 2877);
+    let page = open(Surface::AppShell, &fx, 9403);
     scenario_reading_inside_a_long_open_turn_holds_through_rewrites(
         &page.tab,
         Surface::AppShell,
@@ -7884,7 +7884,7 @@ fn app_shell_holds_through_growth_above_the_reader() {
 fn app_shell_lets_the_thumb_own_the_position_while_dragged() {
     let _serial = serial();
     let fx = open_turn_fixture("scenario-thumb-app");
-    let page = open(Surface::AppShell, &fx, 2879);
+    let page = open(Surface::AppShell, &fx, 9404);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -8831,7 +8831,7 @@ fn classic_page_a_blocks_own_size_step_onto_the_end_is_no_follow() {
 fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
     let _serial = serial();
     let fx = wrapped_code_end_fixture("scenario-block-size-end-app");
-    let page = open(Surface::AppShell, &fx, 3991);
+    let page = open(Surface::AppShell, &fx, 9464);
     scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -9929,7 +9929,7 @@ fn classic_page_spot_controls_hold_their_slot() {
 fn app_shell_spot_controls_hold_their_slot() {
     let _serial = serial();
     let fx = filter_fixture("scenario-spot-slot-app");
-    let page = open(Surface::AppShell, &fx, 2885);
+    let page = open(Surface::AppShell, &fx, 9405);
     scenario_spot_controls_hold_their_slot(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -10280,7 +10280,7 @@ fn classic_page_marks_every_hit_and_searches_text() {
 fn app_shell_marks_every_hit_and_searches_text() {
     let _serial = serial();
     let fx = search_fixture("scenario-search-app");
-    let page = open(Surface::AppShell, &fx, 2885);
+    let page = open(Surface::AppShell, &fx, 9406);
     scenario_every_hit_marked_and_text_haystack(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -10349,7 +10349,7 @@ fn classic_page_shows_user_turn_timestamps() {
 fn app_shell_shows_user_turn_timestamps() {
     let _serial = serial();
     let fx = time_fixture("scenario-time-app");
-    let page = open(Surface::AppShell, &fx, 2886);
+    let page = open(Surface::AppShell, &fx, 9407);
     scenario_user_turn_timestamps(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -12697,7 +12697,7 @@ fn classic_page_turn_ordinal_is_the_turns_own() {
 fn app_shell_turn_ordinal_is_the_turns_own() {
     let _serial = serial();
     let fx = ordinal_fixture("scenario-ordinal-app");
-    let page = open(Surface::AppShell, &fx, 2894);
+    let page = open(Surface::AppShell, &fx, 9408);
     scenario_turn_ordinal_is_the_turns_own(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -12901,7 +12901,7 @@ fn classic_page_tool_heads_carry_state_exit_and_duration() {
 fn app_shell_tool_heads_carry_state_exit_and_duration() {
     let _serial = serial();
     let fx = fixture_codex("scenario-toolhead-app", 12);
-    let page = open(Surface::AppShell, &fx, 2896);
+    let page = open(Surface::AppShell, &fx, 9409);
     scenario_tool_heads_carry_state_exit_and_duration(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13188,7 +13188,7 @@ fn classic_page_a_call_stopped_before_it_ran_says_why() {
 fn app_shell_a_call_stopped_before_it_ran_says_why() {
     let _serial = serial();
     let fx = fixture_blocked("scenario-blocked-app");
-    let page = open(Surface::AppShell, &fx, 3164);
+    let page = open(Surface::AppShell, &fx, 9434);
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13506,7 +13506,7 @@ fn classic_page_a_bare_result_reads_as_a_result_row() {
 fn app_shell_a_bare_result_reads_as_a_result_row() {
     let _serial = serial();
     let fx = fixture_bare_result("scenario-bare-app", 14);
-    let page = open(Surface::AppShell, &fx, 2898);
+    let page = open(Surface::AppShell, &fx, 9411);
     scenario_a_bare_result_reads_as_a_result_row(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13515,7 +13515,7 @@ fn app_shell_a_bare_result_reads_as_a_result_row() {
 fn app_shell_a_launched_spawn_is_not_a_running_head() {
     let _serial = serial();
     let fx = fixture_spawns("scenario-spawn-app", 14);
-    let page = open(Surface::AppShell, &fx, 2897);
+    let page = open(Surface::AppShell, &fx, 9410);
     scenario_a_launched_spawn_is_not_a_running_head(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13675,7 +13675,7 @@ fn classic_page_numbered_code_has_the_width() {
 fn app_shell_numbered_code_has_the_width() {
     let _serial = serial();
     let fx = fixture_write("scenario-numcode-app", 12);
-    let page = open(Surface::AppShell, &fx, 2920);
+    let page = open(Surface::AppShell, &fx, 9415);
     scenario_numbered_code_has_the_width(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13779,7 +13779,7 @@ fn classic_page_a_pasted_image_opens() {
 fn app_shell_a_pasted_image_opens() {
     let _serial = serial();
     let fx = fixture_pasted_image("scenario-paste-app", 8);
-    let page = open(Surface::AppShell, &fx, 2921);
+    let page = open(Surface::AppShell, &fx, 9416);
     scenario_a_pasted_image_opens(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -17302,7 +17302,7 @@ fn classic_page_the_tail_is_a_wall() {
 fn app_shell_the_tail_is_a_wall() {
     let _serial = serial();
     let fx = fixture_tall_prose("scenario-tail-wall-app");
-    let page = open(Surface::AppShell, &fx, 2938);
+    let page = open(Surface::AppShell, &fx, 9417);
     scenario_the_tail_is_a_wall(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -17399,7 +17399,7 @@ fn classic_page_the_page_stops_growing_once_it_knows_what_a_record_costs() {
 fn app_shell_the_page_stops_growing_once_it_knows_what_a_record_costs() {
     let _serial = serial();
     let fx = fixture_tall_prose("scenario-learned-height-app");
-    let page = open(Surface::AppShell, &fx, 2940);
+    let page = open(Surface::AppShell, &fx, 9418);
     scenario_the_page_stops_growing_once_it_knows_what_a_record_costs(
         &page.tab,
         Surface::AppShell,
@@ -18556,7 +18556,7 @@ fn classic_page_a_glide_s_first_step_back_keeps_its_last_unit() {
 fn app_shell_a_glide_s_first_step_back_keeps_its_last_unit() {
     let _serial = serial();
     let fx = fixture("scenario-glide-first-app", 120);
-    let page = open(Surface::AppShell, &fx, 3980);
+    let page = open(Surface::AppShell, &fx, 9440);
     scenario_a_glide_s_first_step_back_keeps_its_last_unit(&page.tab, Surface::AppShell);
 }
 
@@ -18656,7 +18656,7 @@ fn classic_page_a_record_in_a_downward_glide_keeps_its_last_unit() {
 fn app_shell_a_record_in_a_downward_glide_keeps_its_last_unit() {
     let _serial = serial();
     let fx = fixture("scenario-glide-records-app", 60);
-    let page = open(Surface::AppShell, &fx, 3979);
+    let page = open(Surface::AppShell, &fx, 9439);
     scenario_a_record_in_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19608,7 +19608,7 @@ fn classic_page_a_delivered_file_is_offered_like_any_path() {
 fn app_shell_a_delivered_file_is_offered_like_any_path() {
     let _serial = serial();
     let fx = delivered_file_fixture("scenario-delivered-app");
-    let page = open(Surface::AppShell, &fx, 2982);
+    let page = open(Surface::AppShell, &fx, 9419);
     scenario_a_delivered_file_is_offered_like_any_path(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19852,7 +19852,7 @@ fn classic_page_an_image_is_one_click_away() {
 fn app_shell_an_image_is_one_click_away() {
     let _serial = serial();
     let fx = image_fixture("scenario-oneclick-app");
-    let page = open(Surface::AppShell, &fx, 2983);
+    let page = open(Surface::AppShell, &fx, 9420);
     scenario_an_image_is_one_click_away(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19994,7 +19994,7 @@ fn classic_page_command_output_is_readable_in_both_themes() {
 fn app_shell_command_output_is_readable_in_both_themes() {
     let _serial = serial();
     let fx = caps_fixture("scenario-contrast-app");
-    let page = open(Surface::AppShell, &fx, 2985);
+    let page = open(Surface::AppShell, &fx, 9455);
     scenario_command_output_is_readable_in_both_themes(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20062,7 +20062,7 @@ fn parity_probe() {
             Surface::Classic => "parity-probe-classic",
             Surface::AppShell => "parity-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2986 };
+        let port = if surface == Surface::Classic { 0 } else { 9456 };
         let page = open(surface, &fx, port);
         jump_to_end(&page.tab, surface);
         await_tail(&page.tab, surface, "a fresh open to land at the tail");
@@ -20209,7 +20209,7 @@ fn classic_page_a_read_says_which_file() {
 fn app_shell_a_read_says_which_file() {
     let _serial = serial();
     let fx = parity_fixture("parity-read-app");
-    let page = open(Surface::AppShell, &fx, 2987);
+    let page = open(Surface::AppShell, &fx, 9421);
     scenario_a_read_says_which_file(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20272,7 +20272,7 @@ fn classic_page_a_bodyless_record_still_names_its_target() {
 fn app_shell_a_bodyless_record_still_names_its_target() {
     let _serial = serial();
     let fx = image_fixture("parity-bodyless-app");
-    let page = open(Surface::AppShell, &fx, 2988);
+    let page = open(Surface::AppShell, &fx, 9458);
     scenario_a_bodyless_record_still_names_its_target(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -21350,7 +21350,7 @@ fn fold_growth_probe() {
             Surface::Classic => "grow-probe-classic",
             Surface::AppShell => "grow-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2992 };
+        let port = if surface == Surface::Classic { 0 } else { 9460 };
         let page = open(surface, &fx, port);
         let tab = &page.tab;
         jump_to_end(tab, surface);
@@ -21632,7 +21632,7 @@ fn app_shell_expand_all_opens_the_section_it_expands() {
 fn app_shell_expand_all_reaches_what_the_turn_produces_next() {
     let _serial = serial();
     let fx = growing_turn_fixture("bulk-live-app");
-    let page = open(Surface::AppShell, &fx, 2994);
+    let page = open(Surface::AppShell, &fx, 9461);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -23580,7 +23580,7 @@ fn app_shell_a_query_and_a_tool_facet_narrow_each_other() {
 fn app_shell_the_search_box_shows_its_own_query() {
     let _serial = serial();
     let fx = needle_fixture("searchbox-width-app");
-    let page = open(Surface::AppShell, &fx, 3046);
+    let page = open(Surface::AppShell, &fx, 9423);
     let tab = &page.tab;
     let query = "uo(R): needle";
     let probe = "(function(){ var box = document.querySelector('.header-searchbox'); var input = document.getElementById('transcriptSearchInput'); var count = document.getElementById('transcriptSearchCount'); var ids = ['findPrev', 'findNext', 'transcriptWholeWords', 'filterTranscriptBtn']; var rects = ids.map(function (id) { var el = document.getElementById(id); if (!el || !el.offsetWidth) return null; var r = el.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { id: id, left: Math.round(r.left), right: Math.round(r.right), hit: !!hit && el.contains(hit) }; }); return JSON.stringify({ bar: [...document.querySelector('.topbar').children].filter(function (c) { return c.offsetWidth; }).map(function (c) { return (c.id || c.className) + ':' + Math.round(c.getBoundingClientRect().width); }).join(' '), head: [...document.querySelector('.session-heading').children].map(function (c) { var cs = getComputedStyle(c); return (c.id || c.className) + ':' + Math.round(c.getBoundingClientRect().width) + '/' + cs.flexShrink + '/' + cs.minWidth; }).join(' '), box: Math.round(box.getBoundingClientRect().width), title: (function(){ var t = document.getElementById('sessionTitle'); t.textContent = 'A session whose name needs every pixel the top bar can give it'; var r = t.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.right), Math.round(box.getBoundingClientRect().left), t.scrollWidth, t.clientWidth, t.textContent]; })(), input: [input.scrollWidth, input.clientWidth], field: (function(){ var f = document.getElementById('searchField'); return f ? [f.scrollWidth, f.clientWidth] : null; })(), chips: (function(){ var c = document.querySelector('.search-chips'); return c ? [c.scrollWidth, c.clientWidth, c.classList.contains('has-chips')] : null; })(), values: [...document.querySelectorAll('.search-chip-value')].map(function (v) { return [v.scrollWidth, v.clientWidth, v.textContent]; }), parts: [...box.children].filter(function (c) { return c.offsetWidth; }).map(function (c) { return (c.id || c.className.split(' ')[0]) + ':' + Math.round(c.getBoundingClientRect().width); }).join(' '), count: [count.scrollWidth, count.clientWidth, count.textContent], rects: rects }); })()";
@@ -24170,7 +24170,7 @@ fn classic_page_a_focused_fold_head_keeps_its_focus_through_growth() {
 fn app_shell_a_focused_fold_head_keeps_its_focus_through_growth() {
     let _serial = serial();
     let fx = growth_focus_fixture("growth-focus-app");
-    let page = open(Surface::AppShell, &fx, 3136);
+    let page = open(Surface::AppShell, &fx, 9427);
     scenario_a_focused_fold_head_keeps_its_focus_through_growth(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -24240,7 +24240,7 @@ fn review_grow(tab: &headless_chrome::Tab, fx: &Fixture, prompt: &str, reply: &s
 fn app_shell_a_focus_restored_after_growth_counts_no_search_mark() {
     let _serial = serial();
     let fx = growth_focus_review_fixture("growth-focus-marks-app", false);
-    let page = open(Surface::AppShell, &fx, 3137);
+    let page = open(Surface::AppShell, &fx, 9428);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -24291,7 +24291,7 @@ fn app_shell_a_focus_restored_after_growth_counts_no_search_mark() {
 fn app_shell_a_focus_restored_after_a_pickup_is_not_the_next_queued_prompt() {
     let _serial = serial();
     let fx = growth_focus_review_fixture("growth-focus-pickup-app", true);
-    let page = open(Surface::AppShell, &fx, 3138);
+    let page = open(Surface::AppShell, &fx, 9429);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -25723,7 +25723,7 @@ fn app_shell_command_k_is_a_jump_to_ranked_by_recency() {
     )
     .unwrap();
 
-    let m = Monitor::spawn(Kind::V1, 3044, &base, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 9422, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     m.open(&tab, "?ui=app");
@@ -29648,7 +29648,7 @@ fn classic_page_marks_a_reply_the_client_withdrew() {
 fn app_shell_marks_a_reply_the_client_withdrew() {
     let _serial = serial();
     let fx = withdrawn_fixture("scenario-withdrawn-app");
-    let page = open(Surface::AppShell, &fx, 3118);
+    let page = open(Surface::AppShell, &fx, 9426);
     scenario_a_reply_the_client_withdrew_is_marked(&page.tab, Surface::AppShell);
 }
 
@@ -29956,7 +29956,7 @@ fn classic_page_shows_an_agent_accounts_notice_as_the_tools_divider() {
 fn app_shell_shows_an_agent_accounts_notice_as_the_tools_divider() {
     let _serial = serial();
     let fx = notice_fixture("scenario-notice-app");
-    let page = open(Surface::AppShell, &fx, 3196);
+    let page = open(Surface::AppShell, &fx, 9435);
     scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -30613,7 +30613,7 @@ fn classic_page_shows_the_report_a_message_sent_brought_back() {
 fn app_shell_shows_the_report_a_message_sent_brought_back() {
     let _serial = serial();
     let fx = handback_fixture("scenario-handback-app");
-    let page = open(Surface::AppShell, &fx, 3110);
+    let page = open(Surface::AppShell, &fx, 9424);
     scenario_a_message_sent_shows_the_report_it_brought_back(&page.tab, Surface::AppShell);
 }
 
@@ -32245,6 +32245,79 @@ fn failed_edits_fixture(name: &str) -> Fixture {
     }
 }
 
+/// #s1070: the same shape for the Tasks pane's jump: three sections, each one `TaskUpdate` between
+/// lines of the agent's, the last moving task 3, the one task still under way (the pane's live-only
+/// filter hides the two done). The pane's jump goes to the latest record naming `#3`.
+fn task_updates_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = user_at("Move the three chores on.", &now_minus(140));
+    for i in 1..=3u64 {
+        let id = format!("toolu_task_{i}");
+        let at = 138 - 3 * (i - 1);
+        t += &assistant_at(
+            &format!("Moving chore {i} on now, carefully."),
+            &now_minus(at),
+        );
+        t += &format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"TaskUpdate\",\"input\":{{\"taskId\":\"{i}\",\"status\":\"in_progress\"}}}}]}},\"timestamp\":\"{}\"}}\n",
+            now_minus(at - 1)
+        );
+        t += &tool_result_text(
+            &id,
+            &format!("Updated task #{i} status"),
+            &now_minus(at - 2),
+        );
+    }
+    t += &assistant_at("The third chore is under way.", &now_minus(100));
+    let path = stores.claude_session(SID, &t);
+    stores.claude_tasks(
+        SID,
+        &[
+            ("1", "first chore", "completed"),
+            ("2", "second chore", "completed"),
+            ("3", "third chore", "in_progress"),
+        ],
+    );
+    Fixture {
+        base,
+        path,
+        turns: 1,
+    }
+}
+
+/// #s1070: the same shape for the Agents pane's jump: three sections, each one `Agent` call and its
+/// result between lines of the agent's. Only the last one's sub-agent has a transcript, but the pane
+/// can list a jump for each (measured: its first jump named the first section's call), so the case
+/// presses the one that names the last section's call.
+fn agent_spawns_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = user_at("Look around three ways.", &now_minus(140));
+    for i in 0..3u64 {
+        let call = format!("toolu_agent_{i}");
+        let at = 138 - 3 * i;
+        t += &assistant_at(
+            &format!("Sending helper {i} out now, carefully."),
+            &now_minus(at),
+        );
+        t += &harness::agent_spawn_at(&call, "Explore", &now_minus(at - 1));
+        // `harness::agent_result`'s line, at a timestamp in this session's order.
+        t += &format!(
+            "{{\"type\":\"user\",\"toolUseResult\":{{\"kind\":\"agent-result\",\"agentId\":\"aExplore-90{i}\",\"agentType\":\"Explore\",\"content\":\"done\"}},\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{call}\",\"content\":\"done\"}}]}},\"timestamp\":\"{}\"}}\n",
+            now_minus(at - 2)
+        );
+    }
+    t += &assistant_at("The helpers came back.", &now_minus(100));
+    let path = stores.claude_session(SID, &t);
+    stores.claude_child(SID, "aExplore-902", &long_session(2, Shape::default()));
+    Fixture {
+        base,
+        path,
+        turns: 1,
+    }
+}
+
 /// The app shell on a session too short for `open`'s readiness (three views of it), in a browser of
 /// its own: a desk 1280px wide or a phone held sideways (874px wide, as an iPhone 17 Pro), `height`
 /// tall (the desk's window, the phone's view).
@@ -32278,57 +32351,171 @@ fn open_short(fx: &Fixture, port: u16, phone: bool, height: u32) -> Opened {
     }
 }
 
+/// A script's `following()`: whether the engine follows the end, as its history last recorded it
+/// (null where it has recorded no state).
+const FOLLOWING: &str = "function following() { var h = window.__viewportHistory, s = h && h.states[h.states.length - 1]; return s ? s.following : null; }";
+
 /// Where the landed call `id` is (#s1054, below): its head against the section's head stuck above
 /// it (and whether its centre is its own, or covered), what lies below the call to the transcript's
-/// end, the landing a record inside a group is given (`groupLanding`), and the view's gap to the end.
+/// end, the landing a record inside a group is given (`groupLanding`), the view's gap to the end,
+/// whether the engine follows the end, and the last moves it made.
 fn landed_call_geometry(tab: &headless_chrome::Tab, id: &str) -> serde_json::Value {
     let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
     let js = format!(
-        "(function(){{ var e = document.querySelector({sel}), t = document.querySelector('.transcript'); \
+        "(function(){{ {FOLLOWING} var e = document.querySelector({sel}), t = document.querySelector('.transcript'); \
            var s = e && e.closest('[data-process-surface]'), b = s && s.querySelector('.process-surface-headbar'); \
            var h = e && (e.querySelector(':scope > .renderer-head') || e.querySelector('.renderer-head')); \
            if (!t || !h || !b) return JSON.stringify({{ drawn: false }}); \
            var tr = t.getBoundingClientRect(), er = e.getBoundingClientRect(), hr = h.getBoundingClientRect(), br = b.getBoundingClientRect(); \
            var hit = document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2); \
-           return JSON.stringify({{ drawn: true, open: !e.classList.contains('closed'), flash: !!e.closest('.source-flash'), \
+           return JSON.stringify({{ drawn: true, kind: (e.closest('[data-block-index]') || {{ dataset: {{}} }}).dataset.kind, title: (h.querySelector('.renderer-title') || {{}}).textContent, \
+             open: !e.classList.contains('closed'), flash: !!e.closest('.source-flash'), \
              headTop: hr.top - tr.top, headBottom: hr.bottom - tr.top, headClear: !!hit && h.contains(hit), \
              hit: hit ? hit.tagName.toLowerCase() + '.' + String(hit.className).split(' ')[0] : null, \
              stuckTop: br.top - tr.top, stuckBottom: br.bottom - tr.top, \
              landing: Math.max(parseFloat(getComputedStyle(t).scrollPaddingTop) || 18, Math.ceil((parseFloat(getComputedStyle(b).top) || 0) + br.height) + 12), \
              below: t.scrollHeight - (er.top - tr.top - t.clientTop + t.scrollTop), gap: t.scrollHeight - t.clientHeight - t.scrollTop, \
-             client: t.clientHeight, inner: innerHeight, outer: outerHeight }}); }})()"
+             client: t.clientHeight, inner: innerHeight, outer: outerHeight, following: following(), \
+             moves: (window.__viewportHistory ? window.__viewportHistory.actions.slice(-4).map(function (a) {{ return a.kind; }}) : null) }}); }})()"
     );
     serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null")).unwrap_or_default()
 }
 
-/// From the end of the session, the page following it, the last section's count pressed as the
-/// reader would: the failed call it lands, once that landing has flashed and whatever it set in
-/// motion has run out (a measure, a converge to the end).
-fn land_the_last_sections_failure(tab: &headless_chrome::Tab, phone: bool, what: &str) -> String {
+/// How a case lands the last section's call from the end of the session (#s1054, #s1070).
+#[derive(Clone, Copy, Debug)]
+enum NearEndJump {
+    /// A press on the section's count of failed calls (#s1054).
+    Failure,
+    /// A link to the call, `#<record id>`, followed in the page already open (`hashchange`).
+    Link,
+    /// The Tasks pane's jump to where a task's status was recorded.
+    Task,
+    /// The Agents pane's jump to where the parent launched its sub-agent.
+    Agent,
+}
+
+/// From the end of the session, the page following it, the last section's call landed by `jump`
+/// as the reader would land it: the call's record id, once that landing has flashed and whatever it
+/// set in motion has run out (a measure, a converge to the end). The page follows right up to the
+/// jump, the panes it is made from open.
+fn land_the_last_sections_call(
+    tab: &headless_chrome::Tab,
+    phone: bool,
+    jump: NearEndJump,
+    what: &str,
+) -> String {
     const COUNT: &str = "[data-process-surface] .process-fail";
+    const TASK_JUMP: &str = "#taskPopover .task-popover-jump";
+    const AGENT_JUMP: &str = "#navigatorAgents .outline-agent-spawn";
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a reader at the end of the session");
     settle();
-    let id = eval(
-        tab,
-        &format!(
-            "(function(){{ var c = [...document.querySelectorAll({})].pop(); return c ? c.dataset.failJump.split(' ')[0] : ''; }})()",
-            serde_json::to_string(COUNT).unwrap()
+    // The id of the call a pane's jump names by its record's index.
+    let call_of = |record: &str| {
+        eval(
+            tab,
+            &format!(
+                "(function(){{ var b = document.querySelector('.virtual-window [data-block-index=\"{record}\"]'); \
+                   var e = b && (b.matches('[data-record-id]') ? b : b.querySelector('[data-record-id]')); return e ? e.dataset.recordId : ''; }})()"
+            ),
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+    };
+    let mut agent_jump = AGENT_JUMP.to_string();
+    let id = match jump {
+        NearEndJump::Failure | NearEndJump::Link => eval(
+            tab,
+            &format!(
+                "(function(){{ var c = [...document.querySelectorAll({})].pop(); return c ? c.dataset.failJump.split(' ')[0] : ''; }})()",
+                serde_json::to_string(COUNT).unwrap()
+            ),
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string(),
+        NearEndJump::Task => {
+            eval(tab, "var c = document.querySelector('[data-nav-card=\"tasks\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"tasks\"]').click(); 'ok'");
+            let head = "[...document.querySelectorAll('#navigatorWork .work-task-head')].find(function (h) { return h.textContent.includes('third chore'); })";
+            until(
+                tab,
+                &format!("!!{head}"),
+                "the Tasks pane to list the task under way",
+                Duration::from_secs(20),
+                "(document.getElementById('navigatorWork') || {}).innerText",
+            );
+            eval(tab, &format!("{head}.click(); 'ok'"));
+            until(
+                tab,
+                &format!("(function(){{ var b = document.querySelector({}); return !!b && !document.getElementById('taskPopover').hidden && b.hasAttribute('data-task-record'); }})()", serde_json::to_string(TASK_JUMP).unwrap()),
+                "the task's details to offer the jump to where its status was recorded",
+                Duration::from_secs(5),
+                "(document.getElementById('taskPopover') || {}).outerHTML",
+            );
+            let record = eval(tab, &format!("document.querySelector({}).dataset.taskRecord", serde_json::to_string(TASK_JUMP).unwrap()));
+            call_of(record.as_str().unwrap_or(""))
+        }
+        NearEndJump::Agent => {
+            eval(tab, "var c = document.querySelector('[data-nav-card=\"agents\"]'); if (c && !c.classList.contains('open')) document.querySelector('[data-nav-card-toggle=\"agents\"]').click(); 'ok'");
+            harness::show_every_pane_row(tab);
+            // The pane lists every sub-agent the session names, each with its jump: the one wanted
+            // is the jump to the last section's Agent call.
+            let last = eval(tab, "(function(){ var b = [...document.querySelectorAll('.virtual-window [data-block-index][data-kind=\"agent\"]')].pop(); return b ? b.dataset.blockIndex : ''; })()");
+            let last = last.as_str().unwrap_or("").to_string();
+            assert!(!last.is_empty(), "the last section draws its Agent call");
+            agent_jump = format!("{AGENT_JUMP}[data-agent-record=\"{last}\"]");
+            until(
+                tab,
+                &format!("!!document.querySelector({})", serde_json::to_string(&agent_jump).unwrap()),
+                "the Agents pane to offer the jump to the last section's spawn",
+                Duration::from_secs(20),
+                "(document.getElementById('navigatorAgents') || {}).innerHTML",
+            );
+            call_of(&last)
+        }
+    };
+    assert!(
+        !id.is_empty(),
+        "the jump ({jump:?}) names the last section's call"
+    );
+    // What this case is about: a reader the page follows, right up to the jump.
+    assert_eq!(
+        eval(
+            tab,
+            &format!("(function(){{ {FOLLOWING} return following(); }})()")
         ),
-    )
-    .as_str()
-    .unwrap_or("")
-    .to_string();
-    assert!(!id.is_empty(), "the last section counts its failed call");
-    press_as_the_reader(tab, phone, COUNT, what, false);
+        serde_json::Value::Bool(true),
+        "the page follows the end right before the jump ({jump:?})"
+    );
+    match jump {
+        NearEndJump::Failure => press_as_the_reader(tab, phone, COUNT, what, false),
+        NearEndJump::Link => {
+            eval(
+                tab,
+                &format!(
+                    "document.querySelectorAll('.source-flash').forEach(function(e){{ e.classList.remove('source-flash'); }}); location.hash = '#' + encodeURIComponent({}); 1",
+                    serde_json::to_string(&id).unwrap()
+                ),
+            );
+        }
+        NearEndJump::Task => press_as_the_reader(tab, phone, TASK_JUMP, what, false),
+        NearEndJump::Agent => press_as_the_reader(tab, phone, &agent_jump, what, false),
+    }
     until(
         tab,
         &format!(
             "(function(){{ var e = document.querySelector('[data-record-id=\"{id}\"]'); return !!e && !e.classList.contains('closed') && !!e.closest('.source-flash'); }})()"
         ),
-        "the press to land the section's failed call, open and flashed",
+        &format!("the jump ({jump:?}) to land the section's call, open and flashed"),
         Duration::from_secs(10),
-        &format!("JSON.stringify(document.querySelector('[data-record-id=\"{id}\"]') ? document.querySelector('[data-record-id=\"{id}\"]').className : 'not drawn')"),
+        &format!(
+            "(function(){{ {FOLLOWING} var e = document.querySelector('[data-record-id=\"{id}\"]'), b = e && e.closest('[data-block-index]'); \
+               return JSON.stringify({{ id: '{id}', row: e ? e.className : 'not drawn', block: b ? b.dataset.blockIndex : null, kind: b ? b.dataset.kind : null, \
+                 rows: [...document.querySelectorAll('[data-record-id=\"{id}\"]')].map(function (m) {{ var c = m.closest('[data-block-index]'); return (c ? c.dataset.blockIndex : '-') + ' ' + m.className; }}), \
+                 flashed: [...document.querySelectorAll('.source-flash')].map(function (f) {{ return f.dataset.blockIndex || f.className; }}), \
+                 following: following(), moves: window.__viewportHistory ? window.__viewportHistory.actions.slice(-4).map(function (a) {{ return [a.kind, a.index, a.key]; }}) : null }}); }})()"
+        ),
     );
     harness::pause("the landing to settle", Duration::from_millis(800));
     settle();
@@ -32352,17 +32539,33 @@ fn land_the_last_sections_failure(tab: &headless_chrome::Tab, phone: bool, what:
 /// a browser of its own (a page keeps the folds a reader opened for the tab's life, #114, and an
 /// open row does not grow), is sized so the landing ends 40px short of the end, whatever the fonts
 /// make of the lines. With the change taken away the call's head is under the section's.
-fn scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+///
+/// #s1070: every other jump that lands a record inside a section opens it the same way, and a link
+/// (`landOnHash`), the Tasks pane's jump and the Agents pane's jump kept the pin as the press did
+/// (`jumpToRecord`'s list). Each is pressed here from a reader at the end, on a section of its own
+/// kind: an Edit for a link, a TaskUpdate for a task, an Agent call for a sub-agent. The link names
+/// a call that is a record of its own (one move); a link to a record nested in another is landed
+/// in two (`revealElement`), which is not this case.
+fn scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
     name: &str,
     phone: bool,
+    jump: NearEndJump,
     ports: (u16, u16),
 ) {
     let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    let fixture = |leg: &str| {
+        let name = format!("{name}-{leg}");
+        match jump {
+            NearEndJump::Failure | NearEndJump::Link => failed_edits_fixture(&name),
+            NearEndJump::Task => task_updates_fixture(&name),
+            NearEndJump::Agent => agent_spawns_fixture(&name),
+        }
+    };
     // The first page: what lies below the call once it is open, and where a record inside a group
     // lands.
-    let measured = failed_edits_fixture(&format!("{name}-measured"));
+    let measured = fixture("measured");
     let first = open_short(&measured, ports.0, phone, if phone { 402 } else { 900 });
-    let id = land_the_last_sections_failure(&first.tab, phone, "the count to take a first press");
+    let id = land_the_last_sections_call(&first.tab, phone, jump, "the jump to take a first press");
     let drawn = landed_call_geometry(&first.tab, &id);
     drop(first);
     let want = (n(&drawn["below"]) + n(&drawn["landing"]) - 40.0).round();
@@ -32371,11 +32574,11 @@ fn scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
     let most = if phone { 500.0 } else { 2000.0 };
     assert!(
         (200.0..=most).contains(&height),
-        "a view the landing can end 40px short of the end in (phone {phone}): {drawn}"
+        "a view the landing can end 40px short of the end in ({jump:?}, phone {phone}): {drawn}"
     );
 
     // The second page, the same session in a view that height, the call's row still folded.
-    let fx = failed_edits_fixture(&format!("{name}-pressed"));
+    let fx = fixture("pressed");
     let page = open_short(&fx, ports.1, phone, height as u32);
     let tab = &page.tab;
     let client = eval(tab, "document.querySelector('.transcript').clientHeight")
@@ -32384,22 +32587,22 @@ fn scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
     assert!(
         (client - want).abs() <= 2.0,
         "the transcript is {want}px tall, so the landing ends 40px short of the end (it is \
-         {client}): {drawn}"
+         {client}, {jump:?}): {drawn}"
     );
     let again =
-        land_the_last_sections_failure(tab, phone, "the count to take a press from the end");
-    assert_eq!(again, id, "the second page lands the same failed call");
+        land_the_last_sections_call(tab, phone, jump, "the jump to take a press from the end");
+    assert_eq!(again, id, "the second page lands the same call ({jump:?})");
     let landed = landed_call_geometry(tab, &id);
     assert!(
         landed["headClear"] == true && n(&landed["headTop"]) >= n(&landed["stuckBottom"]) - 0.5,
         "the landed call's head stays below the section's head stuck above it, where it can be \
-         read and pressed, not taken back to the end under it (phone {phone}): {landed}"
+         read and pressed, not taken back to the end under it ({jump:?}, phone {phone}): {landed}"
     );
     let gap = n(&landed["gap"]);
     assert!(
         gap > 2.0 && gap <= 80.0,
         "the landing ends within the follow slack of the end (80px), from a reader who was at the \
-         end: the condition this case is about (phone {phone}): {landed}"
+         end: the condition this case is about ({jump:?}, phone {phone}): {landed}"
     );
 }
 
@@ -32407,9 +32610,10 @@ fn scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_failed_call_landed_near_the_end_stays_below_its_head() {
     let _serial = serial();
-    scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
         "scenario-failed-near-end-app",
         false,
+        NearEndJump::Failure,
         (3463, 3465),
     );
 }
@@ -32418,9 +32622,58 @@ fn app_shell_a_failed_call_landed_near_the_end_stays_below_its_head() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn app_shell_a_phone_held_sideways_failed_call_landed_near_the_end_stays_below_its_head() {
     let _serial = serial();
-    scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
         "scenario-failed-near-end-phone-app",
         true,
+        NearEndJump::Failure,
         (3464, 3466),
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_link_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
+        "scenario-link-near-end-app",
+        false,
+        NearEndJump::Link,
+        (9301, 9302),
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_held_sideways_link_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
+        "scenario-link-near-end-phone-app",
+        true,
+        NearEndJump::Link,
+        (9303, 9304),
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_task_jump_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
+        "scenario-task-near-end-app",
+        false,
+        NearEndJump::Task,
+        (9305, 9306),
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_an_agent_jump_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
+        "scenario-agent-near-end-app",
+        false,
+        NearEndJump::Agent,
+        (9307, 9308),
     );
 }

@@ -5446,7 +5446,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /goToId\(id, "acquire"\);/, "…on the classic page too");
   // A search's or a filter's step keeps the pin nowhere (#s762): kept at the end of a live session,
   // the next turn carried the hit the reader asked for off the top.
-  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \|\| reveal === "top" \|\| reveal === "failure" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762), and so do the control to the top (#s967) and a press on a count of failed calls (#s1054)");
+  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, \["search", "filter", "top", "failure", "hash", "task", "agent"\]\.includes\(reveal\) \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762), and so do the control to the top (#s967), a press on a count of failed calls (#s1054), and a link, a task's jump and an agent's jump (#s1070)");
   // The control to the top (#s967, the owner's decision s969) is a commanded jump to the first record
   // at the very top, the follow pin dropped, never a scroll the follow rule would heal.
   assert.match(viewSrc, /function goToTop\(\) \{\n\s*if \(recordState\.units\.length\) jumpOrFetch\(recordState\.units\[0\]\.from, "top"\);\n\}/, "the session menu's row to the top goes through jumpOrFetch, held behind a head still loading (#s967)");
