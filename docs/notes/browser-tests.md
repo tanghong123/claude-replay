@@ -30,13 +30,14 @@ case reads its address from the handle — `url`, `remote_url`, `port` — and n
 number into one, which `no_case_writes_a_monitor_port_into_an_address` checks; scratch stays
 named for the number asked, #s495; each case asks for a number no other case names, since the
 build box runs the binaries at once and a shared one moves a case off its own (#s1074, which
-gave the cases that shared one ports from 9401 up): `no_two_cases_ask_for_the_same_monitor_port`
-finds every function that takes a port by its `u16` parameter and reads each call's number, or
-follows it to one, and fails on a number two cases reach and on a port argument it cannot follow.
-Write the number in the case, or in a helper only one case calls: a helper that picks among
-several by an `if` reads as giving each to all its callers; a restart under an open page is
-`Monitor::respawn`, which
-brings the same monitor, its environment and arguments, back on the port the page is on, or
+gave the cases that shared one ports from 9401 up, and native mode's from 19849 up):
+`no_two_cases_ask_for_the_same_monitor_port` finds every function that takes a port by its
+`u16` parameter and follows each call's port to a number, through what the function was given,
+its `let`s and tables and a struct's `port:` field, and fails on a number two cases reach and on
+a port it cannot follow (a struct field in shorthand, `{ port }`, it does not read). Write the
+number in the case, or in a helper only one case calls: a helper that picks among several by an
+`if` reads as giving each to all its callers; a restart under an open page is `Monitor::respawn`,
+which brings the same monitor, its environment and arguments, back on the port the page is on, or
 fails at once naming that port's holder: a second `Monitor::spawn` on the case's number would
 move again, away from the tab), `chrome_tab()` — a browser with timer throttling off AND its first tab, the one way a
 case opens one (#343: `first_tab` launches again, up to four times with a stderr line each,
