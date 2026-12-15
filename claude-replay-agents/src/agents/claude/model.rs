@@ -4172,6 +4172,15 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
 /// would show partial counts as whole (a RENDER question for the owner); (2) the key turns up on a
 /// Glob or any other tool's result (`GLOB_SHAPE` would need its own look); (3) it arrives `false`,
 /// which would mean every Grep now carries it.
+///
+/// `truncated` (#s1066, the Qoder CLI, client 1.1.102-hotfix.6): last on every Grep result in its
+/// store, 15 in all, in every mode (13 content, one files_with_matches, one count). 14 are `false`.
+/// The one `true` also carries `appliedLimit` 40, with `numLines` 40 of `totalLines` 59, and its
+/// text states the limit. So it repeats what the card already shows, and the page draws nothing
+/// more for it. It is flat-known already (Glob's cut), so it joins this shape only so that `mode`
+/// stays known beside it. REVISIT if a Grep comes with `truncated: true` and either no
+/// `appliedLimit`, or text that does not say it was cut. Then the card would show partial lines as
+/// whole, which is a RENDER question for the owner.
 const GREP_SHAPE: &[&str] = &[
     "appliedLimit",
     "appliedOffset",
@@ -4184,6 +4193,7 @@ const GREP_SHAPE: &[&str] = &[
     "timedOut",
     "totalFiles",
     "totalLines",
+    "truncated",
 ];
 /// Every key a Glob result was met with (#349, client 2.1.285): the files (`filenames`,
 /// `numFiles`, `truncated` when it listed only the first hundred), `durationMs`, and since 2.1.285
@@ -4719,6 +4729,8 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s367 (client 2.1.318): a Grep stopped at its time limit, which its text states. A generic
     // word (a hook's cancel carries one too, and Bash's `timedOutAfterMs` is another), so known
     // only in Grep's shape; adding it also silences `mode` again, which came back beside it.
+    // #s1066 (the Qoder CLI, client 1.1.102-hotfix.6) added the flat-known `truncated` to the
+    // shape itself, which silences `mode` beside it the same way.
     ("timedOut", GREP_SHAPE),
     // Glob (#349): `totalMatches` is the matching files before the hundred-file cut, which the
     // text states when it cut ("Showing 100 of 348…") and lists when it did not; `countIsComplete`
@@ -6554,7 +6566,8 @@ fn decode_record(
                             msgs.push(Message::TaskOp(op));
                         }
                         // A `taskq create` in a Bash command: the draft, awaiting the id its
-                        // result will announce. Only the command carries the description.
+                        // result will announce. The command carries the description whole; the
+                        // record cuts it at 8192 characters (taskq rev 5; none before).
                         // The decode itself is the engine's (`seam::taskq_create_ops`) —
                         // Claude's part is knowing that the command lives at `input.command`.
                         if name == "Bash" {
@@ -16458,6 +16471,44 @@ mod tests {
         );
     }
 
+    /// #s1066: Grep results as the Qoder CLI writes them (client 1.1.102-hotfix.6), in all three
+    /// modes, each ending with `truncated`. The one met `true` carries `appliedLimit`, which its
+    /// text states.
+    #[test]
+    fn a_grep_result_carrying_truncated_is_known() {
+        let unknown = |v: &Value| -> Vec<String> {
+            unknown_tool_result_keys(v)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        for known in [
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:3:fn main() {}", "numLines": 1, "truncated": false}),
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:1:x\n\n[Showing results with pagination = limit: 40]",
+                "numLines": 40, "totalLines": 59, "appliedLimit": 40, "truncated": true}),
+            serde_json::json!({"mode": "files_with_matches", "filenames": ["a.rs", "b.rs"],
+                "numFiles": 2, "truncated": false}),
+            serde_json::json!({"mode": "count", "numFiles": 2, "filenames": [],
+                "content": "a.rs:3\nb.rs:1", "numMatches": 4, "truncated": false}),
+        ] {
+            assert_eq!(
+                unknown(&known),
+                Vec::<String>::new(),
+                "a Grep carrying `truncated`, known: {known}"
+            );
+        }
+        assert_eq!(
+            unknown(
+                &serde_json::json!({"mode": "count", "numMatches": 4, "truncated": false,
+                "aKeyFromTheFuture": 1})
+            ),
+            vec!["aKeyFromTheFuture".to_string(), "mode".to_string()],
+            "a Grep key nobody has met still brings `mode` back beside `truncated`"
+        );
+    }
+
     #[test]
     fn a_generic_result_key_is_known_only_in_the_shape_it_was_judged_in() {
         let unknown = |v: &Value| -> Vec<String> {
@@ -21454,20 +21505,27 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Four, in this order: the command's draft; the HUMAN output line, which stands the
-        // task up even when the record was piped away; the record doing the same from the
-        // other side; and the resolve that lands the draft over both.
+        // Six, in this order: the command's draft, and what the call expects to hear back
+        // (#s1053); the HUMAN output line, which stands the task up even when the record was
+        // piped away; the record doing the same from the other side; the resolve that lands the
+        // draft over both; and what the result held, which answers the expectation.
         assert_eq!(
             ops.len(),
-            4,
-            "draft + human line + record stub + resolve: {ops:#?}"
+            6,
+            "draft + expect + human line + record stub + resolve + heard: {ops:#?}"
         );
         assert!(
             matches!(ops[0], TaskOp::Create { subject, .. } if subject == "Scaffold"),
             "{:#?}",
             ops[0]
         );
-        for k in [1, 2] {
+        assert!(
+            matches!(ops[1], TaskOp::TaskqExpect { tool_use_id, anon: 1, tasks }
+                if tool_use_id == "b1" && tasks.is_empty()),
+            "{:#?}",
+            ops[1]
+        );
+        for k in [2, 3] {
             assert!(
                 matches!(ops[k], TaskOp::Update { task_id, subject: Some(s), .. }
                     if task_id == "q1" && s == "Scaffold"),
@@ -21476,9 +21534,80 @@ mod tests {
             );
         }
         assert!(
-            matches!(ops[3], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
+            matches!(ops[4], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
             "{:#?}",
-            ops[3]
+            ops[4]
+        );
+        assert!(
+            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks }
+                if tool_use_id == "b1" && tasks == &["1"]),
+            "{:#?}",
+            ops[5]
+        );
+    }
+
+    /// The whole fold, from the transcript (#s1053): the adapter must put a call's expectation
+    /// ahead of its result, and what the result held ahead of the result itself, or a call that
+    /// was heard is named lost and one that was lost never is. A create whose record printed is
+    /// heard; one redirected to `/dev/null`, its result empty, is named; a `done` piped through
+    /// `head` that kept the human line but not the record is named too.
+    #[test]
+    fn a_claude_session_names_its_taskq_calls_whose_records_were_lost() {
+        let call = |id: &str, ts: &str, cmd: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": cmd}}]}})
+            .to_string()
+        };
+        let result = |id: &str, ts: &str, text: &str| {
+            serde_json::json!({"type": "user", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                    "content": text}]}})
+            .to_string()
+        };
+        let record =
+            "##taskq/v1 {\"rid\":\"r1\",\"ts\":\"2026-12-14T10:00:01Z\",\"op\":\"create\",\
+                      \"task\":\"s7\",\"subject\":\"Heard\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
+        let lines = [
+            call(
+                "b1",
+                "2026-12-14T10:00:00Z",
+                "taskq create --subject 'Heard'",
+            ),
+            result(
+                "b1",
+                "2026-12-14T10:00:02Z",
+                &format!("Task #s7 created successfully: Heard\n{record}"),
+            ),
+            call(
+                "b2",
+                "2026-12-14T10:00:03Z",
+                "taskq create --subject 'Lost' > /dev/null",
+            ),
+            result("b2", "2026-12-14T10:00:04Z", ""),
+            call(
+                "b3",
+                "2026-12-14T10:00:05Z",
+                "taskq done s7 --outcome shipped | head -1",
+            ),
+            result("b3", "2026-12-14T10:00:06Z", "Completed task #s7"),
+        ];
+        let mut acc =
+            claude_replay_engine::seam::SessionAccumulator::new(&crate::adapters::ClaudeAdapter);
+        let jsonl = lines.join("\n") + "\n";
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard, ["b2", "b3"], "{tasks:#?}");
+        assert_eq!(
+            tasks
+                .items
+                .iter()
+                .map(|t| format!("{} {} {:?}", t.id, t.subject, t.status))
+                .collect::<Vec<_>>(),
+            ["s7 Heard Completed"],
+            "the lost create left no row, and the piped done still moved the status"
         );
     }
 

@@ -91,11 +91,14 @@ pub struct MetricsEvent {
     pub tokens: BTreeMap<String, TokenCounts>,
     /// Extension-bag counters this event moved (e.g. a skipped-record diagnostic), as deltas.
     pub extra: BTreeMap<String, u64>,
-    /// The stable identity of the usage unit these tokens belong to —
+    /// The stable identity of the usage unit these tokens or credits belong to —
     /// [`MetricsAccumulator::usage_id`], whose merge rule depends on the adapter's
-    /// [`MetricsAccumulator::usage_kind`]. `None` for an event that moved only counters, and for
-    /// an adapter that names no unit.
+    /// [`MetricsAccumulator::usage_kind`]. `None` for an event that moved only other
+    /// counters, and for an adapter that names no unit.
     pub id: Option<String>,
+    /// Credits this event added, as `(model, micro_credits)` —
+    /// [`MetricsAccumulator::push_credits`]. `None` when the push credited no micro-credits.
+    pub credits: Option<(String, u64)>,
 }
 
 /// A metrics fold over one transcript, resumable at a [`MetricsCursor`].
@@ -217,31 +220,43 @@ impl MetricsFold {
         timestamp_field: &str,
     ) -> Option<MetricsEvent> {
         let (tokens_before, extra_before, _) = acc.totals();
-        let (ts, id) = match serde_json::from_str::<Value>(body) {
+        let (ts, id, credits) = match serde_json::from_str::<Value>(body) {
             Ok(v) => {
                 let ts = v[timestamp_field]
                     .as_str()
                     .and_then(crate::metrics::parse_ts)
                     .map(|secs| secs as EpochSeconds);
                 acc.push(&v);
-                (ts, acc.usage_id())
+                (
+                    ts,
+                    acc.usage_id(),
+                    acc.push_credits()
+                        .filter(|&(_, c)| c > 0)
+                        .map(|(m, c)| (m.to_string(), c)),
+                )
             }
-            // Not a push: the accumulator's `usage_id` still names the PREVIOUS line's unit.
+            // Not a push: the accumulator's `usage_id` and `push_credits` still name the
+            // PREVIOUS line's unit.
             Err(_) => {
                 acc.malformed_line();
-                (None, None)
+                (None, None, None)
             }
         };
         let (tokens_after, extra_after, _) = acc.totals();
         let tokens = diff_tokens(&tokens_before, &tokens_after);
         let extra = diff_extra(&extra_before, &extra_after);
-        if !tokens.is_empty() || !extra.is_empty() {
-            let id = if tokens.is_empty() { None } else { id };
+        if !tokens.is_empty() || !extra.is_empty() || credits.is_some() {
+            let id = if tokens.is_empty() && credits.is_none() {
+                None
+            } else {
+                id
+            };
             return Some(MetricsEvent {
                 ts,
                 tokens,
                 extra,
                 id,
+                credits,
             });
         }
         None
