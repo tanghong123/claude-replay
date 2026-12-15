@@ -3472,8 +3472,9 @@ pub fn reap_own_browsers() {
 /// whose case asked for the same port at the same moment. It used to be killed too: the other
 /// leg's page lost its monitor as it opened and timed out "waiting for the phone to open on a
 /// session; seen: null" (`a_session_list_refresh_that_changes_nothing_keeps_its_rows` and
-/// `a_phone_pairs_by_a_one_time_code` both ask for 2820). Left running, it holds the port, and the
-/// spawn moves off it as off any other holder (#s495).
+/// `a_phone_pairs_by_a_one_time_code` both asked for 2820, until #s1074 gave each case a port of
+/// its own). Left running, it holds the port, and the spawn moves off it as off any other holder
+/// (#s495).
 fn reap_stranded_monitor(port: u16) {
     let Ok(out) = std::process::Command::new("ps")
         .args(["-Awwo", "pid=,ppid=,command="])

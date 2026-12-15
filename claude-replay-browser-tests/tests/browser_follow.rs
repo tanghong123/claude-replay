@@ -7728,7 +7728,7 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
 fn a_host_hides_the_session_view_and_the_session_list_with_their_hidden_attribute() {
     let _serial = serial();
     let base = base("host-hidden");
-    let monitor = Monitor::spawn(Kind::V1, 3115, &base, None, true);
+    let monitor = Monitor::spawn(Kind::V1, 9425, &base, None, true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     harness::resize(&tab, 1280.0, 800.0);
@@ -9900,7 +9900,7 @@ fn app_shell_lists_a_session_started_in_another_s_scratch_under_its_project() {
     );
     let wt = format!("/tmp/claude-502/-w-knack/{parent}/scratchpad/wt-1");
     stores.claude_session(child, &session(child, &wt, 400, "fix t1 in this worktree"));
-    let monitor = Monitor::spawn(Kind::V1, 2960, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9453, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -13556,7 +13556,7 @@ fn the_app_shell_resizes_the_session_list() {
     let stores = Stores::new(&base);
     let sid = "cccccccc-0000-4000-8000-000000000096".to_string();
     stores.claude_session(&sid, &harness::long_session(10, harness::Shape::default()));
-    let monitor = Monitor::spawn(Kind::V1, 2876, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9402, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -13717,7 +13717,7 @@ fn the_app_shell_resizes_the_pane_with_the_pointer() {
         DispatchMouseEvent, DispatchMouseEventTypeOption, MouseButton,
     };
     let _serial = serial();
-    let (monitor, _browser, tab) = shell_with_a_session("appshell-pane-resize", 2876);
+    let (monitor, _browser, tab) = shell_with_a_session("appshell-pane-resize", 9443);
     harness::resize(&tab, 1440.0, 900.0);
     harness::eval(&tab, "document.getElementById('previewBtn').click(); 'ok'");
     let settled = "(function(){ var v = document.getElementById('sessionView'); return !v.classList.contains('preview-off') && v.getAnimations().length === 0 && document.getElementById('resizer').getBoundingClientRect().width > 0; })()";
@@ -15998,7 +15998,7 @@ fn the_app_shell_lays_out_its_list_by_the_owners_order() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_swaps_the_list_and_its_rail_at_once_where_the_pane_overlays() {
     let _serial = serial();
-    let (monitor, _browser, tab) = shell_with_a_session("appshell-rail-swap", 2876);
+    let (monitor, _browser, tab) = shell_with_a_session("appshell-rail-swap", 9444);
     // Press the control in sight (collapse on the list, expand on the rail) and read at once: getAnimations
     // flushes the style change, so a glide the press started is already there.
     let press = "(function(){ var app = document.getElementById('app'); var on = !app.classList.contains('sidebar-off'); document.getElementById(on ? 'sidebarCollapse' : 'sidebarMiniExpand').click(); return { rail: app.classList.contains('sidebar-off'), glides: app.getAnimations().filter(function(a){ return a instanceof CSSTransition && a.transitionProperty === 'grid-template-columns'; }).length, first: getComputedStyle(app).gridTemplateColumns.split(' ')[0] }; })()";
@@ -16563,7 +16563,7 @@ fn shell_with_a_session_in(
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_info_pane_labels_stay_smaller_than_the_card_heads() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-labels", 2878);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-labels", 9445);
     // The info card has to be open for its groups to exist.
     harness::eval(&tab, "(function(){ var card = document.querySelector('[data-nav-card=\"session\"]'); if (card && !card.classList.contains('open')) card.querySelector('.outline-card-head').click(); return 'ok'; })()");
     harness::until(
@@ -16755,7 +16755,7 @@ fn the_app_shell_raw_user_text_keeps_the_turns_own_surface() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_include_hidden_reads_as_a_checked_box() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-include-hidden", 2882);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-include-hidden", 9446);
     // Hide something, so the checkbox has a reason to exist.
     harness::until(
         &tab,
@@ -16816,7 +16816,7 @@ fn the_app_shell_include_hidden_reads_as_a_checked_box() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_raw_toggle_reveals_the_same_way_on_every_turn() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-raw-visibility", 2884);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-raw-visibility", 9447);
     // Turn the global raw preference ON — the state that used to pin every user turn's toggle.
     harness::eval(&tab, "document.getElementById('readingBtn').click()");
     harness::until(
@@ -16900,7 +16900,7 @@ fn the_app_shell_raw_toggle_reveals_the_same_way_on_every_turn() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_chooses_which_outline_panes_exist() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-pane-picker", 2889);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-pane-picker", 9448);
     harness::until(
         &tab,
         "!!document.getElementById('navigatorPanesTrigger')",
@@ -16969,7 +16969,7 @@ fn the_app_shell_chooses_which_outline_panes_exist() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_reopens_a_toggled_shut_pane_by_pulling() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-reopen-by-pull", 2892);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-reopen-by-pull", 9449);
     let body_of = "(function(k){ var b = document.querySelector('[data-nav-card=\"' + k + '\"] > .outline-card-body'); return b ? Math.round(b.getBoundingClientRect().height) : -1; })";
     // Every pane open, so the only thing a pull can act on is the one we shut.
     harness::eval(&tab, "(function(){ ['turns','tasks','agents','session'].forEach(function (k) { var c = document.querySelector('[data-nav-card=\"' + k + '\"]'); if (c && !c.classList.contains('open')) c.querySelector('[data-nav-card-toggle]').click(); }); return 'ok'; })()");
@@ -17008,7 +17008,7 @@ fn the_app_shell_reopens_a_toggled_shut_pane_by_pulling() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_opens_a_pushed_shut_pane_from_its_head() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-open-from-head", 2893);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-open-from-head", 9450);
     let body_of = "(function(k){ var b = document.querySelector('[data-nav-card=\"' + k + '\"] > .outline-card-body'); return b ? Math.round(b.getBoundingClientRect().height) : -1; })";
     harness::eval(&tab, "(function(){ ['turns','tasks','agents','session'].forEach(function (k) { var c = document.querySelector('[data-nav-card=\"' + k + '\"]'); if (c && !c.classList.contains('open')) c.querySelector('[data-nav-card-toggle]').click(); }); return 'ok'; })()");
     harness::until_drawers_settle(&tab);
@@ -17375,7 +17375,7 @@ fn the_app_shell_ranks_progress_above_thinking_and_activity() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_keeps_cost_visible_with_info_behind_a_glyph() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-footer", 2899);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-footer", 9451);
     harness::until(
         &tab,
         "!!document.getElementById('outlineFooter') && !!document.getElementById('infoPopover')",
@@ -18113,7 +18113,7 @@ fn the_outline_panes_menu_closes_on_escape_from_a_hover_or_a_focus_inside_it() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_outline_caption_and_its_menu_lay_out() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-caption-layout", 2901);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-caption-layout", 9452);
     harness::until(
         &tab,
         "!!document.getElementById('navigatorPanesTrigger')",
@@ -18966,7 +18966,7 @@ fn top_level_card_chips(tab: &headless_chrome::Tab, title: &str) -> String {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
     let _serial = serial();
-    let (m, _b, tab, sids) = top_level_world(3162, "top-level-desktop", None);
+    let (m, _b, tab, sids) = top_level_world(9432, "top-level-desktop", None);
     harness::until(
         &tab,
         "document.querySelectorAll('#navigatorWork .work-task').length === 4",
@@ -19123,7 +19123,7 @@ fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_hides_follow_ups_from_its_tasks_sheet() {
     let _serial = serial();
-    let (m, _b, tab, _sids) = top_level_world(3163, "top-level-phone", Some((440, 956)));
+    let (m, _b, tab, _sids) = top_level_world(9433, "top-level-phone", Some((440, 956)));
     phone_tap(&tab, "#phonePane-tasks");
     let sheet = "!document.getElementById('phonePaneMenu').hidden";
     let rows = "document.querySelectorAll('#phonePaneMenu .work-task').length";
@@ -19405,7 +19405,7 @@ fn a_saved_page_has_the_monitors_home_screen_icon_on_v1() {
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_has_the_monitors_favicon_on_v1() {
-    app_shell_favicon(Kind::V1, 2990, "v1");
+    app_shell_favicon(Kind::V1, 9459, "v1");
 }
 
 // ── #202: the blocked count and the three buckets ────────────────────────────────────────
@@ -20523,7 +20523,7 @@ fn refusal_pairing_actions_are_readable_and_tappable() {
     let _serial = serial();
     let base = harness::base("refusal-pairing-actions");
     let stores = harness::Stores::new(&base);
-    let monitor = Monitor::spawn(Kind::V1, 2987, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9457, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     for (layout, width, height, mobile) in [
@@ -20843,7 +20843,7 @@ const DRAWER_STATE: &str = "(function(){ var s = document.querySelector('#app > 
 #[ignore]
 fn a_session_list_refresh_that_changes_nothing_keeps_its_rows() {
     let _serial = serial();
-    let (_m, _b, tab) = phone_world(2820, "list-keeps-rows", 390, 844);
+    let (_m, _b, tab) = phone_world(9401, "list-keeps-rows", 390, 844);
     let row = format!(".tree-row.session[data-session=\"{PHONE_OTHER}\"]");
     let mark = "#sidebarMiniAgents [data-mini-agent]";
     let refreshes = "performance.getEntriesByType('resource').filter(function (e) { return /\\/api\\/sessions(\\?|$)/.test(e.name); }).length";
@@ -21853,7 +21853,7 @@ fn a_phone_pinches_an_image_to_zoom() {
 #[ignore]
 fn a_phone_double_taps_an_image_back_to_fit() {
     let _serial = serial();
-    let (_m, _b, tab, stage, (cx, cy), fit) = pinched_image_in_the_pane(2806, "phone-double-tap");
+    let (_m, _b, tab, stage, (cx, cy), fit) = pinched_image_in_the_pane(9442, "phone-double-tap");
     tab.call_method(
         headless_chrome::protocol::cdp::Input::SynthesizeTapGesture {
             x: cx,
@@ -23408,7 +23408,7 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         TAIL_SID,
         &harness::long_session(60, harness::Shape::default()),
     );
-    let m = harness::Monitor::spawn(harness::Kind::V1, 3971, &base, Some(&stores), true);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 9463, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     harness::hold_the_head(&tab);
@@ -25144,7 +25144,7 @@ fn a_phone_fling_over_under_estimated_answers_does_not_jitter() {
         t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
     }
     stores.claude_session(SID, &t);
-    let m = harness::Monitor::spawn(harness::Kind::V1, 2962, &base, Some(&stores), true);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 9454, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     harness::phone(&tab, 440, 956);
     m.pair(&tab);
@@ -28257,7 +28257,7 @@ fn a_phone_dock_keeps_one_row_with_a_query_and_a_chip() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_empty_search_box_shows_its_whole_placeholder() {
     let _serial = serial();
-    let (_m, _b, tab) = phone_world(3145, "phone-search-empty", 402, 874);
+    let (_m, _b, tab) = phone_world(9462, "phone-search-empty", 402, 874);
     let (gx, gy) = phone_point(&tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
     phone_tap_at(&tab, gx, gy);
     harness::until(
@@ -35419,7 +35419,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
         &harness::long_session(3, harness::Shape::default()),
     );
     // An unpaired monitor.
-    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 3160, &base, Some(&stores), false);
+    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 9430, &base, Some(&stores), false);
     let (_browser, tab) = harness::chrome_tab();
     harness::resize(&tab, 1280.0, 900.0);
     unpaired.pair(&tab);
@@ -35456,7 +35456,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
     // a tailnet name reaches too (`phone.test`, mapped to the loopback by the remote browser).
     let paired = harness::Monitor::spawn_remote_with(
         harness::Kind::V1,
-        3161,
+        9431,
         &base,
         Some(&stores),
         &[("AGENT_MONITOR_TOKEN_ONLY", "0")],
@@ -39161,8 +39161,11 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
 /// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
 /// their blocks stayed at the line's start. Now each hit the search marks is brought into sight
 /// sideways as it is marked, with no Enter and no step: wholly inside every element that clips it.
-/// A card head's command, cut by an ellipsis, is clipped instead while it is scrolled: Chrome and
-/// WebKit paint no glyph past an ellipsis however far its box scrolls. Typing never moves the
+/// A card head's command, cut by an ellipsis, is clipped instead whenever it holds a hit, scrolled
+/// or not (`.renderer-target:has(mark.search-mark)`): Chrome and WebKit paint no glyph past an
+/// ellipsis however far its box scrolls, and a rule of the stylesheet, unlike a class the search
+/// writes, keeps a redrawn unit equal (#s755). So while a hit is in a command already in view the
+/// reader is not shown that the command is cut there. Typing never moves the
 /// transcript up or down. A block moved for a query it no longer matches goes back to its start;
 /// one the reader scrolls back is left where they put it for the rest of that query, through a
 /// redraw of its unit (a width change, as a phone turned or a pane opened beside the session).
@@ -39341,6 +39344,15 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
     // Typed, the query marks and brings its hits into sight sideways; the transcript is not moved
     // up or down (only a step moves it), the marking settled before it is read again.
     let type_and_see = |word: &str, what: &str| {
+        // The premise: a transcript that fits its view cannot move up or down, and would pass.
+        let room = harness::eval(
+            tab,
+            "(function(){ var t = document.querySelector('.transcript'); return t.scrollHeight - t.clientHeight; })()",
+        );
+        assert!(
+            room.as_f64().unwrap_or(0.0) > 1.0,
+            "the transcript is taller than its view, so typing {word:?} could move it (phone {phone}): {room}"
+        );
         let before = offset();
         type_query(word);
         in_sight(word, &format!("{what} (phone {phone})"));
@@ -39443,7 +39455,7 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
     let _serial = serial();
-    let (_m, _b, tab) = sideways_world(3466, "sideways-hits-phone", true);
+    let (_m, _b, tab) = sideways_world(9438, "sideways-hits-phone", true);
     sideways_hits_come_into_sight_as_they_are_marked(&tab, true);
 }
 

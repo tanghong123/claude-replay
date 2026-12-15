@@ -598,6 +598,21 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             // built together, before either branch shapes the command into blocks. Ordinals
             // are namespaced by the item id, which both halves share.
             let mut task_ops = taskq_create_ops(id, &command);
+            // The item is written when the command finished, with how long it ran, so its call
+            // started that long before the line (#s1051 round 4): a lost call takes the records
+            // made while it ran, and the line's time alone left it a window of a few seconds.
+            let ran = item.get("duration").and_then(|d| {
+                let secs = d.get("secs").and_then(Value::as_u64)?;
+                let nanos = d.get("nanos").and_then(Value::as_u64).unwrap_or(0);
+                Some(secs as f64 + nanos as f64 / 1e9)
+            });
+            if let (Some(end), Some(ran)) = (ts, ran) {
+                for op in &mut task_ops {
+                    if let TaskOp::TaskqExpect { at: at @ None, .. } = op {
+                        *at = Some(end - ran);
+                    }
+                }
+            }
             task_ops.extend(taskq_ops(id, &output));
             // An item with no output brings no result to the fold, which is where a call that
             // expected records learns it heard none (#s1053). Its records went where its
@@ -609,6 +624,8 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             {
                 task_ops.push(TaskOp::TaskqUnheard {
                     tool_use_id: id.to_string(),
+                    at: None,
+                    background: false,
                 });
             }
             let task_ops = task_ops.into_iter().map(Message::TaskOp);
@@ -2950,7 +2967,14 @@ mod tests {
         acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
             .unwrap();
         let tasks = acc.tasks();
-        assert_eq!(tasks.unheard, ["call-2", "exec-2"], "{tasks:#?}");
+        assert_eq!(tasks.unheard_ids(), ["call-2", "exec-2"], "{tasks:#?}");
+        assert!(
+            tasks
+                .unheard
+                .iter()
+                .all(|c| c.called.is_some() && c.returned.is_some()),
+            "each lost call keeps the times of its call and its result (#s1051): {tasks:#?}"
+        );
         assert_eq!(
             tasks
                 .items
@@ -2959,6 +2983,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["q3 Completed"],
             "the lost create left no row; the lost done still moved the status by its command"
+        );
+    }
+
+    /// **#s1051 round 4: a Codex command item ran from its start, not from its end.** The item
+    /// brings the command and its output on one line, written when the command finished, with
+    /// how long it ran. `taskq claim s5 > /dev/null && cargo test` wrote its record about 30 s
+    /// before that line; the lost call takes the records made while it ran, so it must start
+    /// where the command did. Taking the line's time for both ends left a 4 s window that held
+    /// no record of the call's.
+    #[test]
+    fn a_codex_command_item_s_lost_call_starts_where_the_command_did() {
+        let epoch = |s: &str| epoch_secs(s);
+        let lines = [
+            serde_json::json!({"timestamp": "2026-12-14T10:00:00Z", "type": "session_meta",
+                "payload": {"cwd": "/repo", "originator": "codex-tui", "cli_version": "0.147.0"}}),
+            serde_json::json!({"timestamp": "2026-12-14T10:01:40Z", "type": "event_msg",
+                "payload": {"type": "item_completed", "item": {
+                    "type": "CommandExecution", "id": "exec-1",
+                    "command": ["/bin/zsh", "-lc", "taskq claim s5 > /dev/null && cargo test"],
+                    "cwd": "file:///repo", "status": "completed", "exit_code": 0,
+                    "duration": {"secs": 40, "nanos": 500000000},
+                    "formatted_output": "test result: ok. 3 passed\n"}}}),
+        ];
+        let jsonl = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let mut acc = SessionAccumulator::new(&crate::adapters::CodexAdapter);
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard_ids(), ["exec-1"], "{tasks:#?}");
+        let call = &tasks.unheard[0];
+        assert_eq!(
+            (call.called, call.returned),
+            (
+                epoch("2026-12-14T10:01:00Z").map(|s| s - 0.5),
+                epoch("2026-12-14T10:01:40Z")
+            ),
+            "the call starts its duration before the item's line, and returns at it"
         );
     }
 

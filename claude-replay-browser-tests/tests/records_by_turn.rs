@@ -14,7 +14,8 @@
 //! (#s278, stage 3) is here too, and so is what a reader keeps of a long session (#s285). Ports
 //! 2770–2779, 2782–2784 for what a reader keeps, 2785–2789 for stage 3, 2790 and 2791, and 2792 for
 //! a pull in flight across a start over (#s562; the sandbox holds 2780–2781); 2766 for the Turns
-//! pane written by rows, 2767 for a finger's hold and 2795 for writes that change nothing (#s753);
+//! pane written by rows, 9441 for a finger's hold (2767 until #s1074, which a scenario has too)
+//! and 2795 for writes that change nothing (#s753);
 //! 2769 and 2697 for the transcript held under a finger, and 2765 for a pane render the index asks
 //! for under one (#s758); 2698 for a fill held under a mouse's wheel and thumb, and 2694 for the
 //! pieces that waited going in in one pass (#s769); 2693 for a background read taking small turns
@@ -3110,7 +3111,7 @@ fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     let _serial = serial();
-    let (_m, _b, tab, path) = open(2767, "by-turn-finger", &session(120), true, false, "");
+    let (_m, _b, tab, path) = open(9441, "by-turn-finger", &session(120), true, false, "");
     harness::until(
         &tab,
         LAID_OUT,

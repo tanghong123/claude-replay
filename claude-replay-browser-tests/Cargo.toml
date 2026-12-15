@@ -39,3 +39,5 @@ headless_chrome = "1.0.22"
 tungstenite = "0.29"
 # #s771: native mode's receipt-store case fills the store before activation, as the gateway lays it out.
 rusqlite = { version = "0.40", features = ["bundled"] }
+# #s1074: the port scan reads every case's code for the ports it asks for (already in the lock).
+regex = "1"
