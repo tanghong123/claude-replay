@@ -475,4 +475,288 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// A stand-in `taskq` at `base/taskq`: `body` runs for a `--shared` history, and any other
+    /// call prints nothing.
+    fn stand_in(base: &Path, body: &str) -> PathBuf {
+        let path = base.join("taskq");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\ncase \"$*\" in *--shared*) {body} ;; esac\n"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    /// A Claude transcript's lines for session `sid` in `cwd`: a Bash call or its result, at
+    /// `ts` (a line without a timestamp when `None`), a subagent's when `side`.
+    struct Lines<'a> {
+        sid: &'a str,
+        cwd: &'a Path,
+        side: bool,
+    }
+
+    impl Lines<'_> {
+        fn line(&self, ts: Option<&str>, mut v: Value) -> String {
+            v["sessionId"] = self.sid.into();
+            v["cwd"] = self.cwd.display().to_string().into();
+            v["isSidechain"] = self.side.into();
+            if let Some(ts) = ts {
+                v["timestamp"] = ts.into();
+            }
+            v.to_string()
+        }
+        fn user(&self, ts: &str, text: &str) -> String {
+            self.line(
+                Some(ts),
+                serde_json::json!({"type": "user", "message": {"content": text}}),
+            )
+        }
+        fn call(&self, ts: Option<&str>, id: &str, cmd: &str, background: bool) -> String {
+            let mut input = serde_json::json!({"command": cmd});
+            if background {
+                input["run_in_background"] = true.into();
+            }
+            self.line(
+                ts,
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": id, "name": "Bash", "input": input}]}}),
+            )
+        }
+        fn result(&self, ts: Option<&str>, id: &str, text: &str) -> String {
+            self.line(
+                ts,
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": id, "content": text}]}}),
+            )
+        }
+    }
+
+    fn rows(path: &Path, taskq: &Path) -> Vec<String> {
+        let session = crate::parse_session_as(Agent::CLAUDE, path).unwrap();
+        crate::discover::session_task_view_with(Agent::CLAUDE, path, &session.tasks, Some(taskq))
+            .items
+            .iter()
+            .map(|t| format!("{} {} {:?}", t.id, t.subject, t.status))
+            .collect()
+    }
+
+    /// Each journal record is placed in the lost call that made it (#s1051 round 2, as the task's
+    /// design says: by time and by task). A create needs the call's own time, from its line to
+    /// its result's. A call that names its task takes that task's records from its start on,
+    /// since one run in the background prints its record after its result came back. A call
+    /// whose lines carry no time gets its named tasks only. A record no lost call made stays off
+    /// the panel: a script's create while an unrelated call lost its output, and a subagent's,
+    /// which carries the parent's session id and sits inside the parent's span. Each transcript
+    /// gets the rows its own lost calls made.
+    #[test]
+    fn each_lost_call_gets_the_records_it_made_and_no_others() {
+        let sid = format!("sess-place-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let at = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let rec = |rid: &str, s: u32, op: &str, task: &str, subject: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": at(s), "op": op, "task": task,
+                "subject": subject, "tier": "shared", "changes": {"status": {"to": to}},
+                "session": {"id": sid}})
+            .to_string()
+        };
+        let journal = base.join("shared.ndjson");
+        std::fs::write(
+            &journal,
+            [
+                rec("c1", 3, "create", "s20", "Parent lost", "pending"),
+                rec("c0", 6, "claim", "s5", "Five", "in_progress"),
+                rec("c2", 11, "done", "s5", "Five", "completed"),
+                rec("c3", 15, "create", "s21", "Script made", "pending"),
+                rec("c4", 31, "create", "s22", "Sub lost", "pending"),
+                rec("c6", 40, "done", "s7", "Seven", "completed"),
+                rec("c7", 45, "create", "s23", "Untimed", "pending"),
+                rec("c5", 50, "claim", "s6", "Six", "in_progress"),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let taskq = stand_in(&base, &format!("cat '{}'", journal.display()));
+
+        let p = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let parent = base.join(format!("{sid}.jsonl"));
+        let heard = format!(
+            "Claimed task #s5\n##taskq/v1 {}",
+            rec("c0", 6, "claim", "s5", "Five", "in_progress")
+        );
+        std::fs::write(
+            &parent,
+            [
+                p.user(&at(0), "file the work"),
+                p.call(
+                    Some(&at(2)),
+                    "p1",
+                    "taskq create --subject 'Parent lost' | tail -1",
+                    false,
+                ),
+                p.result(Some(&at(4)), "p1", ""),
+                p.call(Some(&at(5)), "p0", "taskq claim s5", false),
+                p.result(Some(&at(7)), "p0", &heard),
+                p.call(Some(&at(10)), "p2", "taskq done s5 > /dev/null", false),
+                p.result(Some(&at(12)), "p2", ""),
+                p.call(Some(&at(20)), "p3", "taskq claim s6 | tail -0", true),
+                p.result(
+                    Some(&at(21)),
+                    "p3",
+                    "Command running in background with ID: bx",
+                ),
+                p.call(None, "p4", "taskq done s7 | tail -1", false),
+                p.result(None, "p4", ""),
+                p.call(
+                    None,
+                    "p5",
+                    "taskq create --subject 'Untimed' | tail -1",
+                    false,
+                ),
+                p.result(None, "p5", ""),
+                p.user(&at(59), "thanks"),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let s = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: true,
+        };
+        let sub_dir = base.join(&sid).join("subagents");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let sub = sub_dir.join("agent-a1.jsonl");
+        std::fs::write(
+            &sub,
+            [
+                s.user(&at(29), "file one more"),
+                s.call(
+                    Some(&at(30)),
+                    "a1",
+                    "taskq create --subject 'Sub lost' > /dev/null",
+                    false,
+                ),
+                s.result(Some(&at(32)), "a1", ""),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            rows(&parent, &taskq),
+            [
+                "s5 Five Completed",
+                "s6 Six InProgress",
+                "s7 Seven Completed",
+                "s20 Parent lost Pending"
+            ],
+            "the parent: its own lost calls' records, in id order"
+        );
+        assert_eq!(
+            rows(&sub, &taskq),
+            ["s22 Sub lost Pending"],
+            "the subagent: its own lost create only"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// What one transcript's read kept never stands for another's (#s1051 round 2): a subagent
+    /// carries its parent's session id, and a parent read with more lost calls must not keep a
+    /// subagent whose own lost calls grow from reading again.
+    #[test]
+    fn a_subagent_reads_again_when_its_own_lost_calls_grow() {
+        let sid = format!("sess-sub-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let (journal, count) = (base.join("shared.ndjson"), base.join("count"));
+        std::fs::write(
+            &journal,
+            serde_json::json!({"rid": "r1", "ts": "2026-12-14T10:00:31Z", "op": "create",
+                "task": "s30", "subject": "Sub", "changes": {"status": {"to": "pending"}},
+                "session": {"id": sid}})
+            .to_string()
+                + "\n",
+        )
+        .unwrap();
+        let taskq = stand_in(
+            &base,
+            &format!(
+                "echo x >> '{}'; cat '{}'",
+                count.display(),
+                journal.display()
+            ),
+        );
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let at = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let p = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let parent = base.join(format!("{sid}.jsonl"));
+        let mut lines = vec![p.user(&at(0), "go")];
+        for (i, s) in [(1, 2), (2, 4), (3, 6)] {
+            let id = format!("p{i}");
+            lines.push(p.call(Some(&at(s)), &id, "taskq done s9 > /dev/null", false));
+            lines.push(p.result(Some(&at(s + 1)), &id, ""));
+        }
+        std::fs::write(&parent, lines.join("\n") + "\n").unwrap();
+        let s = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: true,
+        };
+        let sub_dir = base.join(&sid).join("subagents");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let sub = sub_dir.join("agent-a1.jsonl");
+        let mut sub_lines = vec![
+            s.user(&at(29), "one more"),
+            s.call(Some(&at(30)), "a1", "taskq done s8 > /dev/null", false),
+            s.result(Some(&at(31)), "a1", ""),
+        ];
+        std::fs::write(&sub, sub_lines.join("\n") + "\n").unwrap();
+
+        rows(&parent, &taskq);
+        assert_eq!(reads(), 1, "the parent's three lost calls: one read");
+        rows(&sub, &taskq);
+        assert_eq!(
+            reads(),
+            2,
+            "the subagent's own lost call: a read of its own"
+        );
+        sub_lines.push(s.call(
+            Some(&at(32)),
+            "a2",
+            "taskq create --subject 'Sub' > /dev/null",
+            false,
+        ));
+        sub_lines.push(s.result(Some(&at(33)), "a2", ""));
+        std::fs::write(&sub, sub_lines.join("\n") + "\n").unwrap();
+        assert_eq!(rows(&sub, &taskq), ["s30 Sub Pending"]);
+        assert_eq!(reads(), 3, "the subagent lost another call: read again");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
