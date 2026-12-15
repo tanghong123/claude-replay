@@ -32951,7 +32951,11 @@ fn link_at_the_end_fixture(name: &str) -> Fixture {
 /// that holds it, which drops the pin (#s1070), then the row itself (`revealElement`), which passed
 /// no pin, so at the true end it took the pin back (a move with no pin acquires it there). The
 /// classic page's deep link (`goToId`, no pin) did the same from the page it opened. Either way
-/// the next turn carried the row off the top.
+/// the next turn carried the row off the top. On the classic page a second fault came first: the
+/// chain `goToId` opened was kept on the records alone, the live update re-emitted the turn with
+/// its authored folds, and the activity shut over the row (b24 and b25 open at the landing, shut
+/// after the turn, the page not following throughout). With that fixed, the pin is what the
+/// case tells: a deep link with no pin goes red again.
 fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -32962,6 +32966,51 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
     let link = copy_the_last_read_rows_link(tab, surface);
+    // The turn the session writes gives the row room to rise to its landing line, and what is left
+    // over is the view's distance from the new end, which must be past the slack. On the classic
+    // page the row at the end sat at 486px against its line at 120, and a turn of about 450px left
+    // 87px. So its window is made shorter, until the row at the end sits 150px below its line (a
+    // window that already puts it no more than 200px below is left alone). The app shell's row
+    // sits 164px below its line at 83, and its page is left as the case found it: not following
+    // as it unloads, the link's chain opened by the copy's clicks. The sizing's jump to the end
+    // would leave it following, and a page that opens following at a link meets a fault of its
+    // own (the tail placement's scroll event, heard after the link's jump as the reader's, takes
+    // the end back), which is not this case's.
+    let head = last_read_row_head(surface);
+    let mut sizing = Vec::new();
+    for _ in 0..4 {
+        if !matches!(surface, Surface::Classic) {
+            break;
+        }
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the reader at the end, the row's chain open");
+        settle();
+        let at = probe(tab, head);
+        sizing.push(at.clone());
+        let (Some(top), Some(line)) = (at["top"].as_i64(), at["line"].as_i64()) else {
+            panic!("the row's head at the end ({surface:?}): {sizing:?}");
+        };
+        let off = top - line - 150;
+        if off <= 50 {
+            break;
+        }
+        let outer = eval(tab, "outerHeight").as_i64().unwrap_or(900);
+        let want = outer - off;
+        assert!(
+            (450..=1400).contains(&want),
+            "a window whose end has the row 150px below its line ({surface:?}): {want}px, \
+             {sizing:?}"
+        );
+        harness::resize(tab, 1400.0, want as f64);
+        until(
+            tab,
+            &format!("Math.abs(outerHeight - {want}) <= 1"),
+            "the window at the height that puts the row 150px below its line at the end",
+            Duration::from_secs(5),
+            "[outerHeight, innerHeight]",
+        );
+        settle();
+    }
     if load {
         tab.navigate_to("about:blank").unwrap();
         tab.wait_until_navigated().unwrap();
@@ -32996,7 +33045,6 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     settle();
     harness::pause("the landing to settle", Duration::from_millis(800));
     settle();
-    let head = last_read_row_head(surface);
     let at = probe(tab, head);
     assert!(
         at["seen"] == true && at["gap"].as_i64().is_some_and(|g| g <= 2),
@@ -33015,7 +33063,8 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
             && top <= at["top"].as_f64().unwrap_or(f64::NAN) + 1.0
             && after["gap"].as_i64().is_some_and(|g| g > 80),
         "the linked row stays at or below its landing line as the session writes on below it, and \
-         the view does not follow the turn ({surface:?}, load {load}): landed {at}, after {after}"
+         the view does not follow the turn ({surface:?}, load {load}): landed {at}, after {after}, \
+         sizing {sizing:?}"
     );
 }
 
@@ -33159,9 +33208,46 @@ fn scenario_a_turn_click_at_the_end_of_a_live_session(
          ({card:?}), rested {rested}, after {after} ({card_after:?})"
     );
 
-    // The bar at the end names the last turn, now one more; its landing is the true end.
-    to_the_end();
+    // The bar at the end names the last turn, now one more; its landing is the true end. That
+    // turn is the one the session wrote above, and the window was sized for the turn before it:
+    // under the classic page's landing line (120px, the app shell's is 52) the turn ran 34px past
+    // the window's foot, so its landing was short of the end, and only the pin a click used to
+    // keep took the view on to the end. So the window is made taller where it needs to be, by
+    // the same reading as above, until the turn's header sits at the end 40px below its landing
+    // line: a landing there cannot leave the end, and the press lands the turn at the true end
+    // by geometry. A window that already gives that is left alone. The bar names the last turn
+    // at the end wherever its header is (the classic page's end rule, #89).
     let latest = i64::from(fx.turns) + 1;
+    for _ in 0..4 {
+        to_the_end();
+        let rest = resting(tab, surface);
+        let card = turn_header_top(tab, surface, latest);
+        sizing.push(serde_json::json!({ "rest": rest, "card": card, "latest": latest }));
+        let (Some(card), Some(landing)) = (card, rest["landing"].as_i64()) else {
+            panic!("turn {latest}'s header, mounted at the end ({surface:?}): {sizing:?}");
+        };
+        let off = landing + 40 - card;
+        if off <= 4 {
+            break;
+        }
+        let outer = eval(tab, "outerHeight").as_i64().unwrap_or(900);
+        let want = outer + off;
+        assert!(
+            (450..=1400).contains(&want),
+            "a window whose landing of turn {latest} is the true end ({surface:?}): {want}px, \
+             {sizing:?}"
+        );
+        harness::resize(tab, 1400.0, want as f64);
+        until(
+            tab,
+            &format!("Math.abs(outerHeight - {want}) <= 1"),
+            "the window at the height that puts the last turn's landing at the true end",
+            Duration::from_secs(5),
+            "[outerHeight, innerHeight]",
+        );
+        settle();
+    }
+    to_the_end();
     let named = harness::sticky_turn(tab, surface).map(|b| b.0);
     assert_eq!(
         named,
@@ -33175,7 +33261,8 @@ fn scenario_a_turn_click_at_the_end_of_a_live_session(
     let pressed = resting(tab, surface);
     assert!(
         pressed["gap"].as_i64().is_some_and(|g| g <= 2),
-        "the premise: the press on the bar lands the last turn at the true end ({surface:?}): {pressed}"
+        "the premise: the press on the bar lands the last turn at the true end ({surface:?}): \
+         {pressed}, sizing {sizing:?}"
     );
     grow_by_a_turn(tab, surface, fx, 1);
     assert!(
