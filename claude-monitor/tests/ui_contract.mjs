@@ -5446,7 +5446,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(classic, /goToId\(id, "acquire"\);/, "…on the classic page too");
   // A search's or a filter's step keeps the pin nowhere (#s762): kept at the end of a live session,
   // the next turn carried the hit the reader asked for off the top.
-  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \|\| reveal === "top" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762), and so does the control to the top (#s967)");
+  assert.match(viewSrc, /const landed = viewport\.jumpToRecord\(recordIndex, reveal, reveal === "search" \|\| reveal === "filter" \|\| reveal === "top" \|\| reveal === "failure" \? "drop" : undefined\);/, "a search's or a filter's step drops the follow pin wherever it lands (#s762), and so do the control to the top (#s967) and a press on a count of failed calls (#s1054)");
   // The control to the top (#s967, the owner's decision s969) is a commanded jump to the first record
   // at the very top, the follow pin dropped, never a scroll the follow rule would heal.
   assert.match(viewSrc, /function goToTop\(\) \{\n\s*if \(recordState\.units\.length\) jumpOrFetch\(recordState\.units\[0\]\.from, "top"\);\n\}/, "the session menu's row to the top goes through jumpOrFetch, held behind a head still loading (#s967)");
@@ -7688,6 +7688,10 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /if \(unit\.type !== "process" \|\| !unit\.views\?\.length \|\| placeholderUnit\(unit\)\) continue;/, "a turn still on its way carries no mark");
   // (4) A landed call shows its whole output: its own caps are pressed, never a nested call's.
   assert.match(landing, /row\?\.querySelectorAll\("\[data-cap-more\]"\)\.forEach\(more => \{ if \(more\.closest\("\[data-record-id\]"\) === row\) more\.click\(\); \}\);/, "the rows behind its own \"N more lines\" show");
+  // (6) A landed call is where the page stays: the press drops the follow pin, and so does the
+  // reveal below the section's head, which would take it back at the true end. Kept within 80px of
+  // the end, the next measure took the view back to the end, the call under its section's head.
+  assert.match(landing, /revealElement\(row, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "failure"\) \?\? viewport\.landing, pin: "drop" \}\);/, "the reveal below the section's head drops the follow pin too");
   // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space.
   assert.match(badge, /<span class="failcount" role="button" tabindex="0" data-fail-jump=/, "the run's count takes focus");
   assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");

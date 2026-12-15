@@ -1671,7 +1671,8 @@ function landOnHash() {
  *  since), and else the first, wrapping. As a link to a call does (`landOnHash`): the folds above it
  *  open, its own body opens to show what failed, with the rows behind its own "N more lines" (an
  *  error is often an output's last line), the section's "Show N more" lifts, and the row is brought
- *  below the section's head and flashed. The cursor moves once the call has landed, so a press that
+ *  below the section's head and flashed. The page stops following the end there, as at a search's
+ *  step (`jumpToRecord`), so the call stays where it landed. The cursor moves once the call has landed, so a press that
  *  cannot land spends no step. Every id is a record the page holds: the counts are read off the
  *  records drawn, and the Turns pane counts no turn still on its way (`placeholderUnit`). */
 let failCursor = null;
@@ -1692,7 +1693,9 @@ function landOnFailure(ids) {
   // a small one open (`bindComponentEvents`), as the reader's own press would.
   row?.querySelectorAll("[data-cap-more]").forEach(more => { if (more.closest("[data-record-id]") === row) more.click(); });
   if (chain.length > 1 && row) {
-    revealElement(row, { top: viewport.groupLanding(unitAt(index), index, "failure") ?? viewport.landing });
+    // The pin stays dropped (`jumpToRecord`): a reveal decides it again, and at the true end (a
+    // call the session ends right after) it would take it back.
+    revealElement(row, { top: viewport.groupLanding(unitAt(index), index, "failure") ?? viewport.landing, pin: "drop" });
     row.closest(".renderer-turn")?.classList.add("source-flash");
   }
   return true;
@@ -5053,10 +5056,13 @@ function letGoOfTheTurn() {
  *  A search's or a filter's step drops the follow pin wherever it lands (#s762, `pin: "drop"`, as
  *  its refining landing does in `landOnCurrentMark`): the reader asked for that hit, and kept at
  *  the end of a live session the pin let the next turn carry it off the top. So does the move to
- *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end. */
+ *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end,
+ *  and a press on a count of failed calls (#s1054, `landOnFailure`): from a reader at the end, a
+ *  call landed within the hold slack of it (80px) kept the pin, and the next measure took the view
+ *  back to the end, the call under its section's head stuck at the top. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" || reveal === "failure" ? "drop" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }
