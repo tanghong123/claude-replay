@@ -741,6 +741,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .transcript{--turn-band:31px}
 .turn-stickybar{height:var(--turn-band)}
 #sessionView .process-surface-headbar{top:var(--turn-band)}
+/* #s1067: the padding above counts the bar alone, so a control Tab reached just below a stuck head
+   was in sight by it and stayed under the head. A control inside a section asks for the head's
+   height of room above it too (40px at a desk, its padding and one line; less on a phone, where the
+   padding is 12px and no bar is drawn), so the browser brings it out from under the head. Only for
+   a focus the keys made (`:focus-visible`), and never in the head itself, which sticks. */
+#sessionView .process-surface :focus-visible:not(.process-surface-headbar *){scroll-margin-top:44px}
 /* #s488: a mouse's press in the transcript focuses the box itself (`tabindex=-1`, session-view.js), so
    the page's keys scroll it whatever the growth redraws. It is never in the Tab order, and a ring
    round the whole session after a click (or after a key, where Chrome turns a mouse's focus visible)

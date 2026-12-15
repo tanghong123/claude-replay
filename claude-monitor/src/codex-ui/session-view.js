@@ -736,12 +736,15 @@ bindComponentEvents(transcript, recordState, {
 });
 // #s1054: a count of failed calls drawn inside a button (a run's head, a turn's row in the Turns
 // pane) is a span with a button's role, in the Tab order; Enter or Space presses it as they press a
-// button, before the page's keys see them. Everywhere it is drawn, so on the document.
+// button, before the page's keys see them. Everywhere it is drawn, so on the document. The other
+// listeners on the document don't hear it either (#s1067): the Turns pane's `readerMoves` counts
+// Space among the keys that scroll a list, and turned the pane's following off after the press
+// had landed the call.
 document.addEventListener("keydown", event => {
   const count = event.target?.closest?.('[data-fail-jump][role="button"]');
   if (!count || (event.key !== "Enter" && event.key !== " ") || event.isComposing) return;
   event.preventDefault();
-  event.stopPropagation();
+  event.stopImmediatePropagation();
   count.click();
 }, { capture: true, signal });
 
