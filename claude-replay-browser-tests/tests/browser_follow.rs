@@ -39673,3 +39673,122 @@ fn a_phone_search_puts_a_card_head_back_after_the_window_widened() {
          widened, is cleared"
     );
 }
+
+/// #s1073 round 2: a place the reader set stays theirs after the window widens. The search scrolls
+/// the output to a hit at its line's end, the reader drags it back to 20, and the window widens:
+/// where the search left it no longer fits the line, while 20 still does. The check for the
+/// browser's lowering asked only whether the search's offset still fit, so every later scroll event
+/// on the block was taken for the browser's: the write that puts a block drawn anew back at the
+/// reader's place lost that place, and so did a drag after the widening. Either way the block was
+/// sent back to its start once the query was cleared, or moved to its hit again when the turn grew.
+fn sideways_place_kept_through_a_widening(
+    tab: &headless_chrome::Tab,
+    transcript: &std::path::Path,
+    drag: Option<i64>,
+) {
+    open_every_fold(tab);
+    let output = || sideways_left(tab, "pre", "quokka");
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }); return !!p && p.scrollLeft > 0; })()",
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = output();
+    let to_reader = |left: i64| {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){{ return /quokka/.test(p.textContent); }}); p.scrollLeft = {left}; return 1; }})()"),
+        );
+        harness::pause("the reader's scroll to land", Duration::from_millis(300));
+    };
+    to_reader(20);
+    assert_eq!(output(), 20, "the reader scrolled the output back");
+    history_mark(tab);
+    harness::phone(tab, 430, 844);
+    until_remeasured(tab, "the wider window to draw the window again");
+    let end = harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return p ? p.scrollWidth - p.clientWidth : -1; })()",
+    )
+    .as_i64()
+    .unwrap_or(-1);
+    assert!(
+        searched > end + 1 && end > 30,
+        "the widening leaves where the search left the output past its line's end ({searched} past \
+         {end}), and the reader's place inside it"
+    );
+    assert_eq!(output(), 20, "the widening leaves the reader's place alone");
+    let want = match drag {
+        Some(left) => {
+            to_reader(left);
+            assert_eq!(
+                output(),
+                left,
+                "the reader dragged the output after the widening"
+            );
+            left
+        }
+        None => 20,
+    };
+    harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__beforeGrowth = true; return 1; })()",
+    );
+    harness::append(
+        transcript,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1073_widened",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1073_widened",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; })()",
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    assert_eq!(
+        output(),
+        want,
+        "a block drawn anew after a widening is put back where the reader left it, not moved to its \
+         hit"
+    );
+    type_search(tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        output(),
+        want,
+        "once the query is cleared, a block the reader moved stays where they left it, after a \
+         widening too"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_the_reader_set_through_a_widening_and_a_new_element() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3472, "sideways-widened-place", true, false);
+    sideways_place_kept_through_a_widening(&tab, &path, None);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3473, "sideways-widened-drag", true, false);
+    sideways_place_kept_through_a_widening(&tab, &path, Some(30));
+}
