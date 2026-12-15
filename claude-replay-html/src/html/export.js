@@ -3173,7 +3173,12 @@
     // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
     // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
     band = band || visibleBand();
-    withChain(records[ti], id, function (n) { if (isFoldRec(n)) n.open = 1; });
+    withChain(records[ti], id, function (n) { if (isFoldRec(n)) { n.open = 1; if (n.id) userFolds[n.id] = 1; } });
+    // The chain it opens is kept as the reader's own (`userFolds`, #61), as the app shell keeps what
+    // a jump opens in its view's folds (`revealNavigationContext`) (#s1075). On the record alone it
+    // lasted only until a live update re-emitted the turn with its authored state: a link to a Read
+    // inside an activity at the end of a live session landed open, and the next turn shut the
+    // activity over it, the row gone from under the landing.
     // One transaction (framework §4.10): the record at GOTO_Y with its opened chain re-rendered
     // (`dirtyFrom`), the window around it, the landing held through the measure that replaces
     // the estimates above it and through whatever settles after — until the reader moves. The
@@ -4308,9 +4313,14 @@
   }
   // A click on a turn in the sidebar or on the bar: the jump any click makes, and then the turn is
   // the one the bar names and a step counts from, as a step's own landing is (#s487). A compaction
-  // in the sidebar is no turn, so its click only ends the memory.
+  // in the sidebar is no turn, so its click only ends the memory (here: `goToId` keeps it for an
+  // "acquire" move, which a step's own landing sets again). Following is decided as a step decides
+  // it (#s1075, #s502): kept only where the click lands at the end. Within the hold slack short of
+  // it the pin let the next turn of a live session take the reader back to the end; a click that
+  // lands the last turn at the end is the reader going to the latest turn, and goes on following.
   function goToTurn(id) {
-    goToId(id);
+    stepLanded = null;
+    goToId(id, "acquire");
     holdTurn(id);
   }
   // The turn `id` opens, now where the move put its header, becomes the bar's (`landedTurn`). A
@@ -4473,8 +4483,10 @@
   if (location.hash) {
     var hid = location.hash.slice(1);
     // A deep link lands mid-history and stays there, so the offer has to be painted for it —
-    // no scroll follows to trigger the handler above.
-    setTimeout(function () { goToId(hid); paintBadge(); }, 150);
+    // no scroll follows to trigger the handler above. It never takes the follow pin, the true end
+    // included (#s1075, as the app shell's `landOnHash`): a link to a record the session ends right
+    // after acquired it there, and the next turn of a live session carried the record off the top.
+    setTimeout(function () { goToId(hid, "drop"); paintBadge(); }, 150);
   } else {
     // A live page OWNS its landing position (the tail) — stop the browser's async
     // scroll restoration from yanking the view to a stale offset seconds later (#89).

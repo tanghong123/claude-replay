@@ -1660,7 +1660,10 @@ function landOnHash() {
     // Where a jump lands a record (#s988): below the turn bar (`landing`), and inside a process below
     // the group's own head (`groupLanding`), which sticks at the top while a record inside it is
     // landed. At a fixed 18px the row's head sat under the turn bar, held there until the reader moved.
-    revealElement(nested, { top: viewport.groupLanding(unitAt(index), index, "hash") ?? viewport.landing });
+    // The pin stays dropped (`jumpToRecord`), as `landOnFailure`'s reveal keeps it (#s1075): with no
+    // pin a reveal at the true end (a row the session ends right after) took it back, and the next
+    // turn of a live session carried the row off the top.
+    revealElement(nested, { top: viewport.groupLanding(unitAt(index), index, "hash") ?? viewport.landing, pin: "drop" });
     nested.closest(".renderer-turn")?.classList.add("source-flash");
   }
   return true;
@@ -5129,12 +5132,18 @@ function letGoOfTheTurn() {
  *  call landed within the hold slack of it (80px) kept the pin, and the next measure took the view
  *  back to the end, the call under its section's head stuck at the top. So do a link to a record
  *  (`landOnHash`), the Tasks pane's jump and the Agents pane's jump (#s1070): each opens the row it
- *  lands (`revealNavigationContext`), and each was taken back to the end the same way. The list is
- *  written in the call, not held in a constant of the view's: a const below a function the mount
- *  may call first is in its temporal dead zone. */
+ *  lands (`revealNavigationContext`), and each was taken back to the end the same way. So does the
+ *  preview pane's jump to where an artifact was published (#s1075): landed at the true end of a
+ *  live session it kept the pin, and the next turn carried the call off the top. A click on a turn
+ *  (the Turns pane, the turn bar, a held turn jump; `reveal` "turn") keeps the pin only at the true
+ *  end, as a turn step does (`pin: "acquire"`, #s502): within the hold slack short of it the pin
+ *  let the next measure or turn take the reader back to the end, while a click that lands the last
+ *  turn at the end is the reader going to the latest turn, and the page goes on following it. Every
+ *  kind passed here is one or the other. The list is written in the call, not held in a constant of
+ *  the view's: a const below a function the mount may call first is in its temporal dead zone. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, ["search", "filter", "top", "failure", "hash", "task", "agent"].includes(reveal) ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, ["search", "filter", "top", "failure", "hash", "task", "agent", "artifact"].includes(reveal) ? "drop" : reveal === "turn" ? "acquire" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }
