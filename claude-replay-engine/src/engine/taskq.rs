@@ -35,7 +35,7 @@
 //!
 //! Wired for Claude Code (and so QoderWork, which delegates to that family) and for Codex.
 
-use crate::engine::tasks::{TaskItem, TaskList, TaskOp};
+use crate::engine::tasks::{LostCall, TaskItem, TaskList, TaskOp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -145,7 +145,8 @@ struct TaskqCall {
     active_form: String,
     /// `update --status <s>`; empty for the verbs that imply their own.
     status: String,
-    /// `--dry-run`: taskq says what it would do and prints no record (#s1053).
+    /// `--dry-run`, `--help` or `-h`: taskq says what it would do, or how, changes nothing and
+    /// prints no record (#s1053, #s1051).
     dry_run: bool,
 }
 
@@ -238,15 +239,24 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
         };
         i += 1;
         // Every verb but `create` takes the id positionally, before its flags. An id the shell
-        // supplied (`taskq done "$T"`) names no task this transcript can see.
-        if call.verb != "create" && i < words.len() && !words[i].text.starts_with("--") {
+        // supplied (`taskq done "$T"`) names no task this transcript can see, and no task id
+        // starts with a dash: `taskq claim -h` asked for help, and once stood up a row named
+        // `-h` (#s1051).
+        if call.verb != "create" && i < words.len() && !words[i].text.starts_with('-') {
             if !words[i].expanded {
                 call.task = words[i].text.clone();
             }
             i += 1;
         }
-        while i < words.len() && (words[i].text.starts_with("--") || words[i].text == "-m") {
+        while i < words.len()
+            && (words[i].text.starts_with("--") || matches!(words[i].text.as_str(), "-m" | "-h"))
+        {
             let flag = words[i].text.as_str();
+            if matches!(flag, "-h" | "--help") {
+                call.dry_run = true;
+                i += 1;
+                continue;
+            }
             // `stop`'s directions take no value; `--retire` closes a lock as cancelled.
             if matches!(flag, "--cancel" | "--release" | "--retire") {
                 call.status = if flag == "--release" {
@@ -432,9 +442,21 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
             tool_use_id: call_id.to_string(),
             anon,
             tasks,
+            at: None,
+            background: ends_in_background(cmd),
         });
     }
     out
+}
+
+/// Whether the command line ends by sending its last job to the background (`… &`), whose
+/// `taskq` calls then print their records after the call's result came back (#s1051 round 4).
+/// The whole line is read, not the job the `taskq` call is in: a line that runs `taskq` in the
+/// foreground and then backgrounds something else reads as background too, which lets its lost
+/// call take a record made after it, as every lost call could before.
+fn ends_in_background(cmd: &str) -> bool {
+    let line = cmd.trim_end();
+    line.ends_with('&') && !line.ends_with("&&")
 }
 
 /// Task ops carried by a shell tool's RESULT, from `taskq` records.
@@ -522,17 +544,6 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         let Ok(rec) = serde_json::from_str::<Value>(rest.trim()) else {
             continue; // a mangled or truncated line is skipped, never guessed at
         };
-        let str_of = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-        // The record id namespaces the synthetic `tool_use_id` below, so a create always
-        // pairs with its OWN resolve. A record without one is not trusted.
-        let rid = str_of("rid");
-        if rid.is_empty() {
-            continue;
-        }
-        let task = str_of("task");
-        if task.is_empty() {
-            continue; // nothing to address
-        }
         // A record counts toward what the result held, an echo included: the fold sets them
         // against the tasks the call named (#s1053). Only the ops a counted verb prints count
         // (#s1064; taskq 0.83.5's `build_records` calls): `create` and `update` print their
@@ -543,8 +554,8 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         // it says nothing of a mutation beside it whose record went to `/dev/null`. An op taskq
         // adds later reads as unheard, which costs one journal read; reading it as heard would
         // lose the mutation.
-        if matches!(
-            str_of("op"),
+        let counted = matches!(
+            rec.get("op").and_then(Value::as_str).unwrap_or_default(),
             "create"
                 | "update"
                 | "claim"
@@ -555,101 +566,10 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
                 | "release"
                 | "retire"
                 | "cancel"
-        ) {
-            heard.push(task_key(task));
-        }
-        // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
-        let to = |field: &str| {
-            rec.pointer(&format!("/changes/{field}/to"))
-                .and_then(|v| v.as_str())
-                .map(String::from)
-        };
-        match str_of("op") {
-            "create" => {
-                // rev 5 publishes the description (and active form) a create was given, the
-                // description cut at 8192 characters rather than the 120 everything else gets
-                // (the active form included). That is
-                // the ONLY copy for text the shell ate before the transcript saw it — a
-                // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
-                // repo queues machine-local, the only copy at all when the transcript is read
-                // anywhere but the machine that owns the checkout.
-                //
-                // The COMMAND still wins when it produced text: it is unbounded and exact,
-                // while this is bounded. The record is the floor, not the authority.
-                // The record ALONE is enough to put the task on the list, correctly titled:
-                // it names its task, unlike a native "Created task #12". Emitted first so a
-                // draft that does exist replaces this stub wholesale (`join` retains the id
-                // out and pushes its own item), and so a create whose draft was lost — an
-                // echoed record, a `--with-history` tail, a command this decoder would not
-                // tokenize — still appears with its subject instead of vanishing.
-                out.push(TaskOp::Update {
-                    task_id: queue_id(task),
-                    status: to("status"),
-                    subject: Some(str_of("subject").to_string()).filter(|s| !s.is_empty()),
-                    description: to("description"),
-                    active_form: to("activeForm"),
-                    add_blocks: Vec::new(),
-                    add_blocked_by: Vec::new(),
-                });
-                // Then resolve the draft the COMMAND emitted, by ordinal within this call
-                // (`taskq_create_ops`) — that draft carries the description whole, where the
-                // shell left it alone.
-                out.push(TaskOp::Resolve {
-                    tool_use_id: format!("taskq:{call_id}#{nth_create}"),
-                    id: Some(queue_id(task)),
-                });
-                nth_create += 1;
-                // After the resolve, so the marks land on the row the draft became.
-                if let Some(op) = lineage(&rec, task) {
-                    out.push(op);
-                }
-            }
-            // Every other state-moving op says where it moved to, so one arm reads them all.
-            "claim" | "done" | "cancel" | "release" | "update" => {
-                let status = to("status");
-                let marks = lineage(&rec, task);
-                let (description, active_form, renamed) =
-                    (to("description"), to("activeForm"), to("subject"));
-                // An edit of the text alone still reaches the panel (#s1053): for
-                // `taskq update 7 --description "$D"` the record has the only copy of the new
-                // text, since the command's value is the shell's. A record that moves neither
-                // the status nor the text gives only the marks it moved (an
-                // `update --follows-up`, #s606).
-                if status.is_none()
-                    && description.is_none()
-                    && active_form.is_none()
-                    && renamed.is_none()
-                {
-                    out.extend(marks);
-                    continue;
-                }
-                // The subject comes from the record's TOP-LEVEL field, which every record
-                // carries, not from `changes.subject.to`, which appears only when the subject
-                // itself was edited. That distinction is load-bearing: an update for a task
-                // this transcript never saw created materializes a stub (#125), and for the
-                // native tools that stub is necessarily titleless — "Updated task #5 status"
-                // says nothing more. A taskq record DOES name its task, so passing the subject
-                // on every state op is what keeps a resumed or mid-session view from rendering
-                // a row with no content.
-                // A rename states its new subject in `changes` as well; either is the subject
-                // the task has after this record.
-                let subject = renamed
-                    .or_else(|| Some(str_of("subject").to_string()).filter(|s| !s.is_empty()));
-                out.push(TaskOp::Update {
-                    task_id: queue_id(task),
-                    status,
-                    subject,
-                    // rev 5: an edit publishes its new text at 8192 characters. Before it, the record
-                    // truncated to 120 and the command was the only full copy. A cut copy
-                    // never replaces the whole text a command gave (the fold's `cut_of`).
-                    description,
-                    active_form,
-                    add_blocks: Vec::new(),
-                    add_blocked_by: Vec::new(),
-                });
-                out.extend(marks);
-            }
-            _ => {}
+        );
+        let task = record_ops(call_id, &rec, &mut nth_create, &mut out);
+        if let Some(task) = task.filter(|_| counted) {
+            heard.push(task_key(&task));
         }
     }
     if !heard.is_empty() {
@@ -659,6 +579,121 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         });
     }
     out
+}
+
+/// One record's ops, onto `out` ([`taskq_ops`] says what each op becomes), and the task it
+/// names; `None` for a record not trusted (no record id) or naming no task, which gives none. A
+/// create resolves the `nth_create` draft of `call_id` and counts it on. The journal replay
+/// ([`recover_from_journal`]) reads its records through here too.
+fn record_ops(
+    call_id: &str,
+    rec: &Value,
+    nth_create: &mut usize,
+    out: &mut Vec<TaskOp>,
+) -> Option<String> {
+    let str_of = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+    // The record id namespaces the synthetic `tool_use_id` below, so a create always pairs with
+    // its OWN resolve. A record without one is not trusted.
+    if str_of("rid").is_empty() {
+        return None;
+    }
+    let task = str_of("task");
+    if task.is_empty() {
+        return None; // nothing to address
+    }
+    // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
+    let to = |field: &str| {
+        rec.pointer(&format!("/changes/{field}/to"))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+    };
+    match str_of("op") {
+        "create" => {
+            // rev 5 publishes the description (and active form) a create was given, the
+            // description cut at 8192 characters rather than the 120 everything else gets
+            // (the active form included). That is the ONLY copy for text the shell ate before the transcript saw it — a
+            // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
+            // repo queues machine-local, the only copy at all when the transcript is read
+            // anywhere but the machine that owns the checkout.
+            //
+            // The COMMAND still wins when it produced text: it is unbounded and exact,
+            // while this is bounded. The record is the floor, not the authority.
+            // The record ALONE is enough to put the task on the list, correctly titled:
+            // it names its task, unlike a native "Created task #12". Emitted first so a
+            // draft that does exist replaces this stub wholesale (`join` retains the id
+            // out and pushes its own item), and so a create whose draft was lost — an
+            // echoed record, a `--with-history` tail, a command this decoder would not
+            // tokenize — still appears with its subject instead of vanishing.
+            out.push(TaskOp::Update {
+                task_id: queue_id(task),
+                status: to("status"),
+                subject: Some(str_of("subject").to_string()).filter(|s| !s.is_empty()),
+                description: to("description"),
+                active_form: to("activeForm"),
+                add_blocks: Vec::new(),
+                add_blocked_by: Vec::new(),
+            });
+            // Then resolve the draft the COMMAND emitted, by ordinal within this call
+            // (`taskq_create_ops`) — that draft carries the description whole, where the
+            // shell left it alone.
+            out.push(TaskOp::Resolve {
+                tool_use_id: format!("taskq:{call_id}#{nth_create}"),
+                id: Some(queue_id(task)),
+            });
+            *nth_create += 1;
+            // After the resolve, so the marks land on the row the draft became.
+            if let Some(op) = lineage(rec, task) {
+                out.push(op);
+            }
+        }
+        // Every other state-moving op says where it moved to, so one arm reads them all.
+        "claim" | "done" | "cancel" | "release" | "update" => {
+            let status = to("status");
+            let marks = lineage(rec, task);
+            let (description, active_form, renamed) =
+                (to("description"), to("activeForm"), to("subject"));
+            // An edit of the text alone still reaches the panel (#s1053): for
+            // `taskq update 7 --description "$D"` the record has the only copy of the new
+            // text, since the command's value is the shell's. A record that moves neither
+            // the status nor the text gives only the marks it moved (an
+            // `update --follows-up`, #s606).
+            if status.is_none()
+                && description.is_none()
+                && active_form.is_none()
+                && renamed.is_none()
+            {
+                out.extend(marks);
+                return Some(task.to_string());
+            }
+            // The subject comes from the record's TOP-LEVEL field, which every record
+            // carries, not from `changes.subject.to`, which appears only when the subject
+            // itself was edited. That distinction is load-bearing: an update for a task
+            // this transcript never saw created materializes a stub (#125), and for the
+            // native tools that stub is necessarily titleless — "Updated task #5 status"
+            // says nothing more. A taskq record DOES name its task, so passing the subject
+            // on every state op is what keeps a resumed or mid-session view from rendering
+            // a row with no content.
+            // A rename states its new subject in `changes` as well; either is the subject
+            // the task has after this record.
+            let subject =
+                renamed.or_else(|| Some(str_of("subject").to_string()).filter(|s| !s.is_empty()));
+            out.push(TaskOp::Update {
+                task_id: queue_id(task),
+                status,
+                subject,
+                // rev 5: an edit publishes its new text at 8192 characters. Before it, the record
+                // truncated to 120 and the command was the only full copy. A cut copy
+                // never replaces the whole text a command gave (the fold's `cut_of`).
+                description,
+                active_form,
+                add_blocks: Vec::new(),
+                add_blocked_by: Vec::new(),
+            });
+            out.extend(marks);
+        }
+        _ => {}
+    }
+    Some(task.to_string())
 }
 
 /// The task's two marks as a record states them (#s606), or `None` when it says nothing of
@@ -696,6 +731,190 @@ fn lineage(rec: &Value, task: &str) -> Option<TaskOp> {
             queue_id(&follows_up)
         },
     })
+}
+
+/// The records `session_id` made, out of a `taskq` journal's text (#s1051): one JSON record a
+/// line, as the queue's `journal.ndjson` and `taskq history --ndjson` both print them, kept when
+/// the record's `session.id` is the session's. A line that is not a record is skipped, never
+/// guessed at. The id is looked for in the line before it is parsed, since a shared journal
+/// holds every agent's records and one session's are a few of them.
+pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
+    if session_id.is_empty() {
+        return Vec::new();
+    }
+    text.lines()
+        .filter(|line| line.contains(session_id))
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter(|rec| rec.pointer("/session/id").and_then(Value::as_str) == Some(session_id))
+        .collect()
+}
+
+/// Put on `list` what the `taskq` calls the transcript lost (`lost`, [`TaskList::unheard`]) did,
+/// out of this session's own records in the queues' journals (#s1051), oldest first.
+///
+/// Each record is placed in the lost call that made it (`placed`), and only those count: a
+/// record no lost call made (a script's, a subagent's, which shares the session id) changes
+/// nothing, so what the panel shows never turns on whether some other call lost its output. The
+/// placed records are replayed into a scratch fold, the same decode a result's records get, and
+/// what that builds is laid over `list` by these rules:
+/// - a task the list lacks is added whole, its status included: a create whose output was piped
+///   away left no row at all;
+/// - a row the list has gets text it lacks;
+/// - and its status moves to a placed record's when that record is the last of the session's to
+///   move the task, and the session's records reached the status the row shows before it: the
+///   transcript heard up to there and lost the rest. A later record of the session stands
+///   instead (heard, the row already shows it; made out of the transcript's sight, it is not
+///   taken). A status the journal never reached stays, since the journal may be older than the
+///   transcript (a box that has not fetched, a transcript copied from elsewhere) and has not
+///   seen it.
+///
+/// The list stays in id order.
+pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[LostCall]) {
+    use crate::engine::tasks::TaskStatus;
+    let mut fold = crate::engine::tasks::TaskFold::default();
+    let mut nth_create = 0usize;
+    // Each task's statuses as the session's records moved it, in order, and whether a lost
+    // call made each.
+    let mut moves: Vec<(String, Vec<(TaskStatus, bool)>)> = Vec::new();
+    for (rec, &placed) in records.iter().zip(&placed(records, lost)) {
+        // No draft is waiting under this call id, so a create's resolve lands nothing and its
+        // record alone stands the row up, as it does for an echoed record.
+        let mut ops = Vec::new();
+        record_ops("journal", rec, &mut nth_create, &mut ops);
+        for op in &ops {
+            if placed {
+                fold.apply(op);
+            }
+            if let TaskOp::Update {
+                task_id,
+                status: Some(s),
+                ..
+            } = op
+            {
+                let step = (TaskStatus::parse(s), placed);
+                match moves.iter_mut().find(|(id, _)| id == task_id) {
+                    Some((_, seen)) => seen.push(step),
+                    None => moves.push((task_id.clone(), vec![step])),
+                }
+            }
+        }
+    }
+    let mut added = false;
+    for found in &fold.snapshot().items {
+        match list.items.iter_mut().find(|t| t.id == found.id) {
+            None => {
+                list.items.push(found.clone());
+                added = true;
+            }
+            Some(row) => {
+                let seen = moves
+                    .iter()
+                    .find(|(id, _)| id == &row.id)
+                    .map(|(_, s)| s.as_slice())
+                    .unwrap_or_default();
+                if let Some(((last, true), before)) = seen.split_last() {
+                    if *last != row.status && before.iter().any(|(s, _)| *s == row.status) {
+                        row.status = *last;
+                    }
+                }
+                for (into, from) in [
+                    (&mut row.subject, &found.subject),
+                    (&mut row.description, &found.description),
+                    (&mut row.active_form, &found.active_form),
+                ] {
+                    if into.is_empty() {
+                        *into = from.clone();
+                    }
+                }
+            }
+        }
+    }
+    if added {
+        list.sort();
+    }
+}
+
+/// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
+/// by task, as the task's design says. A call's records are those made while it ran, from its
+/// start to its result's line, with two seconds spare at either end (a record's time is whole
+/// seconds): for each task it named, and, when it left room for some (creates, id-less claims),
+/// as many records of other tasks as it left room for, the earliest first. A call run in the
+/// background ([`LostCall::background`]) prints its records after its result came back, so a
+/// task it named that has no record while it ran takes the first one after its start; a call run
+/// in the foreground that has none made none (taskq refused it), and takes nothing (round 4). A
+/// call whose lines carry no time takes the last record of each task it named, the one guess open
+/// to it. Nothing else is placed, so a record made after a foreground call (a subagent's, a
+/// script's) never counts as the call's. The op is not read: time and task tell a call's records
+/// from the rest. A task is matched by its number, whichever queue it is in: within one call's
+/// run, two queues' tasks of one number are not told apart.
+fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
+    let task_of = |r: &Value| {
+        r.get("task")
+            .and_then(Value::as_str)
+            .map(task_key)
+            .unwrap_or_default()
+    };
+    let at_of = |r: &Value| {
+        r.get("ts")
+            .and_then(Value::as_str)
+            .and_then(crate::engine::time::epoch_secs)
+    };
+    let during = |call: &LostCall, r: &Value| match (call.called, call.returned, at_of(r)) {
+        (Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
+        _ => false,
+    };
+    let mut out = vec![false; records.len()];
+    // Every call's named tasks first, so a record a call named is never used up as another's
+    // unnamed one.
+    for call in calls {
+        let during = |r: &Value| during(call, r);
+        for task in call.tasks.iter().filter(|t| !t.is_empty()) {
+            let mine: Vec<usize> = (0..records.len())
+                .filter(|&i| task_of(&records[i]) == *task)
+                .collect();
+            let inside: Vec<usize> = mine
+                .iter()
+                .copied()
+                .filter(|&i| during(&records[i]))
+                .collect();
+            if !inside.is_empty() {
+                for i in inside {
+                    out[i] = true;
+                }
+                continue;
+            }
+            let pick = match call.called {
+                Some(from) if call.background => mine
+                    .iter()
+                    .copied()
+                    .find(|&i| at_of(&records[i]).is_some_and(|at| at >= from - 2.0)),
+                Some(_) => None,
+                None => mine.last().copied(),
+            };
+            if let Some(i) = pick {
+                out[i] = true;
+            }
+        }
+    }
+    // Then each call's room for `anon` more (a create, an id-less claim, each made one record),
+    // from the records no call has taken yet, the earliest first: two calls whose runs overlap
+    // (two creates sent together, or two seconds apart) take one record each, not the same one.
+    for call in calls {
+        let free: Vec<usize> = (0..records.len())
+            .filter(|&i| {
+                let task = task_of(&records[i]);
+                !out[i]
+                    && !task.is_empty()
+                    && !call.tasks.contains(&task)
+                    && during(call, &records[i])
+            })
+            .take(call.anon as usize)
+            .collect();
+        for i in free {
+            out[i] = true;
+        }
+    }
+    out
 }
 
 /// The `taskq` QUEUE on disk, for the repository `anchor` sits in — `tasks/*.json` at the git
@@ -775,7 +994,7 @@ pub fn queue_tasks(anchor: &Path) -> Option<TaskList> {
 /// a fixture under it is outside a repository, exactly as it was in the system temp. Without
 /// this, every scratch directory a test builds would sit inside claude-replay and inherit
 /// claude-replay's queue.
-fn git_root(dir: &Path) -> Option<PathBuf> {
+pub fn git_root(dir: &Path) -> Option<PathBuf> {
     let ceilings: Vec<PathBuf> = std::env::var("GIT_CEILING_DIRECTORIES")
         .unwrap_or_default()
         .split(':')
@@ -1809,7 +2028,7 @@ mod tests {
             fold.apply(&op);
         }
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["l1", "l2", "l3", "l4"],
             "the calls whose results came back without their records"
         );
@@ -1819,6 +2038,361 @@ mod tests {
             replay.apply_recorded(&op);
         }
         assert_eq!(replay.snapshot(), fold.snapshot());
+    }
+
+    /// What a lost call's records may do to the rows (#s1051 round 2). One call lost its output:
+    /// it named s20 and s21, and left room for two more records (a create, an id-less claim). A
+    /// row's status moves to a record the call made only when that record is the session's last
+    /// word on the task and the session's records reached the row's status first: s20, whose
+    /// release the transcript lost. Each other row tells this rule from another:
+    /// - s21: the journal never reached the `done` the transcript heard (it may be older than the
+    ///   transcript), so the call's claim does not undo it, as no rule may;
+    /// - s22: the call's id-less claim was undone by a later release no lost call made (a
+    ///   script's): the row keeps the status the transcript heard, where taking the call's last
+    ///   record would show it claimed;
+    /// - s23: no lost call made its records, so they change nothing, where reading every record
+    ///   of the session (round 1) moved it;
+    /// - s24: the call named it and its `done` was lost, but a release long after the call (a
+    ///   script's) is the session's last word, and no lost call made it, so the row keeps what
+    ///   the transcript heard, where a call's named task taken from its start on moved it;
+    /// - s19, the call's create, is added, in id order.
+    #[test]
+    fn a_lost_call_s_record_moves_a_row_only_as_the_session_s_last_word_on_it() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let secs = |s: u32| crate::engine::time::epoch_secs(&t(s));
+        let rec = |rid: &str, s: u32, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": op, "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": to}},
+                "session": {"id": "sess-1"}})
+        };
+        let row = |id: &str, status: crate::engine::tasks::TaskStatus| TaskItem {
+            id: id.into(),
+            subject: "t".into(),
+            status,
+            ..TaskItem::default()
+        };
+        use crate::engine::tasks::TaskStatus::*;
+        let mut list = TaskList {
+            items: vec![
+                row("s20", InProgress),
+                row("s21", Completed),
+                row("s22", Pending),
+                row("s23", InProgress),
+                row("s24", InProgress),
+            ],
+            ..TaskList::default()
+        };
+        let lost = [LostCall {
+            id: "l1".into(),
+            tasks: vec!["20".into(), "21".into(), "24".into()],
+            // Its create (s19) and its id-less claim (s22): a call takes no more unnamed
+            // records than it left room for (round 4).
+            anon: 2,
+            called: secs(5),
+            returned: secs(7),
+            background: false,
+        }];
+        let records = [
+            rec("r1", 1, "create", "s20", "pending"),
+            rec("r2", 2, "claim", "s20", "in_progress"),
+            rec("r3", 6, "release", "s20", "pending"),
+            rec("r4", 1, "create", "s21", "pending"),
+            rec("r5", 6, "claim", "s21", "in_progress"),
+            rec("r6", 1, "create", "s22", "pending"),
+            rec("r7", 6, "claim", "s22", "in_progress"),
+            rec("r8", 30, "release", "s22", "pending"),
+            rec("r9", 2, "claim", "s23", "in_progress"),
+            rec("r10", 20, "release", "s23", "pending"),
+            rec("r11", 6, "create", "s19", "pending"),
+            rec("r12", 2, "claim", "s24", "in_progress"),
+            rec("r13", 6, "done", "s24", "completed"),
+            rec("r14", 40, "release", "s24", "pending"),
+        ];
+        let mut records = records.to_vec();
+        records.sort_by_key(|r| r["ts"].as_str().unwrap_or_default().to_string());
+        recover_from_journal(&mut list, &records, &lost);
+        assert_eq!(
+            list.items
+                .iter()
+                .map(|t| format!("{} {:?}", t.id, t.status))
+                .collect::<Vec<_>>(),
+            [
+                "s19 Pending",
+                "s20 Pending",
+                "s21 Completed",
+                "s22 Pending",
+                "s23 InProgress",
+                "s24 InProgress"
+            ]
+        );
+    }
+
+    /// **#s1051 round 4: a record made after a lost call returned is that call's only when it ran
+    /// in the background.** The session heard s5's create and claim, then ran `taskq done s5` at
+    /// 10:01:00 with its output thrown away; its result came back at 10:01:02 with nothing in it.
+    /// The journal has no `done` from then: taskq refused it, and wrote nothing. Twenty minutes
+    /// later a subagent or a script, under the same session id, ran `taskq done s5`. That record
+    /// is not the lost call's, so the row keeps the claim the transcript heard; taking the first
+    /// record after the call's start moved it to Completed. The same call run in the background
+    /// came back at once and printed its record when it finished, so there the later record is the
+    /// call's.
+    #[test]
+    fn a_record_made_after_a_lost_call_returned_is_its_own_only_when_it_ran_in_the_background() {
+        use crate::engine::tasks::TaskStatus::*;
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, op: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": op, "task": "s5",
+                "subject": "t", "changes": {"status": {"from": null, "to": to}},
+                "session": {"id": "sess-1"}})
+        };
+        let records = [
+            rec("r1", 0, 1, "create", "pending"),
+            rec("r2", 0, 2, "claim", "in_progress"),
+            rec("r3", 21, 0, "done", "completed"),
+        ];
+        let after = |cmd: &str, result: &str| {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", cmd) {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", result, secs(1, 2));
+            let lost = fold.snapshot().unheard.clone();
+            assert_eq!(lost.len(), 1, "{cmd}: {lost:#?}");
+            let mut list = TaskList {
+                items: vec![TaskItem {
+                    id: "s5".into(),
+                    subject: "t".into(),
+                    status: InProgress,
+                    ..TaskItem::default()
+                }],
+                ..TaskList::default()
+            };
+            recover_from_journal(&mut list, &records, &lost);
+            list.items[0].status
+        };
+        assert_eq!(
+            after("taskq done s5 --outcome ok > /dev/null", ""),
+            InProgress,
+            "a refused call run in the foreground made no record; a later one is not its own"
+        );
+        assert_eq!(
+            after(
+                "taskq done s5 --outcome ok",
+                "Command running in background with ID: b7"
+            ),
+            Completed,
+            "a call run in the background printed its record after its result came back"
+        );
+        assert_eq!(
+            after("taskq done s5 --outcome ok > /dev/null &", ""),
+            Completed,
+            "a call its command line sent to the background with `&` did too"
+        );
+    }
+
+    /// A lost call that left room for one record of a task it did not name (a create, an id-less
+    /// claim) takes one, the earliest made while it ran, not every such record in its window
+    /// (#s1051 round 4): a subagent that creates a task in the same seconds, under the same
+    /// session id, keeps its row off the panel.
+    #[test]
+    fn a_lost_call_takes_only_as_many_unnamed_records_as_it_left_room_for() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let rec = |rid: &str, s: u32, task: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": "create", "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": "pending"}},
+                "session": {"id": "sess-1"}})
+        };
+        let lost = [LostCall {
+            id: "l1".into(),
+            anon: 1,
+            called: crate::engine::time::epoch_secs(&t(5)),
+            returned: crate::engine::time::epoch_secs(&t(9)),
+            ..LostCall::default()
+        }];
+        let mut list = TaskList::default();
+        recover_from_journal(
+            &mut list,
+            &[rec("r1", 6, "s30"), rec("r2", 7, "s31")],
+            &lost,
+        );
+        assert_eq!(
+            list.items.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["s30"]
+        );
+    }
+
+    /// Two lost calls whose runs overlap each take a record of their own (#s1051 round 4
+    /// review): two creates sent in one message run side by side, and two sent two seconds apart
+    /// overlap in the two seconds spare at either end. Each left room for one record; taking the
+    /// earliest in the window for both gave them the same one and dropped the other task's row.
+    /// A record a call named is not used up as another's unnamed one.
+    #[test]
+    fn overlapping_lost_calls_each_take_a_record_of_their_own() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let secs = |s: u32| crate::engine::time::epoch_secs(&t(s));
+        let rec = |rid: &str, s: u32, op: &str, task: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": op, "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": "pending"}},
+                "session": {"id": "sess-1"}})
+        };
+        let call = |id: &str, from: u32, to: u32, anon: u32, tasks: &[&str]| LostCall {
+            id: id.into(),
+            tasks: tasks.iter().map(|t| t.to_string()).collect(),
+            anon,
+            called: secs(from),
+            returned: secs(to),
+            ..LostCall::default()
+        };
+        let ids = |lost: &[LostCall], records: &[serde_json::Value]| {
+            let mut list = TaskList::default();
+            recover_from_journal(&mut list, records, lost);
+            list.items.into_iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+        let creates = [rec("r1", 6, "create", "s30"), rec("r2", 7, "create", "s31")];
+        assert_eq!(
+            ids(
+                &[call("a", 5, 8, 1, &[]), call("b", 5, 8, 1, &[])],
+                &creates
+            ),
+            ["s30", "s31"],
+            "two creates sent together"
+        );
+        assert_eq!(
+            ids(
+                &[call("a", 5, 6, 1, &[]), call("b", 7, 8, 1, &[])],
+                &creates
+            ),
+            ["s30", "s31"],
+            "two creates two seconds apart"
+        );
+        let mixed = [rec("r1", 6, "claim", "s5"), rec("r2", 7, "create", "s31")];
+        assert_eq!(
+            ids(
+                &[call("a", 5, 8, 1, &[]), call("b", 5, 8, 0, &["5"])],
+                &mixed
+            ),
+            ["s5", "s31"],
+            "a create beside a call that named s5 takes its own record, not s5's"
+        );
+    }
+
+    /// A call for taskq's help changes nothing, so it names no task and expects no record.
+    /// Measured on a real session (2026-12-14, #s1051): `taskq claim -h` put a row named `-h`
+    /// on the panel, in progress, and named the call lost.
+    #[test]
+    fn a_help_call_names_no_task_and_expects_no_record() {
+        for cmd in [
+            "taskq claim -h",
+            "taskq done s5 --help",
+            "taskq done s5 -h",
+            "taskq create -h",
+        ] {
+            assert_eq!(taskq_create_ops("h1", cmd), Vec::new(), "{cmd}");
+        }
+    }
+
+    /// A journal's records for one session put back what its transcript lost (#s1051). A
+    /// create piped away comes back whole, status and description included; a row the
+    /// transcript heard only gets text it lacked, and keeps the status it heard, though the
+    /// journal's last record for it is older; another session's records, and lines that are
+    /// not records, are left alone. The lost call ran while every record here was made.
+    #[test]
+    fn a_lost_record_comes_back_from_the_journal_without_moving_a_heard_status() {
+        let rec = |rid: &str, session: &str, op: &str, task: &str, subject: &str, changes: &str| {
+            format!(
+                "{{\"rid\":\"{rid}\",\"ts\":\"2026-12-14T10:00:0{}Z\",\"op\":\"{op}\",\
+                 \"task\":\"{task}\",\"subject\":\"{subject}\",\"changes\":{{{changes}}},\
+                 \"session\":{{\"id\":\"{session}\",\"name\":\"di-replay\"}}}}",
+                &rid[1..]
+            )
+        };
+        let journal = [
+            rec(
+                "r1",
+                "sess-1",
+                "create",
+                "s7",
+                "Heard",
+                "\"status\":{\"from\":null,\"to\":\"pending\"},\
+                 \"description\":{\"from\":null,\"to\":\"the brief\"}",
+            ),
+            rec(
+                "r2",
+                "sess-1",
+                "claim",
+                "s7",
+                "Heard",
+                "\"status\":{\"from\":\"pending\",\"to\":\"in_progress\"}",
+            ),
+            "not a record".to_string(),
+            rec(
+                "r3",
+                "sess-1",
+                "create",
+                "s8",
+                "Lost",
+                "\"status\":{\"from\":null,\"to\":\"pending\"},\
+                 \"description\":{\"from\":null,\"to\":\"Intro: the real brief\"}",
+            ),
+            rec(
+                "r4",
+                "sess-2",
+                "create",
+                "s9",
+                "Another session's",
+                "\"status\":{\"from\":null,\"to\":\"pending\"}",
+            ),
+            rec(
+                "r5",
+                "sess-1",
+                "done",
+                "s8",
+                "Lost",
+                "\"status\":{\"from\":\"pending\",\"to\":\"completed\"}",
+            ),
+        ]
+        .join("\n");
+        let records = journal_records(&journal, "sess-1");
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| r["rid"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            ["r1", "r2", "r3", "r5"],
+            "this session's records, in the journal's order"
+        );
+
+        // The transcript heard s7's create (without its description) and its `done`.
+        let mut list = TaskList {
+            items: vec![TaskItem {
+                id: "s7".into(),
+                subject: "Heard".into(),
+                status: crate::engine::tasks::TaskStatus::Completed,
+                ..TaskItem::default()
+            }],
+            ..TaskList::default()
+        };
+        let lost = [LostCall {
+            id: "c1".into(),
+            tasks: vec!["8".into()],
+            anon: 1,
+            called: crate::engine::time::epoch_secs("2026-12-14T10:00:01Z"),
+            returned: crate::engine::time::epoch_secs("2026-12-14T10:00:05Z"),
+            background: false,
+        }];
+        recover_from_journal(&mut list, &records, &lost);
+        assert_eq!(
+            list.items
+                .iter()
+                .map(|t| format!("{} {} {:?} {}", t.id, t.subject, t.status, t.description))
+                .collect::<Vec<_>>(),
+            [
+                "s7 Heard Completed the brief",
+                "s8 Lost Completed Intro: the real brief"
+            ]
+        );
     }
 
     /// **#s1053 round 3: an update record that moves one text field alone reaches the panel,
@@ -1929,7 +2503,7 @@ mod tests {
             &log("r2", "s9"),
         );
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["g1", "g2"],
             "the log came back; the mutation's record did not"
         );
@@ -2008,7 +2582,7 @@ mod tests {
             &state("q4", "cancel", "cancelled"),
         );
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["w1", "w2", "w3", "w4"],
             "another command's record came back; the update's did not"
         );

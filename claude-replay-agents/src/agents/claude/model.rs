@@ -21520,7 +21520,7 @@ mod tests {
             ops[0]
         );
         assert!(
-            matches!(ops[1], TaskOp::TaskqExpect { tool_use_id, anon: 1, tasks }
+            matches!(ops[1], TaskOp::TaskqExpect { tool_use_id, anon: 1, tasks, .. }
                 if tool_use_id == "b1" && tasks.is_empty()),
             "{:#?}",
             ops[1]
@@ -21599,7 +21599,14 @@ mod tests {
         acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
             .unwrap();
         let tasks = acc.tasks();
-        assert_eq!(tasks.unheard, ["b2", "b3"], "{tasks:#?}");
+        assert_eq!(tasks.unheard_ids(), ["b2", "b3"], "{tasks:#?}");
+        assert!(
+            tasks
+                .unheard
+                .iter()
+                .all(|c| c.called.is_some() && c.returned.is_some()),
+            "each lost call keeps the times of its call and its result (#s1051): {tasks:#?}"
+        );
         assert_eq!(
             tasks
                 .items

@@ -624,10 +624,16 @@ impl<S: BlockStore> SessionAccumulator<S> {
         // The task op-log (#15) folds HERE, at the accumulator — task state is
         // session state like metrics/meta, not a block, so the block replayer (and
         // its parse_main equivalence oracle) never see it. Tool results feed the
-        // create→id join.
+        // create→id join. A `taskq` call and a result that lost its records take the time of
+        // their line (#s1051), which places a journal record in the call that made it.
+        let mut line_ts = self.replayer.pending_ts();
         for m in &delta {
             match m {
-                Message::TaskOp(op) => self.task_fold.apply(op),
+                Message::LineStart(ts) => line_ts = *ts,
+                Message::TaskOp(op) => match op.at(line_ts) {
+                    Some(stamped) => self.task_fold.apply(&stamped),
+                    None => self.task_fold.apply(op),
+                },
                 Message::ToolResult {
                     tool_use_id,
                     text,
@@ -636,7 +642,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
                 } => {
                     // A refused `TodoWrite` puts back the list it replaced (#s69).
                     self.task_fold.on_tool_outcome(tool_use_id, *is_error);
-                    self.task_fold.on_tool_result(tool_use_id, text);
+                    self.task_fold.on_tool_result_at(tool_use_id, text, line_ts);
                 }
                 _ => {}
             }
