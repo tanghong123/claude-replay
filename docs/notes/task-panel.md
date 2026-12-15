@@ -45,9 +45,14 @@ the monitor's served page) asks it, so the order of the sources below is decided
 
 ## The journal fallback (#s1051)
 
-Agents were told never to pipe a mutation (CLAUDE.md's two taskq habits, which #s1050 drops once
-this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluation on agentdev
-#s1784 chose this reader-side fallback, which changes no taskq contract.
+Agents here were told never to pipe or redirect a mutation, and never to pass `--description "$D"`
+(CLAUDE.md's two taskq habits). Hong asked for the fix to live in the tools; di-agentdev's
+evaluation on agentdev #s1784 chose this reader-side fallback, which changes no taskq contract.
+With it released (v1.664.0), #s1050 dropped both habits from CLAUDE.md: a create piped away and a
+`"Intro: $D"` description come back whole from the journal
+(`a_session_whose_taskq_output_was_piped_away_gets_its_rows_from_the_journals`). What it cannot
+bring back is a record whose journal line carries no `session` (taskq before 2026-10-05) or that
+the box's journals lack.
 
 - **Which records.** The queue's journal keeps every record, and its copy carries `session {id, name,
   link}`. Read are the records whose `session.id` is the transcript's session id

@@ -13,19 +13,6 @@ replaced `BACKLOG.md`, now a pointer). Design docs argue, issues discuss, the qu
 drift. How the queue is driven is a local-agent concern and lives in the machine-level
 `CLAUDE.md`, not here.
 
-**Two habits this repo cares about, because it is the thing that RENDERS the result.**
-Both are unrecoverable after the fact, and both were learned from real damage here:
-
-- **Never pipe or redirect a mutation.** `taskq` prints its `##taskq/v1` record as the last
-  line of stdout, and that record is how the work reaches the task panel of every agent's
-  transcript. `| tail`, `| head`, `> /dev/null` and `2>&1 |` all destroy it. Measured on one
-  session: 17 `done` commands, every one piped, 6 records surviving — and 12 tasks still
-  rendering as pending when the owner looked. v1.128.0 recovers much of it from the command
-  line and from taskq's own prose, but recovery is guesswork where the record was fact.
-- **Pass `--description` as a literal, never `"$D"`.** The shell expands the variable before
-  taskq sees it, so the task file is right and the TRANSCRIPT holds `$D`. Multi-paragraph
-  text in single quotes is fine; a heredoc into a variable is the trap.
-
 ## How this file is kept
 Every session in this repository loads this file on every model call, so it holds only what applies
 everywhere: the rules below, the gates, the release and landing policy, and a map. Each area's detail
