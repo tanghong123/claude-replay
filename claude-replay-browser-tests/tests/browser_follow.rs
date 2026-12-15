@@ -7728,7 +7728,7 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
 fn a_host_hides_the_session_view_and_the_session_list_with_their_hidden_attribute() {
     let _serial = serial();
     let base = base("host-hidden");
-    let monitor = Monitor::spawn(Kind::V1, 3115, &base, None, true);
+    let monitor = Monitor::spawn(Kind::V1, 9425, &base, None, true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     harness::resize(&tab, 1280.0, 800.0);
@@ -13556,7 +13556,7 @@ fn the_app_shell_resizes_the_session_list() {
     let stores = Stores::new(&base);
     let sid = "cccccccc-0000-4000-8000-000000000096".to_string();
     stores.claude_session(&sid, &harness::long_session(10, harness::Shape::default()));
-    let monitor = Monitor::spawn(Kind::V1, 2876, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9402, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -18966,7 +18966,7 @@ fn top_level_card_chips(tab: &headless_chrome::Tab, title: &str) -> String {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
     let _serial = serial();
-    let (m, _b, tab, sids) = top_level_world(3162, "top-level-desktop", None);
+    let (m, _b, tab, sids) = top_level_world(9432, "top-level-desktop", None);
     harness::until(
         &tab,
         "document.querySelectorAll('#navigatorWork .work-task').length === 4",
@@ -19123,7 +19123,7 @@ fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_hides_follow_ups_from_its_tasks_sheet() {
     let _serial = serial();
-    let (m, _b, tab, _sids) = top_level_world(3163, "top-level-phone", Some((440, 956)));
+    let (m, _b, tab, _sids) = top_level_world(9433, "top-level-phone", Some((440, 956)));
     phone_tap(&tab, "#phonePane-tasks");
     let sheet = "!document.getElementById('phonePaneMenu').hidden";
     let rows = "document.querySelectorAll('#phonePaneMenu .work-task').length";
@@ -20843,7 +20843,7 @@ const DRAWER_STATE: &str = "(function(){ var s = document.querySelector('#app > 
 #[ignore]
 fn a_session_list_refresh_that_changes_nothing_keeps_its_rows() {
     let _serial = serial();
-    let (_m, _b, tab) = phone_world(2820, "list-keeps-rows", 390, 844);
+    let (_m, _b, tab) = phone_world(9401, "list-keeps-rows", 390, 844);
     let row = format!(".tree-row.session[data-session=\"{PHONE_OTHER}\"]");
     let mark = "#sidebarMiniAgents [data-mini-agent]";
     let refreshes = "performance.getEntriesByType('resource').filter(function (e) { return /\\/api\\/sessions(\\?|$)/.test(e.name); }).length";
@@ -35419,7 +35419,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
         &harness::long_session(3, harness::Shape::default()),
     );
     // An unpaired monitor.
-    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 3160, &base, Some(&stores), false);
+    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 9430, &base, Some(&stores), false);
     let (_browser, tab) = harness::chrome_tab();
     harness::resize(&tab, 1280.0, 900.0);
     unpaired.pair(&tab);
@@ -35456,7 +35456,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
     // a tailnet name reaches too (`phone.test`, mapped to the loopback by the remote browser).
     let paired = harness::Monitor::spawn_remote_with(
         harness::Kind::V1,
-        3161,
+        9431,
         &base,
         Some(&stores),
         &[("AGENT_MONITOR_TOKEN_ONLY", "0")],
@@ -39161,8 +39161,11 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
 /// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
 /// their blocks stayed at the line's start. Now each hit the search marks is brought into sight
 /// sideways as it is marked, with no Enter and no step: wholly inside every element that clips it.
-/// A card head's command, cut by an ellipsis, is clipped instead while it is scrolled: Chrome and
-/// WebKit paint no glyph past an ellipsis however far its box scrolls. Typing never moves the
+/// A card head's command, cut by an ellipsis, is clipped instead whenever it holds a hit, scrolled
+/// or not (`.renderer-target:has(mark.search-mark)`): Chrome and WebKit paint no glyph past an
+/// ellipsis however far its box scrolls, and a rule of the stylesheet, unlike a class the search
+/// writes, keeps a redrawn unit equal (#s755). So while a hit is in a command already in view the
+/// reader is not shown that the command is cut there. Typing never moves the
 /// transcript up or down. A block moved for a query it no longer matches goes back to its start;
 /// one the reader scrolls back is left where they put it for the rest of that query, through a
 /// redraw of its unit (a width change, as a phone turned or a pane opened beside the session).
@@ -39283,6 +39286,15 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
     // Typed, the query marks and brings its hits into sight sideways; the transcript is not moved
     // up or down (only a step moves it), the marking settled before it is read again.
     let type_and_see = |word: &str, what: &str| {
+        // The premise: a transcript that fits its view cannot move up or down, and would pass.
+        let room = harness::eval(
+            tab,
+            "(function(){ var t = document.querySelector('.transcript'); return t.scrollHeight - t.clientHeight; })()",
+        );
+        assert!(
+            room.as_f64().unwrap_or(0.0) > 1.0,
+            "the transcript is taller than its view, so typing {word:?} could move it (phone {phone}): {room}"
+        );
         let before = offset();
         type_query(word);
         in_sight(word, &format!("{what} (phone {phone})"));
@@ -39385,7 +39397,7 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
     let _serial = serial();
-    let (_m, _b, tab) = sideways_world(3466, "sideways-hits-phone", true);
+    let (_m, _b, tab) = sideways_world(9438, "sideways-hits-phone", true);
     sideways_hits_come_into_sight_as_they_are_marked(&tab, true);
 }
 

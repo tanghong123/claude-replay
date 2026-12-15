@@ -498,6 +498,167 @@ fn no_case_writes_a_monitor_port_into_an_address() {
     );
 }
 
+/// The port keys a test file names, each with its line: the number in port position in the call
+/// shapes the suite uses to ask for a monitor (`Monitor::spawn*(kind, port, …)`,
+/// `open(Surface::…, fx, port)`, `open_page_as(surface, fx, port, …)`, `open_short(fx, port, …)`,
+/// `…_world(port, …)` and `…_world_at(port, …)`) and a case's pair of them, `(port, port)`. Read
+/// with each run of white space as one space, so a call rustfmt split over lines reads as one.
+fn port_keys(text: &str) -> Vec<(u32, usize)> {
+    let mut flat = String::new();
+    let mut line_of = Vec::new();
+    let (mut line, mut gap) = (1, false);
+    for c in text.chars() {
+        if c.is_whitespace() {
+            line += usize::from(c == '\n');
+            gap = true;
+            continue;
+        }
+        if gap && !flat.is_empty() {
+            flat.push(' ');
+            line_of.push(line);
+        }
+        gap = false;
+        flat.push(c);
+        line_of.extend(std::iter::repeat_n(line, c.len_utf8()));
+    }
+    let port = |s: &str| {
+        let s = s.trim();
+        let n = (4..=5).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+        n.then(|| s.parse::<u32>().ok())
+            .flatten()
+            .filter(|p| (2000..=65000).contains(p))
+    };
+    let mut keys = Vec::new();
+    // A call: the argument at `nth` of the call whose name ends where `needle` does.
+    for (needle, nth) in [
+        ("Monitor::spawn", 1),
+        ("open(Surface::", 2),
+        ("open(harness::Surface::", 2),
+        ("open_page_as(", 2),
+        ("open_short(", 1),
+        ("_world(", 0),
+        ("_world_at(", 0),
+    ] {
+        for (at, _) in flat.match_indices(needle) {
+            // The call's parenthesis: the needle's own, or past a `Monitor::spawn`'s suffix
+            // (`_with`, `_at`), which is all lower case and underscores.
+            let open = match needle.find('(') {
+                Some(o) => at + o,
+                None => {
+                    let end = at + needle.len();
+                    let Some(o) = flat[end..].find('(') else {
+                        continue;
+                    };
+                    if !flat[end..end + o]
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b == b'_')
+                    {
+                        continue;
+                    }
+                    end + o
+                }
+            };
+            let args = &flat[open + 1..];
+            let args = &args[..args.find(')').unwrap_or(args.len())];
+            if let Some(p) = args.split(',').nth(nth).and_then(port) {
+                keys.push((p, line_of[open]));
+            }
+        }
+    }
+    // A pair: `(port, port)`.
+    for (at, _) in flat.match_indices('(') {
+        let rest = &flat[at + 1..];
+        let Some(close) = rest.find(')') else {
+            continue;
+        };
+        let mut pair = rest[..close].split(", ");
+        if let (Some(a), Some(b), None) = (pair.next(), pair.next(), pair.next()) {
+            if let (Some(a), Some(b)) = (port(a), port(b)) {
+                keys.push((a, line_of[at]));
+                keys.push((b, line_of[at]));
+            }
+        }
+    }
+    keys
+}
+
+/// #s1074: each case asks for a monitor on a port of its own. The harness serves a case's monitor
+/// on another port when its own is held (#s495), so a shared one fails nothing, but the suite's
+/// binaries run at once on the build box and each port taken twice moves a case off its own. The
+/// scan reads every test file for the port keys `port_keys` reads, and holds them to one site each.
+/// A plain test, not `#[ignore]`d: CI's `cargo test --all` runs it.
+#[test]
+fn no_two_cases_ask_for_the_same_monitor_port() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files: Vec<_> = std::fs::read_dir(&tests)
+        .unwrap()
+        .chain(std::fs::read_dir(tests.join("harness")).unwrap())
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    let mut sites: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap();
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        for (port, line) in port_keys(&text) {
+            sites
+                .entry(port)
+                .or_default()
+                .push(format!("{name}:{line}"));
+        }
+    }
+    // What the scan must find, or it has lost what it reads and holds nothing (543 on 2026-12-15).
+    assert!(
+        sites.len() >= 450,
+        "the scan reads the port keys of the suite's cases, {} found: a call shape it reads has \
+         changed",
+        sites.len()
+    );
+    let shared: Vec<String> = sites
+        .iter()
+        .filter(|(_, at)| at.len() > 1)
+        .map(|(port, at)| format!("{port}: {}", at.join(", ")))
+        .collect();
+    assert!(
+        shared.is_empty(),
+        "two cases ask for the same monitor port; give each a port no other case names:\n{}",
+        shared.join("\n")
+    );
+}
+
+/// The scan's own reading: each call shape gives its port, split over lines as rustfmt writes it,
+/// and what is not in port position gives none. The scan reads this file too, so its sample names
+/// ports no case does (640xx).
+#[test]
+fn the_port_scan_reads_each_call_shape() {
+    let text = "let m = Monitor::spawn(Kind::V1, 64001, &base, Some(&stores), true);\n\
+                let m = Monitor::spawn_with(\n    Kind::V1,\n    64002,\n    &base,\n);\n\
+                let page = open(Surface::AppShell, &fx, 64003);\n\
+                let page = open(harness::Surface::Classic, &fx, 64004);\n\
+                let page = open_page_as(Surface::AppShell, &fx, 64005, \"\", Some((390, 844)), false);\n\
+                let first = open_short(&measured, 64006, phone, 900);\n\
+                let (m, b, t) = phone_world(64007, \"case\");\n\
+                let (m, b, t, p) = phone_world_at(64008, \"case\", 390, 844, \"\");\n\
+                scenario(\"name\", false, (64009, 64010));\n\
+                m.open(&tab, &format!(\"?ui=app&session={sid}\"));\n\
+                harness::resize(&tab, 1280.0, 900.0);\n\
+                let first = open_short(&measured, ports.0, phone, if phone { 402 } else { 900 });\n\
+                harness::pause(\"x\", Duration::from_millis(2000));\n";
+    let ports: Vec<u32> = port_keys(text).into_iter().map(|(p, _)| p).collect();
+    let mut sorted = ports.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, (64001..=64010).collect::<Vec<_>>(), "{ports:?}");
+    assert_eq!(
+        port_keys(text)
+            .into_iter()
+            .find(|(p, _)| *p == 64002)
+            .map(|(_, l)| l),
+        Some(2),
+        "a call split over lines is placed on its own first line"
+    );
+}
+
 /// #s833: the suite runs on Linux (CI's legs and the owner's build box), so a case that branches on
 /// the platform has a macOS half only a Mac checks, and `scripts/browser-mac-only.sh` runs those
 /// there, once a day and for a change to macOS-specific code. The scan reads every test file for a
