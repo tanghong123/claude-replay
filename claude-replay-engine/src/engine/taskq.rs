@@ -2192,6 +2192,87 @@ mod tests {
         );
     }
 
+    /// **#s1076: a create run in the background takes the record it wrote after its result came
+    /// back.** A call run in the background returns at once, and taskq writes its record when it
+    /// finishes. A create names no task, so it has no record of its own task to look for after
+    /// its start, and the room it left for one was read only while it ran: its row never came.
+    /// The same create run in the foreground with nothing made in its run was refused, and takes
+    /// nothing.
+    #[test]
+    fn a_background_create_takes_its_record_made_after_its_result() {
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let records = [
+            serde_json::json!({"rid": "r1", "ts": t(1, 9), "op": "create",
+            "task": "s9", "subject": "Ring the colony",
+            "changes": {"status": {"from": null, "to": "pending"}},
+            "session": {"id": "sess-1"}}),
+        ];
+        let rows = |cmd: &str, result: &str| {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", cmd) {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", result, secs(1, 1));
+            let lost = fold.snapshot().unheard.clone();
+            assert_eq!(lost.len(), 1, "{cmd}: {lost:#?}");
+            let mut list = TaskList::default();
+            recover_from_journal(&mut list, &records, &lost);
+            list.items
+                .iter()
+                .map(|i| format!("{} {}", i.id, i.subject))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("taskq create --subject 'Ring the colony' > /dev/null", ""),
+            Vec::<String>::new(),
+            "a create run in the foreground made nothing while it ran, so it was refused"
+        );
+        assert_eq!(
+            rows(
+                "taskq create --subject 'Ring the colony'",
+                "Command running in background with ID: b9"
+            ),
+            ["s9 Ring the colony"],
+            "a create run in the background wrote its record after its result came back"
+        );
+        assert_eq!(
+            rows(
+                "taskq create --subject 'Ring the colony' > /dev/null & disown",
+                ""
+            ),
+            ["s9 Ring the colony"],
+            "so did one its command line sent to the background"
+        );
+    }
+
+    /// **#s1076: a `taskq` call runs in the background when the job it is in ends with a lone
+    /// `&`**, read job by job, not off the line's last character: `& disown` after it, a group
+    /// sent there whole, a redirect of its output before the `&`. An `&` inside quotes, in a
+    /// redirect (`2>&1`, `&>`) or in `&&` sends nothing there, and neither does another job's.
+    #[test]
+    fn a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there() {
+        for (cmd, background) in [
+            ("taskq done s5 &", true),
+            ("taskq done s5 & disown", true),
+            ("nohup taskq done s5 > /tmp/tq.log 2>&1 &", true),
+            ("taskq done s5 &>/dev/null & disown", true),
+            ("{ taskq claim s5; taskq done s5; } &", true),
+            ("( taskq done s5 ) & sleep 1; echo sent", true),
+            ("cd /w && taskq done s5 &", true),
+            ("taskq done s5 && echo ok", false),
+            ("taskq done s5 2>&1 | tail -1", false),
+            ("taskq done s5 &>/dev/null", false),
+            ("sleep 9 & taskq done s5", false),
+            ("taskq done s5; sleep 9 &", false),
+            ("taskq done s5 --outcome 'cats & dogs'", false),
+            ("echo 'taskq done s5' &", false),
+        ] {
+            assert_eq!(ends_in_background(cmd), background, "{cmd}");
+        }
+    }
+
     /// A lost call that left room for one record of a task it did not name (a create, an id-less
     /// claim) takes one, the earliest made while it ran, not every such record in its window
     /// (#s1051 round 4): a subagent that creates a task in the same seconds, under the same

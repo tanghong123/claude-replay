@@ -21618,6 +21618,69 @@ mod tests {
         );
     }
 
+    /// #s1076: a result whose command the client moved to the background says so beside its
+    /// text, so a lost `taskq` call there is marked as run in the background and a record it
+    /// wrote after its result is its own. Claude Code names the task it moved the command to
+    /// (`backgroundTaskId`), whether the call asked for it, the person moved it, or the client did
+    /// at its time limit or to deliver a message; the Qoder CLI's result is of `kind`
+    /// "backgrounded". Neither need say "Command running in background", which a call that asked
+    /// for the background does. A plain result marks nothing.
+    #[test]
+    fn a_lost_taskq_call_moved_to_the_background_is_marked_so_by_its_result() {
+        let call = |id: &str, ts: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": "taskq done s5 --outcome shipped > /dev/null"}}]}})
+            .to_string()
+        };
+        let result = |id: &str, ts: &str, text: &str, tur: serde_json::Value| {
+            serde_json::json!({"type": "user", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                    "content": text}]}, "toolUseResult": tur})
+            .to_string()
+        };
+        let lines = [
+            call("m1", "2026-12-15T10:00:00Z"),
+            result(
+                "m1",
+                "2026-12-15T10:00:01Z",
+                "Command was moved to the background to deliver a message.",
+                serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+                    "backgroundTaskId": "bq7x2k", "backgroundedToDeliverMessage": true}),
+            ),
+            call("m2", "2026-12-15T10:00:02Z"),
+            result(
+                "m2",
+                "2026-12-15T10:00:03Z",
+                "Command moved to the background (task b925). Output: /tmp/skua/b925.output",
+                serde_json::json!({"kind": "backgrounded", "backgroundReason": "timeout",
+                    "taskId": "b925", "outputFile": "/tmp/skua/b925.output", "stdout": ""}),
+            ),
+            call("m3", "2026-12-15T10:00:04Z"),
+            result(
+                "m3",
+                "2026-12-15T10:00:05Z",
+                "",
+                serde_json::json!({"stdout": "", "stderr": "", "interrupted": false}),
+            ),
+        ];
+        let mut acc =
+            claude_replay_engine::seam::SessionAccumulator::new(&crate::adapters::ClaudeAdapter);
+        let jsonl = lines.join("\n") + "\n";
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(
+            tasks
+                .unheard
+                .iter()
+                .map(|c| format!("{} {}", c.id, c.background))
+                .collect::<Vec<_>>(),
+            ["m1 true", "m2 true", "m3 false"],
+            "{tasks:#?}"
+        );
+    }
+
     /// An `Artifact` publish is lifted out of prose into a fact: the block is labelled by
     /// the ARTIFACT (`🧭 rowt-deck`, not the local `.html` that held its markup), carries the
     /// URL that only the RESULT knew, and drops that result — the rest of it is instructions to
