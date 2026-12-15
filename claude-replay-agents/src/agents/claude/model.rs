@@ -4172,6 +4172,15 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
 /// would show partial counts as whole (a RENDER question for the owner); (2) the key turns up on a
 /// Glob or any other tool's result (`GLOB_SHAPE` would need its own look); (3) it arrives `false`,
 /// which would mean every Grep now carries it.
+///
+/// `truncated` (#s1066, the Qoder CLI, client 1.1.102-hotfix.6): last on every Grep result in its
+/// store, 15 in all, in every mode (13 content, one files_with_matches, one count). 14 are `false`.
+/// The one `true` also carries `appliedLimit` 40, with `numLines` 40 of `totalLines` 59, and its
+/// text states the limit. So it repeats what the card already shows, and the page draws nothing
+/// more for it. It is flat-known already (Glob's cut), so it joins this shape only so that `mode`
+/// stays known beside it. REVISIT if a Grep comes with `truncated: true` and either no
+/// `appliedLimit`, or text that does not say it was cut. Then the card would show partial lines as
+/// whole, which is a RENDER question for the owner.
 const GREP_SHAPE: &[&str] = &[
     "appliedLimit",
     "appliedOffset",
@@ -4184,6 +4193,7 @@ const GREP_SHAPE: &[&str] = &[
     "timedOut",
     "totalFiles",
     "totalLines",
+    "truncated",
 ];
 /// Every key a Glob result was met with (#349, client 2.1.285): the files (`filenames`,
 /// `numFiles`, `truncated` when it listed only the first hundred), `durationMs`, and since 2.1.285
@@ -4719,6 +4729,8 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s367 (client 2.1.318): a Grep stopped at its time limit, which its text states. A generic
     // word (a hook's cancel carries one too, and Bash's `timedOutAfterMs` is another), so known
     // only in Grep's shape; adding it also silences `mode` again, which came back beside it.
+    // #s1066 (the Qoder CLI, client 1.1.102-hotfix.6) added the flat-known `truncated` to the
+    // shape itself, which silences `mode` beside it the same way.
     ("timedOut", GREP_SHAPE),
     // Glob (#349): `totalMatches` is the matching files before the hundred-file cut, which the
     // text states when it cut ("Showing 100 of 348…") and lists when it did not; `countIsComplete`
@@ -6554,7 +6566,8 @@ fn decode_record(
                             msgs.push(Message::TaskOp(op));
                         }
                         // A `taskq create` in a Bash command: the draft, awaiting the id its
-                        // result will announce. Only the command carries the description.
+                        // result will announce. The command carries the description whole; the
+                        // record cuts it at 8192 characters (taskq rev 5; none before).
                         // The decode itself is the engine's (`seam::taskq_create_ops`) —
                         // Claude's part is knowing that the command lives at `input.command`.
                         if name == "Bash" {
@@ -16455,6 +16468,44 @@ mod tests {
             unknown(&serde_json::json!({"timedOut": true, "stdout": "ok"})),
             vec!["timedOut".to_string()],
             "`timedOut` is known only in Grep's shape, never from another tool"
+        );
+    }
+
+    /// #s1066: Grep results as the Qoder CLI writes them (client 1.1.102-hotfix.6), in all three
+    /// modes, each ending with `truncated`. The one met `true` carries `appliedLimit`, which its
+    /// text states.
+    #[test]
+    fn a_grep_result_carrying_truncated_is_known() {
+        let unknown = |v: &Value| -> Vec<String> {
+            unknown_tool_result_keys(v)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        for known in [
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:3:fn main() {}", "numLines": 1, "truncated": false}),
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:1:x\n\n[Showing results with pagination = limit: 40]",
+                "numLines": 40, "totalLines": 59, "appliedLimit": 40, "truncated": true}),
+            serde_json::json!({"mode": "files_with_matches", "filenames": ["a.rs", "b.rs"],
+                "numFiles": 2, "truncated": false}),
+            serde_json::json!({"mode": "count", "numFiles": 2, "filenames": [],
+                "content": "a.rs:3\nb.rs:1", "numMatches": 4, "truncated": false}),
+        ] {
+            assert_eq!(
+                unknown(&known),
+                Vec::<String>::new(),
+                "a Grep carrying `truncated`, known: {known}"
+            );
+        }
+        assert_eq!(
+            unknown(
+                &serde_json::json!({"mode": "count", "numMatches": 4, "truncated": false,
+                "aKeyFromTheFuture": 1})
+            ),
+            vec!["aKeyFromTheFuture".to_string(), "mode".to_string()],
+            "a Grep key nobody has met still brings `mode` back beside `truncated`"
         );
     }
 

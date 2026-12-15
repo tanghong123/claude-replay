@@ -3834,3 +3834,189 @@ fn tail_pulse_reads_a_command_s_note_for_the_model_as_aside() {
         "a scheduled prompt after a command's output is a turn under way"
     );
 }
+
+/// Per-push credit attribution: `MetricsAccumulator::push_credits` and `MetricsEvent::credits`
+/// attribute each credit-billed push to its resolved model (including zero-token turns and
+/// credits-only compactions), preserve `MetricsEvent::id` when credits move without token deltas,
+/// survive cursor resume, and leave non-credit agents untouched. `push_credits` is transient: it
+/// is never written into the accumulator's state, so it needs no `FOLD_VERSION` move of its own.
+#[test]
+fn push_credits_propagates_through_qoder_adapters_and_metrics_fold() {
+    use claude_replay_agents::adapters::QoderAdapter;
+    use claude_replay_agents::{AntigravityAdapter, QoderWorkAdapter};
+    use claude_replay_engine::adapter::TranscriptAdapter;
+    use claude_replay_engine::metrics_fold::{FoldStart, MetricsFold};
+
+    // Both QoderAdapter and QoderWorkAdapter delegate `push_credits` through `Box<dyn MetricsAccumulator>`.
+    let zero_tok_turn: serde_json::Value = serde_json::json!({
+        "type": "assistant",
+        "requestId": "req_q1",
+        "timestamp": "2026-12-14T10:00:00Z",
+        "message": {
+            "id": "msg_q1",
+            "model": "ultimate",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 1.5, "billable": true}
+        }
+    });
+    for adapter in [&QoderAdapter as &dyn TranscriptAdapter, &QoderWorkAdapter] {
+        let mut acc = adapter.metrics_acc();
+        acc.push(&zero_tok_turn);
+        assert_eq!(acc.push_credits(), Some(("ultimate", 1_500_000)));
+        assert!(!acc.state().to_string().contains("push_credits"));
+        acc.push(&serde_json::json!({
+            "type": "user",
+            "timestamp": "2026-12-14T10:00:01Z",
+            "message": {"role": "user", "content": "ok"}
+        }));
+        assert_eq!(acc.push_credits(), None);
+    }
+
+    // End-to-end MetricsFold over a synthetic multi-model Qoder transcript covering:
+    // 1) `auto` zero-token credit turn,
+    // 2) mid-session `runtime-config` switch to `ultimate` renaming `auto`,
+    // 3) non-billable turn (emits no credits),
+    // 4) credits-only compaction (`compactUsage` with no token fields),
+    // 5) malformed line right after a credit push (must not leak stale credits or id).
+    let lines = [
+        r#"{"type":"runtime-config","sessionId":"s1","model":"auto","timestamp":1}"#,
+        r#"{"type":"assistant","requestId":"req_1","timestamp":"2026-12-14T10:00:01Z","message":{"id":"msg_1","model":"auto","usage":{"input_tokens":0,"output_tokens":0,"credits":1.25,"billable":true}}}"#,
+        r#"{"type":"runtime-config","sessionId":"s1","model":"ultimate","timestamp":2}"#,
+        r#"{"type":"assistant","requestId":"req_2","timestamp":"2026-12-14T10:00:02Z","message":{"id":"msg_2","model":"auto","usage":{"input_tokens":0,"output_tokens":0,"credits":2.5,"billable":true}}}"#,
+        r#"{"type":"assistant","requestId":"req_free","timestamp":"2026-12-14T10:00:03Z","message":{"id":"msg_free","model":"ultimate","usage":{"input_tokens":0,"output_tokens":0,"credits":9.0,"billable":false}}}"#,
+        r#"{"type":"system","subtype":"compact_boundary","uuid":"cmp_1","timestamp":"2026-12-14T10:00:04Z","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"credits":0.75,"billable":true}}"#,
+        "not json at all",
+        r#"{"type":"system","subtype":"compact_boundary","uuid":"cmp_meta_only","timestamp":"2026-12-14T10:00:05Z","compactMetadata":{"trigger":"manual","preTokens":500,"postTokens":100}}"#,
+    ];
+    let full = lines.join("\n") + "\n";
+
+    let p = tmp1(&full);
+    let mut fold = MetricsFold::open(&QoderAdapter, &p, None).unwrap();
+    let mut events = Vec::new();
+    while let Some(ev) = fold.next_event().unwrap() {
+        events.push(ev);
+    }
+    let cold_metrics = fold.metrics();
+
+    // Expected events: req_1 (zero tokens, credits), req_2 (zero tokens, credits),
+    // cmp_1 (compaction extra + credits-only compactUsage), cmp_meta_only (extra-only, no credits/id).
+    // req_free moved neither tokens nor extra nor credits; malformed line leaks nothing.
+    assert_eq!(events.len(), 4, "events: {events:?}");
+
+    assert!(events[0].tokens.is_empty());
+    assert_eq!(events[0].credits, Some(("auto".to_string(), 1_250_000)));
+    assert_eq!(events[0].id.as_deref(), Some("msg_1/req_1"));
+    assert_eq!(events[0].extra.get("credits_micro"), Some(&1_250_000));
+
+    assert!(events[1].tokens.is_empty());
+    assert_eq!(events[1].credits, Some(("ultimate".to_string(), 2_500_000)));
+    assert_eq!(events[1].id.as_deref(), Some("msg_2/req_2"));
+    assert_eq!(events[1].extra.get("credits_micro"), Some(&2_500_000));
+
+    assert!(events[2].tokens.is_empty());
+    assert_eq!(events[2].credits, Some(("ultimate".to_string(), 750_000)));
+    assert_eq!(events[2].id.as_deref(), Some("compact:cmp_1"));
+    assert_eq!(events[2].extra.get("credits_micro"), Some(&750_000));
+
+    assert!(events[3].tokens.is_empty());
+    assert_eq!(events[3].credits, None);
+    assert_eq!(events[3].id, None);
+    assert_eq!(events[3].extra.get("compactions"), Some(&1));
+
+    let credit_sum: u64 = events
+        .iter()
+        .filter_map(|e| e.credits.as_ref().map(|(_, c)| *c))
+        .sum();
+    assert_eq!(cold_metrics.extra.get("credits_micro"), Some(&credit_sum));
+    assert_eq!(credit_sum, 4_500_000);
+
+    // Cursor resume at every line boundary produces identical events and metrics.
+    for split in 0..lines.len() {
+        let prefix = lines[..split]
+            .iter()
+            .map(|l| format!("{l}\n"))
+            .collect::<String>();
+        let rp = tmp1(&prefix);
+        let mut seen = Vec::new();
+        let cursor = {
+            let mut run1 = MetricsFold::open(&QoderAdapter, &rp, None).unwrap();
+            while let Some(ev) = run1.next_event().unwrap() {
+                seen.push(ev);
+            }
+            run1.cursor().unwrap()
+        };
+        std::fs::write(&rp, &full).unwrap();
+        let mut run2 = MetricsFold::open(&QoderAdapter, &rp, Some(&cursor)).unwrap();
+        assert_eq!(run2.start(), FoldStart::Resumed, "split {split}");
+        while let Some(ev) = run2.next_event().unwrap() {
+            seen.push(ev);
+        }
+        assert_eq!(seen, events, "split {split} events match cold");
+        assert_eq!(
+            run2.metrics(),
+            cold_metrics,
+            "split {split} metrics match cold"
+        );
+    }
+
+    // Non-credit agents (Claude, Codex, Antigravity) never produce `credits`.
+    let claude_path = tmp1(
+        "{\"type\":\"assistant\",\"requestId\":\"r1\",\"timestamp\":\"2026-12-14T10:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-4-8\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20}}}\n",
+    );
+    let mut cf = MetricsFold::open(&ClaudeAdapter, &claude_path, None).unwrap();
+    let mut saw_claude = false;
+    while let Some(ev) = cf.next_event().unwrap() {
+        saw_claude = true;
+        assert_eq!(ev.credits, None);
+    }
+    assert!(saw_claude);
+
+    let codex_path = tmp1(&(CODEX_CHILD_LINES.join("\n") + "\n"));
+    let mut xf = MetricsFold::open(&CodexAdapter, &codex_path, None).unwrap();
+    let mut saw_codex = false;
+    while let Some(ev) = xf.next_event().unwrap() {
+        saw_codex = true;
+        assert_eq!(ev.credits, None);
+    }
+    assert!(saw_codex);
+
+    let ag_path = tmp1(
+        "{\"step_index\":0,\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"status\":\"DONE\",\"created_at\":\"2026-12-14T10:00:01Z\",\"content\":\"hi\",\"model\":\"gemini-test\",\"input_tokens\":7,\"output_tokens\":3}\n",
+    );
+    let mut af = MetricsFold::open(&AntigravityAdapter, &ag_path, None).unwrap();
+    let mut saw_ag = false;
+    while let Some(ev) = af.next_event().unwrap() {
+        saw_ag = true;
+        assert_eq!(ev.credits, None);
+    }
+    assert!(saw_ag);
+
+    // Consecutive streaming-repeat lines carrying `credits` with zero token growth still emit
+    // `MetricsEvent` with `credits` and preserve `ev.id`.
+    let repeat_lines = [
+        r#"{"type":"assistant","requestId":"req_rep","timestamp":"2026-12-14T10:00:00Z","message":{"id":"msg_rep","model":"ultimate","usage":{"input_tokens":100,"output_tokens":10,"credits":0.5,"billable":true}}}"#,
+        r#"{"type":"assistant","requestId":"req_rep","timestamp":"2026-12-14T10:00:01Z","message":{"id":"msg_rep","model":"ultimate","usage":{"input_tokens":100,"output_tokens":10,"credits":0.75,"billable":true}}}"#,
+    ];
+    let repeat_path = tmp1(&(repeat_lines.join("\n") + "\n"));
+    let mut rf = MetricsFold::open(&QoderAdapter, &repeat_path, None).unwrap();
+    let mut rep_events = Vec::new();
+    while let Some(ev) = rf.next_event().unwrap() {
+        rep_events.push(ev);
+    }
+    assert_eq!(rep_events.len(), 2, "repeat events: {rep_events:?}");
+    assert!(!rep_events[0].tokens.is_empty());
+    assert_eq!(
+        rep_events[0].credits,
+        Some(("ultimate".to_string(), 500_000))
+    );
+    assert_eq!(rep_events[0].id.as_deref(), Some("msg_rep/req_rep"));
+    assert!(
+        rep_events[1].tokens.is_empty(),
+        "repeat with unchanged counts has zero token delta"
+    );
+    assert_eq!(
+        rep_events[1].credits,
+        Some(("ultimate".to_string(), 750_000))
+    );
+    assert_eq!(rep_events[1].id.as_deref(), Some("msg_rep/req_rep"));
+    assert_eq!(rf.metrics().extra.get("credits_micro"), Some(&1_250_000));
+}

@@ -220,7 +220,8 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<String>,
     },
-    /// The tasks the records in a call's RESULT name, by number (#s1053), from
+    /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
+    /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
     /// [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
     /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
     TaskqHeard {
@@ -249,9 +250,9 @@ struct Expecting {
 }
 
 /// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
-/// cuts with `…` at 120 characters, or 8 KB for a description, and a cut copy never replaces
-/// the whole text a command gave. Only those two lengths count, so a real edit that happens to
-/// end in an ellipsis still lands.
+/// cuts with `…` at 120 characters (a subject, an active form), or 8192 for a description,
+/// counting characters, and a cut copy never replaces the whole text a command gave. Only those
+/// two lengths count, so a real edit that happens to end in an ellipsis still lands.
 fn cut_of(new: &str, old: &str) -> bool {
     new.strip_suffix('…').is_some_and(|head| {
         matches!(head.chars().count(), 119 | 8191)
@@ -399,7 +400,10 @@ impl TaskFold {
                 {
                     item.description = s.clone();
                 }
-                if let Some(s) = active_form {
+                if let Some(s) = active_form
+                    .as_ref()
+                    .filter(|s| !cut_of(s, &item.active_form))
+                {
                     item.active_form = s.clone();
                 }
                 for b in add_blocks {
@@ -630,7 +634,8 @@ impl TaskFold {
 
 /// Merge the live on-disk state over the op-log reconstruction: disk wins per task id
 /// (it is the queue's current truth and carries full detail); op-log items fill in for
-/// pruned/gc'd files. The result keeps id order.
+/// pruned/gc'd files. The result keeps id order, and the op-log's
+/// [`unheard`](TaskList::unheard) calls.
 /// **This viewer MIRRORS the agent's task store; it is not the archive of record.**
 ///
 /// Recorded because the tempting fix keeps presenting itself (owner decision, #155). Claude
@@ -649,6 +654,9 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
         return oplog.clone();
     };
     let mut out = disk;
+    // The calls whose `taskq` records were lost are the op-log's alone: no task file names
+    // them (#s1053).
+    out.unheard = oplog.unheard.clone();
     for t in &oplog.items {
         if !out.items.iter().any(|d| d.id == t.id) {
             out.items.push(t.clone());
@@ -663,11 +671,13 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
 /// this never adds a task and never removes one. It fills text the transcript lacks, and it
 /// takes STATUS from disk outright, because the queue is where a task's current state lives.
 ///
-/// Why the transcript has gaps at all: a `taskq` record carries a description only up to 8 KB
-/// (taskq rev 5; none at all before it), a call whose output was piped away left no record,
-/// and a description built in a shell variable, a heredoc or `$(cat …)` was consumed by the
-/// shell before taskq ran, so the command does not have it either. The queue's file has it, and
-/// the journals have a lost record's (`recover_from_journal`, #s1051).
+/// Why the transcript has gaps at all: since taskq rev 5 a create's or an update's record
+/// carries the description, cut at 8192 characters, but a record from before rev 5 carries
+/// none, and a record piped or redirected away never reached the transcript. Then the fold has
+/// only the COMMAND, and a description built in a shell variable, a heredoc or `$(cat …)` was
+/// consumed by the shell before taskq ran. There is nothing to recover from the transcript in
+/// that case; the queue's file has it, where this machine holds the queue, and the journals have
+/// a lost record's (`recover_from_journal`, #s1051).
 ///
 /// Deliberately NOT [`merged`]'s "disk wins, and disk may add". That contract fits a
 /// SESSION-scoped store (`~/.claude/tasks/<session-id>/`), where every file belongs to the
@@ -917,8 +927,9 @@ mod tests {
 
     /// Disk wins per id; op-log items survive for pruned files; order holds.
     /// The repo queue fills GAPS, and nothing else. A `taskq create` whose description was
-    /// built in a shell variable leaves the op-log with a subject and no text; the queue's
-    /// file has the text. Everything else about the row stays the transcript's.
+    /// built in a shell variable, and whose record carries none (one from before taskq rev 5),
+    /// leaves the op-log with a subject and no text; the queue's file has the text. Everything
+    /// else about the row stays the transcript's.
     ///
     /// The subject is the discriminator, not the id: a taskq queue is REPO-scoped, so a bare
     /// numeric id collides across queues and across a session's own native tasks. Each guard
@@ -934,7 +945,8 @@ mod tests {
         };
         let mut list = TaskList {
             items: vec![
-                // The reported case: subject survived, description was eaten by the shell.
+                // The reported case: subject survived, description was eaten by the shell,
+                // and the record (before rev 5) carried none.
                 item("1", "Land the seam move", "", ""),
                 // Half a row: the description survived, the active form did not. Pins
                 // FILL rather than OVERWRITE — the queue supplies the missing half and
@@ -1077,6 +1089,31 @@ mod tests {
         assert_eq!(m.items[0].subject, "from disk (richer)", "disk wins for #3");
         assert_eq!(m.items[0].status, TaskStatus::Completed);
         assert_eq!(m.items[1].id, "7", "op-log fills the pruned file");
+    }
+
+    /// #s1053 round 3: the calls whose `taskq` records were lost are the op-log's alone (no task
+    /// file names them), so a session with native task files keeps them through the merge. The
+    /// panel side (#s1051) reads them from what `merged` returns.
+    #[test]
+    fn merged_keeps_the_calls_whose_records_were_lost() {
+        let mut f = TaskFold::default();
+        f.apply(&TaskOp::TaskqExpect {
+            tool_use_id: "c1".into(),
+            anon: 0,
+            tasks: vec!["5".into()],
+        });
+        f.on_tool_result("c1", "");
+        assert_eq!(f.snapshot().unheard, ["c1"]);
+        let disk = TaskList {
+            items: vec![TaskItem {
+                id: "3".into(),
+                subject: "a native task".into(),
+                ..TaskItem::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(merged(f.snapshot(), Some(disk)).unheard, ["c1"]);
+        assert_eq!(merged(f.snapshot(), None).unheard, ["c1"]);
     }
 
     /// #125: an UPDATE for a task this transcript never created yields a stub whose

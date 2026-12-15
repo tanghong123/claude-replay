@@ -636,10 +636,15 @@ pub const COMPACT_AFTER: usize = 256;
 /// `TaskqUnheard`), so the task list names the calls whose records were lost. A v135 fold shows
 /// `$D` in such a brief, drops a text-only update, and names no lost call.
 ///
-/// v137: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record.
-/// A v136 fold stands up a row named `-h` for `taskq claim -h`, in progress, and names the call
+/// v137: #s1064 — only a record a counted `taskq` verb prints (`create`, `update`, `claim`,
+/// `unwait`, `wait`, `done`, `run`, `release`, `retire`, `cancel`) answers for a call. A v136
+/// fold lets an `evidence`, a `pass`, an `adopt` or an `archive` for the same task clear a
+/// mutation whose record was lost.
+///
+/// v138: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record.
+/// A v137 fold stands up a row named `-h` for `taskq claim -h`, in progress, and names the call
 /// lost.
-pub const FOLD_VERSION: u16 = 137;
+pub const FOLD_VERSION: u16 = 138;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
