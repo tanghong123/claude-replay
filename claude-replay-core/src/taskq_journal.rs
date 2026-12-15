@@ -819,6 +819,137 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// #s1079: a kept journal read stands for a transcript only while it has heard no other
+    /// record cutting a description at 8 KB. Counting the rows that hold a cut kept a stale read
+    /// for up to [`KEEP`] in two ways: a long description replaced by one that differs only past
+    /// the cut (the same cut copy, so the old whole text showed), and the cut moving from one row
+    /// to another (as many rows cut as before, so the new one stayed cut).
+    #[test]
+    fn a_kept_journal_read_is_read_again_when_the_transcript_hears_another_cut_record() {
+        let sid = format!("sess-recut-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-recut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let long = |text: &str| -> String { text.repeat(600).chars().take(8191).collect() };
+        let (head, other) = (long("the brief goes on "), long("another brief runs "));
+        let first = format!("{head} and ends one way");
+        let second = format!("{head} and ends another way");
+        let whole_other = format!("{other} to its own end");
+        let rec = |rid: &str, s: u32, op: &str, task: &str, desc: &str| {
+            serde_json::json!({"rid": rid, "ts": format!("2026-12-14T10:00:{s:02}Z"), "op": op,
+                "task": task, "subject": "Long brief", "tier": "shared",
+                "changes": {"description": {"to": desc}},
+                "session": {"id": sid, "name": "di-replay"}})
+            .to_string()
+        };
+        let (journal, count) = (base.join("shared.ndjson"), base.join("count"));
+        let taskq = stand_in(
+            &base,
+            &format!(
+                "echo x >> '{}'; cat '{}'",
+                count.display(),
+                journal.display()
+            ),
+        );
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let l = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let transcript = base.join(format!("{sid}.jsonl"));
+        let mut lines = vec![l.user("2026-12-14T10:00:00Z", "file the long brief")];
+        let mut journal_lines: Vec<String> = Vec::new();
+        // One call: its command (the text is the shell's), and the record it printed, cut.
+        let mut step = |id: &str, s: u32, cmd: &str, record: String, whole: String| {
+            lines.push(l.call(
+                Some(&format!("2026-12-14T10:00:{:02}Z", s - 1)),
+                id,
+                cmd,
+                false,
+            ));
+            lines.push(l.result(
+                Some(&format!("2026-12-14T10:00:{:02}Z", s + 1)),
+                id,
+                &format!("Task updated\n##taskq/v1 {record}"),
+            ));
+            journal_lines.push(whole);
+            std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+            std::fs::write(&journal, journal_lines.join("\n") + "\n").unwrap();
+        };
+        let rows = || {
+            let session = crate::parse_session_as(Agent::CLAUDE, &transcript).unwrap();
+            crate::discover::session_task_view_with(
+                Agent::CLAUDE,
+                &transcript,
+                &session.tasks,
+                Some(&taskq),
+            )
+            .items
+            .iter()
+            .map(|t| (t.id.clone(), t.description.clone()))
+            .collect::<Vec<_>>()
+        };
+        let cut = |text: &str| format!("{text}…");
+        let create = "taskq create --subject 'Long brief' --description \"$D\"";
+        step(
+            "c1",
+            3,
+            create,
+            rec("w1", 3, "create", "s40", &cut(&head)),
+            rec("w1", 3, "create", "s40", &first),
+        );
+        assert_eq!(rows(), [("s40".to_string(), first.clone())]);
+        assert_eq!(reads(), 1);
+        // The description replaced by one that differs only past the cut.
+        step(
+            "c2",
+            6,
+            "taskq update s40 --description \"$D\"",
+            rec("w2", 6, "update", "s40", &cut(&head)),
+            rec("w2", 6, "update", "s40", &second),
+        );
+        assert_eq!(
+            rows(),
+            [("s40".to_string(), second.clone())],
+            "the new whole text, not the kept read's"
+        );
+        assert_eq!(reads(), 2, "another cut record heard: read again");
+        // The cut moves to another row: s40 is short now, and s41 holds a cut.
+        step(
+            "c3",
+            9,
+            "taskq update s40 --description 'now short'",
+            rec("w3", 9, "update", "s40", "now short"),
+            rec("w3", 9, "update", "s40", "now short"),
+        );
+        step(
+            "c4",
+            12,
+            create,
+            rec("w4", 12, "create", "s41", &cut(&other)),
+            rec("w4", 12, "create", "s41", &whole_other),
+        );
+        assert_eq!(
+            rows(),
+            [
+                ("s40".to_string(), "now short".to_string()),
+                ("s41".to_string(), whole_other.clone()),
+            ],
+            "the row the cut moved to takes its whole text"
+        );
+        assert_eq!(reads(), 3);
+        assert_eq!(rows()[1].1, whole_other);
+        assert_eq!(reads(), 3, "and the next view keeps that read");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// #s1058: a record a transcript heard carries a description past 8 KB cut, at 8191
     /// characters and an ellipsis, and the journal's copy keeps it whole (taskq 0.83.2,
     /// agentdev#s1791, Hong's choice on #s1052). A row holding a cut copy takes the whole text
