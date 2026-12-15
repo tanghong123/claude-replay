@@ -127,10 +127,16 @@ fn state(tab: &headless_chrome::Tab) -> serde_json::Value {
 }
 
 /// The unit the reader sees whole nearest the top of the transcript: its key and its offset there.
+/// What they see begins below the turn bar where one is drawn (#s986: it keeps its space lit or
+/// not), so a unit whose top is under the bar is not seen whole. The engine holds no such top: a
+/// placeholder straddling the bar's bottom is no anchor (#s291), so its fill moves its top, under
+/// the bar, and leaves the unit after it where it was. Read from the transcript's top, that
+/// placeholder was taken for the reader's unit and read as moved by its own fill.
 const ANCHOR: &str = r#"(function(){
   var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top;
+  var bar = s.querySelector(':scope > .turn-stickybar'), seen = bar && bar.getBoundingClientRect().height > 0 ? Math.max(top, bar.getBoundingClientRect().bottom) : top;
   var els = [].slice.call(document.querySelectorAll('.virtual-window > [data-unit-key]'));
-  var e = els.filter(function (e) { var r = e.getBoundingClientRect(); return r.top >= top && r.top < top + s.clientHeight / 2; })[0];
+  var e = els.filter(function (e) { var r = e.getBoundingClientRect(); return r.top >= seen - 1 && r.top < top + s.clientHeight / 2; })[0];
   return e ? JSON.stringify({ key: e.dataset.unitKey, top: e.getBoundingClientRect().top - top }) : null;
 })()"#;
 
