@@ -810,4 +810,104 @@ mod tests {
         assert_eq!(reads(), 3, "the subagent lost another call: read again");
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// #s1058: a record a transcript heard carries a description past 8 KB cut, at 8191
+    /// characters and an ellipsis, and the journal's copy keeps it whole (taskq 0.83.2,
+    /// agentdev#s1791, Hong's choice on #s1052). A row holding a cut copy takes the whole text
+    /// from this session's records in the journals, though no call lost its records; a row
+    /// holding none reads no journal at all.
+    #[test]
+    fn a_heard_record_s_cut_description_takes_the_whole_text_from_the_journal() {
+        let sid = format!("sess-whole-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let head: String = "the brief goes on "
+            .repeat(500)
+            .chars()
+            .take(8191)
+            .collect();
+        let whole = format!("{head} and ends past the cut");
+        let cut = format!("{head}…");
+        let rec = |desc: &str| {
+            serde_json::json!({"rid": "w1", "ts": "2026-12-14T10:00:03Z", "op": "create",
+                "task": "s40", "subject": "Long brief", "tier": "shared",
+                "changes": {"status": {"from": null, "to": "pending"},
+                            "description": {"from": null, "to": desc}},
+                "session": {"id": sid, "name": "di-replay"}})
+            .to_string()
+        };
+        let (journal, count) = (base.join("shared.ndjson"), base.join("count"));
+        std::fs::write(&journal, rec(&whole) + "\n").unwrap();
+        let taskq = stand_in(
+            &base,
+            &format!(
+                "echo x >> '{}'; cat '{}'",
+                count.display(),
+                journal.display()
+            ),
+        );
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let l = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let transcript = |name: &str, record: &str| {
+            let path = base.join(format!("{name}.jsonl"));
+            std::fs::write(
+                &path,
+                [
+                    l.user("2026-12-14T10:00:00Z", "file the long brief"),
+                    l.call(
+                        Some("2026-12-14T10:00:02Z"),
+                        "c1",
+                        "taskq create --subject 'Long brief' --description \"$D\"",
+                        false,
+                    ),
+                    l.result(
+                        Some("2026-12-14T10:00:04Z"),
+                        "c1",
+                        &format!("Task #s40 created successfully: Long brief\n##taskq/v1 {record}"),
+                    ),
+                ]
+                .join("\n")
+                    + "\n",
+            )
+            .unwrap();
+            path
+        };
+        let description = |path: &Path| {
+            let session = crate::parse_session_as(Agent::CLAUDE, path).unwrap();
+            assert!(session.tasks.unheard_ids().is_empty(), "nothing was lost");
+            crate::discover::session_task_view_with(
+                Agent::CLAUDE,
+                path,
+                &session.tasks,
+                Some(&taskq),
+            )
+            .items
+            .iter()
+            .find(|t| t.id == "s40")
+            .map(|t| t.description.clone())
+            .unwrap_or_default()
+        };
+        let heard_cut = transcript("cut", &rec(&cut));
+        assert_eq!(
+            description(&heard_cut),
+            whole,
+            "the cut copy the transcript heard takes the journal's whole text"
+        );
+        assert_eq!(reads(), 1, "read once, for the row holding a cut copy");
+        let heard_whole = transcript("whole", &rec("a short brief"));
+        assert_eq!(description(&heard_whole), "a short brief");
+        assert_eq!(reads(), 1, "a row holding no cut copy reads no journal");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
