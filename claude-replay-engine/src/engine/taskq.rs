@@ -741,7 +741,7 @@ pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
 /// Put on `list` what the `taskq` calls the transcript lost (`lost`, [`TaskList::unheard`]) did,
 /// out of this session's own records in the queues' journals (#s1051), oldest first.
 ///
-/// Each record is placed in the lost call that made it (`made_by`), and only those count: a
+/// Each record is placed in the lost call that made it (`placed`), and only those count: a
 /// record no lost call made (a script's, a subagent's, which shares the session id) changes
 /// nothing, so what the panel shows never turns on whether some other call lost its output. The
 /// placed records are replayed into a scratch fold, the same decode a result's records get, and
@@ -765,8 +765,7 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     // Each task's statuses as the session's records moved it, in order, and whether a lost
     // call made each.
     let mut moves: Vec<(String, Vec<(TaskStatus, bool)>)> = Vec::new();
-    for rec in records {
-        let placed = lost.iter().any(|call| made_by(call, rec));
+    for (rec, &placed) in records.iter().zip(&placed(records, lost)) {
         // No draft is waiting under this call id, so a create's resolve lands nothing and its
         // record alone stands the row up, as it does for an echoed record.
         let mut ops = Vec::new();
@@ -824,34 +823,71 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     }
 }
 
-/// Whether `call`, a `taskq` call whose records the transcript lost, made `rec` (#s1051): by time
-/// and by task, as the task's design says. A record for a task the call names is the call's from
-/// its start on, since a call run in the background prints its record after its result came
-/// back. Any other record (a create's, an id-less claim's) is the call's only while it ran, from
-/// its line to its result's, and only when it left room for one. A call whose lines carry no
-/// time takes its named tasks' records alone. Two seconds spare at either end: a record's time
-/// is whole seconds. The op is not read: a lost call's records are those of what it ran, and
-/// time and task tell them from the rest.
-fn made_by(call: &LostCall, rec: &Value) -> bool {
-    let task = rec.get("task").and_then(Value::as_str).unwrap_or_default();
-    if task.is_empty() {
-        return false;
-    }
-    let at = rec
-        .get("ts")
-        .and_then(Value::as_str)
-        .and_then(crate::engine::time::epoch_secs);
-    if call.tasks.contains(&task_key(task)) {
-        return match (call.called, at) {
-            (None, _) => true,
-            (Some(from), Some(at)) => at >= from - 2.0,
-            (Some(_), None) => false,
+/// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
+/// by task, as the task's design says. A call's records are those made while it ran, from its
+/// line to its result's, with two seconds spare at either end (a record's time is whole
+/// seconds): for each task it named, and, when it left room for one (a create, an id-less
+/// claim), for any other. A call run in the background prints its record after its result came
+/// back, so a task it named that has no record while it ran takes the first one after. A call
+/// whose lines carry no time takes the last record of each task it named, the one guess open to
+/// it. Nothing else is placed, so a record made long after a call (a script's) never counts as
+/// the call's. The op is not read: time and task tell a call's records from the rest. A task is
+/// matched by its number, whichever queue it is in: within one call's run, two queues' tasks of
+/// one number are not told apart.
+fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
+    let task_of = |r: &Value| {
+        r.get("task")
+            .and_then(Value::as_str)
+            .map(task_key)
+            .unwrap_or_default()
+    };
+    let at_of = |r: &Value| {
+        r.get("ts")
+            .and_then(Value::as_str)
+            .and_then(crate::engine::time::epoch_secs)
+    };
+    let mut out = vec![false; records.len()];
+    for call in calls {
+        let during = |r: &Value| match (call.called, call.returned, at_of(r)) {
+            (Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
+            _ => false,
         };
+        for task in call.tasks.iter().filter(|t| !t.is_empty()) {
+            let mine: Vec<usize> = (0..records.len())
+                .filter(|&i| task_of(&records[i]) == *task)
+                .collect();
+            let inside: Vec<usize> = mine
+                .iter()
+                .copied()
+                .filter(|&i| during(&records[i]))
+                .collect();
+            if !inside.is_empty() {
+                for i in inside {
+                    out[i] = true;
+                }
+                continue;
+            }
+            let pick = match call.called {
+                Some(from) => mine
+                    .iter()
+                    .copied()
+                    .find(|&i| at_of(&records[i]).is_some_and(|at| at >= from - 2.0)),
+                None => mine.last().copied(),
+            };
+            if let Some(i) = pick {
+                out[i] = true;
+            }
+        }
+        if call.anon > 0 {
+            for (i, r) in records.iter().enumerate() {
+                let task = task_of(r);
+                if !task.is_empty() && !call.tasks.contains(&task) && during(r) {
+                    out[i] = true;
+                }
+            }
+        }
     }
-    match (call.anon, call.called, call.returned, at) {
-        (1.., Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
-        _ => false,
-    }
+    out
 }
 
 /// The `taskq` QUEUE on disk, for the repository `anchor` sits in — `tasks/*.json` at the git
