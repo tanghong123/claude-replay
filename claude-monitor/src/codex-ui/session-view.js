@@ -30,8 +30,8 @@ import { RUNTIME_ALWAYS, runtimeRows, runtimeText } from "./shared/runtime.js";
 import { answerRate, turnReading } from "./shared/time.js";
 import { hintFor, inGuest, resolveKey } from "./shared/keymap.js";
 import { CLASS_BIT, LIVE_SEARCH_LIMIT, directMask, activeLetters, countOcc, querySpans, recordTextParts, recordTextSize, scopeLetters, scopeMask, stripTags, splitQuery, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, wholeAt, toolMatches, recordHasTool, toolLetters as sessionToolLetters, resolveTools as resolveToolSpec } from "./shared/search.js";
-import { agentName, agentRecordTargets, currentTurnIndex, escapeText, peerHue, peerLabelRest, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
-import { Viewport } from "./viewport.js";
+import { agentName, agentRecordTargets, currentTurnIndex, escapeText, failedCalls, failureTally, peerHue, peerLabelRest, placeholderUnit, plainText, recordForSearch, Projection, taskRecordTargets, taskStatus, taskGroups, taskCenterTarget, taskDetails, artifactRoster, compactionTick, noticeTick, recordLink, replyContext } from "./view-model.js";
+import { stuckTop, Viewport } from "./viewport.js";
 import { sharedKeyboardFrame } from "./phone-keyboard.js";
 import { revealMermaidSource, useMermaidRuntime, useMermaidTheme } from "./shared/mermaid.js";
 import { page, viewRoot } from "./view-root.js";
@@ -731,8 +731,19 @@ bindComponentEvents(transcript, recordState, {
   openFiles: offers => preview.openAll(offers.map(offer => ({ id: `reference:${offer.path}`, name: String(offer.path).split("/").pop() || "file", path: offer.path, fsig: offer.fsig, sig: offer.sig || "" }))),
   openReference: path => openReference(path),
   openReferenceOffer: offer => openReferenceOffer(offer),
+  landOnFailure: ids => landOnFailure(ids),
   toast
 });
+// #s1054: a count of failed calls drawn inside a button (a run's head, a turn's row in the Turns
+// pane) is a span with a button's role, in the Tab order; Enter or Space presses it as they press a
+// button, before the page's keys see them. Everywhere it is drawn, so on the document.
+document.addEventListener("keydown", event => {
+  const count = event.target?.closest?.('[data-fail-jump][role="button"]');
+  if (!count || (event.key !== "Enter" && event.key !== " ") || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  count.click();
+}, { capture: true, signal });
 
 // Engagement (stage 6): whether the reader is working in the view. It is mdrev's own rule, which
 // `bindKeymap` already reads for a guest (#270): the last press or focus landed inside the view's
@@ -1654,6 +1665,41 @@ function landOnHash() {
   }
   return true;
 }
+/** #s1054: a count of failed calls was pressed (a run's head, an Agent process's head, a turn in the
+ *  Turns pane): land the next of `ids` after the call the last press landed, while that press's
+ *  count is part of this one (the same count, or the same grown by a failure that has arrived
+ *  since), and else the first, wrapping. As a link to a call does (`landOnHash`): the folds above it
+ *  open, its own body opens to show what failed, with the rows behind its own "N more lines" (an
+ *  error is often an output's last line), the section's "Show N more" lifts, and the row is brought
+ *  below the section's head and flashed. The page stops following the end there, as at a search's
+ *  step (`jumpToRecord`), so the call stays where it landed. The cursor moves once the call has landed, so a press that
+ *  cannot land spends no step. Every id is a record the page holds: the counts are read off the
+ *  records drawn, and the Turns pane counts no turn still on its way (`placeholderUnit`). */
+let failCursor = null;
+function landOnFailure(ids) {
+  if (!ids?.length) return false;
+  const goesOn = failCursor?.session === recordState.session && failCursor.ids.every(id => ids.includes(id));
+  const at = goesOn ? (ids.indexOf(failCursor.last) + 1) % ids.length : 0;
+  const id = ids[at];
+  const chain = [];
+  const index = recordState.records.findIndex(record => recordChain(record, id, chain));
+  if (index < 0) return false;
+  for (const rid of chain) recordState.folds.set(rid, false);
+  viewport.noteAction("failure", { id, at, of: ids.length });
+  if (!jumpToRecord(index, "failure")) return false;
+  failCursor = { session: recordState.session, ids, last: id };
+  const row = viewport.window.querySelector(`[data-record-id="${CSS.escape(id)}"]`);
+  // The rows behind its own caps are drawn already; a press on each shows them in place and keeps
+  // a small one open (`bindComponentEvents`), as the reader's own press would.
+  row?.querySelectorAll("[data-cap-more]").forEach(more => { if (more.closest("[data-record-id]") === row) more.click(); });
+  if (chain.length > 1 && row) {
+    // The pin stays dropped (`jumpToRecord`): a reveal decides it again, and at the true end (a
+    // call the session ends right after) it would take it back.
+    revealElement(row, { top: viewport.groupLanding(unitAt(index), index, "failure") ?? viewport.landing, pin: "drop" });
+    row.closest(".renderer-turn")?.classList.add("source-flash");
+  }
+  return true;
+}
 /** The ids from `record` down to the record with `id` (itself included), or false. */
 function recordChain(record, id, chain) {
   if (record.id === id) { chain.push(record.id); return true; }
@@ -2173,17 +2219,33 @@ function renderNavigator() {
   // index said of its opener, and is marked as the index's own rows were.
   const rowUnit = unit => !unit.owed ? unit : unit.stub ? { ...indexedTurn({ ...unit.stub, r: unit.from }), turn: unit.turn, label: unit.label } : { ...unit, pending: true };
   const rows = [...owed, ...turns.map(unit => ({ at: unit.from, unit: rowUnit(unit) })), ...epochs].sort((a, b) => a.at - b.at);
+  // #s1054: the failed calls of each turn, counted on its row as a red mark that lands them in turn.
+  // Read off the records drawn, so a turn still on its way says nothing until it arrives: a unit
+  // still owed is a placeholder no press can land in (`jumpToRecord` refuses it), whatever of it
+  // has come.
+  const turnFails = new Map();
+  for (const unit of recordState.units) {
+    if (unit.type !== "process" || !unit.views?.length || placeholderUnit(unit)) continue;
+    const calls = failedCalls(unit.views.map(({ view }) => view));
+    if (calls.length) turnFails.set(unit.turn, (turnFails.get(unit.turn) || []).concat(calls));
+  }
+  const failMark = unit => {
+    const calls = turnFails.get(unit.turn);
+    if (!calls?.length) return "";
+    const tally = failureTally(calls), go = calls.length > 1 ? "go to each in turn" : "go to it";
+    return `<span class="outline-fail" role="button" tabindex="0" data-fail-jump="${escapeText(calls.map(call => call.id).join(" "))}" title="${escapeText(`${tally} in turn ${unit.turn}: ${go}`)}" aria-label="${escapeText(`${tally} in turn ${unit.turn}, ${go}`)}"><span class="outline-fail-glyph" aria-hidden="true">✕</span>${calls.length}</span>`;
+  };
   // #s138, Hong: a turn another session opened is told from the person's own, and one sender from
   // another — its row carries the sender as a chip in the sender's own hue (the card's too).
   const peerRow = unit => {
     const from = unit.view.peer.from;
-    return `<button class="outline-turn-row outline-peer${unit.pending ? " outline-turn-pending" : ""}" style="--peer-hue:${peerHue(from)}" data-turn-record="${unit.from}" data-turn-number="${unit.turn}" data-peer-from="${escapeText(from)}" title="${escapeText(unit.label)}${unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(unit.turn).padStart(2, "0")} ·</span><span class="outline-peer-from" title="Sent by ${escapeText(from)}, ${unit.view.peer.relay ? "relayed by agent-monitor" : "another session"}"><span class="outline-peer-glyph" aria-hidden="true">⇄</span>${escapeText(from)}</span><span class="outline-label">${escapeText(peerLabelRest(unit.label, from))}</span></button>`;
+    return `<button class="outline-turn-row outline-peer${unit.pending ? " outline-turn-pending" : ""}" style="--peer-hue:${peerHue(from)}" data-turn-record="${unit.from}" data-turn-number="${unit.turn}" data-peer-from="${escapeText(from)}" title="${escapeText(unit.label)}${unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(unit.turn).padStart(2, "0")} ·</span><span class="outline-peer-from" title="Sent by ${escapeText(from)}, ${unit.view.peer.relay ? "relayed by agent-monitor" : "another session"}"><span class="outline-peer-glyph" aria-hidden="true">⇄</span>${escapeText(from)}</span><span class="outline-label">${escapeText(peerLabelRest(unit.label, from))}</span>${failMark(unit)}</button>`;
   };
   // #s292: the number column fits the session's widest turn number, the same width on every row, so
   // "150 ·" keeps to one line and the labels stay in line (a 24px column wrapped every row from 100).
   byId("navigatorTurns").style.setProperty("--outline-digits", String(Math.max(2, String(turnCount).length)));
   const turnRows = rows.map(r => r.unit?.view?.peer ? peerRow(r.unit) : r.unit
-    ? `<button class="outline-turn-row${r.unit.view?.reply ? " outline-quoted" : ""}${r.unit.pending ? " outline-turn-pending" : ""}" data-turn-record="${r.unit.from}" data-turn-number="${r.unit.turn}" title="${escapeText(r.unit.label)}${r.unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(r.unit.turn).padStart(2, "0")} ·</span>${r.unit.view?.reply ? `<span class="outline-quote-marker" role="img" aria-label="Quoted reply" title="Reply to selected text">│</span>` : ""}<span class="outline-label">${escapeText(r.unit.label)}</span>${r.unit.view?.reply?.items.length > 1 ? `<span class="outline-reply-count" aria-label="${r.unit.view.reply.items.length - 1} more annotations">+${r.unit.view.reply.items.length - 1}</span>` : ""}</button>`
+    ? `<button class="outline-turn-row${r.unit.view?.reply ? " outline-quoted" : ""}${r.unit.pending ? " outline-turn-pending" : ""}" data-turn-record="${r.unit.from}" data-turn-number="${r.unit.turn}" title="${escapeText(r.unit.label)}${r.unit.pending ? STILL_LOADING : ""}"><span class="outline-number">${String(r.unit.turn).padStart(2, "0")} ·</span>${r.unit.view?.reply ? `<span class="outline-quote-marker" role="img" aria-label="Quoted reply" title="Reply to selected text">│</span>` : ""}<span class="outline-label">${escapeText(r.unit.label)}</span>${r.unit.view?.reply?.items.length > 1 ? `<span class="outline-reply-count" aria-label="${r.unit.view.reply.items.length - 1} more annotations">+${r.unit.view.reply.items.length - 1}</span>` : ""}${failMark(r.unit)}</button>`
     : `<button class="outline-epoch${r.pending ? " outline-turn-pending" : ""}" type="button" data-turn-record="${r.at}" title="${escapeText(r.tick.title)}${r.tick.sizes ? ` · ${escapeText(r.tick.sizes)}` : ""} — jump to the ${r.tick.what || "compaction"}" aria-label="${escapeText(r.tick.title)}${r.tick.sizes ? `, ${escapeText(r.tick.sizes)}` : ""}"><span class="outline-epoch-line" aria-hidden="true"></span><span class="outline-epoch-glyph" aria-hidden="true">${r.tick.glyph}</span>${r.tick.sizes ? `<span class="outline-epoch-sizes">${escapeText(r.tick.sizes)}</span>` : ""}<span class="outline-epoch-line" aria-hidden="true"></span></button>`
   );
   if (earlier > 0) turnRows.unshift(`<div class="activity-empty outline-turns-loading" role="status">Turns 1–${earlier} are still loading</div>`);
@@ -2471,6 +2533,14 @@ function renderSessionInfo(turns, agents) {
 // has to reach both hosts — a handler bound to the navigator alone stopped hearing the fold
 // clicks the moment `#navigatorSession` left it.
 const navigatorClick = event => {
+  // #s1054: a turn's mark of failed calls lands them, one per press, rather than the turn's prompt.
+  const failJump = event.target.closest("[data-fail-jump]");
+  if (failJump) {
+    setTurnsFollow(true, false);
+    heldTurnJump = null;
+    landOnFailure(failJump.dataset.failJump.split(" ").filter(Boolean));
+    return;
+  }
   const turn = event.target.closest("[data-turn-record]");
   if (turn) {
     setTurnsFollow(true, false);
@@ -2883,7 +2953,7 @@ function landOnCurrentMark() {
  *  keyboard up the space above the find pill is about 75px, and a third of it put the match behind
  *  the 40px head. Only the landing asks: a step's "already on screen" keeps the column's top, since a
  *  hit the reader scrolled up behind the bar is behind them, and counting it unseen sent the next
- *  step back to it. */
+ *  step back to it. The head sticks below the bar where one is drawn (#s1054, `stuckTop`). */
 function searchCeiling(view, mark) {
   let ceiling = view.top;
   if (getComputedStyle(turnStickyBar).display !== "none") {
@@ -2891,7 +2961,7 @@ function searchCeiling(view, mark) {
     if (r.height > 0 && r.bottom > view.top) ceiling = r.bottom;
   }
   const head = mark?.closest("[data-process-surface]")?.querySelector(".process-surface-headbar");
-  if (head && !head.contains(mark)) ceiling = Math.max(ceiling, view.top + head.getBoundingClientRect().height);
+  if (head && !head.contains(mark)) ceiling = Math.max(ceiling, view.top + stuckTop(head) + head.getBoundingClientRect().height);
   return Math.min(view.bottom, ceiling);
 }
 /** Where a match stops being in sight at the transcript's foot: the bottom of `view`, or the top of
@@ -2924,12 +2994,80 @@ function revealSideways(mark) {
     return;
   }
 }
+/** #s1056: the hits a search marks are brought into sight SIDEWAYS as it marks them,
+ *  not only the current one a step lands on. The box searches as the reader types and moves the
+ *  transcript only on a step, so a hit far along an unwrapped line (an output, a file view, a code
+ *  block: the shell's default, #354) sat past its block's right edge, or half across it, while the box
+ *  said "1 hit" — at 390px every such hit, measured. A command on a card's head is cut by its ellipsis
+ *  the same way, and scrolls as well (overflow hidden, still a scroller to a script); while it holds a
+ *  hit the stylesheet clips it rather than ellipsing it (production.css). Each block that holds hits
+ *  and shows none of them scrolls to its first (the current one where it holds it), with a little of
+ *  what precedes it; the transcript is not moved up or down. A block is looked at once per query, so
+ *  one the reader scrolls back stays where they put it, and one moved for a query it no longer
+ *  matches goes back where it was, unless the reader has moved it since. Only scroll offsets are
+ *  written: a class on a mounted element would make its unit differ from the one a redraw draws, and
+ *  the engine would replace it (#s755), the reader's sideways place with it. */
+const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before }
+const sidewaysMoved = new Set();
+const markBlock = new WeakMap(); // mark → the block that scrolls it sideways
+/** The block that scrolls `mark` sideways, or null while none does: a block that fits its line, or
+ *  has no size yet, is looked for again at the next render, so one a narrower width makes overflow
+ *  is still brought to its hit once for the query. Only a block found is kept. */
+function sidewaysBlockOf(mark) {
+  if (markBlock.has(mark)) return markBlock.get(mark);
+  for (let block = mark.parentElement; block && block !== viewport.window; block = block.parentElement) {
+    if (block.scrollWidth <= block.clientWidth + 1) continue;
+    const overflow = getComputedStyle(block).overflowX;
+    if (/(auto|scroll)/.test(overflow) || (overflow === "hidden" && block.classList.contains("renderer-target"))) {
+      markBlock.set(mark, block);
+      return block;
+    }
+  }
+  return null;
+}
+function revealHitsSideways() {
+  const key = recordState.search ? `${recordState.search}\u0000${!!recordState.searchWhole}\u0000${recordState.searchMask || 0}\u0000${queryTools().map(t => `${t.prefix ? "^" : "="}${t.name}`).join("\u0001")}` : "";
+  for (const block of sidewaysMoved) {
+    const was = sidewaysShown.get(block);
+    if (!block.isConnected || !was) { sidewaysMoved.delete(block); continue; }
+    if (was.key === key || (key && block.querySelector("mark.search-mark"))) continue;
+    if (Math.abs(block.scrollLeft - was.left) < 2) block.scrollLeft = was.from;
+    sidewaysMoved.delete(block);
+    sidewaysShown.delete(block);
+  }
+  if (!key) return;
+  const blocks = new Map();
+  for (const mark of viewport.window.querySelectorAll("mark.search-mark")) {
+    const block = sidewaysBlockOf(mark);
+    if (!block || sidewaysShown.get(block)?.key === key) continue;
+    if (!blocks.has(block)) blocks.set(block, []);
+    blocks.get(block).push(mark);
+  }
+  // Every block is measured before any is moved, so no read waits on a write before it.
+  const moves = [];
+  for (const [block, marks] of blocks) {
+    const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + block.clientWidth;
+    const prior = sidewaysShown.get(block);
+    const from = prior && Math.abs(block.scrollLeft - prior.left) < 2 ? prior.from : block.scrollLeft;
+    const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
+    const mark = inSight ? null : marks.find(m => m.classList.contains("current")) || marks[0];
+    moves.push({ block, from, by: mark ? mark.getBoundingClientRect().left - left - Math.min(48, block.clientWidth / 4) : null });
+  }
+  for (const { block, from, by } of moves) {
+    if (by != null) {
+      block.scrollLeft += by;
+      sidewaysMoved.add(block);
+    }
+    sidewaysShown.set(block, { key, left: block.scrollLeft, from });
+  }
+}
 function markSearch() {
-  if (recordState.search) { markRoots(viewport.window); return; }
+  if (recordState.search) { markRoots(viewport.window); revealHitsSideways(); return; }
   // The query gone: only the roots holding marks are written.
   const held = new Set();
   viewport.window.querySelectorAll("mark.search-mark").forEach(mark => held.add(topRecordRoot(mark) || mark.parentNode));
   held.forEach(root => unmarkRoot(root));
+  revealHitsSideways();
 }
 /** The outermost record root holding `node` in the window, or null. */
 function topRecordRoot(node) {
@@ -4179,7 +4317,7 @@ function paintJump() {
 byId("jumpToBottom").onclick = () => { stepLanded = null; setTurnsFollow(true); viewport.follow(); };
 // A group not stuck carries no stamp (#s755): the unit drawn again carries none, and a stamp "false"
 // made every group the window drew again a different markup, swapped for its own copy.
-function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top; viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", rect.top < top && rect.bottom > top + 40 ? "true" : null); }); }
+function updateStickyHeaders() { const top = transcript.getBoundingClientRect().top + stuckTop(viewport.window.querySelector(".process-surface-headbar")); viewport.window.querySelectorAll("[data-process-surface]").forEach(surface => { const rect = surface.getBoundingClientRect(); setAttr(surface, "data-prod-sticky", rect.top < top && rect.bottom > top + 40 ? "true" : null); }); }
 
 // The outline pane has TWO states: open, and collapsed to its icon rail ("off"). #55 shipped a
 // third — HIDDEN, gone altogether with the transcript taking the whole width — and the owner
@@ -4986,10 +5124,13 @@ function letGoOfTheTurn() {
  *  A search's or a filter's step drops the follow pin wherever it lands (#s762, `pin: "drop"`, as
  *  its refining landing does in `landOnCurrentMark`): the reader asked for that hit, and kept at
  *  the end of a live session the pin let the next turn carry it off the top. So does the move to
- *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end. */
+ *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end,
+ *  and a press on a count of failed calls (#s1054, `landOnFailure`): from a reader at the end, a
+ *  call landed within the hold slack of it (80px) kept the pin, and the next measure took the view
+ *  back to the end, the call under its section's head stuck at the top. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" || reveal === "failure" ? "drop" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }

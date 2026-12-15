@@ -16194,15 +16194,18 @@ fn the_app_shell_lists_the_published_artifacts() {
         "document.querySelector('#previewBody .artifacts-row:nth-child(2) .artifacts-jump').click(); 'ok'",
     );
     // Where a jump lands is the scroller's own `scroll-padding-top` (the turn bar's height,
-    // #123) or 18px when nothing sticky sits there — read it off the page rather than pinning
-    // a number the chrome above the transcript is free to change.
-    let landed = format!("(function(){{ var t = document.querySelector('.transcript'); var e = document.querySelector('[data-block-index=\"{at}\"]'); if (!e) return false; var want = parseFloat(getComputedStyle(t).scrollPaddingTop) || 18; var top = e.getBoundingClientRect().top - t.getBoundingClientRect().top; return Math.abs(top - want) <= 8; }})()");
+    // #123) or 18px when nothing sticky sits there, or, for a record inside a process group,
+    // below the group's head (`groupLanding`: where the head sticks, its height and 12px; at a
+    // desk the head sticks below the turn bar since #s1054) — read it off the page rather than
+    // pinning a number the chrome above the transcript is free to change.
+    let landing = "function landing(t, e) { var pad = parseFloat(getComputedStyle(t).scrollPaddingTop) || 18; var g = e.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0, ht = hb ? parseFloat(getComputedStyle(hb).top) || 0 : 0; return hh > 0 ? Math.max(pad, Math.ceil(ht + hh) + 12) : pad; }";
+    let landed = format!("(function(){{ {landing} var t = document.querySelector('.transcript'); var e = document.querySelector('[data-block-index=\"{at}\"]'); if (!e) return false; var want = landing(t, e); var top = e.getBoundingClientRect().top - t.getBoundingClientRect().top; return Math.abs(top - want) <= 8; }})()");
     harness::until(
         &tab,
         &landed,
         "the transcript to land on the record that published it",
         std::time::Duration::from_secs(10),
-        &format!("(function(){{ var t = document.querySelector('.transcript'); var e = document.querySelector('[data-block-index=\"{at}\"]'); return e ? (e.getBoundingClientRect().top - t.getBoundingClientRect().top) + ' (want ' + (parseFloat(getComputedStyle(t).scrollPaddingTop) || 18) + ')' : 'not rendered'; }})()"),
+        &format!("(function(){{ {landing} var t = document.querySelector('.transcript'); var e = document.querySelector('[data-block-index=\"{at}\"]'); return e ? (e.getBoundingClientRect().top - t.getBoundingClientRect().top) + ' (want ' + landing(t, e) + ')' : 'not rendered'; }})()"),
     );
     assert_eq!(
         harness::probe(
@@ -39151,4 +39154,245 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
     }
     drop(server);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #s1056: in a 390x844 viewport the box said "1 hit" while the hit sat past the right
+/// edge of its line, or half across it. The box searches as the reader types and moves the
+/// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
+/// their blocks stayed at the line's start. Now each hit the search marks is brought into sight
+/// sideways as it is marked, with no Enter and no step: wholly inside every element that clips it.
+/// A card head's command, cut by an ellipsis, is clipped instead while it is scrolled: Chrome and
+/// WebKit paint no glyph past an ellipsis however far its box scrolls. Typing never moves the
+/// transcript up or down. A block moved for a query it no longer matches goes back to its start;
+/// one the reader scrolls back is left where they put it for the rest of that query, through a
+/// redraw of its unit (a width change, as a phone turned or a pane opened beside the session).
+fn sideways_world(
+    port: u16,
+    case: &str,
+    phone: bool,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
+    let base = harness::base(case);
+    let stores = harness::Stores::new(&base);
+    let pad = |n: usize| "x".repeat(n);
+    let mut t = harness::long_session(4, harness::Shape::default());
+    t += &harness::user_at("run the nightly ingest", &harness::now_minus(120));
+    let log: String = (0..6)
+        .map(|i| {
+            let tail = match i {
+                3 => "status=quokka after 3 attempts",
+                1 => "status=ok after a dingo retry",
+                _ => "status=ok",
+            };
+            format!(
+                "2026-12-10T10:00:0{i}Z worker-3 job=ingest shard=17 {} {tail}\\n",
+                pad(150)
+            )
+        })
+        .collect();
+    t += &harness::bash_call_at(
+        "./bin/ingest --nightly",
+        "b1056_out",
+        &harness::now_minus(118),
+    );
+    t += &harness::tool_result_text("b1056_out", &log, &harness::now_minus(117));
+    t += &harness::bash_call_at(
+        &format!(
+            "grep -n shard=17 logs/ingest.log {} | sort | uniq -c # wombat dingo",
+            pad(120)
+        ),
+        "b1056_cmd",
+        &harness::now_minus(116),
+    );
+    t += &harness::tool_result_text("b1056_cmd", "3 shard=17", &harness::now_minus(115));
+    t += &harness::assistant_at(
+        &format!(
+            "Shard 17 timed out:\\n\\n```\\nworker-3 job=ingest shard=17 {} status=numbat\\n```",
+            pad(160)
+        ),
+        &harness::now_minus(110),
+    );
+    stores.claude_session(SID, &t);
+    let m = harness::Monitor::spawn(harness::Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    if phone {
+        harness::phone(&tab, 390, 844);
+    } else {
+        harness::resize(&tab, 1280.0, 900.0);
+    }
+    m.pair(&tab);
+    m.open(&tab, &format!("?ui=app&session={SID}"));
+    harness::until(
+        &tab,
+        "!!document.querySelector('.transcript .turn.user') && !!document.querySelector('[data-process-surface]')",
+        "the session drawn",
+        Duration::from_secs(30),
+        "document.body.innerText.slice(0, 200)",
+    );
+    (m, browser, tab)
+}
+
+fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, phone: bool) {
+    // Every detail of the last turn open, as a reader who expands them sees it; nothing else moves.
+    harness::eval(
+        tab,
+        "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function(b){ b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
+    );
+    harness::pause("the folds to open", Duration::from_millis(400));
+    harness::eval(
+        tab,
+        "(function(){ document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
+    );
+    harness::pause("the nested folds to open", Duration::from_millis(400));
+    // Typed, never submitted: the box searches as it is typed.
+    let type_query = |q: &str| {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var i = document.getElementById('transcriptSearchInput'); i.value = {q:?}; i.dispatchEvent(new Event('input', {{bubbles: true}})); return 1; }})()"),
+        );
+    };
+    // Each displayed mark of `word`, and the first element that clips it sideways, if one does.
+    let sight_js = |word: &str| {
+        format!("(function(){{ var out = []; document.querySelectorAll('.transcript mark.search-mark').forEach(function(m){{ if (m.textContent.toLowerCase() !== {word:?}) return; var r = m.getBoundingClientRect(); if (!r.width) return; var cut = r.left < -0.5 || r.right > innerWidth + 0.5 ? 'the window' : null; for (var e = m.parentElement; e && e !== document.documentElement && !cut; e = e.parentElement) {{ if (getComputedStyle(e).overflowX === 'visible') continue; var b = e.getBoundingClientRect(), cl = b.left + e.clientLeft, cr = cl + e.clientWidth; var tag = e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]; if (cl > r.left + 0.5 || cr < r.right - 0.5) cut = tag; else if (e.scrollLeft > 0 && getComputedStyle(e).textOverflow === 'ellipsis') cut = 'the ellipsis of ' + tag; }} out.push({{ cut: cut, left: Math.round(r.left), right: Math.round(r.right) }}); }}); return JSON.stringify({{ count: document.getElementById('transcriptSearchCount').textContent, marks: out, w: innerWidth }}); }})()")
+    };
+    let sight = |word: &str| -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, &sight_js(word)).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    let in_sight = |word: &str, what: &str| {
+        let ok = format!("(function(){{ var s = JSON.parse({}); return s.marks.length > 0 && s.marks.every(function(m){{ return !m.cut; }}); }})()", sight_js(word));
+        harness::until(tab, &ok, what, Duration::from_secs(10), &sight_js(word));
+    };
+    let block = "(function(){ var m = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return m ? Math.round(m.scrollLeft) : -1; })()";
+    let left = || harness::eval(tab, block).as_i64().unwrap_or(-1);
+    assert_eq!(
+        left(),
+        0,
+        "the output starts at its line's start (phone {phone})"
+    );
+    // Where the transcript is, up and down: its offset and the session's last prompt's top in it.
+    let offset_js = "(function(){ var t = document.querySelector('.transcript'), u = [...document.querySelectorAll('.transcript .turn.user')].pop(); return JSON.stringify({ top: t.scrollTop, prompt: u ? u.getBoundingClientRect().top - t.getBoundingClientRect().top : null }); })()";
+    let offset = || -> serde_json::Value {
+        serde_json::from_str(harness::eval(tab, offset_js).as_str().unwrap_or("{}"))
+            .unwrap_or_default()
+    };
+    // Typed, the query marks and brings its hits into sight sideways; the transcript is not moved
+    // up or down (only a step moves it), the marking settled before it is read again.
+    let type_and_see = |word: &str, what: &str| {
+        let before = offset();
+        type_query(word);
+        in_sight(word, &format!("{what} (phone {phone})"));
+        harness::pause(
+            "anything the typing set moving to arrive",
+            Duration::from_millis(400),
+        );
+        let after = offset();
+        let moved = |k: &str| {
+            (after[k].as_f64().unwrap_or(f64::NAN) - before[k].as_f64().unwrap_or(f64::NAN)).abs()
+        };
+        assert!(
+            moved("top") <= 1.0 && moved("prompt") <= 1.0,
+            "typing {word:?} moves the transcript neither up nor down: {before} → {after} (phone {phone})"
+        );
+    };
+
+    for (word, what) in [
+        (
+            "quokka",
+            "a hit far along an output line to come into sight as it is typed",
+        ),
+        (
+            "wombat",
+            "a hit far along a card head's command to come into sight as it is typed",
+        ),
+        (
+            "numbat",
+            "a hit far along a code block's line to come into sight as it is typed",
+        ),
+    ] {
+        type_and_see(word, what);
+        let seen = sight(word);
+        assert_eq!(
+            seen["count"], "1 hit",
+            "one hit, counted as it is typed: {seen}"
+        );
+        if word == "wombat" {
+            assert_eq!(left(), 0, "the output moved for an earlier query goes back to its start once the query no longer matches it (phone {phone})");
+        }
+    }
+
+    // A block the reader scrolls back (part of the way) keeps its place for the rest of the query,
+    // through a redraw of its unit. `dingo` is far along the output and the second call's command,
+    // which share a unit, so the head is scrolled to its hit as well. A width change draws every
+    // mounted unit again (`remeasure`), and the engine keeps one that draws as it is mounted
+    // (#s755): what the search wrote on the head must not make it differ, or the unit is replaced
+    // and the output, drawn anew, is brought back to its hit.
+    type_and_see(
+        "dingo",
+        "a hit along both an output and a command to come into sight",
+    );
+    assert!(left() > 0, "the output moved to its hit (phone {phone})");
+    let head = "(function(){ var h = [...document.querySelectorAll('.transcript .renderer-target')].find(function(e){ return /dingo/.test(e.textContent); }); return h ? Math.round(h.scrollLeft) : -1; })()";
+    assert!(
+        harness::eval(tab, head).as_i64().unwrap_or(-1) > 0,
+        "the command moved to its hit (phone {phone})"
+    );
+    harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.scrollLeft = 20; p.__readerScrolledBack = true; var s = window.__viewportHistory.states; window.__beforeRedraw = s[s.length - 1]; return 1; })()",
+    );
+    if phone {
+        harness::phone(tab, 375, 844);
+    } else {
+        harness::resize(tab, 1240.0, 900.0);
+    }
+    harness::until(
+        tab,
+        "(function(){ var s = window.__viewportHistory.states; return s.slice(s.indexOf(window.__beforeRedraw) + 1).some(function(e){ return e.cause === 'remeasure'; }); })()",
+        "the width change to draw the window again",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__viewportHistory.states.slice(-4).map(function(e){ return e.cause; }))",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    let kept = harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !!p.__readerScrolledBack; })()",
+    );
+    assert_eq!(
+        left(),
+        20,
+        "a block the reader scrolled back is not moved again for the same query, through a redraw \
+         of its unit (phone {phone}; the output the reader scrolled is still the one drawn: {kept})"
+    );
+    // A query the output no longer matches leaves it where the reader put it: only a block left
+    // where the search moved it goes back.
+    type_and_see(
+        "wombat",
+        "the command's hit in sight again for a query the output does not match",
+    );
+    assert_eq!(
+        left(),
+        20,
+        "a block the reader moved since the search moved it is not sent back (phone {phone})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
+    let _serial = serial();
+    let (_m, _b, tab) = sideways_world(3466, "sideways-hits-phone", true);
+    sideways_hits_come_into_sight_as_they_are_marked(&tab, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_desktop_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
+    let _serial = serial();
+    let (_m, _b, tab) = sideways_world(3467, "sideways-hits-desk", false);
+    sideways_hits_come_into_sight_as_they_are_marked(&tab, false);
 }

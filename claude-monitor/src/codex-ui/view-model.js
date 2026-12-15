@@ -380,6 +380,30 @@ export function viewRecord(record) {
  *  and a failure its exit code hid (#s827). */
 export const BADGE_CLASSES = new Set(["add", "del", "sandbox", "hiddenfail"]);
 
+/** The failed calls among `views` and every record nested in them (#s1054), in document order:
+ *  `{id, word}` each, the word the call's own pill shows (failed, killed, declined, blocked,
+ *  cancelled). A call is red on its own row only, and a folded run or Agent process hides that row,
+ *  so a session reading Done gave no sign that a command inside it had failed; the heads that fold
+ *  them, and the Turns pane, count these. Read off `toolHead` through `view.error`, never off text. */
+export function failedCalls(views) {
+  const calls = [];
+  const walk = view => {
+    if (!view) return;
+    if (view.error && view.id) calls.push({ id: view.id, word: view.word || "failed" });
+    for (const child of view.children || []) walk(child);
+  };
+  for (const view of views || []) walk(view);
+  return calls;
+}
+
+/** `failedCalls` as words: each call's own word with its count, in the order they first appear
+ *  ("2 failed · 1 declined"), so a count never calls a declined call failed. Empty for none. */
+export function failureTally(calls) {
+  const counts = new Map();
+  for (const { word } of calls || []) counts.set(word, (counts.get(word) || 0) + 1);
+  return [...counts].map(([word, n]) => `${n} ${word}`).join(" · ");
+}
+
 function rendererRecord(record, renderer, name) {
   const head = record.head || {};
   const children = [];
@@ -395,13 +419,16 @@ function rendererRecord(record, renderer, name) {
   // #s827 one whose output reported a failure its exit code hid.
   const change = allChips.filter(c => c && BADGE_CLASSES.has(c.c));
   const th = toolHead(change.length ? { ...head, chips: allChips.filter(c => !change.includes(c)) } : head);
+  // #s1054: the calls nested in it that failed, counted on its head ahead of the other badges, so a
+  // folded run says so: its rows, the only place a failure was drawn, are hidden while it is shut.
+  const failed = failedCalls(children);
   return {
     t: renderer === "thinking" ? "thinking" : renderer === "activity" ? "activity" : renderer === "task" ? "task" : renderer === "agent" ? "agent" : "tool",
     renderer, id: record.id, name: displayName(name), summary: head.target || head.preview || head.summary || "",
     state: th.state, error: th.failed, running: false, duration: th.duration, exit: th.exit, pill: stateLabel(th),
     // #s628: a failure's own word, which a narrow row keeps for a call stopped before it ran.
     word: th.state === "failed" ? th.status || "failed" : "",
-    change: change.map(c => ({ kind: c.c, text: c.x })),
+    change: [...(failed.length ? [{ kind: "failcount", text: failureTally(failed), ids: failed.map(call => call.id) }] : []), ...change.map(c => ({ kind: c.c, text: c.x }))],
     html: partsHtml((record.body || []).filter(p => p.p !== "blocks")), raw: record,
     parts: (record.body || []).filter(p => p.p !== "blocks"),
     path: head.path || head.att_path,

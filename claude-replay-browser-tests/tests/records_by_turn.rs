@@ -127,10 +127,16 @@ fn state(tab: &headless_chrome::Tab) -> serde_json::Value {
 }
 
 /// The unit the reader sees whole nearest the top of the transcript: its key and its offset there.
+/// What they see begins below the turn bar where one is drawn (#s986: it keeps its space lit or
+/// not), so a unit whose top is under the bar is not seen whole. The engine holds no such top: a
+/// placeholder straddling the bar's bottom is no anchor (#s291), so its fill moves its top, under
+/// the bar, and leaves the unit after it where it was. Read from the transcript's top, that
+/// placeholder was taken for the reader's unit and read as moved by its own fill.
 const ANCHOR: &str = r#"(function(){
   var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top;
+  var bar = s.querySelector(':scope > .turn-stickybar'), seen = bar && bar.getBoundingClientRect().height > 0 ? Math.max(top, bar.getBoundingClientRect().bottom) : top;
   var els = [].slice.call(document.querySelectorAll('.virtual-window > [data-unit-key]'));
-  var e = els.filter(function (e) { var r = e.getBoundingClientRect(); return r.top >= top && r.top < top + s.clientHeight / 2; })[0];
+  var e = els.filter(function (e) { var r = e.getBoundingClientRect(); return r.top >= seen - 1 && r.top < top + s.clientHeight / 2; })[0];
   return e ? JSON.stringify({ key: e.dataset.unitKey, top: e.getBoundingClientRect().top - top }) : null;
 })()"#;
 
@@ -152,6 +158,49 @@ fn top_of(tab: &headless_chrome::Tab, key: &str) -> Option<f64> {
         ),
     )
     .as_f64()
+}
+
+/// The first placeholder whose top is at or below the transcript's top, and the turn bar's bottom
+/// (0 where no bar is drawn), all against the transcript's top.
+const FIRST_PLACEHOLDER: &str = r#"(function(){
+  var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top;
+  var bar = s.querySelector(':scope > .turn-stickybar'), b = bar ? bar.getBoundingClientRect() : null;
+  var e = [].slice.call(document.querySelectorAll('.virtual-window > .unit-placeholder[data-unit-key]')).filter(function (e) { return e.getBoundingClientRect().top >= top - 1; })[0];
+  if (!e) return null;
+  var r = e.getBoundingClientRect();
+  return JSON.stringify({ key: e.dataset.unitKey, top: r.top - top, bottom: r.bottom - top, band: b && b.height > 0 ? b.bottom - top : 0 });
+})()"#;
+
+/// #s291's picture, whatever the fonts: the reader moves on until the first placeholder at or below
+/// the view's top straddles the turn bar's bottom edge, its top halfway under the bar and the rest
+/// in sight. Where the landing and the 400px scroll left one was up to the fonts: on CI's (Chrome
+/// 158) and Chrome for Testing 153 a placeholder's top stood 13px down, under the bar, at the head
+/// whose group heads stick below the bar (#s1054), and on Chromium 141 8px down on main, so each
+/// machine tested a different picture.
+fn straddle_the_bar(tab: &headless_chrome::Tab) {
+    let read = || -> serde_json::Value {
+        serde_json::from_str(
+            harness::eval(tab, FIRST_PLACEHOLDER)
+                .as_str()
+                .expect("a placeholder at or below the view's top"),
+        )
+        .unwrap()
+    };
+    let before = read();
+    let band = before["band"].as_f64().unwrap();
+    assert!(band > 0.0, "the turn bar is drawn: {before}");
+    let dy = (before["top"].as_f64().unwrap() - band / 2.0).round() as i64;
+    if dy != 0 {
+        harness::scroll_by(tab, Surface::AppShell, dy);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let now = read();
+    assert!(
+        now["key"] == before["key"]
+            && now["top"].as_f64().unwrap() < band - 1.0
+            && now["bottom"].as_f64().unwrap() > band + 1.0,
+        "a placeholder straddles the turn bar's bottom: {before} -> {now}"
+    );
 }
 
 /// Release the head's reads one at a time, letting each settle, until `done` holds.
@@ -952,6 +1001,8 @@ fn the_control_to_the_top_lands_on_the_first_record_while_the_head_is_out() {
 /// A link to a record nested in a turn still on its way lands on its row, its folds open, once that
 /// turn is here — and a link the reader has moved away from before it arrives does not pull them
 /// back.
+/// The reader moves until a placeholder straddles the turn bar's bottom (`straddle_the_bar`), so
+/// what they see is held through #s291's rule on every machine.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_link_into_a_turn_on_its_way_lands_on_its_row_unless_the_reader_moves() {
@@ -1003,6 +1054,7 @@ fn a_link_into_a_turn_on_its_way_lands_on_its_row_unless_the_reader_moves() {
     std::thread::sleep(Duration::from_millis(300));
     harness::scroll_by(&tab, Surface::AppShell, 400);
     std::thread::sleep(Duration::from_millis(500));
+    straddle_the_bar(&tab);
     let (key, top) = anchor(&tab);
     release_until(&tab, WHOLE, "the whole head to arrive");
     std::thread::sleep(Duration::from_millis(500));
@@ -1024,6 +1076,8 @@ fn a_link_into_a_turn_on_its_way_lands_on_its_row_unless_the_reader_moves() {
 /// ones fill what is below and move the estimates above. That unit keeps its top within half a pixel
 /// at every release: it used to rise 3.5px with the straddling prompt as the anchor, which the fill
 /// shrank, and then walk by the sub-pixel remainders each placement left.
+/// The straddled top is the turn bar's bottom, where the reader's sight begins (#s986), and the
+/// reader is put there on every machine (`straddle_the_bar`).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_fills_around_a_scrolled_reader_leave_what_they_see_where_it_is() {
@@ -1066,6 +1120,7 @@ fn the_fills_around_a_scrolled_reader_leave_what_they_see_where_it_is() {
     std::thread::sleep(Duration::from_millis(300));
     harness::scroll_by(&tab, Surface::AppShell, 400);
     std::thread::sleep(Duration::from_millis(500));
+    straddle_the_bar(&tab);
     let (key, top) = anchor(&tab);
     let mut tops = vec![top];
     let started = std::time::Instant::now();
