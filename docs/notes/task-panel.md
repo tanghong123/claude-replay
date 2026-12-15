@@ -64,18 +64,18 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   line, two seconds spare at either end: for each task it named, and, for a call that left room
   for some (creates, id-less claims), as many records of other tasks as it left room for, the
   earliest first among those no call has taken: every call's named tasks are placed first, so two
-  creates sent together, or two seconds apart, take one record each. A call starts at its line; a Codex command item is written when the command
-  finished, with how long it ran, so its call starts that long before the line (round 4: the
-  line's time alone left a window of four seconds, and `taskq claim s5 > /dev/null && cargo
-  test` had its record half a minute before it). A call run in the background prints its record
-  after its result came back, so a named task with no record while it ran takes the first one
-  after: the result says so (Claude Code's `Command running in background with ID:`), or the
-  command line ends in a lone `&`. A call run in the foreground that has none made none (taskq
-  refused it) and takes nothing, so a subagent's or a script's record minutes later stays theirs
-  (round 4; round 3 took the first record after any call). A call whose lines carry no time
-  takes its named tasks' last records. Nothing else is placed. A task is matched by number,
-  whichever queue it is in, so two queues' tasks of one number within one call's run are not
-  told apart.
+  creates sent together, or two seconds apart, take one record each. A call starts at its line;
+  a Codex command item is written when the command finished, with how long it ran, so its call
+  starts that long before the line (round 4: the line's time alone left a window of four
+  seconds, and `taskq claim s5 > /dev/null && cargo test` had its record half a minute before
+  it). A call run in the background prints its record after its result came back, so a named task
+  with no record while it ran takes the first one after: the result says so (Claude Code's
+  `Command running in background with ID:`), or the command line ends in a lone `&`. A call run
+  in the foreground that has none made none (taskq refused it) and takes nothing, so a
+  subagent's or a script's record minutes later stays theirs (round 4; round 3 took the first
+  record after any call). A call whose lines carry no time takes its named tasks' last records.
+  Nothing else is placed. A task is matched by number, whichever queue it is in, so two queues'
+  tasks of one number within one call's run are not told apart.
 - **What they may change** (`taskq::recover_from_journal`): the placed records are replayed into a
   scratch fold. A task the panel lacks is added whole, its status included, and the list stays in
   id order. A row the panel has gets text it lacks, and its status moves to a placed record's only

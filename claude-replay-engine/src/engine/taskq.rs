@@ -2041,7 +2041,7 @@ mod tests {
     }
 
     /// What a lost call's records may do to the rows (#s1051 round 2). One call lost its output:
-    /// it named s20 and s21, and left room for one more record (a create, an id-less claim). A
+    /// it named s20 and s21, and left room for two more records (a create, an id-less claim). A
     /// row's status moves to a record the call made only when that record is the session's last
     /// word on the task and the session's records reached the row's status first: s20, whose
     /// release the transcript lost. Each other row tells this rule from another:
@@ -2085,7 +2085,9 @@ mod tests {
         let lost = [LostCall {
             id: "l1".into(),
             tasks: vec!["20".into(), "21".into(), "24".into()],
-            anon: 1,
+            // Its create (s19) and its id-less claim (s22): a call takes no more unnamed
+            // records than it left room for (round 4).
+            anon: 2,
             called: secs(5),
             returned: secs(7),
             background: false,
