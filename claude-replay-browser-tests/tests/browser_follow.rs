@@ -39460,7 +39460,8 @@ fn a_desktop_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it()
 /// turn that grows draws its unit as a new element (so did a phone turned, walked on the iPhone
 /// Simulator), and the block, drawn anew at its line's start, was moved to its hit again: the
 /// place the reader dragged it to was lost. Here the session ends in the agent process that holds
-/// the output, and a call appended to it grows that unit.
+/// the output, and a call appended to it grows that unit. A phone turned in Chrome keeps the unit's
+/// element (measured), so no case here turns one: the turn on WebKit is the Simulator walk's.
 fn sideways_place_kept_through_a_new_element(
     tab: &headless_chrome::Tab,
     transcript: &std::path::Path,
@@ -39523,26 +39524,6 @@ fn sideways_place_kept_through_a_new_element(
         "the command, which the reader cannot scroll, is at its hit again in the new element \
          (phone {phone})"
     );
-    if phone {
-        // Whether a phone turned draws the unit anew in Chrome too, or keeps it (`keepsEqualUnits`):
-        // either way the place is kept, which this reads.
-        harness::eval(
-            tab,
-            "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__beforeTurn = true; return 1; })()",
-        );
-        history_mark(tab);
-        harness::phone(tab, 844, 390);
-        until_remeasured(tab, "the phone turned to draw the window again");
-        let kept = harness::eval(
-            tab,
-            "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !!p.__beforeTurn; })()",
-        );
-        assert_eq!(
-            output(),
-            20,
-            "the place is kept with the phone turned (the same element: {kept})"
-        );
-    }
 }
 
 #[test]
@@ -39559,6 +39540,73 @@ fn a_desktop_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew() {
     let _serial = serial();
     let (_m, _b, tab, path) = sideways_world_at(3469, "sideways-place-desk", false, false);
     sideways_place_kept_through_a_new_element(&tab, &path, false);
+}
+
+/// #s1073: a block's offset the browser lowered when the window widened is not a place the reader
+/// set. The search scrolls an output to a hit near its line's end; the window widens and the
+/// browser lowers the offset to what the line has left to show. Taken for the reader's place, it
+/// was given to the block drawn anew when the turn grew, and the block was then left scrolled once
+/// the query was cleared, where without a kept place it goes back to its start.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_widening_for_a_place_the_reader_set() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3471, "sideways-clamp-phone", true, false);
+    open_every_fold(&tab);
+    let output = || sideways_left(&tab, "pre", "quokka");
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }); return !!p && p.scrollLeft > 0; })()",
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let before = output();
+    history_mark(&tab);
+    harness::phone(&tab, 430, 844);
+    until_remeasured(&tab, "the wider window to draw the window again");
+    let after = output();
+    assert!(
+        after > 0 && after < before,
+        "the widening lowered the output's offset and left it scrolled: {before} → {after}"
+    );
+    harness::eval(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__beforeGrowth = true; return 1; })()",
+    );
+    harness::append(
+        &path,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1073_clamp",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1073_clamp",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; })()",
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    type_search(&tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        output(),
+        0,
+        "an output the search moved, lowered by a widening and drawn anew, is back at its start \
+         once the query is cleared"
+    );
 }
 
 /// #s1073: a card head's command cannot be scrolled by the reader, so where the search left it is
