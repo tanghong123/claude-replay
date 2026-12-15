@@ -2439,6 +2439,51 @@ mod tests {
         );
     }
 
+    /// **#s1076 review: a background create takes no create record written long after its
+    /// result.** The create's own record (s9) was heard through another call (the agent read the
+    /// command's output file), so the panel has s9 and the call is still lost with room for one
+    /// create. Half an hour later a subagent, under the same session id, created s20: that is no
+    /// record of the call's, and the panel gains no row for it.
+    #[test]
+    fn a_background_create_takes_no_create_record_written_long_after_its_result() {
+        use crate::engine::tasks::TaskStatus::*;
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, task: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": "create", "task": task,
+                "subject": format!("task {task}"),
+                "changes": {"status": {"from": null, "to": "pending"}},
+                "session": {"id": "sess-1"}})
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_create_ops("c1", "taskq create --subject 'task s9' > /dev/null &") {
+            let op = op.at(secs(1, 0)).unwrap_or(op);
+            fold.apply(&op);
+        }
+        fold.on_tool_result_at("c1", "", secs(1, 1));
+        let lost = fold.snapshot().unheard.clone();
+        assert_eq!(lost.len(), 1, "{lost:#?}");
+        let records = [rec("r1", 1, 5, "s9"), rec("r2", 30, 0, "s20")];
+        let mut list = TaskList {
+            items: vec![TaskItem {
+                id: "s9".into(),
+                subject: "task s9".into(),
+                status: Pending,
+                ..TaskItem::default()
+            }],
+            ..TaskList::default()
+        };
+        recover_from_journal(&mut list, &records, &lost);
+        assert_eq!(
+            list.items
+                .iter()
+                .map(|i| format!("{} {:?}", i.id, i.status))
+                .collect::<Vec<_>>(),
+            ["s9 Pending"],
+            "a create made half an hour after the call's result is not the call's"
+        );
+    }
+
     /// **#s1076: a `taskq` call runs in the background when the job it is in ends with a lone
     /// `&`**, read job by job, not off the line's last character: `& disown` after it, a group
     /// sent there whole, a redirect of its output before the `&`. An `&` inside quotes, in a
