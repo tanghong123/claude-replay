@@ -71,7 +71,12 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   row's status before it. A later record stands instead: heard, the row already shows it; made out
   of the transcript's sight, it is not taken. A status the journal never reached stays: the journal
   may be older than the transcript (a box that has not fetched, a transcript copied from elsewhere)
-  and has not seen a `done` the transcript heard.
+  and has not seen a `done` the transcript heard. Measured on one real session (2026-12-15): the
+  panel goes from 164 rows to 242, the 78 added being 70 creates whose records were piped away and
+  8 tasks a lost call named; and of the 241 rows the session's journal covers, the panel shows the
+  session's last status on 239, against 115 without the fallback (most of the rest were claims a
+  lost `stop --release` let go). Round 1, which took every record of the session, added 17 rows
+  more that no lost call made.
 - **Cost.** Only a transcript with an unheard call reads anything: once per queue per load, as the
   design set. A journal is read again for a transcript only once it has lost another call, or after
   ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's losses read
