@@ -149,3 +149,22 @@ the match into view on BOTH axes (#354): outputs do not wrap on a phone, so a hi
 sat past its block's right edge while the vertical landing was exact (the owner's export: every
 step inside one 175,539 px agent process, at the right offset) — `landOnCurrentMark` now scrolls
 the mark's own horizontally scrolling block (its `scrollLeft`, never the transcript's offset).
+
+**The hits a search marks come into sight sideways as they are marked** (#s1056), as typed and
+after every render, not only the current one a step lands on. The box searches as the reader types
+and moves the transcript only on a step, so a hit far along an unwrapped line (an output, a file
+view, a code block, a card head's command cut by its ellipsis) sat past its block's right edge while
+the box said "1 hit", at 390px every such hit. `revealHitsSideways` (`session-view.js`) scrolls
+each block that holds hits and shows none of them to its first (the current one where it holds it),
+its `scrollLeft` alone: typing never moves the transcript up or down. A block is looked at once per
+query, so one the reader scrolls back stays where they put it, through a redraw of its unit too; one
+moved for a query it no longer matches goes back where it was, unless the reader moved it since. A
+block that fits its line at the first look, or has no size yet, is looked for again at the next
+render, so a narrower width that makes it overflow still brings its hit into sight once. Only scroll
+offsets are written: a head's command holding a hit is clipped rather than ellipsed by the
+stylesheet (`.renderer-target:has(mark.search-mark)`, since Chrome and WebKit paint no glyph past an
+ellipsis however far the box scrolls), because a class written on a mounted head made its unit
+differ from the one a redraw draws, the engine replaced it (#s755) and the reader's sideways place
+in it was lost. The cases are `a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it`
+and its desktop twin (`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the
+viewport history.

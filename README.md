@@ -189,7 +189,12 @@ Content leaves the machine only if you choose to:
   it reaches the project's review store and any notification destinations you configured.
   With mdrev's viewer key, opening a Markdown file in that tab or on a phone reads the
   project's review state first. That read stays on this machine, unless the store has moved
-  since this machine paired with it: then `mdrev-cli` contacts its new address to follow it.
+  since this machine paired with it: then `mdrev-cli` contacts its new address to follow it,
+  reading the store's review ref and, once, checking whether the new home is public and which
+  account this machine pushes as there. Checking that account, when a pairing is confirmed or a
+  moved store is followed, can also ask the store host's own command-line tool, where it is
+  installed and logged in, which account it is logged in as and whose name that is; this sends
+  the name, never a document or a note.
 - **An mdrev service.** On a machine joined to one, opening a Markdown file from a registered
   repository syncs your personal notes there; reading a project's review state, as above, also
   asks the service for your registered repositories.
