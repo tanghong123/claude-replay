@@ -92,9 +92,18 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   every record of the session (which also added 17 rows no lost call made), and round 2 a named
   task's records from the call on, and both moved them. A shared queue's task files are where
   those statuses belong to come from (#s1068), as the repository queue's are (`enrich_from_queue`).
-- **Cost.** Only a transcript with an unheard call reads anything: once per queue per load, as the
-  design set. A journal is read again for a transcript only once it has lost another call, or after
-  ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's losses read
+- **Whole text** (#s1058, Hong's choice on #s1052). A mutation prints its record with a
+  description past 8 KB, and a subject or active form past 120 characters, cut with `…`, and that
+  is the copy a transcript hears; the journal's copy keeps every text whole since taskq 0.83.2
+  (agentdev#s1791). A row holding a cut text (`tasks::cut_head`, by the two lengths only) takes
+  the latest text of the same field that the session's records of the same task give and that runs
+  on past the cut (`taskq::whole_text_from_journal`), whether or not a call was lost. A journal
+  written before 0.83.2 holds only the cut copy, and the row keeps it. Notes, outcomes and criteria
+  are not on the panel's rows, so their cut copies are left as they are.
+- **Cost.** Only a transcript with an unheard call, or a row holding a cut text, reads anything:
+  once per queue per load, as the design set. A journal is read again for a transcript only once it
+  has lost another call or holds another cut row, or after ten minutes (`KEEP`), kept by the
+  journal and the transcript's path, so a subagent's losses read
   for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
   and the monitor builds the view on every pull. A read takes no lock on the queue and never
   fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,
@@ -107,9 +116,8 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
   the queue, as fresh as its last fetch, and a repository's own queue's are not. A create run in
   the background whose record came after its result is not placed (a create names no task to
-  follow). Text past 8 KB, and notes, outcomes and criteria past 120 characters, stay cut: Hong
-  chose the whole-text journal (#s1052, taskq 0.83.2, agentdev#s1791), and the panel takes it under
-  #s1058.
+  follow). A cut text whose whole copy is in no journal this machine reads (a journal written before
+  taskq 0.83.2, a queue in another repository) stays cut.
 - **Hermetic.** `CLAUDE_REPLAY_TASKQ` names the `taskq` to run; `none` reads no journal, the file
   included. `.cargo/config.toml` forces it for every cargo run, and `scripts/gate/gate-dir.sh`'s
   `render()` sets it for the byte gate, whose fixtures are real sessions whose ids sit in this

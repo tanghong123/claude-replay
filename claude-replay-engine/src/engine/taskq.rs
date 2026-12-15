@@ -834,6 +834,60 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     }
 }
 
+/// How many rows of `list` hold a text a `taskq` record cut ([`cut_head`]), which the journal's
+/// copy may hold whole (#s1058).
+///
+/// [`cut_head`]: crate::engine::tasks::cut_head
+pub fn cut_rows(list: &TaskList) -> usize {
+    use crate::engine::tasks::cut_head;
+    list.items
+        .iter()
+        .filter(|t| {
+            cut_head(&t.subject).is_some()
+                || cut_head(&t.description).is_some()
+                || cut_head(&t.active_form).is_some()
+        })
+        .count()
+}
+
+/// Give each row of `list` that holds a text a `taskq` record cut the whole text, out of
+/// `records`, this session's own records in the queues' journals, oldest first (#s1058). A
+/// mutation prints its record with a description past 8 KB, and a subject or active form past
+/// 120 characters, cut with an ellipsis, and that is the copy a transcript hears; the journal's
+/// copy keeps every text whole since taskq 0.83.2 (agentdev#s1791, Hong's choice on #s1052). A
+/// cut text takes the latest text of the same field that a record of the same task gives and
+/// that runs on past the cut (a create's subject, or `changes.<field>.to`). A journal written
+/// before then has only the cut copy, and the row keeps it. Nothing else of the row changes.
+pub fn whole_text_from_journal(list: &mut TaskList, records: &[Value]) {
+    use crate::engine::tasks::cut_head;
+    for row in &mut list.items {
+        let id = row.id.clone();
+        for (field, text) in [
+            ("subject", &mut row.subject),
+            ("description", &mut row.description),
+            ("activeForm", &mut row.active_form),
+        ] {
+            let Some(head) = cut_head(text) else {
+                continue;
+            };
+            let whole = records
+                .iter()
+                .rev()
+                .filter(|r| r.get("task").and_then(Value::as_str).map(queue_id) == Some(id.clone()))
+                .flat_map(|r| {
+                    let named = (field == "subject").then(|| r.get("subject")).flatten();
+                    [r.pointer(&format!("/changes/{field}/to")), named]
+                })
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|t| t.len() > head.len() && t.starts_with(head) && cut_head(t).is_none());
+            if let Some(whole) = whole {
+                *text = whole.to_string();
+            }
+        }
+    }
+}
+
 /// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
 /// by task, as the task's design says. A call's records are those made while it ran, from its
 /// start to its result's line, with two seconds spare at either end (a record's time is whole
@@ -2038,6 +2092,111 @@ mod tests {
             replay.apply_recorded(&op);
         }
         assert_eq!(replay.snapshot(), fold.snapshot());
+    }
+
+    /// A row holding a text a `taskq` record cut takes the whole text from a journal record of
+    /// its task (#s1058): the latest that runs on past the cut, field by field. A journal that
+    /// has only the cut copy, another task's text, and an ellipsis at another length change
+    /// nothing.
+    #[test]
+    fn a_cut_text_takes_the_whole_text_a_journal_record_of_its_task_gives() {
+        let long = |n: usize| {
+            "word "
+                .repeat(n / 5 + 2)
+                .chars()
+                .take(n)
+                .collect::<String>()
+        };
+        let (desc, title, doing) = (long(8191), long(119), long(119));
+        let cut = |head: &str| format!("{head}…");
+        let row = |id: &str, subject: &str, description: &str, active_form: &str| TaskItem {
+            id: id.into(),
+            subject: subject.into(),
+            description: description.into(),
+            active_form: active_form.into(),
+            ..TaskItem::default()
+        };
+        let mut list = TaskList {
+            items: vec![
+                row("q4", &cut(&title), &cut(&desc), "Doing it"),
+                row("s5", "Five", &cut(&desc), &cut(&doing)),
+                row("s6", "Six", &cut(&desc), ""),
+                row("s7", "Seven", "a whole brief…", ""),
+            ],
+            ..TaskList::default()
+        };
+        let rec = |task: &str, subject: &str, changes: Value| {
+            serde_json::json!({"rid": "r", "ts": "2026-12-14T10:00:00Z", "op": "update",
+                "task": task, "subject": subject, "changes": changes,
+                "session": {"id": "sess-1"}})
+        };
+        let records = [
+            // A create in the repository's own queue: its subject, whole, names it.
+            rec(
+                "4",
+                &format!("{title} whole"),
+                serde_json::json!({"description": {"from": null, "to": format!("{desc} first")}}),
+            ),
+            rec(
+                "4",
+                "t",
+                serde_json::json!({"description": {"to": format!("{desc} latest")}}),
+            ),
+            rec(
+                "s5",
+                "Five",
+                serde_json::json!({"activeForm": {"to": format!("{doing}ing on")},
+                    "description": {"to": cut(&desc)}}),
+            ),
+            // Another task's whole text, though it runs on from the same words.
+            rec(
+                "s9",
+                "Nine",
+                serde_json::json!({"description": {"to": format!("{desc} of s9")}}),
+            ),
+        ];
+        whole_text_from_journal(&mut list, &records);
+        // Each row's texts, each named by what it is rather than spelled out.
+        let named = |t: &str| {
+            [
+                (format!("{title} whole"), "title whole"),
+                (cut(&title), "title cut"),
+                (format!("{desc} latest"), "desc latest"),
+                (format!("{desc} first"), "desc first"),
+                (cut(&desc), "desc cut"),
+                (format!("{doing}ing on"), "doing whole"),
+                (cut(&doing), "doing cut"),
+            ]
+            .into_iter()
+            .find(|(text, _)| text == t)
+            .map_or(t.to_string(), |(_, name)| name.to_string())
+        };
+        let shown: Vec<_> = list
+            .items
+            .iter()
+            .map(|t| {
+                format!(
+                    "{} [{}] [{}] [{}]",
+                    t.id,
+                    named(&t.subject),
+                    named(&t.description),
+                    named(&t.active_form)
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                // The latest whole text of each field.
+                "q4 [title whole] [desc latest] [Doing it]",
+                // A journal written before taskq 0.83.2 has the cut copy only: kept.
+                "s5 [Five] [desc cut] [doing whole]",
+                "s6 [Six] [desc cut] []",
+                // Not a cut copy: an ellipsis at any other length is the text itself.
+                "s7 [Seven] [a whole brief…] []",
+            ]
+        );
+        assert_eq!(cut_rows(&list), 2, "s5 and s6 still hold cut copies");
     }
 
     /// What a lost call's records may do to the rows (#s1051 round 2). One call lost its output:

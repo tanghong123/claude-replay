@@ -7,11 +7,14 @@
 //! journal's copy carries the session that made it (`session.id`), so a session's own records
 //! can be read back from there and placed in the lost call that made each
 //! ([`recover_from_journal`](crate::engine::taskq::recover_from_journal) says how, and what they
-//! may change). `docs/notes/task-panel.md` has the whole of it.
+//! may change). A record a transcript did hear has its longer texts cut, which the journal's copy
+//! keeps whole since taskq 0.83.2, so a row holding a cut text takes the whole one from there
+//! ([`whole_text_from_journal`](crate::engine::taskq::whole_text_from_journal), #s1058).
+//! `docs/notes/task-panel.md` has the whole of it.
 //!
 //! Discovery-side, like [`queue_tasks`](crate::engine::taskq::queue_tasks): what a journal holds
 //! is a fact about now, read where the answer is served, and only for a session whose fold named
-//! a lost call. The journals read:
+//! a lost call, or whose rows hold a cut text. The journals read:
 //! - the repository's own queue: `tasks/journal.ndjson` at the git root, a plain file;
 //! - its shared queue: `taskq history --shared --ndjson --repo <the session's folder>`;
 //! - the person's queues: `taskq history --user --ndjson`, and the same with `--local`.
@@ -19,8 +22,8 @@
 //! The shared journal of a busy repository is large (here on 2026-12-14: 17k records and 15 MB,
 //! a quarter second to read, and 79 MB, 1.4 s, for another), and the monitor builds the task view
 //! on every pull, so what one read of a journal finds for a transcript is kept until it loses
-//! another call, or for [`KEEP`] ([`session_records`]): once per queue per load, as the task's
-//! design set. Reading takes no lock on the queue and never fetches.
+//! another call or hears another cut text, or for [`KEEP`] ([`session_records`]): once per queue
+//! per load, as the task's design set. Reading takes no lock on the queue and never fetches.
 //!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
@@ -100,8 +103,8 @@ fn journals(folder: Option<&Path>) -> Vec<Journal> {
 struct Read {
     /// When it was read.
     at: Instant,
-    /// How many of the transcript's calls had lost their records then.
-    lost: usize,
+    /// How much the transcript wanted of the journals then (`session_records`).
+    wanting: usize,
     records: Arc<Vec<Value>>,
 }
 
@@ -117,14 +120,16 @@ fn kept() -> &'static Mutex<Kept> {
 
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
 /// oldest first, each once, for the transcript at `path`. `taskq` is the program
-/// [`taskq_from_env`] names, and `lost` how many of the transcript's calls have lost their
-/// records.
+/// [`taskq_from_env`] names, and `wanting` how much the transcript wants of the journals: how
+/// many of its calls lost their records, and how many of its rows hold a text a record cut
+/// (#s1058).
 ///
-/// A journal is read again for a transcript only once `lost` has grown since its last read, or
-/// [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq 1.4 s
-/// to print (2026-12-14), and the monitor builds the task view on every pull. A record a lost
-/// call made is in the journal before its result reaches the transcript, so the read its loss
-/// starts finds it. A `taskq` that hangs is given up on after five seconds, and every later read
+/// A journal is read again for a transcript only once `wanting` has grown since its last read,
+/// or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq
+/// 1.4 s to print (2026-12-14), and the monitor builds the task view on every pull. A record a
+/// lost call made, or one whose cut copy a result printed, is in the journal before its result
+/// reaches the transcript, so the read it starts finds it. A `taskq` that hangs is given up on
+/// after five seconds, and every later read
 /// while it still runs gets no answer at once ([`run_bounded_env`](crate::probe::run_bounded_env)),
 /// so a hung queue holds a view up once.
 ///
@@ -139,9 +144,9 @@ pub fn session_records(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    lost: usize,
+    wanting: usize,
 ) -> Vec<Value> {
-    records_kept(taskq, folder, session_id, path, lost, KEEP)
+    records_kept(taskq, folder, session_id, path, wanting, KEEP)
 }
 
 fn records_kept(
@@ -149,7 +154,7 @@ fn records_kept(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    lost: usize,
+    wanting: usize,
     keep: Duration,
 ) -> Vec<Value> {
     if session_id.is_empty() {
@@ -162,7 +167,7 @@ fn records_kept(
             let kept = kept().lock().unwrap();
             let last = kept.get(&key);
             (
-                last.filter(|r| lost <= r.lost && r.at.elapsed() < keep)
+                last.filter(|r| wanting <= r.wanting && r.at.elapsed() < keep)
                     .map(|r| Arc::clone(&r.records)),
                 last.map(|r| Arc::clone(&r.records)),
             )
@@ -206,7 +211,7 @@ fn records_kept(
                     key,
                     Read {
                         at: Instant::now(),
-                        lost,
+                        wanting,
                         records: Arc::clone(&records),
                     },
                 );

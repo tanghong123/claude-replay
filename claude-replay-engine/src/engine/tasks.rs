@@ -334,16 +334,19 @@ struct Expecting {
     background: bool,
 }
 
-/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
-/// cuts with `…` at 120 characters (a subject, an active form), or 8192 for a description,
-/// counting characters, and a cut copy never replaces the whole text a command gave. Only those
-/// two lengths count, so a real edit that happens to end in an ellipsis still lands.
+/// What is left of a text a `taskq` record cut, without its ellipsis, or `None` for a text no
+/// record cut (#s1053, #s1058): taskq ends a text it cuts with `…` at 120 characters (a subject,
+/// an active form), or 8192 for a description, counting characters. Only those two lengths
+/// count, so a real text that happens to end in an ellipsis is never taken for a cut one.
+pub fn cut_head(text: &str) -> Option<&str> {
+    text.strip_suffix('…')
+        .filter(|head| matches!(head.chars().count(), 119 | 8191))
+}
+
+/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): a cut copy never
+/// replaces the whole text a command gave.
 fn cut_of(new: &str, old: &str) -> bool {
-    new.strip_suffix('…').is_some_and(|head| {
-        matches!(head.chars().count(), 119 | 8191)
-            && old.len() > head.len()
-            && old.starts_with(head)
-    })
+    cut_head(new).is_some_and(|head| old.len() > head.len() && old.starts_with(head))
 }
 
 /// One entry of a [`TaskOp::Snapshot`] — the neutral shape a `TodoWrite` item maps onto.
