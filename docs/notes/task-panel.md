@@ -122,11 +122,13 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   record came later than that is not placed. Reading a command line for a job sent to the
   background is a scan, not a shell: an `&` inside a group or loop that is not itself sent there
   (`( taskq done s5 & )`, `{ taskq done s5 & }`) is missed, as before #s1076; `taskq done s5 &
-  wait`, an `&` in a comment and a heredoc's line are taken for one; a quote inside a word (an
-  apostrophe) can throw it off; and it holds for the whole line, so a refused create in the
-  foreground beside a background job is read as run in the background. Text past 8 KB, and notes,
-  outcomes and criteria past 120 characters, stay cut: Hong chose the whole-text journal (#s1052,
-  taskq 0.83.2, agentdev#s1791), and the panel takes it under #s1058.
+  wait`, an `&` in a comment and a heredoc's line are taken for one; a `$'…'` string holding `\'`
+  hides the `&` after it; and it holds for the whole line, so a refused create in the foreground
+  beside a background job is read as run in the background (the cases:
+  `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`).
+  Text past 8 KB, and notes, outcomes and
+  criteria past 120 characters, stay cut: Hong chose the whole-text journal (#s1052, taskq 0.83.2,
+  agentdev#s1791), and the panel takes it under #s1058.
 - **Hermetic.** `CLAUDE_REPLAY_TASKQ` names the `taskq` to run; `none` reads no journal, the file
   included. `.cargo/config.toml` forces it for every cargo run, and `scripts/gate/gate-dir.sh`'s
   `render()` sets it for the byte gate, whose fixtures are real sessions whose ids sit in this

@@ -2526,6 +2526,23 @@ mod tests {
         ] {
             assert_eq!(ends_in_background(cmd), background, "{cmd}");
         }
+        // What the scan reads wrong, as `docs/notes/task-panel.md` (Limits) says (#s1076 review):
+        // held so a change to it is seen, not as the shell's answer, which is `after` (whether
+        // the call's records print after its result came back).
+        for (cmd, read, after) in [
+            ("( taskq done s5 > /dev/null & )", false, true),
+            ("{ taskq done s5 & }", false, true),
+            ("taskq done s5 & wait", true, false),
+            ("taskq done s5 # not & here", true, false),
+            ("cat > notes <<EOF\ntaskq done s5 &\nEOF", true, false),
+            ("taskq log s5 -m $'it\\'s done' &", false, true),
+        ] {
+            assert_eq!(
+                ends_in_background(cmd),
+                read,
+                "{cmd} (its records print after its result: {after})"
+            );
+        }
     }
 
     /// A lost call that left room for one record of a task it did not name (a create, an id-less

@@ -132,7 +132,8 @@ pub struct LostCall {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub anon: u32,
     /// How many of those are creates (#s1076): a call run in the background takes a create's
-    /// record made after its result only for these.
+    /// record made after its result only for these, and only within five minutes of it
+    /// (`taskq::BACKGROUND_WRITE_SECS`).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub creates: u32,
     /// When it was called, and when its result came: the times of their transcript lines.
