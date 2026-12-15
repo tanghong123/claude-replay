@@ -245,7 +245,7 @@ pub enum TaskOp {
     /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops); `at` is the call line's
     /// time, which the accumulator stamps ([`TaskOp::at`], #s1051), or the command's start where
     /// the adapter knows it. `background`: the command line sends its `taskq` call to the
-    /// background with a trailing `&` (#s1051 round 4).
+    /// background, in a job the shell ends with a lone `&` (#s1051 round 4, #s1076).
     TaskqExpect {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -270,7 +270,8 @@ pub enum TaskOp {
     /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
     /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`]; `at` is
     /// the result line's time (#s1051). `background`: the result says the command went on in the
-    /// background, so its records come after it (#s1051 round 4).
+    /// background, so its records come after it (#s1051 round 4), in its text or beside it
+    /// ([`result_in_background`](crate::engine::taskq::result_in_background), #s1076).
     TaskqUnheard {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -643,6 +644,20 @@ impl TaskFold {
     /// [`on_tool_result`](Self::on_tool_result), with the time of the result's transcript line,
     /// which a `taskq` call that lost its records keeps (#s1051).
     pub fn on_tool_result_at(&mut self, tool_use_id: &str, text: &str, at: Option<EpochSeconds>) {
+        let background = crate::engine::taskq::result_in_background(text, &serde_json::Value::Null);
+        self.on_tool_result_with(tool_use_id, text, at, background);
+    }
+
+    /// [`on_tool_result_at`](Self::on_tool_result_at), with whether the result says its command
+    /// went on in the background, read beside its text where the adapter keeps that
+    /// ([`result_in_background`](crate::engine::taskq::result_in_background), #s1076).
+    pub fn on_tool_result_with(
+        &mut self,
+        tool_use_id: &str,
+        text: &str,
+        at: Option<EpochSeconds>,
+        background: bool,
+    ) {
         // A `taskq` call still expecting records when its result arrives has lost them
         // (#s1053): its own records came as ops ahead of this result, and answered for what
         // they could.
@@ -650,8 +665,7 @@ impl TaskFold {
             self.apply(&TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.to_string(),
                 at,
-                // Claude Code's result for a Bash call run with `run_in_background`.
-                background: text.contains("Command running in background with ID:"),
+                background,
             });
         }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {

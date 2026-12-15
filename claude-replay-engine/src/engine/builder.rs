@@ -637,12 +637,16 @@ impl<S: BlockStore> SessionAccumulator<S> {
                 Message::ToolResult {
                     tool_use_id,
                     text,
+                    tur,
                     is_error,
-                    ..
                 } => {
                     // A refused `TodoWrite` puts back the list it replaced (#s69).
                     self.task_fold.on_tool_outcome(tool_use_id, *is_error);
-                    self.task_fold.on_tool_result_at(tool_use_id, text, line_ts);
+                    // Whether the client moved the command to the background is said beside
+                    // the text too (#s1076).
+                    let background = crate::engine::taskq::result_in_background(text, tur);
+                    self.task_fold
+                        .on_tool_result_with(tool_use_id, text, line_ts, background);
                 }
                 _ => {}
             }

@@ -449,14 +449,75 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
     out
 }
 
-/// Whether the command line ends by sending its last job to the background (`… &`), whose
-/// `taskq` calls then print their records after the call's result came back (#s1051 round 4).
-/// The whole line is read, not the job the `taskq` call is in: a line that runs `taskq` in the
-/// foreground and then backgrounds something else reads as background too, which lets its lost
-/// call take a record made after it, as every lost call could before.
+/// Whether a `taskq` call in the command line runs in a job the shell sends to the background
+/// (`… &`), whose records it then prints after the call's result came back (#s1051 round 4).
+/// Read job by job (#s1076), not off the line's last character, which missed `& disown` after
+/// it: a job counts when it holds a `taskq` call that changes something and the shell ends it
+/// with a lone `&` ([`jobs`]). So a group sent there whole (`{ …; } &`, `( … ) &`) counts, and
+/// so does `a && taskq … &`, which sends the whole list; another job's `&` does not.
 fn ends_in_background(cmd: &str) -> bool {
-    let line = cmd.trim_end();
-    line.ends_with('&') && !line.ends_with("&&")
+    jobs(cmd)
+        .into_iter()
+        .any(|(job, background)| background && !taskq_calls(job).is_empty())
+}
+
+/// The command line cut into the jobs the shell runs one after another, each with whether the
+/// shell sends it to the background (#s1076). A job ends at `;`, a newline or a lone `&` (which
+/// sends it there), outside quotes and outside a group or a substitution (`( … )`, `{ … }`,
+/// `$( … )`, `${ … }`); `&&` and `||` join commands into one job, as the shell's lists do, and
+/// an `&` in a redirect (`2>&1`, `<&`, `|&`, `&>`) ends nothing. Like [`shell_words`], no
+/// shell: a heredoc's body is read as commands, and a quote inside a substitution inside double
+/// quotes is not told apart.
+fn jobs(cmd: &str) -> Vec<(&str, bool)> {
+    let b = cmd.as_bytes();
+    let mut out = Vec::new();
+    let (mut start, mut depth, mut i) = (0usize, 0usize, 0usize);
+    let (mut sq, mut dq) = (false, false);
+    // Every place the line is cut is an ASCII byte, so each slice ends on a character boundary.
+    while i < b.len() {
+        let c = b[i];
+        if sq {
+            sq = c != b'\'';
+        } else if c == b'\\' {
+            i += 1; // the next byte is taken as it is
+        } else if dq {
+            dq = c != b'"';
+        } else {
+            match c {
+                b'\'' => sq = true,
+                b'"' => dq = true,
+                b'(' | b'{' => depth += 1,
+                b')' | b'}' => depth = depth.saturating_sub(1),
+                _ if depth > 0 => {}
+                b'&' | b'|' if b.get(i + 1) == Some(&c) => i += 1,
+                b'&' if b.get(i + 1) == Some(&b'>') => {}
+                b'&' if i > 0 && matches!(b[i - 1], b'>' | b'<' | b'|') => {}
+                b';' | b'\n' | b'&' => {
+                    out.push((&cmd[start..i], c == b'&'));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out.push((&cmd[start..], false));
+    out
+}
+
+/// Whether a shell call's result says its command went on in the background, so the records its
+/// `taskq` calls print come after it (#s1051 round 4, #s1076). Claude Code's text for a call
+/// run with `run_in_background` says so; beside the text (`tur`, the result's `toolUseResult`, or
+/// `Value::Null`), Claude Code names the task it moved the command to wherever it did
+/// (`backgroundTaskId`: the call asked, the person moved it, or the client did at its time
+/// limit or to deliver a message), and the Qoder CLI's result is of `kind` "backgrounded".
+pub fn result_in_background(text: &str, tur: &Value) -> bool {
+    text.contains("Command running in background with ID:")
+        || tur
+            .get("backgroundTaskId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+        || tur.get("kind").and_then(Value::as_str) == Some("backgrounded")
 }
 
 /// Task ops carried by a shell tool's RESULT, from `taskq` records.
@@ -840,8 +901,10 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 /// seconds): for each task it named, and, when it left room for some (creates, id-less claims),
 /// as many records of other tasks as it left room for, the earliest first. A call run in the
 /// background ([`LostCall::background`]) prints its records after its result came back, so a
-/// task it named that has no record while it ran takes the first one after its start; a call run
-/// in the foreground that has none made none (taskq refused it), and takes nothing (round 4). A
+/// task it named that has no record while it ran takes the first one after its start, and the
+/// room it left takes the earliest records no call has taken from its start on, once every call
+/// has taken what it made while it ran (#s1076: a create names no task); a call run in the
+/// foreground that has none made none (taskq refused it), and takes nothing (round 4). A
 /// call whose lines carry no time takes the last record of each task it named, the one guess open
 /// to it. Nothing else is placed, so a record made after a foreground call (a subagent's, a
 /// script's) never counts as the call's. The op is not read: time and task tell a call's records
@@ -899,18 +962,35 @@ fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
     // Then each call's room for `anon` more (a create, an id-less claim, each made one record),
     // from the records no call has taken yet, the earliest first: two calls whose runs overlap
     // (two creates sent together, or two seconds apart) take one record each, not the same one.
+    let unnamed = |call: &LostCall, out: &[bool], i: usize| {
+        let task = task_of(&records[i]);
+        !out[i] && !task.is_empty() && !call.tasks.contains(&task)
+    };
+    let mut left = Vec::with_capacity(calls.len());
     for call in calls {
         let free: Vec<usize> = (0..records.len())
-            .filter(|&i| {
-                let task = task_of(&records[i]);
-                !out[i]
-                    && !task.is_empty()
-                    && !call.tasks.contains(&task)
-                    && during(call, &records[i])
-            })
+            .filter(|&i| unnamed(call, &out, i) && during(call, &records[i]))
             .take(call.anon as usize)
             .collect();
+        left.push(call.anon as usize - free.len());
         for i in free {
+            out[i] = true;
+        }
+    }
+    // A call run in the background wrote its records after its result came back (#s1076), so
+    // the room it still has takes the earliest records no call has taken from its start on, once
+    // every call has taken what it made while it ran.
+    for (call, left) in calls.iter().zip(left) {
+        let Some(from) = call.called.filter(|_| call.background && left > 0) else {
+            continue;
+        };
+        let later: Vec<usize> = (0..records.len())
+            .filter(|&i| {
+                unnamed(call, &out, i) && at_of(&records[i]).is_some_and(|at| at >= from - 2.0)
+            })
+            .take(left)
+            .collect();
+        for i in later {
             out[i] = true;
         }
     }
@@ -2261,6 +2341,7 @@ mod tests {
             ("{ taskq claim s5; taskq done s5; } &", true),
             ("( taskq done s5 ) & sleep 1; echo sent", true),
             ("cd /w && taskq done s5 &", true),
+            ("taskq done s5 && echo ok &", true),
             ("taskq done s5 && echo ok", false),
             ("taskq done s5 2>&1 | tail -1", false),
             ("taskq done s5 &>/dev/null", false),
