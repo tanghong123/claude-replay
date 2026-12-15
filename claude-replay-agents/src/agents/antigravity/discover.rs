@@ -6,7 +6,8 @@ use claude_replay_engine::seam::{
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -270,6 +271,7 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
     }
 }
 
+#[cfg(test)]
 fn parent_map(root: &Path) -> HashMap<String, String> {
     parent_map_with_mode(root, false)
 }
@@ -395,11 +397,160 @@ fn partition_transcripts(
     (roots, subs)
 }
 
-/// Root transcripts in one `brain/` directory (excluding sub-agents whose parent chain reaches
-/// an existing root in that directory).
+/// Maximum directory depth below an explicit container root to search for `<home>/brain` slots.
+const MAX_CONTAINER_DEPTH: usize = 3;
+
+/// Directory names skipped while walking a container root for Antigravity homes.
+const SKIPPED_CONTAINER_DIRS: &[&str] = &[".system_generated", ".git", "node_modules"];
+
+/// Whether `dir` directly holds at least one `<uuid>/.system_generated/logs/transcript*.jsonl`.
+fn has_direct_transcripts(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let logs = entry.path().join(".system_generated/logs");
+        ["transcript_full.jsonl", "transcript.jsonl"]
+            .into_iter()
+            .map(|name| logs.join(name))
+            .any(|path| trajectory_id(&path).is_some() && path.is_file())
+    })
+}
+
+/// Expand an explicit root path into `(homes, brains)` lists for rooted discovery.
+///
+/// Supports three layouts:
+/// 1. Single `brain/` directory: `root` is named `brain` or directly contains
+///    `<uuid>/.system_generated/logs/transcript*.jsonl` (home is `root.parent()`).
+/// 2. Single `<home>` directory: `root/brain` is a directory.
+/// 3. Container directory: bounded breadth-first walk up to [`MAX_CONTAINER_DEPTH`] levels
+///    below `root` (skipping symlinks and noise directories, and stopping descent at each
+///    discovered `<home>`), collecting every `<home>` whose `<home>/brain` is a directory,
+///    sorted deterministically by path.
+fn expand_root(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    // Case 1: Single `brain/` directory (backward-compatible).
+    if root.file_name() == Some(OsStr::new("brain")) || has_direct_transcripts(root) {
+        let homes = root
+            .parent()
+            .map(|p| vec![p.to_path_buf()])
+            .unwrap_or_default();
+        return (homes, vec![root.to_path_buf()]);
+    }
+
+    // Case 2: Single `<home>` directory containing `brain/`.
+    let direct_brain = root.join("brain");
+    if direct_brain.is_dir() {
+        return (vec![root.to_path_buf()], vec![direct_brain]);
+    }
+
+    // Case 3: Parent container directory — bounded BFS up to MAX_CONTAINER_DEPTH.
+    let mut found_homes: Vec<PathBuf> = Vec::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0));
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= MAX_CONTAINER_DEPTH {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            if SKIPPED_CONTAINER_DIRS
+                .iter()
+                .any(|&skip| name == OsStr::new(skip))
+            {
+                continue;
+            }
+            let child = entry.path();
+            let child_brain = child.join("brain");
+            if fs::symlink_metadata(&child_brain).is_ok_and(|m| m.is_dir()) {
+                found_homes.push(child);
+                continue;
+            }
+            let next_depth = depth + 1;
+            if next_depth < MAX_CONTAINER_DEPTH {
+                queue.push_back((child, next_depth));
+            }
+        }
+    }
+
+    found_homes.sort();
+    found_homes.dedup();
+    let brains = found_homes.iter().map(|h| h.join("brain")).collect();
+    (found_homes, brains)
+}
+
+/// All `(id, path)` pairs across `brains`, preserving every physical copy of the same
+/// conversation UUID across distinct brain directories. Sorted deterministically by path and
+/// deduplicated only by exact identical path.
+fn collect_all_transcripts(brains: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut all: Vec<(String, PathBuf)> = Vec::new();
+    for brain in brains {
+        for path in all_transcripts_in(brain) {
+            let Some(id) = trajectory_id(&path).map(str::to_string) else {
+                continue;
+            };
+            all.push((id, path));
+        }
+    }
+    all.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    all.dedup_by(|a, b| a.1 == b.1);
+    all
+}
+
+/// Exact partition of every physical transcript under `brains` into `(roots, subagents)` using
+/// `parents`, preserving sibling copies of the same conversation ID across distinct roots.
+fn partition_all_transcripts(
+    brains: &[PathBuf],
+    parents: &HashMap<String, String>,
+) -> (Vec<PathBuf>, Vec<(PathBuf, String, String)>) {
+    let all = collect_all_transcripts(brains);
+    let seen: HashSet<String> = all.iter().map(|(id, _)| id.clone()).collect();
+    let mut roots = Vec::new();
+    let mut subs = Vec::new();
+    for (id, path) in all {
+        if let Some(parent) = resolved_parent(&id, parents, &seen).map(str::to_string) {
+            subs.push((path, id, parent));
+        } else {
+            roots.push(path);
+        }
+    }
+    (roots, subs)
+}
+
+/// Root transcripts under an explicit `root` — a single `brain/` directory, a single
+/// `<home>/` directory containing `brain/`, or a container directory holding nested
+/// `<home>/brain` slots (bounded to depth 3).
+///
+/// Preserves every physical root copy of the same conversation ID across distinct slots
+/// inside `root` in deterministic path order, deduplicating exact identical paths only.
 pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
-    let parents = root.parent().map(parent_map).unwrap_or_default();
-    partition_transcripts(&[root.to_path_buf()], &parents).0
+    let (homes, brains) = expand_root(root);
+    if brains.is_empty() {
+        return Vec::new();
+    }
+    let parents = merged_parent_map_for_scan(&homes);
+    partition_all_transcripts(&brains, &parents).0
+}
+
+/// Sub-agent transcripts under an explicit `root`: `(path, own_id, parent_id)`, the exact
+/// complement of [`store_transcripts_in`], preserving every physical sub-agent copy across
+/// distinct slots inside `root` in deterministic path order.
+pub fn store_subagent_transcripts_in(root: &Path) -> Vec<(PathBuf, String, String)> {
+    let (homes, brains) = expand_root(root);
+    if brains.is_empty() {
+        return Vec::new();
+    }
+    let parents = merged_parent_map_reusing_scan(&homes);
+    partition_all_transcripts(&brains, &parents).1
 }
 
 /// Every root transcript across all default Antigravity roots (CLI and IDE/App), deduplicated
@@ -1240,6 +1391,234 @@ mod tests {
             store_subagent_transcripts_across(&homes),
             vec![(child_path, child_id.to_string(), root_id.to_string())]
         );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_synthetic_log(brain: &Path, id: &str) -> PathBuf {
+        let dir = brain.join(id).join(".system_generated/logs");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript_full.jsonl");
+        fs::write(&path, r#"{"type":"USER_INPUT","content":"hello"}"#).unwrap();
+        path
+    }
+
+    fn write_parent_catalog(home: &Path, edges: &[(&str, &str)]) {
+        let db = Connection::open(home.join("conversation_summaries.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+        for &(id, parent) in edges {
+            db.execute(
+                "INSERT OR REPLACE INTO conversation_summaries VALUES (?1, 'Synthetic', '[]', ?2)",
+                [id, parent],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn rooted_discovery_supports_single_brain_and_single_home() {
+        let root =
+            std::env::temp_dir().join(format!("cr-agy-rooted-single-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let home = root.join("single-home");
+        let brain = home.join("brain");
+        let root_id = "11111111-1111-1111-aaaa-111111111111";
+        let child_id = "22222222-2222-2222-aaaa-222222222222";
+        let root_path = write_synthetic_log(&brain, root_id);
+        let child_path = write_synthetic_log(&brain, child_id);
+        write_parent_catalog(&home, &[(root_id, ""), (child_id, root_id)]);
+
+        // Case 1a: Explicit `brain/` directory (backward-compatible).
+        assert_eq!(store_transcripts_in(&brain), vec![root_path.clone()]);
+        assert_eq!(
+            store_subagent_transcripts_in(&brain),
+            vec![(
+                child_path.clone(),
+                child_id.to_string(),
+                root_id.to_string()
+            )]
+        );
+
+        // Case 1b: Custom-named directory directly containing `<uuid>/.system_generated/logs/...`.
+        let custom_parent = root.join("custom-home");
+        let custom_brain = custom_parent.join("logs-store");
+        let custom_root = write_synthetic_log(&custom_brain, root_id);
+        let custom_child = write_synthetic_log(&custom_brain, child_id);
+        write_parent_catalog(&custom_parent, &[(root_id, ""), (child_id, root_id)]);
+        assert_eq!(store_transcripts_in(&custom_brain), vec![custom_root]);
+        assert_eq!(
+            store_subagent_transcripts_in(&custom_brain),
+            vec![(custom_child, child_id.to_string(), root_id.to_string())]
+        );
+
+        // Case 2: Explicit `<home>/` directory containing `brain/`.
+        assert_eq!(store_transcripts_in(&home), vec![root_path]);
+        assert_eq!(
+            store_subagent_transcripts_in(&home),
+            vec![(child_path, child_id.to_string(), root_id.to_string())]
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rooted_discovery_expands_nested_containers_with_depth_and_symlink_bounds() {
+        let root = std::env::temp_dir().join(format!("cr-agy-container-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let id_d1 = "11111111-1111-1111-bbbb-111111111111";
+        let id_d2 = "22222222-2222-2222-bbbb-222222222222";
+        let id_d3 = "33333333-3333-3333-bbbb-333333333333";
+        let id_d4 = "44444444-4444-4444-bbbb-444444444444";
+        let id_git = "55555555-5555-5555-bbbb-555555555555";
+        let id_nm = "66666666-6666-6666-bbbb-666666666666";
+        let id_sys = "77777777-7777-7777-bbbb-777777777777";
+
+        // Depth 1: `<root>/<slot>/brain`
+        let p_d1 = write_synthetic_log(&root.join("slot-a").join("brain"), id_d1);
+        // Depth 2: `<root>/<group>/<slot>/brain`
+        let p_d2 = write_synthetic_log(&root.join("group").join("slot-b").join("brain"), id_d2);
+        // Depth 3: `<root>/<a>/<b>/<c>/brain` (maximum included depth)
+        let p_d3 = write_synthetic_log(&root.join("a").join("b").join("c").join("brain"), id_d3);
+        // Depth 4: `<root>/<a>/<b>/<c2>/<d>/brain` (beyond max_depth = 3 -> ignored)
+        let _p_d4 = write_synthetic_log(
+            &root.join("a").join("b").join("c2").join("d").join("brain"),
+            id_d4,
+        );
+        // Skipped noise directories -> ignored
+        let _p_git = write_synthetic_log(&root.join(".git").join("slot").join("brain"), id_git);
+        let _p_nm =
+            write_synthetic_log(&root.join("node_modules").join("slot").join("brain"), id_nm);
+        let _p_sys = write_synthetic_log(
+            &root.join(".system_generated").join("slot").join("brain"),
+            id_sys,
+        );
+
+        // Symlink cycles and symlinked slots/brains must not loop or be traversed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&root, root.join("loop-to-root")).unwrap();
+            symlink(root.join("a"), root.join("a").join("loop-to-a")).unwrap();
+            let sym_home = root.join("sym-brain-home");
+            fs::create_dir_all(&sym_home).unwrap();
+            symlink(root.join("slot-a").join("brain"), sym_home.join("brain")).unwrap();
+        }
+
+        let found = store_transcripts_in(&root);
+        let mut expected = vec![p_d1, p_d2, p_d3];
+        expected.sort();
+        assert_eq!(found, expected);
+        assert!(store_subagent_transcripts_in(&root).is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rooted_container_preserves_all_physical_copies_and_splits_subagents() {
+        use std::time::Duration;
+
+        let root = std::env::temp_dir().join(format!("cr-agy-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let slot_a = root.join("slot-a");
+        let slot_b = root.join("slot-b");
+        let shared_root_id = "aaaaaaaa-1111-2222-3333-aaaaaaaaaaaa";
+        let shared_child_id = "bbbbbbbb-1111-2222-3333-bbbbbbbbbbbb";
+        let only_b_child_id = "cccccccc-1111-2222-3333-cccccccccccc";
+
+        let root_a = write_synthetic_log(&slot_a.join("brain"), shared_root_id);
+        let root_b = write_synthetic_log(&slot_b.join("brain"), shared_root_id);
+        let child_a = write_synthetic_log(&slot_a.join("brain"), shared_child_id);
+        let child_b = write_synthetic_log(&slot_b.join("brain"), shared_child_id);
+        let only_b_child = write_synthetic_log(&slot_b.join("brain"), only_b_child_id);
+
+        // Give slot_b a strictly newer mtime so default `store_transcripts_across` would pick
+        // only slot_b, proving default deduplication and rooted copy-preservation stay distinct.
+        let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let later = earlier + Duration::from_secs(60);
+        for p in [&root_a, &child_a] {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(earlier)
+                .unwrap();
+        }
+        for p in [&root_b, &child_b] {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(later)
+                .unwrap();
+        }
+
+        write_parent_catalog(
+            &slot_a,
+            &[(shared_root_id, ""), (shared_child_id, shared_root_id)],
+        );
+        write_parent_catalog(
+            &slot_b,
+            &[(shared_root_id, ""), (only_b_child_id, shared_root_id)],
+        );
+
+        // Rooted container discovery returns BOTH physical root copies and ALL physical sub-agent
+        // copies in deterministic sorted path order.
+        let mut want_roots = vec![root_a.clone(), root_b.clone()];
+        want_roots.sort();
+        assert_eq!(store_transcripts_in(&root), want_roots);
+
+        let mut want_subs = vec![
+            (
+                child_a,
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                child_b.clone(),
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                only_b_child.clone(),
+                only_b_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+        ];
+        want_subs.sort();
+        assert_eq!(store_subagent_transcripts_in(&root), want_subs);
+
+        // Default multi-home scan (`store_transcripts_across` / `store_subagent_transcripts_across`)
+        // remains untouched: newer mtime wins, returning one physical copy per conversation ID.
+        let homes = vec![slot_a, slot_b];
+        assert_eq!(store_transcripts_across(&homes), vec![root_b]);
+        let mut default_subs = store_subagent_transcripts_across(&homes);
+        default_subs.sort();
+        let mut want_default_subs = vec![
+            (
+                child_b,
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                only_b_child,
+                only_b_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+        ];
+        want_default_subs.sort();
+        assert_eq!(default_subs, want_default_subs);
 
         fs::remove_dir_all(root).unwrap();
     }

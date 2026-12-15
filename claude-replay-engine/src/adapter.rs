@@ -776,6 +776,21 @@ pub trait TranscriptAdapter: Sync {
         Vec::new()
     }
 
+    /// The same sub-agent enumeration as
+    /// [`store_subagent_transcripts`](Self::store_subagent_transcripts), rooted at an explicit
+    /// store directory instead of this process's own — the sub-agent complement of
+    /// [`store_transcripts_in`](Self::store_transcripts_in).
+    ///
+    /// `None` means this adapter has no rooted sub-agent enumeration. As with
+    /// [`store_transcripts_in`](Self::store_transcripts_in), this never falls back to the
+    /// process's default store.
+    fn store_subagent_transcripts_in(
+        &self,
+        _root: &std::path::Path,
+    ) -> Option<Vec<(std::path::PathBuf, String, String)>> {
+        None
+    }
+
     /// Whether this agent's sessions are ANCHORED to a workspace — a repo or working
     /// directory that identifies them (#98 §4.2). A monitor groups anchored agents'
     /// sessions by project; a desktop-collaboration agent (QoderWork) whose cwd is noise
