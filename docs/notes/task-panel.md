@@ -69,13 +69,17 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   starts that long before the line (round 4: the line's time alone left a window of four
   seconds, and `taskq claim s5 > /dev/null && cargo test` had its record half a minute before
   it). A call run in the background prints its record after its result came back, so a named task
-  with no record while it ran takes the first one after, and the room it left (a create, an
-  id-less claim) takes the earliest records no call has taken from its start on, once every call
-  has taken what it made while it ran (#s1076). The result says so (Claude Code's
-  `Command running in background with ID:`, or beside its text Claude Code's `backgroundTaskId`
-  and the Qoder CLI's `kind` "backgrounded", `taskq::result_in_background`), or the job the
-  `taskq` call is in ends with a lone `&` (`& disown` after it, a group sent there whole, but not
-  `2>&1`, `&>` or another job's `&`; `taskq::jobs`, #s1076). A call run
+  with no record while it ran takes the first one after, and a create it left unheard takes the
+  earliest create record no call has taken from its start on, for a task the panel lacks, once
+  every call has taken what it made while it ran (#s1076). Only a create's record, and only a new
+  task's: the session hears other records while the create runs, and a refused create made none,
+  so the next record after it may be anyone's (a subagent's claim). The result says the command
+  went to the background (Claude Code's `Command running in background with ID:`), or the adapter
+  says the client moved it there (`TaskqMoved`: Claude Code's `backgroundTaskId` beside the text,
+  the Qoder CLI's `kind` "backgrounded"), or the job the `taskq` call is in ends with a lone `&`
+  (`& disown` after it, a group or a loop sent there whole, but not `2>&1`, `&>` or another job's
+  `&`; a reserved word counts only where a command starts, so `taskq done` closes no loop;
+  `taskq::jobs`, #s1076). A call run
   in the foreground that has none made none (taskq refused it) and takes nothing, so a
   subagent's or a script's record minutes later stays theirs (round 4; round 3 took the first
   record after any call). A call whose lines carry no time takes its named tasks' last records.
@@ -111,7 +115,7 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
 - **Limits.** A queue in another repository the session wrote to (`cd ../x && taskq …`) is not
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
   the queue, as fresh as its last fetch, and a repository's own queue's are not. A create run in
-  the background that taskq refused takes the next record no call made after it (a subagent's
+  the background that taskq refused takes the next new task's create record after it (a subagent's
   create), since a create names no task to follow. Text past 8 KB, and notes, outcomes and
   criteria past 120 characters, stay cut: Hong chose the whole-text journal (#s1052, taskq 0.83.2,
   agentdev#s1791), and the panel takes it under #s1058.

@@ -672,6 +672,20 @@ fn native_task_result(tur: &Value) -> bool {
     })
 }
 
+/// #s1076: whether the client moved a result's command to the background, read beside its text:
+/// Claude Code names the task it moved it to (`backgroundTaskId`, whether the call asked for it,
+/// the person moved it, or the client did at its time limit, under a sub-agent's cap or to deliver
+/// a message), and a Qwenwork-line client such as the Qoder CLI writes a result of `kind`
+/// "backgrounded" (#s375, #s925). A `taskq` call there prints its records after the result, so
+/// the fold is told (`TaskOp::TaskqMoved`). Neither need say "Command running in background",
+/// which the fold reads itself.
+fn moved_to_background(tur: &Value) -> bool {
+    tur.get("backgroundTaskId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
+        || tur.get("kind").and_then(Value::as_str) == Some("backgrounded")
+}
+
 /// #s272 mirror of the fold's `UserInbox` arm: pop a queued copy by its text (`queue` is `None`
 /// where the caller already did), then the person's turn for the first message with an id and
 /// the text it is for a later copy.
@@ -6896,6 +6910,11 @@ fn decode_record(
                             if !native_task_result(&tur) {
                                 for op in taskq_ops(tid, &txt) {
                                     msgs.push(Message::TaskOp(op));
+                                }
+                                if moved_to_background(&tur) {
+                                    msgs.push(Message::TaskOp(TaskOp::TaskqMoved {
+                                        tool_use_id: tid.to_string(),
+                                    }));
                                 }
                             }
                             // #s594: read before the text moves into the result.
@@ -21539,7 +21558,7 @@ mod tests {
             ops[4]
         );
         assert!(
-            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks }
+            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks, .. }
                 if tool_use_id == "b1" && tasks == &["1"]),
             "{:#?}",
             ops[5]
@@ -21664,21 +21683,28 @@ mod tests {
                 serde_json::json!({"stdout": "", "stderr": "", "interrupted": false}),
             ),
         ];
-        let mut acc =
-            claude_replay_engine::seam::SessionAccumulator::new(&crate::adapters::ClaudeAdapter);
         let jsonl = lines.join("\n") + "\n";
-        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
-            .unwrap();
-        let tasks = acc.tasks();
-        assert_eq!(
-            tasks
-                .unheard
-                .iter()
-                .map(|c| format!("{} {}", c.id, c.background))
-                .collect::<Vec<_>>(),
-            ["m1 true", "m2 true", "m3 false"],
-            "{tasks:#?}"
-        );
+        // The Qoder CLI's store is read by the Qoder adapter, which decodes as this one does.
+        let adapters: [&dyn claude_replay_engine::seam::TranscriptAdapter; 2] = [
+            &crate::adapters::ClaudeAdapter,
+            &crate::adapters::QoderAdapter,
+        ];
+        for adapter in adapters {
+            let mut acc = claude_replay_engine::seam::SessionAccumulator::new(adapter);
+            acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+                .unwrap();
+            let tasks = acc.tasks();
+            assert_eq!(
+                tasks
+                    .unheard
+                    .iter()
+                    .map(|c| format!("{} {}", c.id, c.background))
+                    .collect::<Vec<_>>(),
+                ["m1 true", "m2 true", "m3 false"],
+                "{:?}: {tasks:#?}",
+                adapter.agent()
+            );
+        }
     }
 
     /// An `Artifact` publish is lifted out of prose into a fact: the block is labelled by

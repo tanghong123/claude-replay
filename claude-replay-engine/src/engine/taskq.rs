@@ -352,7 +352,7 @@ fn queue_id(task: &str) -> String {
 pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
     let mut out = Vec::new();
     let mut nth_create = 0usize;
-    let (mut anon, mut tasks) = (0u32, Vec::new());
+    let (mut anon, mut creates, mut tasks) = (0u32, 0u32, Vec::new());
     for call in taskq_calls(cmd) {
         // A dry run says what taskq would do: it changes nothing and prints no record.
         if call.dry_run {
@@ -360,6 +360,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
         }
         if call.task.is_empty() {
             anon += 1;
+            creates += u32::from(call.verb == "create");
         } else {
             tasks.push(task_key(&call.task));
         }
@@ -441,6 +442,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
         out.push(TaskOp::TaskqExpect {
             tool_use_id: call_id.to_string(),
             anon,
+            creates,
             tasks,
             at: None,
             background: ends_in_background(cmd),
@@ -463,16 +465,20 @@ fn ends_in_background(cmd: &str) -> bool {
 
 /// The command line cut into the jobs the shell runs one after another, each with whether the
 /// shell sends it to the background (#s1076). A job ends at `;`, a newline or a lone `&` (which
-/// sends it there), outside quotes and outside a group or a substitution (`( … )`, `{ … }`,
-/// `$( … )`, `${ … }`); `&&` and `||` join commands into one job, as the shell's lists do, and
-/// an `&` in a redirect (`2>&1`, `<&`, `|&`, `&>`) ends nothing. Like [`shell_words`], no
-/// shell: a heredoc's body is read as commands, and a quote inside a substitution inside double
-/// quotes is not told apart.
+/// sends it there), outside quotes and outside a group, a substitution or a compound command
+/// (`( … )`, `{ … }`, `$( … )`, `${ … }`, `if … fi`, `for`/`while`/`until`/`select … done`);
+/// `&&` and `||` join commands into one job, as the shell's lists do, and an `&` in a redirect
+/// (`2>&1`, `<&`, `|&`, `&>`) ends nothing. A reserved word counts only where a command starts,
+/// as the shell reads it: `taskq done` closes no loop. Like [`shell_words`], no shell: a
+/// heredoc's body is read as commands, a quote inside a substitution inside double quotes is
+/// not told apart, and a `case` is not followed (its patterns' `)` close nothing it opened).
 fn jobs(cmd: &str) -> Vec<(&str, bool)> {
     let b = cmd.as_bytes();
     let mut out = Vec::new();
     let (mut start, mut depth, mut i) = (0usize, 0usize, 0usize);
     let (mut sq, mut dq) = (false, false);
+    // Whether a command may start here, the one place a reserved word is one.
+    let mut head = true;
     // Every place the line is cut is an ASCII byte, so each slice ends on a character boundary.
     while i < b.len() {
         let c = b[i];
@@ -480,44 +486,56 @@ fn jobs(cmd: &str) -> Vec<(&str, bool)> {
             sq = c != b'\'';
         } else if c == b'\\' {
             i += 1; // the next byte is taken as it is
+            head = false;
         } else if dq {
             dq = c != b'"';
         } else {
             match c {
-                b'\'' => sq = true,
-                b'"' => dq = true,
-                b'(' | b'{' => depth += 1,
-                b')' | b'}' => depth = depth.saturating_sub(1),
-                _ if depth > 0 => {}
-                b'&' | b'|' if b.get(i + 1) == Some(&c) => i += 1,
-                b'&' if b.get(i + 1) == Some(&b'>') => {}
-                b'&' if i > 0 && matches!(b[i - 1], b'>' | b'<' | b'|') => {}
-                b';' | b'\n' | b'&' => {
-                    out.push((&cmd[start..i], c == b'&'));
-                    start = i + 1;
+                b'\'' => (sq, head) = (true, false),
+                b'"' => (dq, head) = (true, false),
+                b' ' | b'\t' => {}
+                b'(' | b'{' => (depth, head) = (depth + 1, true),
+                b')' | b'}' => (depth, head) = (depth.saturating_sub(1), false),
+                // A word where a command starts: a reserved word opens or closes a compound
+                // command, and says whether a command may follow it.
+                b'a'..=b'z' if head => {
+                    let end = (i..b.len())
+                        .find(|&j| !b[j].is_ascii_lowercase())
+                        .unwrap_or(b.len());
+                    let whole = b
+                        .get(end)
+                        .is_none_or(|&e| e.is_ascii_whitespace() || b";&|()".contains(&e));
+                    head = false;
+                    match if whole { &cmd[i..end] } else { "" } {
+                        "if" | "while" | "until" => (depth, head) = (depth + 1, true),
+                        "for" | "select" => depth += 1,
+                        "then" | "do" | "else" | "elif" => head = true,
+                        "fi" | "done" => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    i = end - 1; // lowercase letters alone: nothing skipped is special
                 }
-                _ => {}
+                b';' | b'\n' | b'&' | b'|' => {
+                    head = true;
+                    if depth > 0 {
+                    } else if matches!(c, b'&' | b'|') && b.get(i + 1) == Some(&c) {
+                        i += 1;
+                    } else if c == b'&'
+                        && (b.get(i + 1) == Some(&b'>')
+                            || i > 0 && matches!(b[i - 1], b'>' | b'<' | b'|'))
+                    {
+                    } else if c != b'|' {
+                        out.push((&cmd[start..i], c == b'&'));
+                        start = i + 1;
+                    }
+                }
+                _ => head = false,
             }
         }
         i += 1;
     }
     out.push((&cmd[start..], false));
     out
-}
-
-/// Whether a shell call's result says its command went on in the background, so the records its
-/// `taskq` calls print come after it (#s1051 round 4, #s1076). Claude Code's text for a call
-/// run with `run_in_background` says so; beside the text (`tur`, the result's `toolUseResult`, or
-/// `Value::Null`), Claude Code names the task it moved the command to wherever it did
-/// (`backgroundTaskId`: the call asked, the person moved it, or the client did at its time
-/// limit or to deliver a message), and the Qoder CLI's result is of `kind` "backgrounded".
-pub fn result_in_background(text: &str, tur: &Value) -> bool {
-    text.contains("Command running in background with ID:")
-        || tur
-            .get("backgroundTaskId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty())
-        || tur.get("kind").and_then(Value::as_str) == Some("backgrounded")
 }
 
 /// Task ops carried by a shell tool's RESULT, from `taskq` records.
@@ -558,7 +576,7 @@ pub fn result_in_background(text: &str, tur: &Value) -> bool {
 pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
     let mut out = Vec::new();
     let mut nth_create = 0usize;
-    let mut heard = Vec::new();
+    let (mut heard, mut created) = (Vec::new(), 0u32);
     for line in text.lines() {
         // **The human line, for a create whose record did not survive.** `taskq create`
         // prints `Task #12 created successfully: <subject>` BEFORE its record, so the two
@@ -628,15 +646,18 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
                 | "retire"
                 | "cancel"
         );
+        let create = rec.get("op").and_then(Value::as_str) == Some("create");
         let task = record_ops(call_id, &rec, &mut nth_create, &mut out);
         if let Some(task) = task.filter(|_| counted) {
             heard.push(task_key(&task));
+            created += u32::from(create);
         }
     }
     if !heard.is_empty() {
         out.push(TaskOp::TaskqHeard {
             tool_use_id: call_id.to_string(),
             tasks: heard,
+            created,
         });
     }
     out
@@ -837,7 +858,8 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     // Each task's statuses as the session's records moved it, in order, and whether a lost
     // call made each.
     let mut moves: Vec<(String, Vec<(TaskStatus, bool)>)> = Vec::new();
-    for (rec, &placed) in records.iter().zip(&placed(records, lost)) {
+    let known: Vec<String> = list.items.iter().map(|t| t.id.clone()).collect();
+    for (rec, &placed) in records.iter().zip(&placed(records, lost, &known)) {
         // No draft is waiting under this call id, so a create's resolve lands nothing and its
         // record alone stands the row up, as it does for an echoed record.
         let mut ops = Vec::new();
@@ -902,15 +924,17 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 /// as many records of other tasks as it left room for, the earliest first. A call run in the
 /// background ([`LostCall::background`]) prints its records after its result came back, so a
 /// task it named that has no record while it ran takes the first one after its start, and the
-/// room it left takes the earliest records no call has taken from its start on, once every call
-/// has taken what it made while it ran (#s1076: a create names no task); a call run in the
+/// room it left for creates takes the earliest create records no call has taken from its start
+/// on, for tasks the panel lacks, once every call has taken what it made while it ran (#s1076:
+/// a create names no task); a call run in the
 /// foreground that has none made none (taskq refused it), and takes nothing (round 4). A
 /// call whose lines carry no time takes the last record of each task it named, the one guess open
 /// to it. Nothing else is placed, so a record made after a foreground call (a subagent's, a
-/// script's) never counts as the call's. The op is not read: time and task tell a call's records
-/// from the rest. A task is matched by its number, whichever queue it is in: within one call's
-/// run, two queues' tasks of one number are not told apart.
-fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
+/// script's) never counts as the call's. The op is read only for a background create's later
+/// record; otherwise time and task tell a call's records from the rest. A task is matched by its
+/// number, whichever queue it is in: within one call's run, two queues' tasks of one number are
+/// not told apart. `known`: the panel's rows, by id.
+fn placed(records: &[Value], calls: &[LostCall], known: &[String]) -> Vec<bool> {
     let task_of = |r: &Value| {
         r.get("task")
             .and_then(Value::as_str)
@@ -966,35 +990,53 @@ fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
         let task = task_of(&records[i]);
         !out[i] && !task.is_empty() && !call.tasks.contains(&task)
     };
-    let mut left = Vec::with_capacity(calls.len());
+    let create = |i: usize| records[i].get("op").and_then(Value::as_str) == Some("create");
+    let mut creates_left = Vec::with_capacity(calls.len());
     for call in calls {
         let free: Vec<usize> = (0..records.len())
             .filter(|&i| unnamed(call, &out, i) && during(call, &records[i]))
             .take(call.anon as usize)
             .collect();
-        left.push(call.anon as usize - free.len());
+        let room = (call.anon as usize - free.len()).min(
+            (call.creates as usize).saturating_sub(free.iter().filter(|&&i| create(i)).count()),
+        );
+        creates_left.push(room);
         for i in free {
             out[i] = true;
         }
     }
-    // A call run in the background wrote its records after its result came back (#s1076), so
-    // the room it still has takes the earliest records no call has taken from its start on, once
-    // every call has taken what it made while it ran.
-    for (call, left) in calls.iter().zip(left) {
-        let Some(from) = call.called.filter(|_| call.background && left > 0) else {
+    // A create run in the background wrote its record after its result came back (#s1076), so
+    // the room its call still has for creates takes the earliest create records no call has
+    // taken from its start on, once every call has taken what it made while it ran. Only a
+    // create's record, and never one for a task the panel has (`known`): a record the transcript
+    // heard in between, or another command's (a subagent's `done`), is not the create's.
+    for (call, room) in calls.iter().zip(creates_left) {
+        let Some(from) = call.called.filter(|_| call.background && room > 0) else {
             continue;
         };
         let later: Vec<usize> = (0..records.len())
             .filter(|&i| {
-                unnamed(call, &out, i) && at_of(&records[i]).is_some_and(|at| at >= from - 2.0)
+                unnamed(call, &out, i)
+                    && create(i)
+                    && !known.contains(&queue_id(&task_of_raw(&records[i])))
+                    && at_of(&records[i]).is_some_and(|at| at >= from - 2.0)
             })
-            .take(left)
+            .take(room)
             .collect();
         for i in later {
             out[i] = true;
         }
     }
     out
+}
+
+/// The task a record names, as it names it (`s12`, `12`, `u3`); empty where it names none.
+fn task_of_raw(record: &Value) -> String {
+    record
+        .get("task")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The `taskq` QUEUE on disk, for the repository `anchor` sits in — `tasks/*.json` at the git
@@ -2168,6 +2210,7 @@ mod tests {
             // Its create (s19) and its id-less claim (s22): a call takes no more unnamed
             // records than it left room for (round 4).
             anon: 2,
+            creates: 1,
             called: secs(5),
             returned: secs(7),
             background: false,
@@ -2327,6 +2370,75 @@ mod tests {
         );
     }
 
+    /// **#s1076: a background create's later record is a create's, for a task the panel lacks.**
+    /// While the create ran in the background the session went on: it heard a `taskq log s3`
+    /// and another create (s8, on the panel) before the create's own record (s9) was written, so
+    /// the earliest record after the create's start is not its own. And a create taskq refused
+    /// made no record: forty minutes later a subagent, under the same session id, claimed and
+    /// closed s12, a task this transcript never named, whose records are no create's, so the
+    /// panel gains no row for it.
+    #[test]
+    fn a_background_create_takes_only_a_create_s_record_for_a_task_the_panel_lacks() {
+        use crate::engine::tasks::TaskStatus::*;
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": op, "task": task,
+                "subject": format!("task {task}"),
+                "changes": {"status": {"from": null, "to": to}}, "session": {"id": "sess-1"}})
+        };
+        let row = |id: &str, status| TaskItem {
+            id: id.into(),
+            subject: format!("task {id}"),
+            status,
+            ..TaskItem::default()
+        };
+        let lost = || {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", "taskq create --subject 'task s9' > /dev/null &") {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", "", secs(1, 1));
+            fold.snapshot().unheard.clone()
+        };
+        let shown = |list: &TaskList| {
+            list.items
+                .iter()
+                .map(|i| format!("{} {:?}", i.id, i.status))
+                .collect::<Vec<_>>()
+        };
+        let worked_on = [
+            rec("r1", 1, 5, "create", "s8", "pending"),
+            rec("r2", 1, 6, "log", "s3", "in_progress"),
+            rec("r3", 1, 9, "create", "s9", "pending"),
+        ];
+        let mut list = TaskList {
+            items: vec![row("s3", InProgress), row("s8", Pending)],
+            ..TaskList::default()
+        };
+        recover_from_journal(&mut list, &worked_on, &lost());
+        assert_eq!(
+            shown(&list),
+            ["s3 InProgress", "s8 Pending", "s9 Pending"],
+            "the create's own record is placed past a heard log and a heard create"
+        );
+        let refused = [
+            rec("r4", 41, 0, "claim", "s12", "in_progress"),
+            rec("r5", 44, 0, "done", "s12", "completed"),
+        ];
+        let mut list = TaskList {
+            items: vec![row("s3", InProgress)],
+            ..TaskList::default()
+        };
+        recover_from_journal(&mut list, &refused, &lost());
+        assert_eq!(
+            shown(&list),
+            ["s3 InProgress"],
+            "a subagent's later claim and done are no create's records"
+        );
+    }
+
     /// **#s1076: a `taskq` call runs in the background when the job it is in ends with a lone
     /// `&`**, read job by job, not off the line's last character: `& disown` after it, a group
     /// sent there whole, a redirect of its output before the `&`. An `&` inside quotes, in a
@@ -2342,6 +2454,12 @@ mod tests {
             ("( taskq done s5 ) & sleep 1; echo sent", true),
             ("cd /w && taskq done s5 &", true),
             ("taskq done s5 && echo ok &", true),
+            ("for t in s1 s2; do taskq done $t; done &", true),
+            ("if true; then taskq done s5; fi & disown", true),
+            ("while read t; do taskq done $t; done < ids &", true),
+            ("for t in s1 s2; do taskq done $t; done", false),
+            ("taskq done s5; echo done &", false),
+            ("echo if; taskq done s5 &", true),
             ("taskq done s5 && echo ok", false),
             ("taskq done s5 2>&1 | tail -1", false),
             ("taskq done s5 &>/dev/null", false),
@@ -2540,6 +2658,7 @@ mod tests {
             id: "c1".into(),
             tasks: vec!["8".into()],
             anon: 1,
+            creates: 1,
             called: crate::engine::time::epoch_secs("2026-12-14T10:00:01Z"),
             returned: crate::engine::time::epoch_secs("2026-12-14T10:00:05Z"),
             background: false,

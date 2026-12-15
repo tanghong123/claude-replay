@@ -131,6 +131,10 @@ pub struct LostCall {
     /// How many of its creates and id-less mutations did not come back.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub anon: u32,
+    /// How many of those are creates (#s1076): a call run in the background takes a create's
+    /// record made after its result only for these.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub creates: u32,
     /// When it was called, and when its result came: the times of their transcript lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub called: Option<EpochSeconds>,
@@ -245,11 +249,14 @@ pub enum TaskOp {
     /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops); `at` is the call line's
     /// time, which the accumulator stamps ([`TaskOp::at`], #s1051), or the command's start where
     /// the adapter knows it. `background`: the command line sends its `taskq` call to the
-    /// background, in a job the shell ends with a lone `&` (#s1051 round 4, #s1076).
+    /// background, in a job the shell ends with a lone `&` (#s1051 round 4, #s1076). `creates`:
+    /// how many of the `anon` are creates (#s1076).
     TaskqExpect {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "is_zero_u32")]
         anon: u32,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        creates: u32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,18 +267,20 @@ pub enum TaskOp {
     /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
     /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
     /// [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
-    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
+    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none. `created`: how
+    /// many of them are creates' records (#s1076).
     TaskqHeard {
         tool_use_id: String,
         tasks: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        created: u32,
     },
     /// The call's result came back short of what it expected (#s1053): its records were piped
     /// or redirected away, it ran in the background, or a chain stopped. Recorded by
     /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
     /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`]; `at` is
     /// the result line's time (#s1051). `background`: the result says the command went on in the
-    /// background, so its records come after it (#s1051 round 4), in its text or beside it
-    /// ([`result_in_background`](crate::engine::taskq::result_in_background), #s1076).
+    /// background, so its records come after it (#s1051 round 4).
     TaskqUnheard {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,6 +288,11 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         background: bool,
     },
+    /// The client moved the call's command to the background (#s1076), so the records its
+    /// `taskq` calls print come after its result. The adapter says so where its client writes it
+    /// beside the result's text (Claude Code's `backgroundTaskId`, the Qoder CLI's result of
+    /// `kind` "backgrounded"), ahead of the result; a call that expects nothing ignores it.
+    TaskqMoved { tool_use_id: String },
 }
 
 impl TaskOp {
@@ -291,12 +305,14 @@ impl TaskOp {
             TaskOp::TaskqExpect {
                 tool_use_id,
                 anon,
+                creates,
                 tasks,
                 at: None,
                 background,
             } => Some(TaskOp::TaskqExpect {
                 tool_use_id: tool_use_id.clone(),
                 anon: *anon,
+                creates: *creates,
                 tasks: tasks.clone(),
                 at: ts,
                 background: *background,
@@ -325,6 +341,9 @@ struct Expecting {
     tool_use_id: String,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     anon: u32,
+    /// How many of the `anon` are creates (#s1076).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    creates: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tasks: Vec<String>,
     /// When it was called (#s1051).
@@ -551,6 +570,7 @@ impl TaskFold {
             TaskOp::TaskqExpect {
                 tool_use_id,
                 anon,
+                creates,
                 tasks,
                 at,
                 background,
@@ -560,6 +580,7 @@ impl TaskFold {
                     self.expecting.push(Expecting {
                         tool_use_id: tool_use_id.clone(),
                         anon: *anon,
+                        creates: *creates,
                         tasks: tasks.clone(),
                         called: *at,
                         background: *background,
@@ -569,7 +590,11 @@ impl TaskFold {
             // A record for a task the call named answers for it; any other record (a create's,
             // an id-less claim's) answers for one of its anonymous ones. An echo of another
             // call's record can stand in for a lost one only where the call left room for it.
-            TaskOp::TaskqHeard { tool_use_id, tasks } => {
+            TaskOp::TaskqHeard {
+                tool_use_id,
+                tasks,
+                created,
+            } => {
                 let Some(pos) = self
                     .expecting
                     .iter()
@@ -585,8 +610,18 @@ impl TaskFold {
                         e.anon -= 1;
                     }
                 }
+                e.creates = e.creates.saturating_sub(*created).min(e.anon);
                 if e.anon == 0 && e.tasks.is_empty() {
                     self.expecting.remove(pos);
+                }
+            }
+            TaskOp::TaskqMoved { tool_use_id } => {
+                if let Some(e) = self
+                    .expecting
+                    .iter_mut()
+                    .find(|e| &e.tool_use_id == tool_use_id)
+                {
+                    e.background = true;
                 }
             }
             // The call keeps what it still expected and when it ran, so the panel side can place
@@ -606,6 +641,7 @@ impl TaskFold {
                         id: tool_use_id.clone(),
                         tasks: e.tasks,
                         anon: e.anon,
+                        creates: e.creates,
                         called: e.called,
                         returned: *at,
                         background: e.background || *background,
@@ -644,20 +680,6 @@ impl TaskFold {
     /// [`on_tool_result`](Self::on_tool_result), with the time of the result's transcript line,
     /// which a `taskq` call that lost its records keeps (#s1051).
     pub fn on_tool_result_at(&mut self, tool_use_id: &str, text: &str, at: Option<EpochSeconds>) {
-        let background = crate::engine::taskq::result_in_background(text, &serde_json::Value::Null);
-        self.on_tool_result_with(tool_use_id, text, at, background);
-    }
-
-    /// [`on_tool_result_at`](Self::on_tool_result_at), with whether the result says its command
-    /// went on in the background, read beside its text where the adapter keeps that
-    /// ([`result_in_background`](crate::engine::taskq::result_in_background), #s1076).
-    pub fn on_tool_result_with(
-        &mut self,
-        tool_use_id: &str,
-        text: &str,
-        at: Option<EpochSeconds>,
-        background: bool,
-    ) {
         // A `taskq` call still expecting records when its result arrives has lost them
         // (#s1053): its own records came as ops ahead of this result, and answered for what
         // they could.
@@ -665,7 +687,9 @@ impl TaskFold {
             self.apply(&TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.to_string(),
                 at,
-                background,
+                // Claude Code's result for a Bash call run with `run_in_background`; the
+                // adapter says so of a move the text does not name (`TaskqMoved`, #s1076).
+                background: text.contains("Command running in background with ID:"),
             });
         }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {
@@ -1230,6 +1254,7 @@ mod tests {
         f.apply(&TaskOp::TaskqExpect {
             tool_use_id: "c1".into(),
             anon: 0,
+            creates: 0,
             tasks: vec!["5".into()],
             at: Some(10.0),
             background: false,
@@ -1239,6 +1264,7 @@ mod tests {
             id: "c1".into(),
             tasks: vec!["5".into()],
             anon: 0,
+            creates: 0,
             called: Some(10.0),
             returned: Some(12.5),
             background: false,
