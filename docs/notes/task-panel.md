@@ -56,14 +56,17 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   <folder>` (plain `history` reads the local queue, and printed nothing for a shared one); and the
   person's, `--user` and `--user --local`. A record without `session` (taskq before 2026-10-05)
   never matches.
-- **Placed by call** (`taskq::made_by`, round 2 of the review, as the task's design said). Each
+- **Placed by call** (`taskq::placed`, review rounds 2 and 3, as the task's design said). Each
   record is placed in the lost call that made it, by time and task, and only placed records count:
   a record no lost call made (a script's, or a subagent's, which carries the parent's session id
   and sits inside its span) changes nothing, so the panel never turns on whether some other call
-  lost its output. A record for a task the call named is the call's from its start on (a call run
-  in the background prints its record after its result came back); any other record, for a call
-  that left room for one (a create, an id-less claim), only from its line to its result's. A call
-  whose lines carry no time gets its named tasks alone. Two seconds spare at either end.
+  lost its output. A call's records are those made while it ran, from its line to its result's,
+  two seconds spare at either end: for each task it named, and, for a call that left room for one
+  (a create, an id-less claim), any other. A call run in the background prints its record after
+  its result came back, so a named task with no record while it ran takes the first one after. A
+  call whose lines carry no time takes its named tasks' last records. Nothing else is placed: a
+  record long after a call is never the call's. A task is matched by number, whichever queue it
+  is in, so two queues' tasks of one number within one call's run are not told apart.
 - **What they may change** (`taskq::recover_from_journal`): the placed records are replayed into a
   scratch fold. A task the panel lacks is added whole, its status included, and the list stays in
   id order. A row the panel has gets text it lacks, and its status moves to a placed record's only
@@ -74,9 +77,11 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   and has not seen a `done` the transcript heard. Measured on one real session (2026-12-15): the
   panel goes from 164 rows to 242, the 78 added being 70 creates whose records were piped away and
   8 tasks a lost call named; and of the 241 rows the session's journal covers, the panel shows the
-  session's last status on 239, against 115 without the fallback (most of the rest were claims a
-  lost `stop --release` let go). Round 1, which took every record of the session, added 17 rows
-  more that no lost call made.
+  session's last status on 213, against 115 without the fallback. Of the 28 left, 24 are claims
+  the session released outside any lost call, out of the transcript's sight: review round 1 took
+  every record of the session (which also added 17 rows no lost call made), and round 2 a named
+  task's records from the call on, and both moved them. A shared queue's task files are where
+  those statuses belong to come from (#s1068), as the repository queue's are (`enrich_from_queue`).
 - **Cost.** Only a transcript with an unheard call reads anything: once per queue per load, as the
   design set. A journal is read again for a transcript only once it has lost another call, or after
   ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's losses read
