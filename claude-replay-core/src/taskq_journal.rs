@@ -122,17 +122,21 @@ fn kept() -> &'static Mutex<Kept> {
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
 /// oldest first, each once, for the transcript at `path`. `taskq` is the program
 /// [`taskq_from_env`] names, and `wanting` what the transcript wants of the journals: how many
-/// of its calls lost their records, and how many of its rows hold a description a record cut at
-/// 8 KB (#s1058).
+/// of its calls lost their records, and how many descriptions cut at 8 KB it heard from records
+/// (#s1058, `TaskList::cut_heard`, #s1079).
 ///
 /// A journal is read again for a transcript only once either count has grown since its last
-/// read, or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq
-/// 1.4 s to print (2026-12-14), and the monitor builds the task view on every pull. A record a
-/// lost call made, or one whose cut copy a result printed, is in the journal before its result
-/// reaches the transcript, so the read it starts finds it. A `taskq` that hangs is given up on
-/// after five seconds, and every later read
-/// while it still runs gets no answer at once ([`run_bounded_env`](crate::probe::run_bounded_env)),
-/// so a hung queue holds a view up once.
+/// read, or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes
+/// taskq 1.4 s to print (2026-12-14), and the monitor builds the task view on every pull. A
+/// record a lost call made, or one whose cut copy a result printed, is in the journal before its
+/// result reaches the transcript, so the read it starts finds it. The cut copies are counted as
+/// heard, not as rows holding one: a description replaced by one that differs only past the cut
+/// leaves the row's cut copy as it was, and a cut that moves to another row leaves as many rows
+/// cut. A row whose whole text no journal holds (one written before taskq 0.83.2, an echoed
+/// record) stays cut and reads the journals again each [`KEEP`] while it is viewed, as a lost
+/// call does. A `taskq` that hangs is given up on after five seconds, and every later read while
+/// it still runs gets no answer at once ([`run_bounded_env`](crate::probe::run_bounded_env)), so
+/// a hung queue holds a view up once.
 ///
 /// A journal that cannot be read gives what its last read found, or nothing: a `taskq` that is
 /// missing, that refuses or prints nothing (a repository whose shared queue this machine never

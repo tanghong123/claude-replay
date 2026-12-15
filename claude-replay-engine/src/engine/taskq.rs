@@ -842,10 +842,9 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 ///
 /// [`cut_head`]: crate::engine::tasks::cut_head
 pub fn cut_briefs(list: &TaskList) -> usize {
-    use crate::engine::tasks::cut_head;
     list.items
         .iter()
-        .filter(|t| cut_head(&t.description).is_some_and(|head| head.chars().count() == 8191))
+        .filter(|t| crate::engine::tasks::cut_brief(&t.description))
         .count()
 }
 

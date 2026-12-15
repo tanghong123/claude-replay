@@ -653,7 +653,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// a Codex command item's call starts its duration before its line. A v138 fold, which only the
 /// branch's own builds wrote, marks no call background and starts a Codex item's call at its
 /// line, so its lost calls place fewer journal records.
-pub const FOLD_VERSION: u16 = 139;
+///
+/// v140: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
+/// (`TaskList::cut_heard`), which a kept journal read is set against. A v139 fold counts none, so
+/// its kept read stands until it expires.
+pub const FOLD_VERSION: u16 = 140;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
