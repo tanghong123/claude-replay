@@ -163,9 +163,15 @@ A unit the engine draws as a new element (a live turn that grows, a phone turned
 again) draws its blocks anew at their lines' start, so where the reader put a block is kept for the
 rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
 the block's own scroll events, and the new block is put back there rather than moved to its hit
-again (#s1073). A card head's command is always put back once a query no longer matches it, since
-the reader cannot scroll it: an offset the search did not leave there is the browser's, which lowers
-it when the window widens, and it was read as the reader's, leaving an ellipsis before blank space.
+again (#s1073). An offset the browser lowered because the window widened (where the search left the
+block no longer fits its line) stays where the search left it, not a place the reader set. Two
+blocks holding the same text share one place, and a block whose own text grows (a running output)
+loses it. A unit mounted again after it left the window rests on the same mechanism, with no case of
+its own; Chrome keeps a unit's element when a phone turns (measured), so the turn on WebKit, where
+the review saw the place lost, is the Simulator walk's. A card head's command is always put back
+once a query no longer matches it, since the reader cannot scroll it: an offset the search did not
+leave there is the browser's, which lowers it when the window widens, and it was read as the
+reader's, leaving an ellipsis before blank space.
 A
 block that fits its line at the first look, or has no size yet, is looked for again at the next
 render, so a narrower width that makes it overflow still brings its hit into sight once. Only scroll
@@ -177,4 +183,5 @@ in it was lost. The cases are `a_phone_search_brings_each_hit_far_along_a_line_i
 and its desktop twin (`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the
 viewport history. A new element is a call appended to the session's last agent process
 (`a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew` and its desktop twin), and
-a head widened under the search is `a_phone_search_puts_a_card_head_back_after_the_window_widened`.
+a head widened under the search is `a_phone_search_puts_a_card_head_back_after_the_window_widened`;
+an output widened under it, then drawn anew, is `a_phone_search_takes_no_widening_for_a_place_the_reader_set`.

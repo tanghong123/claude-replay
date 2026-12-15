@@ -3033,10 +3033,15 @@ function holdsOf(block) {
   return holds;
 }
 // A scroll inside the transcript, of a block the search looked at for this query: the reader's place
-// where it is not where the search left it. A card head's offset is never the reader's.
+// where it is not where the search left it. Where the search left it no longer fits the line (the
+// window widened), the browser lowered the offset to what the line has left to show, and that is
+// still where the search left it: taken for the reader's, a block drawn anew was given it and left
+// scrolled once the query was cleared. A card head's offset is never the reader's.
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
-  if (!was || !sidewaysKey || was.key !== sidewaysKey || block.classList.contains("renderer-target")) return;
+  if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
+  if (was.left > block.scrollWidth - block.clientWidth + 1) { was.left = block.scrollLeft; readerPlaces.delete(holdsOf(block)); return; }
+  if (block.classList.contains("renderer-target")) return;
   if (Math.abs(block.scrollLeft - was.left) < 2) readerPlaces.delete(holdsOf(block));
   else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, searched: was.left, from: was.from });
 }, { capture: true, passive: true, signal });
