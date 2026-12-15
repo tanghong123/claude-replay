@@ -29,9 +29,13 @@ stderr line naming the holder, and the spawn waits for the monitor's own "servin
 case reads its address from the handle — `url`, `remote_url`, `port` — and never writes the
 number into one, which `no_case_writes_a_monitor_port_into_an_address` checks; scratch stays
 named for the number asked, #s495; each case asks for a number no other case names, since the
-build box runs the binaries at once and a shared one moves a case off its own:
-`no_two_cases_ask_for_the_same_monitor_port` reads every case's number from the calls that take
-one and fails on a repeat, #s1074, so pick one it does not find; a restart under an open page is `Monitor::respawn`, which
+build box runs the binaries at once and a shared one moves a case off its own (#s1074, which
+gave the cases that shared one ports from 9401 up): `no_two_cases_ask_for_the_same_monitor_port`
+finds every function that takes a port by its `u16` parameter and reads each call's number, or
+follows it to one, and fails on a number two cases reach and on a port argument it cannot follow.
+Write the number in the case, or in a helper only one case calls: a helper that picks among
+several by an `if` reads as giving each to all its callers; a restart under an open page is
+`Monitor::respawn`, which
 brings the same monitor, its environment and arguments, back on the port the page is on, or
 fails at once naming that port's holder: a second `Monitor::spawn` on the case's number would
 move again, away from the tab), `chrome_tab()` — a browser with timer throttling off AND its first tab, the one way a
