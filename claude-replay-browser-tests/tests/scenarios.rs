@@ -32861,11 +32861,31 @@ fn scroll_height(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
 
 /// The session goes on: an exchange, `k` naming it, appended to its transcript as an agent writes
 /// it, and then a wait until the page has it (the scroller is more than 200px taller, well past
-/// the follow slack, and more than a landing at the end has below its landing line) and whatever it
-/// set in motion has run out. The premise every case below needs: a session that did not grow
-/// moves for nobody.
+/// the follow slack) and whatever it set in motion has run out. The premise every case below
+/// needs: a session that did not grow moves for nobody.
 fn grow_by_a_turn(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64) {
+    grow_by(tab, surface, fx, k, false);
+}
+
+/// [`grow_by_a_turn`], with a turn taller than the whole view by more than 100px, for a landing
+/// held at the end: it sits at most a view's height below its landing line, and once the turn
+/// gives room the hold puts it on that line, so the view then ends more than the follow slack
+/// short of the new end whatever the fonts make of the turn. A turn of 60 phrases was 552px in
+/// CI's Chrome, and a task jump landed 502px below its line ended 50px short of the new end.
+fn grow_past_the_view(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64) {
+    grow_by(tab, surface, fx, k, true);
+}
+
+fn grow_by(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64, tall: bool) {
     let before = scroll_height(tab, surface);
+    let view = eval(tab, &format!("{}.clientHeight", surface.scroller()))
+        .as_f64()
+        .unwrap_or(f64::NAN);
+    let (phrases, more) = if tall {
+        (400, view + 100.0)
+    } else {
+        (60, 200.0)
+    };
     harness::append(
         &fx.path,
         &format!(
@@ -32877,7 +32897,7 @@ fn grow_by_a_turn(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k:
             assistant_at(
                 &format!(
                     "live answer {k}: {}",
-                    "plain words for the tail. ".repeat(60)
+                    "plain words for the tail. ".repeat(phrases)
                 ),
                 &now_minus(39 - 2 * k)
             ),
@@ -32885,8 +32905,8 @@ fn grow_by_a_turn(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k:
     );
     until(
         tab,
-        &format!("{}.scrollHeight > {before} + 200", surface.scroller()),
-        "the page to draw the turn the session wrote",
+        &format!("{}.scrollHeight > {before} + {more}", surface.scroller()),
+        &format!("the page to draw the turn the session wrote, more than {more}px taller"),
         Duration::from_secs(20),
         &format!("{}.scrollHeight", surface.scroller()),
     );
@@ -32944,7 +32964,7 @@ fn scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
          ({line}px, {jump:?}): {landed}, {}",
         landed_call_geometry(tab, &id)
     );
-    grow_by_a_turn(tab, Surface::AppShell, &fx, 0);
+    grow_past_the_view(tab, Surface::AppShell, &fx, 0);
     let after = record_place(tab, &id);
     let top = n(&after["top"]);
     assert!(
@@ -33121,7 +33141,7 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
         at["seen"] == true && at["gap"].as_i64().is_some_and(|g| g <= 2),
         "the premise: the row lands in sight at the session's true end ({surface:?}, load {load}): {at}"
     );
-    grow_by_a_turn(tab, surface, fx, 0);
+    grow_past_the_view(tab, surface, fx, 0);
     let after = probe(tab, head);
     // At or below its landing line, where the landing's hold brings it once there is room, and no
     // lower than it landed (`scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays`).
