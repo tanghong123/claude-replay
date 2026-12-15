@@ -109,6 +109,12 @@ pub struct TaskLogEntry {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TaskList {
     pub items: Vec<TaskItem>,
+    /// How many descriptions cut at 8 KB the fold took from `taskq` records (#s1079): each such
+    /// record makes the panel side want the journals' whole text, and when this grows a journal
+    /// read it keeps no longer stands (`taskq_journal::session_records`). The op-log's alone: the
+    /// panel side reads it from the fold, never from a merged list. Not drawn.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub cut_heard: u32,
     /// The `taskq` calls whose results came back without a record for every mutation they
     /// ran, in the order their results came (#s1053): piped or redirected away, run in the
     /// background, or cut short in a chain. The queue's journal still holds those records, and
@@ -364,6 +370,12 @@ pub fn cut_head(text: &str) -> Option<&str> {
         .filter(|head| matches!(head.chars().count(), 119 | 8191))
 }
 
+/// Whether `text` is a description a `taskq` record cut at 8 KB ([`cut_head`]), which the
+/// journal's copy may hold whole (#s1058).
+pub fn cut_brief(text: &str) -> bool {
+    cut_head(text).is_some_and(|head| head.chars().count() == 8191)
+}
+
 /// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): a cut copy never
 /// replaces the whole text a command gave.
 fn cut_of(new: &str, old: &str) -> bool {
@@ -498,6 +510,11 @@ impl TaskFold {
                 };
                 if let Some(s) = status {
                     item.status = TaskStatus::parse(s);
+                }
+                // Each cut copy heard counts, whether or not the row takes it (#s1079): a copy
+                // the same as the row's may stand for a different whole text.
+                if description.as_deref().is_some_and(cut_brief) {
+                    self.list.cut_heard += 1;
                 }
                 // A `taskq` record's cut copy never replaces the whole text (#s1053).
                 if let Some(s) = subject.as_ref().filter(|s| !cut_of(s, &item.subject)) {

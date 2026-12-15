@@ -121,11 +121,16 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   four journals), so what the panel shows today is unchanged.
 - **Cost.** Only a transcript with an unheard call, or a row holding a description cut at 8 KB,
   reads anything: once per queue per load, as the design set. A journal is read again for a
-  transcript only once it has lost another call or holds another such row (the two counted apart),
-  or after ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's
-  losses read
-  for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
-  and the monitor builds the view on every pull. A read takes no lock on the queue and never
+  transcript only once it has lost another call or heard another record cutting a description at
+  8 KB (the two counted apart; `TaskList::cut_heard`, #s1079), or after ten minutes (`KEEP`), kept
+  by the journal and the transcript's path, so a subagent's losses read for themselves: the shared
+  journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s), and the monitor builds the
+  view on every pull. The cut records are counted, not the rows holding a cut: counting rows kept
+  a stale read for up to ten minutes when a description was replaced by one that differs only past
+  the cut (the same cut copy, so the old whole text showed) or when the cut moved to another row
+  (as many rows cut, so the new one stayed cut). A row whose whole text no journal holds (one
+  written before taskq 0.83.2, an echoed record) stays cut, and reads the journals again every ten
+  minutes while it is viewed, as a lost call does. A read takes no lock on the queue and never
   fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,
   and every later read while it still runs gets no answer at once, so a hung queue holds a view up
   once. A read that fails or prints nothing keeps what the last one found, and one that printed
