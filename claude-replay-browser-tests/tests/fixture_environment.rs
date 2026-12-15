@@ -505,7 +505,7 @@ fn no_case_writes_a_monitor_port_into_an_address() {
 struct PortScan {
     /// Each port, with each case that asks for it and where that case's number is written.
     keys: BTreeMap<u32, BTreeSet<(String, String)>>,
-    /// A port argument the scan cannot follow to a number, or to a port chosen at run time.
+    /// A port the scan cannot follow to a number, or to a port chosen at run time.
     unread: Vec<String>,
     /// The functions that take a port.
     takes_a_port: BTreeSet<String>,
@@ -534,15 +534,16 @@ struct Fun {
     test: bool,
 }
 
-/// What a port argument is, in the function around the call.
-enum Bound {
-    /// Numbers, each with the line it is written on.
-    Numbers(Vec<(u32, usize)>),
+/// What an expression gives as a port, in the function around it.
+enum Res {
+    /// A number, with the line it is written on.
+    Number(u32, usize),
     /// A port the function was itself given (each parameter and its part), plus an offset.
     Forward(Vec<(usize, usize)>, u32),
     /// A port chosen at run time, or a struct's field, which is read where the struct is written.
     NoKey,
-    Unread,
+    /// What the scan cannot follow, and its line.
+    Unread(String, usize),
 }
 
 /// A file's code with its comments taken out and every string's and char's text emptied, so that
@@ -645,6 +646,13 @@ fn close_of(code: &[u8], at: usize) -> usize {
     code.len()
 }
 
+/// `code[lo..hi]` trimmed, as a range.
+fn trimmed(code: &str, lo: usize, hi: usize) -> (usize, usize) {
+    let part = &code[lo..hi];
+    let s = lo + part.len() - part.trim_start().len();
+    (s, s + part.trim().len())
+}
+
 /// The comma-separated parts of `code[lo..hi]`, trimmed, as ranges; `angles` nests `<…>` too, as
 /// a parameter's type does.
 fn split_top(code: &str, lo: usize, hi: usize, angles: bool) -> Vec<(usize, usize)> {
@@ -657,10 +665,9 @@ fn split_top(code: &str, lo: usize, hi: usize, angles: bool) -> Vec<(usize, usiz
             b')' | b']' | b'}' => depth -= 1,
             b'>' if angles && b[i - 1] != b'-' => depth -= 1,
             b',' if depth == 0 => {
-                let part = &code[start..i];
-                let s = start + part.len() - part.trim_start().len();
-                if !part.trim().is_empty() {
-                    parts.push((s, s + part.trim().len()));
+                let (s, e) = trimmed(code, start, i);
+                if s < e {
+                    parts.push((s, e));
                 }
                 start = i + 1;
             }
@@ -670,13 +677,15 @@ fn split_top(code: &str, lo: usize, hi: usize, angles: bool) -> Vec<(usize, usiz
     parts
 }
 
-/// The end of the expression starting at `at`: its `;`.
-fn expression_end(code: &[u8], at: usize) -> usize {
+/// The end of the expression starting at `at`: the first of `stops` outside its brackets, or the
+/// bracket that closes the one it sits in.
+fn expression_end(code: &[u8], at: usize, stops: &[u8]) -> usize {
     let mut depth = 0;
     let mut i = at;
-    while i < code.len() && !(depth == 0 && code[i] == b';') {
+    while i < code.len() && !(depth == 0 && stops.contains(&code[i])) {
         match code[i] {
             b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => break,
             b')' | b']' | b'}' => depth -= 1,
             _ => {}
         }
@@ -689,32 +698,15 @@ struct Patterns {
     signature: Regex,
     call: Regex,
     field: Regex,
+    a_type: Regex,
     plain: Regex,
     branch: Regex,
-    number: Regex,
     pair: Regex,
     slot: Regex,
-    runtime_arg: Regex,
-    runtime_expr: Regex,
+    runtime: Regex,
     word: Regex,
     table: Regex,
-}
-
-/// The numbers an expression writes: one, or each in an `if` or a `match`.
-fn literals(re: &Patterns, expr: &str) -> Option<Vec<u32>> {
-    let expr = expr.trim();
-    if let Some(c) = re.plain.captures(expr) {
-        return c[1].parse().ok().map(|n| vec![n]);
-    }
-    if !re.branch.is_match(expr) {
-        return None;
-    }
-    let ns: Vec<u32> = re
-        .number
-        .captures_iter(expr)
-        .filter_map(|c| c[1].parse().ok())
-        .collect();
-    (!ns.is_empty()).then_some(ns)
+    implemented: Regex,
 }
 
 struct Suite<'a> {
@@ -722,6 +714,13 @@ struct Suite<'a> {
     code: Vec<(String, Vec<usize>)>,
     funs: Vec<Fun>,
     by_file: Vec<Vec<usize>>,
+    /// Each file's own functions, by name.
+    local: HashMap<(usize, String), usize>,
+    /// The harness's functions that take a port, by name.
+    harness: HashMap<String, usize>,
+    /// What a call's path may name to reach the harness: its modules and its types.
+    harness_paths: BTreeSet<String>,
+    /// Every call, by file and name.
     callers: HashMap<(usize, String), Vec<usize>>,
     re: Patterns,
 }
@@ -736,7 +735,26 @@ impl Suite<'_> {
             .find(|&k| self.funs[k].body.0 < at && at < self.funs[k].body.1)
     }
 
-    /// The cases that reach a function: itself if it is a case, else every case that calls it.
+    /// The function a call reaches: by a path to the harness, or by a bare name (the file's own,
+    /// else the harness's); a path to anything else (`std::thread::spawn`) reaches none of them.
+    fn callee(&self, file: usize, path: &str, name: &str) -> Option<usize> {
+        let last = path
+            .trim_end_matches("::")
+            .rsplit("::")
+            .next()
+            .unwrap_or("");
+        let local = self.local.get(&(file, name.to_string())).copied();
+        let harness = self.harness.get(name).copied();
+        match last {
+            "" | "Self" | "super" | "crate" => local.or(harness),
+            _ if self.harness_paths.contains(last) => harness,
+            _ => None,
+        }
+        .filter(|&k| self.funs[k].ports.iter().any(Option::is_some))
+    }
+
+    /// The cases that reach a function: itself if it is a case, else every case that calls it, in
+    /// its own file or, for the harness's, in any file whose own functions do not take the name.
     fn cases(&self, k: Option<usize>, file: usize, path: &[usize]) -> BTreeSet<String> {
         let Some(k) = k else {
             return BTreeSet::from([self.names[file].0.clone()]);
@@ -746,15 +764,22 @@ impl Suite<'_> {
             return BTreeSet::from([f.name.clone()]);
         }
         let path = [path, &[k]].concat();
+        let in_harness = self.names[f.file].0.starts_with("harness/");
         let mut out = BTreeSet::new();
-        for &at in self
-            .callers
-            .get(&(f.file, f.name.clone()))
-            .into_iter()
-            .flatten()
-        {
-            if let Some(c) = self.enclosing(f.file, at).filter(|c| !path.contains(c)) {
-                out.extend(self.cases(Some(c), f.file, &path));
+        for from in 0..self.names.len() {
+            let own = self.local.contains_key(&(from, f.name.clone()));
+            if from != f.file && !(in_harness && !own) {
+                continue;
+            }
+            for &at in self
+                .callers
+                .get(&(from, f.name.clone()))
+                .into_iter()
+                .flatten()
+            {
+                if let Some(c) = self.enclosing(from, at).filter(|c| !path.contains(c)) {
+                    out.extend(self.cases(Some(c), from, &path));
+                }
             }
         }
         if out.is_empty() {
@@ -765,7 +790,7 @@ impl Suite<'_> {
 
     /// A port the function `k` was itself given, maybe one half of a pair, maybe `+ k`.
     fn slot(&self, k: Option<usize>, expr: &str) -> Option<(Vec<(usize, usize)>, u32)> {
-        let c = self.re.slot.captures(expr.trim())?;
+        let c = self.re.slot.captures(expr)?;
         let offset = c.get(3).map_or(0, |m| m.as_str().parse().unwrap());
         let (p, pair) = self.funs[k?]
             .ports
@@ -784,57 +809,144 @@ impl Suite<'_> {
         }
     }
 
-    /// What `name` is bound to in the function `k`: by a `let`, by a `for` over a table, or out of
-    /// a struct.
-    fn binding(&self, k: Option<usize>, name: &str) -> Bound {
+    /// What the expression `code[s..e]` gives as a port, in the function `k`.
+    fn resolve(
+        &self,
+        file: usize,
+        k: Option<usize>,
+        (s, e): (usize, usize),
+        depth: usize,
+    ) -> Vec<Res> {
+        let (text, lines) = &self.code[file];
+        let expr = &text[s..e];
+        let unread = || vec![Res::Unread(expr.to_string(), lines[s])];
+        if depth > 4 {
+            return unread();
+        }
+        if let Some(c) = self.re.plain.captures(expr) {
+            return c[1]
+                .parse()
+                .map_or_else(|_| unread(), |n| vec![Res::Number(n, lines[s])]);
+        }
+        if self.re.branch.is_match(expr) {
+            return self
+                .arms(file, s, e)
+                .into_iter()
+                .flat_map(|arm| self.resolve(file, k, arm, depth + 1))
+                .collect();
+        }
+        if let Some((from, offset)) = self.slot(k, expr) {
+            return vec![Res::Forward(from, offset)];
+        }
+        if self.re.runtime.is_match(expr) {
+            return vec![Res::NoKey];
+        }
+        if self.re.word.is_match(expr) {
+            return self.binding(file, k, expr, s, depth);
+        }
+        unread()
+    }
+
+    /// The value of each arm of the `if` or `match` at `code[s..e]`.
+    fn arms(&self, file: usize, s: usize, e: usize) -> Vec<(usize, usize)> {
+        let text = &self.code[file].0;
+        let b = text.as_bytes();
+        let matching = text[s..e].starts_with("match");
+        let mut out = Vec::new();
+        let mut i = s;
+        while i < e {
+            match b[i] {
+                b'(' | b'[' => i = close_of(b, i),
+                b'{' if matching => {
+                    let close = close_of(b, i);
+                    for (a, z) in split_top(text, i + 1, close, false) {
+                        let (vs, ve) = text[a..z]
+                            .find("=>")
+                            .map_or((a, z), |k| trimmed(text, a + k + 2, z));
+                        let block = text[vs..ve].starts_with('{') && text[vs..ve].ends_with('}');
+                        out.push(if block {
+                            trimmed(text, vs + 1, ve - 1)
+                        } else {
+                            (vs, ve)
+                        });
+                    }
+                    i = close;
+                }
+                b'{' => {
+                    let close = close_of(b, i);
+                    out.push(trimmed(text, i + 1, close));
+                    i = close;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// What `name` is bound to before `at` in the function `k`: by the nearest `let` or `for` over
+    /// a table, or out of a struct.
+    fn binding(
+        &self,
+        file: usize,
+        k: Option<usize>,
+        name: &str,
+        at: usize,
+        depth: usize,
+    ) -> Vec<Res> {
+        let (text, lines) = &self.code[file];
+        let unread = || vec![Res::Unread(name.to_string(), lines[at])];
         let Some(k) = k else {
-            return Bound::Unread;
+            return unread();
         };
-        let (text, lines) = &self.code[self.funs[k].file];
-        let (lo, hi) = self.funs[k].body;
-        let body = &text[lo..hi];
+        let (lo, _) = self.funs[k].body;
+        let body = &text[lo..at];
         let escaped = regex::escape(name);
         let assign = Regex::new(&format!(r"\blet (?:mut )?{escaped}(?:: u16)? = ")).unwrap();
-        if let Some(m) = assign.find(body) {
-            let start = lo + m.end();
-            let expr = &text[start..expression_end(text.as_bytes(), start)];
-            if self.re.runtime_expr.is_match(expr) {
-                return Bound::NoKey;
+        let by_let = assign
+            .find_iter(body)
+            .last()
+            .map(|m| (lo + m.start(), lo + m.end()));
+        let by_table = self
+            .re
+            .table
+            .captures_iter(body)
+            .filter_map(|c| {
+                let i = c[1].split(',').map(str::trim).position(|n| n == name)?;
+                Some((
+                    lo + c.get(0).unwrap().start(),
+                    lo + c.get(0).unwrap().end() - 1,
+                    i,
+                ))
+            })
+            .last();
+        match (by_let, by_table) {
+            (Some((start, value)), table) if table.is_none_or(|t| t.0 < start) => {
+                let end = expression_end(text.as_bytes(), value, b";");
+                self.resolve(file, Some(k), trimmed(text, value, end), depth + 1)
             }
-            if let Some((from, offset)) = self.slot(Some(k), expr) {
-                return Bound::Forward(from, offset);
-            }
-            return match literals(&self.re, expr) {
-                Some(ns) => Bound::Numbers(ns.into_iter().map(|n| (n, lines[start])).collect()),
-                None => Bound::Unread,
-            };
-        }
-        for c in self.re.table.captures_iter(body) {
-            let Some(i) = c[1].split(',').map(str::trim).position(|n| n == name) else {
-                continue;
-            };
-            let open = lo + c.get(0).unwrap().end() - 1;
-            let mut out = Vec::new();
-            for (s, e) in split_top(text, open + 1, close_of(text.as_bytes(), open), false) {
-                if !(text[s..e].starts_with('(') && text[s..e].ends_with(')')) {
-                    return Bound::Unread;
+            (_, Some((_, open, i))) => {
+                let mut out = Vec::new();
+                for (s, e) in split_top(text, open + 1, close_of(text.as_bytes(), open), false) {
+                    let cells = (text[s..e].starts_with('(') && text[s..e].ends_with(')'))
+                        .then(|| split_top(text, s + 1, e - 1, false));
+                    match cells.as_deref().and_then(|cells| cells.get(i)) {
+                        Some(&cell) => out.extend(self.resolve(file, Some(k), cell, depth + 1)),
+                        None => out.push(Res::Unread(text[s..e].to_string(), lines[s])),
+                    }
                 }
-                let Some(&(cs, ce)) = split_top(text, s + 1, e - 1, false).get(i) else {
-                    return Bound::Unread;
-                };
-                match literals(&self.re, &text[cs..ce]) {
-                    Some(ns) => out.extend(ns.into_iter().map(|n| (n, lines[cs]))),
-                    None => return Bound::Unread,
+                out
+            }
+            _ => {
+                let destructured =
+                    Regex::new(&format!(r"\blet \w+ \{{[^}}]*\b{escaped}\b[^}}]*\}} = ")).unwrap();
+                if destructured.is_match(body) {
+                    vec![Res::NoKey]
+                } else {
+                    unread()
                 }
             }
-            return Bound::Numbers(out);
         }
-        let destructured =
-            Regex::new(&format!(r"\blet \w+ \{{[^}}]*\b{escaped}\b[^}}]*\}} = ")).unwrap();
-        if destructured.is_match(body) {
-            return Bound::NoKey;
-        }
-        Bound::Unread
     }
 }
 
@@ -863,34 +975,45 @@ fn reach(
 
 /// The port scan (#s1074): every port the cases ask for a monitor on, read from their code. A
 /// function takes a port when a parameter is a `u16` or a `(u16, u16)`, so a new helper needs no
-/// entry here. In each call of one, each port argument is a number written there (or in an `if` or
-/// a `match` there), a port the function around the call was itself given (passed on, with any
-/// `+ k`), a name that function bound (by `let`, by a `for` over a table, or out of a struct whose
-/// port fields are read where they are written, `port: 3347`), or a port chosen at run time
-/// (`….port`, `kernel_port()`). Anything else is reported unread, so the scan cannot pass by not
-/// seeing a port. A number counts against the cases that reach where it is written: the case it
-/// sits in, or every case that calls the helper it sits in. `files` are a test file's name, under
-/// `tests/`, and its text; the harness's are under `harness/`.
+/// entry here. Each port argument of a call to one is followed to what it is: a number (or every
+/// arm of an `if` or a `match`, each followed in turn); a port the function around the call was
+/// itself given (passed on, with any `+ k`); a name it bound before the call, by the nearest `let`
+/// or `for` over a table; a field of a struct it destructured, which is read where the struct is
+/// written (`port: 3347`, followed the same way); or a port chosen at run time (`….port`,
+/// `kernel_port()`). Anything else, a missing argument too, is reported unread. One form is not
+/// followed: a struct's port field written in shorthand (`Sheet { port }`). A number counts against
+/// the cases that reach where it is written: the case it sits in, or every case that calls the
+/// helper it sits in. `files` are a test file's name, under `tests/`, and its text; the harness's
+/// are under `harness/`.
 fn port_scan(files: &[(String, String)]) -> PortScan {
     let re = Patterns {
         signature: Regex::new(r"\bfn (\w+)\s*(?:<[^(]*>)?\s*\(").unwrap(),
         call: Regex::new(r"((?:\w+::)*)(\w+)\s*\(").unwrap(),
-        field: Regex::new(r"\b((?:\w+_)?ports?): (\(\s*\d+\s*,\s*\d+\s*\)|\d+)\b").unwrap(),
+        field: Regex::new(r"\b((?:\w+_)?ports?): ").unwrap(),
+        a_type: Regex::new(r"^(?:u16|\(\s*u16\s*,\s*u16\s*\)|[A-Z]\w*<.*>)$").unwrap(),
         plain: Regex::new(r"^(\d+)(?:_?u16)?$").unwrap(),
         branch: Regex::new(r"^(?:if|match)\b").unwrap(),
-        number: Regex::new(r"\b(\d+)(?:_?u16)?\b").unwrap(),
         pair: Regex::new(r"^\(\s*(\d+)\s*,\s*(\d+)\s*\)$").unwrap(),
         slot: Regex::new(r"^(\w+)(?:\.([01]))?(?:\s*\+\s*(\d+))?$").unwrap(),
-        runtime_arg: Regex::new(r"^(?:[\w.]+\.port(?:\(\))?|\w+(?:\.\w+)*\.ports?\.[01])$")
-            .unwrap(),
-        runtime_expr: Regex::new(r"\.port\b|\bkernel_port\(").unwrap(),
+        runtime: Regex::new(r"\.port\b|\bkernel_port\(").unwrap(),
         word: Regex::new(r"^\w+$").unwrap(),
         table: Regex::new(r"\bfor \(([\w, ]+)\) in \[").unwrap(),
+        implemented: Regex::new(r"\bimpl(?:<[^>]*>)?\s+(\w+)").unwrap(),
     };
     let code: Vec<(String, Vec<usize>)> = files.iter().map(|(_, text)| code_of(text)).collect();
+    let in_harness = |file: usize| files[file].0.starts_with("harness/");
     let mut funs = Vec::new();
+    let mut harness_paths = BTreeSet::from(["harness".to_string()]);
     for (file, (text, _)) in code.iter().enumerate() {
         let b = text.as_bytes();
+        if in_harness(file) {
+            let stem = files[file]
+                .0
+                .trim_start_matches("harness/")
+                .trim_end_matches(".rs");
+            harness_paths.insert(stem.to_string());
+            harness_paths.extend(re.implemented.captures_iter(text).map(|c| c[1].to_string()));
+        }
         for c in re.signature.captures_iter(text) {
             let whole = c.get(0).unwrap();
             let open = whole.end() - 1;
@@ -930,23 +1053,37 @@ fn port_scan(files: &[(String, String)]) -> PortScan {
             });
         }
     }
-    let takes = |f: &Fun| f.ports.iter().any(Option::is_some);
-    let mut local: HashMap<(usize, &str), usize> = HashMap::new();
-    let mut harness: HashMap<&str, usize> = HashMap::new();
+    let mut local = HashMap::new();
+    let mut harness = HashMap::new();
     let mut by_file = vec![Vec::new(); files.len()];
     for (k, f) in funs.iter().enumerate() {
-        local.entry((f.file, f.name.as_str())).or_insert(k);
-        if files[f.file].0.starts_with("harness/") && takes(f) {
-            harness.entry(f.name.as_str()).or_insert(k);
+        local.entry((f.file, f.name.clone())).or_insert(k);
+        if in_harness(f.file) && f.ports.iter().any(Option::is_some) {
+            harness.entry(f.name.clone()).or_insert(k);
         }
         by_file[f.file].push(k);
     }
+    let takes_a_port = funs
+        .iter()
+        .filter(|f| f.ports.iter().any(Option::is_some))
+        .map(|f| f.name.clone())
+        .collect();
+    let mut suite = Suite {
+        names: files,
+        code,
+        funs,
+        by_file,
+        local,
+        harness,
+        harness_paths,
+        callers: HashMap::new(),
+        re,
+    };
     // Every call, by file and name, and each call of a function that takes a port.
-    let mut callers: HashMap<(usize, String), Vec<usize>> = HashMap::new();
     let mut port_calls = Vec::new();
-    for (file, (text, _)) in code.iter().enumerate() {
+    for (file, (text, _)) in suite.code.iter().enumerate() {
         let b = text.as_bytes();
-        for c in re.call.captures_iter(text) {
+        for c in suite.re.call.captures_iter(text) {
             let at = c.get(0).unwrap().start();
             let before = at.checked_sub(1).map(|p| b[p]);
             if before.is_some_and(|p| p.is_ascii_alphanumeric() || p == b'_' || p == b'.')
@@ -954,90 +1091,118 @@ fn port_scan(files: &[(String, String)]) -> PortScan {
             {
                 continue;
             }
-            let name = c.get(2).unwrap().as_str();
-            callers
-                .entry((file, name.to_string()))
+            let name = c[2].to_string();
+            suite
+                .callers
+                .entry((file, name.clone()))
                 .or_default()
                 .push(at);
-            let (here, there) = (local.get(&(file, name)), harness.get(name));
-            let callee = if c[1].is_empty() {
-                here.or(there)
-            } else {
-                there.or(here)
-            };
-            if let Some(&k) = callee.filter(|&&k| takes(&funs[k])) {
-                if !NO_MONITOR.contains(&name) {
+            if let Some(k) = suite.callee(file, &c[1], &name) {
+                if !NO_MONITOR.contains(&name.as_str()) {
                     port_calls.push((file, at, c.get(0).unwrap().end() - 1, k));
                 }
             }
         }
     }
-    let takes_a_port = funs
-        .iter()
-        .filter(|f| takes(f))
-        .map(|f| f.name.clone())
-        .collect();
-    let suite = Suite {
-        names: files,
-        code,
-        funs,
-        by_file,
-        callers,
-        re,
-    };
     let (mut seeds, mut edges, mut unread) = (Vec::new(), Edges::new(), Vec::new());
     for &(file, at, open, callee) in &port_calls {
         let (text, lines) = &suite.code[file];
         let outer = suite.enclosing(file, at);
         let cases = suite.cases(outer, file, &[]);
         let args = split_top(text, open + 1, close_of(text.as_bytes(), open), false);
+        let site = |line: usize| format!("{}:{line}", files[file].0);
         for (p, port) in suite.funs[callee].ports.iter().enumerate() {
-            let (Some((_, pair)), Some(&(s, e))) = (port, args.get(p)) else {
+            let Some((_, pair)) = port else {
+                continue;
+            };
+            let name = &suite.funs[callee].name;
+            let Some(&(s, e)) = args.get(p) else {
+                unread.push(format!(
+                    "{}: {name}(…) has no argument {p}",
+                    site(lines[at])
+                ));
                 continue;
             };
             let arg = &text[s..e];
-            let site = |line: usize| format!("{}:{line}", files[file].0);
-            let mut seed = |n: u32, line: usize, part: usize| {
-                seeds.push((n, site(line), (callee, p, part), cases.clone()));
-            };
-            if *pair {
+            let found = if *pair {
                 if let Some(c) = suite.re.pair.captures(arg) {
-                    seed(c[1].parse().unwrap(), lines[s], 0);
-                    seed(c[2].parse().unwrap(), lines[s], 1);
-                    continue;
-                }
-            } else if let Some(ns) = literals(&suite.re, arg) {
-                ns.into_iter().for_each(|n| seed(n, lines[s], 0));
-                continue;
-            }
-            let bound = if let Some((from, offset)) = suite.slot(outer, arg) {
-                Bound::Forward(from, offset)
-            } else if suite.re.runtime_arg.is_match(arg) {
-                Bound::NoKey
-            } else if suite.re.word.is_match(arg) {
-                suite.binding(outer, arg)
-            } else {
-                Bound::Unread
-            };
-            let to: &[usize] = if *pair { &[0, 1] } else { &[0] };
-            match (bound, outer) {
-                (Bound::Numbers(ns), _) if !pair => {
-                    ns.into_iter().for_each(|(n, line)| seed(n, line, 0));
-                }
-                (Bound::Forward(from, offset), Some(o)) if from.len() == to.len() => {
-                    for ((fp, fpart), &part) in from.into_iter().zip(to) {
-                        edges
-                            .entry((o, fp, fpart))
-                            .or_default()
-                            .push((offset, callee, p, part));
+                    vec![
+                        (Res::Number(c[1].parse().unwrap(), lines[s]), 0),
+                        (Res::Number(c[2].parse().unwrap(), lines[s]), 1),
+                    ]
+                } else {
+                    match suite.slot(outer, arg) {
+                        Some((from, offset)) if from.len() == 2 => {
+                            vec![(Res::Forward(from, offset), 0)]
+                        }
+                        _ => vec![(Res::Unread(arg.to_string(), lines[s]), 0)],
                     }
                 }
-                (Bound::NoKey, _) => {}
-                _ => unread.push(format!(
-                    "{}: {}(… {arg} …)",
-                    site(lines[s]),
-                    suite.funs[callee].name
-                )),
+            } else {
+                suite
+                    .resolve(file, outer, (s, e), 0)
+                    .into_iter()
+                    .map(|r| (r, 0))
+                    .collect()
+            };
+            for (res, part) in found {
+                match (res, outer) {
+                    (Res::Number(n, line), _) => {
+                        seeds.push((n, site(line), (callee, p, part), cases.clone()));
+                    }
+                    (Res::Forward(from, offset), Some(o)) => {
+                        let to: &[usize] = if *pair { &[0, 1] } else { &[0] };
+                        if from.len() != to.len() {
+                            unread.push(format!("{}: {name}(… {arg} …)", site(lines[s])));
+                        }
+                        for ((fp, fpart), &part) in from.into_iter().zip(to) {
+                            edges
+                                .entry((o, fp, fpart))
+                                .or_default()
+                                .push((offset, callee, p, part));
+                        }
+                    }
+                    (Res::NoKey, _) => {}
+                    (Res::Unread(what, line), _) => {
+                        unread.push(format!("{}: {name}(… {what} …)", site(line)));
+                    }
+                    (Res::Forward(..), None) => unreachable!("a forward needs a function"),
+                }
+            }
+        }
+    }
+    // A struct's port field, written with its value: `port: 3347`. A type (`port: u16`) is none.
+    for (file, (text, lines)) in suite.code.iter().enumerate() {
+        let b = text.as_bytes();
+        for c in suite.re.field.captures_iter(text) {
+            let m = c.get(0).unwrap();
+            if m.start() > 0 && b[m.start() - 1] == b'.' {
+                continue;
+            }
+            let end = expression_end(b, m.end(), b",;=|");
+            let value = trimmed(text, m.end(), end);
+            if suite.re.a_type.is_match(&text[value.0..value.1]) {
+                continue;
+            }
+            let k = suite.enclosing(file, m.start());
+            let cases = suite.cases(k, file, &[]);
+            for res in suite.resolve(file, k, value, 0) {
+                match res {
+                    Res::Number(n, line) => seeds.push((
+                        n,
+                        format!("{}:{line}", files[file].0),
+                        (usize::MAX, 0, 0),
+                        cases.clone(),
+                    )),
+                    Res::NoKey | Res::Forward(_, 0) => {}
+                    Res::Forward(..) | Res::Unread(..) => unread.push(format!(
+                        "{}:{}: {} … {}",
+                        files[file].0,
+                        lines[m.start()],
+                        &c[1],
+                        &text[value.0..value.1]
+                    )),
+                }
             }
         }
     }
@@ -1048,27 +1213,6 @@ fn port_scan(files: &[(String, String)]) -> PortScan {
                 keys.entry(n + offset)
                     .or_default()
                     .insert((case.clone(), site.clone()));
-            }
-        }
-    }
-    // A struct's port field, written with its number: `port: 3347`.
-    for (file, (text, lines)) in suite.code.iter().enumerate() {
-        for c in suite.re.field.captures_iter(text) {
-            let at = c.get(0).unwrap().start();
-            if at > 0 && text.as_bytes()[at - 1] == b'.' {
-                continue;
-            }
-            let cases = suite.cases(suite.enclosing(file, at), file, &[]);
-            for n in suite
-                .re
-                .number
-                .captures_iter(&c[2])
-                .filter_map(|n| n[1].parse::<u32>().ok())
-            {
-                for case in cases.iter().filter(|_| n != 0) {
-                    let site = format!("{}:{}", files[file].0, lines[at]);
-                    keys.entry(n).or_default().insert((case.clone(), site));
-                }
             }
         }
     }
@@ -1147,7 +1291,7 @@ fn no_two_cases_ask_for_the_same_monitor_port() {
         shared.join("\n")
     );
     // What the scan must find, or it reads nothing and holds nothing: 717 ports on 2026-12-15, and
-    // 649 on the tree before, where 68 were shared.
+    // 649 on the tree before, where 65 were shared.
     assert!(
         scan.keys.len() >= 500,
         "the port scan found {} ports: it has stopped reading the cases' calls",
@@ -1171,9 +1315,16 @@ impl Monitor {
 pub fn port_is_free(port: u16) -> bool {
     true
 }
+pub fn harness_world() -> Monitor {
+    Monitor::spawn(Kind::V1, 64030, &base())
+}
 "#;
     let cases = r#"
 /// 64090, in a doc comment, is no port.
+struct Sheet {
+    name: &'static str,
+    port: u16,
+}
 fn open(surface: Surface, fx: &Fixture, port: u16) -> Opened {
     open_with(surface, fx, port, "")
 }
@@ -1196,12 +1347,17 @@ fn sheet(case: Sheet) {
     let Sheet { name, port } = case;
     open(Surface::AppShell, &fx(name), port);
 }
+fn hook(app_port: u16) {
+    let port = if classic() { 0 } else { app_port };
+    open(Surface::AppShell, &fx("hook"), port);
+}
 #[test]
 fn case_a() {
     let page = open(Surface::AppShell, &fx("a"), 64001);
     let script = "open(Surface::AppShell, &fx, 64091) { '{'";
     let size = Some((1280, 900));
     let brace = '{';
+    std::thread::spawn(move || page);
 }
 #[test]
 #[ignore = "a case"]
@@ -1220,6 +1376,7 @@ fn case_d() {
     for (surface, port) in [(Surface::Classic, 0), (Surface::AppShell, 64006)] {
         open(surface, &fx("d"), port);
     }
+    let port = m.port;
 }
 #[test]
 fn case_e() {
@@ -1238,19 +1395,50 @@ fn case_f() {
 fn case_g() {
     shared_helper();
     sheet(Sheet { name: "g", port: 64009 });
+    sheet(Sheet { name: "g", port: 64010_u16 });
 }
 #[test]
 fn case_h() {
     shared_helper();
     open(Surface::AppShell, &fx("h"), choose());
+    let port = if wide() { 64011 } else { pick() };
+    open(Surface::AppShell, &fx("h"), port);
+    open(Surface::AppShell, &fx("h"));
+    sheet(Sheet { name: "h", port: pick() });
+}
+#[test]
+fn case_i() {
+    hook(64012);
+    let port: u16 = 64013;
+    open(Surface::AppShell, &fx("i"), port);
+    harness_world();
+}
+"#;
+    let other = r#"
+#[test]
+fn case_j() {
+    harness_world();
 }
 "#;
     let scan = port_scan(&[
         ("cases.rs".to_string(), cases.to_string()),
         ("harness/mod.rs".to_string(), harness.to_string()),
+        ("other.rs".to_string(), other.to_string()),
     ]);
-    let line = |needle: &str| cases.lines().position(|l| l.contains(needle)).unwrap() + 1;
-    let at = |case: &str, needle: &str| (case.to_string(), format!("cases.rs:{}", line(needle)));
+    let line =
+        |text: &str, needle: &str| text.lines().position(|l| l.contains(needle)).unwrap() + 1;
+    let at = |case: &str, needle: &str| {
+        (
+            case.to_string(),
+            format!("cases.rs:{}", line(cases, needle)),
+        )
+    };
+    let in_harness = |case: &str| {
+        (
+            case.to_string(),
+            format!("harness/mod.rs:{}", line(harness, "64030")),
+        )
+    };
     let expected: BTreeMap<u32, BTreeSet<(String, String)>> = [
         (64001, vec![at("case_a", "64001")]),
         (64002, vec![at("case_b", "64002")]),
@@ -1261,15 +1449,26 @@ fn case_h() {
         (64007, vec![at("case_e", "64007")]),
         (64008, vec![at("case_e", "64007")]),
         (64009, vec![at("case_g", "port: 64009")]),
+        (64010, vec![at("case_g", "port: 64010")]),
+        (64011, vec![at("case_h", "64011")]),
+        (64012, vec![at("case_i", "64012")]),
+        (64013, vec![at("case_i", "64013")]),
         (64020, vec![at("case_g", "64020"), at("case_h", "64020")]),
+        (64030, vec![in_harness("case_i"), in_harness("case_j")]),
     ]
     .into_iter()
     .map(|(port, at)| (port, at.into_iter().collect()))
     .collect();
     assert_eq!(scan.keys, expected);
+    let unread = |needle: &str, what: &str| format!("cases.rs:{}: {what}", line(cases, needle));
     assert_eq!(
         scan.unread,
-        vec![format!("cases.rs:{}: open(… choose() …)", line("choose()"))]
+        vec![
+            unread("choose()", "open(… choose() …)"),
+            unread("pick() }", "open(… pick() …)"),
+            unread("&fx(\"h\"));", "open(…) has no argument 2"),
+            unread("port: pick()", "port … pick()"),
+        ]
     );
     assert!(scan.takes_a_port.contains("port_is_free"));
 }

@@ -542,8 +542,14 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
         assert!(prompt.contains("one-line terminal command"));
         assert!(prompt.contains("Do not execute it or quit/stop any App or server from this chat"));
         let token_file = root
-            .join(if mobile { "state-19842" } else { "state-19841" })
+            .join(format!("state-{port}"))
             .join("codex-server.token");
+        // The premise: the folder is the monitor's own state, where a token would be written.
+        assert!(
+            token_file.parent().is_some_and(std::path::Path::is_dir),
+            "the monitor keeps its state in {}",
+            token_file.display()
+        );
         assert!(!token_file.exists());
         eval(&tab, "Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedSetupPrompt=text}}});true");
         click(&tab, "#sharedCopySetup");
