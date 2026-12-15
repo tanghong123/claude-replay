@@ -257,8 +257,10 @@ pub fn session_tasks(agent: Agent, path: &Path) -> Option<crate::engine::tasks::
 /// 2. [`taskq::recover_from_journal`](crate::engine::taskq::recover_from_journal) (#s1051) —
 ///    only when the fold named a `taskq` call that lost its records (`TaskList::unheard`): the
 ///    records THIS session made, by its session id and within the transcript's span, read from
-///    the queues' journals ([`taskq_journal`](crate::taskq_journal)). They may add the rows a
-///    piped create left out, and fill empty text, but never move a status the transcript heard.
+///    the queues' journals ([`taskq_journal`](crate::taskq_journal)), each placed in the lost
+///    call that made it, by time and task. Only those count: they may add the rows a piped
+///    create left out, fill empty text, and move a status where the lost record is the
+///    session's last word on the task.
 /// 3. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
 ///    `taskq` queue fills empty text only, and only where the subject agrees. It never adds a
 ///    row: that queue belongs to the repository, not to this session.
@@ -299,12 +301,13 @@ pub fn session_task_view_with(
                 taskq,
                 project_path(path).as_deref(),
                 &session,
+                path,
                 oplog.unheard.len(),
             )
             .into_iter()
             .filter(|r| crate::taskq_journal::within(r, span))
             .collect();
-            crate::engine::taskq::recover_from_journal(&mut tasks, &records);
+            crate::engine::taskq::recover_from_journal(&mut tasks, &records, &oplog.unheard);
         }
     }
     let wants_text = tasks

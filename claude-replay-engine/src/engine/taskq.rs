@@ -35,7 +35,7 @@
 //!
 //! Wired for Claude Code (and so QoderWork, which delegates to that family) and for Codex.
 
-use crate::engine::tasks::{TaskItem, TaskList, TaskOp};
+use crate::engine::tasks::{LostCall, TaskItem, TaskList, TaskOp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -442,6 +442,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
             tool_use_id: call_id.to_string(),
             anon,
             tasks,
+            at: None,
         });
     }
     out
@@ -737,58 +738,72 @@ pub fn journal_records(text: &str, session_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Put on `list` what this session's own records in a queue's journal say and its transcript
-/// lost (#s1051), the records oldest first.
+/// Put on `list` what the `taskq` calls the transcript lost (`lost`, [`TaskList::unheard`]) did,
+/// out of this session's own records in the queues' journals (#s1051), oldest first.
 ///
-/// The records are replayed into a scratch fold, the same decode a result's records get, and
+/// Each record is placed in the lost call that made it (`made_by`), and only those count: a
+/// record no lost call made (a script's, a subagent's, which shares the session id) changes
+/// nothing, so what the panel shows never turns on whether some other call lost its output. The
+/// placed records are replayed into a scratch fold, the same decode a result's records get, and
 /// what that builds is laid over `list` by these rules:
 /// - a task the list lacks is added whole, its status included: a create whose output was piped
 ///   away left no row at all;
 /// - a row the list has gets text it lacks;
-/// - and its status moves to the journal's last only when the journal passed through the status
-///   the row shows and went on from it: the transcript missed what came after. A status the
-///   journal never reached stays, since the journal may be older than the transcript (a box that
-///   has not fetched, a transcript copied from elsewhere) and has not seen it. Measured on a real
-///   session (2026-12-14): 47 of the 48 rows whose status differed from the session's own last
-///   record were claims released since, often by a script whose taskq calls the transcript never
-///   shows. A stale journal can still move a task reopened since back to what it was before.
-pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
+/// - and its status moves to a placed record's when that record is the last of the session's to
+///   move the task, and the session's records reached the status the row shows before it: the
+///   transcript heard up to there and lost the rest. A later record of the session stands
+///   instead (heard, the row already shows it; made out of the transcript's sight, it is not
+///   taken). A status the journal never reached stays, since the journal may be older than the
+///   transcript (a box that has not fetched, a transcript copied from elsewhere) and has not
+///   seen it.
+///
+/// The list stays in id order.
+pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[LostCall]) {
     use crate::engine::tasks::TaskStatus;
     let mut fold = crate::engine::tasks::TaskFold::default();
     let mut nth_create = 0usize;
-    // Each task's statuses as the journal moved it, in order.
-    let mut moves: Vec<(String, Vec<TaskStatus>)> = Vec::new();
+    // Each task's statuses as the session's records moved it, in order, and whether a lost
+    // call made each.
+    let mut moves: Vec<(String, Vec<(TaskStatus, bool)>)> = Vec::new();
     for rec in records {
+        let placed = lost.iter().any(|call| made_by(call, rec));
         // No draft is waiting under this call id, so a create's resolve lands nothing and its
         // record alone stands the row up, as it does for an echoed record.
         let mut ops = Vec::new();
         record_ops("journal", rec, &mut nth_create, &mut ops);
         for op in &ops {
-            fold.apply(op);
+            if placed {
+                fold.apply(op);
+            }
             if let TaskOp::Update {
                 task_id,
                 status: Some(s),
                 ..
             } = op
             {
+                let step = (TaskStatus::parse(s), placed);
                 match moves.iter_mut().find(|(id, _)| id == task_id) {
-                    Some((_, seen)) => seen.push(TaskStatus::parse(s)),
-                    None => moves.push((task_id.clone(), vec![TaskStatus::parse(s)])),
+                    Some((_, seen)) => seen.push(step),
+                    None => moves.push((task_id.clone(), vec![step])),
                 }
             }
         }
     }
+    let mut added = false;
     for found in &fold.snapshot().items {
         match list.items.iter_mut().find(|t| t.id == found.id) {
-            None => list.items.push(found.clone()),
+            None => {
+                list.items.push(found.clone());
+                added = true;
+            }
             Some(row) => {
                 let seen = moves
                     .iter()
                     .find(|(id, _)| id == &row.id)
                     .map(|(_, s)| s.as_slice())
                     .unwrap_or_default();
-                if let Some((last, before)) = seen.split_last() {
-                    if *last != row.status && before.contains(&row.status) {
+                if let Some(((last, true), before)) = seen.split_last() {
+                    if *last != row.status && before.iter().any(|(s, _)| *s == row.status) {
                         row.status = *last;
                     }
                 }
@@ -803,6 +818,39 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value]) {
                 }
             }
         }
+    }
+    if added {
+        list.sort();
+    }
+}
+
+/// Whether `call`, a `taskq` call whose records the transcript lost, made `rec` (#s1051): by time
+/// and by task, as the task's design says. A record for a task the call names is the call's from
+/// its start on, since a call run in the background prints its record after its result came
+/// back. Any other record (a create's, an id-less claim's) is the call's only while it ran, from
+/// its line to its result's, and only when it left room for one. A call whose lines carry no
+/// time takes its named tasks' records alone. Two seconds spare at either end: a record's time
+/// is whole seconds. The op is not read: a lost call's records are those of what it ran, and
+/// time and task tell them from the rest.
+fn made_by(call: &LostCall, rec: &Value) -> bool {
+    let task = rec.get("task").and_then(Value::as_str).unwrap_or_default();
+    if task.is_empty() {
+        return false;
+    }
+    let at = rec
+        .get("ts")
+        .and_then(Value::as_str)
+        .and_then(crate::engine::time::epoch_secs);
+    if call.tasks.contains(&task_key(task)) {
+        return match (call.called, at) {
+            (None, _) => true,
+            (Some(from), Some(at)) => at >= from - 2.0,
+            (Some(_), None) => false,
+        };
+    }
+    match (call.anon, call.called, call.returned, at) {
+        (1.., Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
+        _ => false,
     }
 }
 
@@ -1917,7 +1965,7 @@ mod tests {
             fold.apply(&op);
         }
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["l1", "l2", "l3", "l4"],
             "the calls whose results came back without their records"
         );
@@ -1929,17 +1977,25 @@ mod tests {
         assert_eq!(replay.snapshot(), fold.snapshot());
     }
 
-    /// A row's status moves to the journal's only when the journal passed through the status the
-    /// panel shows and went on from it: then the transcript missed what came after (#s1051).
-    /// Measured on a real session (2026-12-14): 47 of the 48 rows whose status differed from the
-    /// session's own last journal record were claims the panel showed in progress that the
-    /// session had since released, often through a script whose taskq calls the transcript
-    /// never shows. A status the journal never reached is the transcript's news, and stays:
-    /// the journal may be older than the transcript.
+    /// What a lost call's records may do to the rows (#s1051 round 2). One call lost its output:
+    /// it named s20 and s21, and left room for one more record (a create, an id-less claim). A
+    /// row's status moves to a record the call made only when that record is the session's last
+    /// word on the task and the session's records reached the row's status first: s20, whose
+    /// release the transcript lost. Each other row tells this rule from another:
+    /// - s21: the journal never reached the `done` the transcript heard (it may be older than the
+    ///   transcript), so the call's claim does not undo it, as no rule may;
+    /// - s22: the call's id-less claim was undone by a later release no lost call made (a
+    ///   script's): the row keeps the status the transcript heard, where taking the call's last
+    ///   record would show it claimed;
+    /// - s23: no lost call made its records, so they change nothing, where reading every record
+    ///   of the session (round 1) moved it;
+    /// - s19, the call's create, is added, in id order.
     #[test]
-    fn a_status_the_journal_moved_on_from_moves_the_row() {
-        let rec = |rid: &str, op: &str, task: &str, to: &str| {
-            serde_json::json!({"rid": rid, "ts": "2026-12-14T10:00:00Z", "op": op, "task": task,
+    fn a_lost_call_s_record_moves_a_row_only_as_the_session_s_last_word_on_it() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let secs = |s: u32| crate::engine::time::epoch_secs(&t(s));
+        let rec = |rid: &str, s: u32, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": op, "task": task,
                 "subject": "t", "changes": {"status": {"from": null, "to": to}},
                 "session": {"id": "sess-1"}})
         };
@@ -1955,26 +2011,45 @@ mod tests {
                 row("s20", InProgress),
                 row("s21", Completed),
                 row("s22", Pending),
+                row("s23", InProgress),
             ],
             ..TaskList::default()
         };
+        let lost = [LostCall {
+            id: "l1".into(),
+            tasks: vec!["20".into(), "21".into()],
+            anon: 1,
+            called: secs(5),
+            returned: secs(7),
+        }];
         let records = [
-            rec("r1", "create", "s20", "pending"),
-            rec("r2", "claim", "s20", "in_progress"),
-            rec("r3", "release", "s20", "pending"),
-            // The journal has not seen the `done` the transcript heard.
-            rec("r4", "create", "s21", "pending"),
-            rec("r5", "claim", "s21", "in_progress"),
-            // Nor the reopening the transcript heard after this cancel.
-            rec("r6", "cancel", "s22", "cancelled"),
+            rec("r1", 1, "create", "s20", "pending"),
+            rec("r2", 2, "claim", "s20", "in_progress"),
+            rec("r3", 6, "release", "s20", "pending"),
+            rec("r4", 1, "create", "s21", "pending"),
+            rec("r5", 6, "claim", "s21", "in_progress"),
+            rec("r6", 1, "create", "s22", "pending"),
+            rec("r7", 6, "claim", "s22", "in_progress"),
+            rec("r8", 30, "release", "s22", "pending"),
+            rec("r9", 2, "claim", "s23", "in_progress"),
+            rec("r10", 20, "release", "s23", "pending"),
+            rec("r11", 6, "create", "s19", "pending"),
         ];
-        recover_from_journal(&mut list, &records);
+        let mut records = records.to_vec();
+        records.sort_by_key(|r| r["ts"].as_str().unwrap_or_default().to_string());
+        recover_from_journal(&mut list, &records, &lost);
         assert_eq!(
             list.items
                 .iter()
                 .map(|t| format!("{} {:?}", t.id, t.status))
                 .collect::<Vec<_>>(),
-            ["s20 Pending", "s21 Completed", "s22 Pending"]
+            [
+                "s19 Pending",
+                "s20 Pending",
+                "s21 Completed",
+                "s22 Pending",
+                "s23 InProgress"
+            ]
         );
     }
 
@@ -1997,7 +2072,7 @@ mod tests {
     /// create piped away comes back whole, status and description included; a row the
     /// transcript heard only gets text it lacked, and keeps the status it heard, though the
     /// journal's last record for it is older; another session's records, and lines that are
-    /// not records, are left alone.
+    /// not records, are left alone. The lost call ran while every record here was made.
     #[test]
     fn a_lost_record_comes_back_from_the_journal_without_moving_a_heard_status() {
         let rec = |rid: &str, session: &str, op: &str, task: &str, subject: &str, changes: &str| {
@@ -2074,7 +2149,14 @@ mod tests {
             }],
             ..TaskList::default()
         };
-        recover_from_journal(&mut list, &records);
+        let lost = [LostCall {
+            id: "c1".into(),
+            tasks: vec!["8".into()],
+            anon: 1,
+            called: crate::engine::time::epoch_secs("2026-12-14T10:00:01Z"),
+            returned: crate::engine::time::epoch_secs("2026-12-14T10:00:05Z"),
+        }];
+        recover_from_journal(&mut list, &records, &lost);
         assert_eq!(
             list.items
                 .iter()
@@ -2195,7 +2277,7 @@ mod tests {
             &log("r2", "s9"),
         );
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["g1", "g2"],
             "the log came back; the mutation's record did not"
         );
@@ -2274,7 +2356,7 @@ mod tests {
             &state("q4", "cancel", "cancelled"),
         );
         assert_eq!(
-            fold.snapshot().unheard,
+            fold.snapshot().unheard_ids(),
             vec!["w1", "w2", "w3", "w4"],
             "another command's record came back; the update's did not"
         );

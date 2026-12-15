@@ -2,11 +2,12 @@
 //!
 //! A `taskq` mutation prints its record as the last line of its output, and the task panel is
 //! built from those records. A call that pipes or redirects its output (`| tail`, `> /dev/null`)
-//! loses them, and the fold names it in `TaskList::unheard` (#s1053). The queue keeps every
-//! record in its journal as well, and the journal's copy carries the session that made it
-//! (`session.id`), so a session's own records can be read back from there
-//! ([`recover_from_journal`](crate::engine::taskq::recover_from_journal) says what they may
-//! change). `docs/notes/task-panel.md` has the whole of it.
+//! loses them, and the fold names it in `TaskList::unheard` (#s1053), with what it still
+//! expected and when it ran. The queue keeps every record in its journal as well, and the
+//! journal's copy carries the session that made it (`session.id`), so a session's own records
+//! can be read back from there and placed in the lost call that made each
+//! ([`recover_from_journal`](crate::engine::taskq::recover_from_journal) says how, and what they
+//! may change). `docs/notes/task-panel.md` has the whole of it.
 //!
 //! Discovery-side, like [`queue_tasks`](crate::engine::taskq::queue_tasks): what a journal holds
 //! is a fact about now, read where the answer is served, and only for a session whose fold named
@@ -17,9 +18,9 @@
 //!
 //! The shared journal of a busy repository is large (here on 2026-12-14: 17k records and 15 MB,
 //! a quarter second to read, and 79 MB, 1.4 s, for another), and the monitor builds the task view
-//! on every pull, so what one read of a journal finds for a session is kept until the session
-//! loses another call, or for [`KEEP`] ([`session_records`]). Reading takes no lock on the queue
-//! and never fetches.
+//! on every pull, so what one read of a journal finds for a transcript is kept until it loses
+//! another call, or for [`KEEP`] ([`session_records`]): once per queue per load, as the task's
+//! design set. Reading takes no lock on the queue and never fetches.
 //!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
@@ -34,9 +35,9 @@ use std::time::{Duration, Instant};
 /// The environment variable naming the `taskq` the journal fallback runs.
 pub const TASKQ_ENV: &str = "CLAUDE_REPLAY_TASKQ";
 
-/// How long what a journal held for a session is kept, while it loses no other call, before it
-/// is read again: what a script or a subagent of the session made out of the transcript's sight
-/// shows within this.
+/// How long what a journal held for a transcript is kept, while it loses no other call, before
+/// it is read again: a call run in the background prints its record after its result came
+/// back, and a shared queue's records from another machine arrive with its next fetch.
 pub const KEEP: Duration = Duration::from_secs(600);
 
 /// How long one `taskq history` may take before its answer is given up on: a read of the largest
@@ -85,28 +86,29 @@ fn journals(folder: Option<&Path>) -> Vec<Journal> {
             }
         }
         // `--shared`: a plain `history` reads the local queue, and printed nothing in a
-        // repository whose queue is shared.
-        let folder = folder.display().to_string();
-        out.push(history(&[
-            "history", "--shared", "--ndjson", "--repo", &folder,
-        ]));
+        // repository whose queue is shared. The folder joins its flag with `=`, so one whose
+        // name starts with `-` is never read as a flag.
+        let repo = format!("--repo={}", folder.display());
+        out.push(history(&["history", "--shared", "--ndjson", &repo]));
     }
     out.push(history(&["history", "--user", "--ndjson"]));
     out.push(history(&["history", "--user", "--local", "--ndjson"]));
     out
 }
 
-/// What one read of a journal found for a session.
+/// What one read of a journal found for a transcript's session.
 struct Read {
     /// When it was read.
     at: Instant,
-    /// How many of the session's calls had lost their records then.
+    /// How many of the transcript's calls had lost their records then.
     lost: usize,
     records: Arc<Vec<Value>>,
 }
 
-/// What each journal held for each session.
-type Kept = HashMap<(String, String), Read>;
+/// What each journal held for each transcript, by the journal and the transcript's path. Not
+/// by session: a subagent's transcript carries its parent's session id and loses calls of its
+/// own, and a read the parent's losses started must not stand for the subagent's.
+type Kept = HashMap<(String, PathBuf), Read>;
 
 fn kept() -> &'static Mutex<Kept> {
     static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
@@ -114,34 +116,39 @@ fn kept() -> &'static Mutex<Kept> {
 }
 
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
-/// oldest first, each once. `taskq` is the program [`taskq_from_env`] names, and `lost` how
-/// many of the session's calls have lost their records.
+/// oldest first, each once, for the transcript at `path`. `taskq` is the program
+/// [`taskq_from_env`] names, and `lost` how many of the transcript's calls have lost their
+/// records.
 ///
-/// A journal is read again for a session only once `lost` has grown since its last read, or
+/// A journal is read again for a transcript only once `lost` has grown since its last read, or
 /// [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq 1.4 s
 /// to print (2026-12-14), and the monitor builds the task view on every pull. A record a lost
 /// call made is in the journal before its result reaches the transcript, so the read its loss
-/// starts finds it; one made out of the transcript's sight (a script's, a subagent's) is found
-/// at the next read.
+/// starts finds it. A `taskq` that hangs is given up on after five seconds, and every later read
+/// while it still runs gets no answer at once ([`run_bounded_env`](crate::probe::run_bounded_env)),
+/// so a hung queue holds a view up once.
 ///
 /// A journal that cannot be read gives what its last read found, or nothing: a `taskq` that is
 /// missing, that refuses or prints nothing (a repository whose shared queue this machine never
-/// accepted), or that takes longer than five seconds (given up on through
-/// [`run_bounded_env`](crate::probe::run_bounded_env)). So recovered rows never blink out of a
-/// live page, and an empty answer never means the session made no records.
+/// accepted), or that is given up on. A read keeps every record its last one found as well, so
+/// one cut short (part of the journal printed, then a failure) loses none: a journal only ever
+/// grows. So recovered rows never blink out of a live page, and an empty answer never means the
+/// session made no records.
 pub fn session_records(
     taskq: &Path,
     folder: Option<&Path>,
     session_id: &str,
+    path: &Path,
     lost: usize,
 ) -> Vec<Value> {
-    records_kept(taskq, folder, session_id, lost, KEEP)
+    records_kept(taskq, folder, session_id, path, lost, KEEP)
 }
 
 fn records_kept(
     taskq: &Path,
     folder: Option<&Path>,
     session_id: &str,
+    path: &Path,
     lost: usize,
     keep: Duration,
 ) -> Vec<Value> {
@@ -150,7 +157,7 @@ fn records_kept(
     }
     let mut all: Vec<Value> = Vec::new();
     for journal in journals(folder) {
-        let key = (journal.key(), session_id.to_string());
+        let key = (journal.key(), path.to_path_buf());
         let (fresh, before) = {
             let kept = kept().lock().unwrap();
             let last = kept.get(&key);
@@ -173,9 +180,26 @@ fn records_kept(
                         crate::probe::run_bounded_env(&argv, &[], LIMIT)
                     }
                 };
-                // A journal is never empty, so a read that printed nothing failed.
+                // A journal is never empty, so a read that printed nothing failed. One that
+                // printed part keeps what the last read found besides.
                 let records = match text.filter(|t| !t.trim().is_empty()) {
-                    Some(t) => Arc::new(crate::engine::taskq::journal_records(&t, session_id)),
+                    Some(t) => {
+                        let mut found = crate::engine::taskq::journal_records(&t, session_id);
+                        let rid = |r: &Value| {
+                            r.get("rid")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string()
+                        };
+                        let have: std::collections::HashSet<String> =
+                            found.iter().map(rid).collect();
+                        for r in before.iter().flat_map(|b| b.iter()) {
+                            if !have.contains(&rid(r)) {
+                                found.push(r.clone());
+                            }
+                        }
+                        Arc::new(found)
+                    }
                     None => before.unwrap_or_default(),
                 };
                 kept().lock().unwrap().insert(
@@ -380,7 +404,12 @@ mod tests {
         .unwrap();
 
         let session = crate::parse_session_as(Agent::CLAUDE, &transcript).unwrap();
-        assert_eq!(session.tasks.unheard, ["b1", "b2"], "{:#?}", session.tasks);
+        assert_eq!(
+            session.tasks.unheard_ids(),
+            ["b1", "b2"],
+            "{:#?}",
+            session.tasks
+        );
         let rows = |taskq: Option<&Path>| {
             crate::discover::session_task_view_with(
                 Agent::CLAUDE,
@@ -446,8 +475,9 @@ mod tests {
             std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let hour = Duration::from_secs(3600);
+        let transcript = base.join(format!("{sid}.jsonl"));
         let read = |lost: usize, keep: Duration| {
-            records_kept(&stand_in, Some(&base), &sid, lost, keep).len()
+            records_kept(&stand_in, Some(&base), &sid, &transcript, lost, keep).len()
         };
         let reads = || {
             std::fs::read_to_string(&count)
@@ -755,7 +785,11 @@ mod tests {
         ));
         sub_lines.push(s.result(Some(&at(33)), "a2", ""));
         std::fs::write(&sub, sub_lines.join("\n") + "\n").unwrap();
-        assert_eq!(rows(&sub, &taskq), ["s30 Sub Pending"]);
+        assert_eq!(
+            rows(&sub, &taskq),
+            ["s8  Completed", "s30 Sub Pending"],
+            "its own done, from the command, and its create, from the journal"
+        );
         assert_eq!(reads(), 3, "the subagent lost another call: read again");
         let _ = std::fs::remove_dir_all(&base);
     }

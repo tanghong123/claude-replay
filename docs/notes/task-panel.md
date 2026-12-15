@@ -29,8 +29,10 @@ the monitor's served page) asks it, so the order of the sources below is decided
   replaces the whole text a command gave (`cut_of`, by those two lengths only).
 - **What a call expected and heard** (#s1053). At the call, `TaskqExpect` says which tasks it names
   and how many creates or id-less calls it holds; at the result, `TaskqHeard` says which tasks the
-  records in it named. A result that comes back short records `TaskqUnheard`, and the call's id goes
-  in `TaskList::unheard`. The usual cause is a pipe or a redirect (`| tail`, `| head`,
+  records in it named. A result that comes back short records `TaskqUnheard`, and the call goes in
+  `TaskList::unheard` as a `LostCall`: the tasks and the creates it still expected, and the times
+  of its call's line and its result's, which the accumulator stamps on both ops (#s1051). The usual
+  cause is a pipe or a redirect (`| tail`, `| head`,
   `> /dev/null`), a call run in the background, or a chain that stopped; but a call taskq refused
   (a claim of a blocked task, a title too long) lands there too, since it prints no record. So
   `unheard` is a trigger to look, not a list of losses, and the panel draws no mark for it. A dry
@@ -54,30 +56,42 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   <folder>` (plain `history` reads the local queue, and printed nothing for a shared one); and the
   person's, `--user` and `--user --local`. A record without `session` (taskq before 2026-10-05)
   never matches.
-- **What they may change** (`taskq::recover_from_journal`): the records are replayed into a scratch
-  fold. A task the panel lacks is added whole, its status included. A row the panel has gets text it
-  lacks, and its status moves to the journal's last only when the journal passed through the status
-  the row shows and went on from it. A status the journal never reached stays: the journal may be
-  older than the transcript (a box that has not fetched, a transcript copied from elsewhere) and
-  has not seen a `done` the transcript heard. Measured on one real session (2026-12-14): 95 rows
-  added, 81 of them creates whose records were piped away and 14 tasks the session moved with the
-  id in a variable; and of the 163 rows the session's journal covered, 48 showed a status other
-  than its last record's, 47 of them claims released since (often by a script whose taskq calls the
-  transcript never shows), which the rule moves. A stale journal can still move a task reopened
-  since back to what it was before.
-- **Cost.** Only a session with an unheard call reads anything. A journal is read again for a
-  session only once it has lost another call, or after ten minutes (`KEEP`): the shared journals
-  here were 15 MB (a quarter second a read) and 79 MB (1.4 s), and the monitor builds the view on
-  every pull. A read takes no lock on the queue and never fetches. A `taskq` that takes over five
-  seconds is given up on through `probe::run_bounded_env`, and a read that fails or prints nothing
-  keeps what the last one found, so recovered rows never blink out of a live page.
+- **Placed by call** (`taskq::made_by`, round 2 of the review, as the task's design said). Each
+  record is placed in the lost call that made it, by time and task, and only placed records count:
+  a record no lost call made (a script's, or a subagent's, which carries the parent's session id
+  and sits inside its span) changes nothing, so the panel never turns on whether some other call
+  lost its output. A record for a task the call named is the call's from its start on (a call run
+  in the background prints its record after its result came back); any other record, for a call
+  that left room for one (a create, an id-less claim), only from its line to its result's. A call
+  whose lines carry no time gets its named tasks alone. Two seconds spare at either end.
+- **What they may change** (`taskq::recover_from_journal`): the placed records are replayed into a
+  scratch fold. A task the panel lacks is added whole, its status included, and the list stays in
+  id order. A row the panel has gets text it lacks, and its status moves to a placed record's only
+  when that record is the session's last word on the task and the session's records reached the
+  row's status before it. A later record stands instead: heard, the row already shows it; made out
+  of the transcript's sight, it is not taken. A status the journal never reached stays: the journal
+  may be older than the transcript (a box that has not fetched, a transcript copied from elsewhere)
+  and has not seen a `done` the transcript heard.
+- **Cost.** Only a transcript with an unheard call reads anything: once per queue per load, as the
+  design set. A journal is read again for a transcript only once it has lost another call, or after
+  ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's losses read
+  for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
+  and the monitor builds the view on every pull. A read takes no lock on the queue and never
+  fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,
+  and every later read while it still runs gets no answer at once, so a hung queue holds a view up
+  once. A read that fails or prints nothing keeps what the last one found, and one that printed
+  part keeps it besides, so recovered rows never blink out of a live page. One read per journal
+  for every transcript was weighed and left: it would hold the journal's whole text (79 MB) in the
+  monitor to save reads that only a transcript with a lost call makes.
 - **Limits.** A queue in another repository the session wrote to (`cd ../x && taskq …`) is not
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
-  the queue, as fresh as its last fetch, and a repository's own queue's are not. A subagent shares
-  its parent's session id, so a task a subagent created while the parent's call was lost can show on
-  the parent's panel. Text past 8 KB, and notes, outcomes and criteria past 120 characters, stay cut
-  unless Hong takes the whole-text journal (#s1052).
+  the queue, as fresh as its last fetch, and a repository's own queue's are not. A create run in
+  the background whose record came after its result is not placed (a create names no task to
+  follow). Text past 8 KB, and notes, outcomes and criteria past 120 characters, stay cut: Hong
+  chose the whole-text journal (#s1052, taskq 0.83.2, agentdev#s1791), and the panel takes it under
+  #s1058.
 - **Hermetic.** `CLAUDE_REPLAY_TASKQ` names the `taskq` to run; `none` reads no journal, the file
-  included. `.cargo/config.toml` sets it for every cargo run, and `scripts/gate/gate.sh` for the byte
-  gate, whose fixtures are real sessions whose ids sit in this machine's journals. A test that wants
-  the fallback passes a stand-in `taskq` to `session_task_view_with`.
+  included. `.cargo/config.toml` forces it for every cargo run, and `scripts/gate/gate-dir.sh`'s
+  `render()` sets it for the byte gate, whose fixtures are real sessions whose ids sit in this
+  machine's journals. A test that wants the fallback passes a stand-in `taskq` to
+  `session_task_view_with`.

@@ -641,9 +641,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// fold lets an `evidence`, a `pass`, an `adopt` or an `archive` for the same task clear a
 /// mutation whose record was lost.
 ///
-/// v138: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record.
-/// A v137 fold stands up a row named `-h` for `taskq claim -h`, in progress, and names the call
-/// lost.
+/// v138: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record;
+/// and a call whose records were lost keeps what it still expected and the times of its call
+/// and its result (`TaskList::unheard` holds `LostCall`s, stamped from `TaskqExpect::at` and
+/// `TaskqUnheard::at`), which place each journal record in the call that made it. A v137 fold
+/// stands up a row named `-h` for `taskq claim -h`, in progress, and names the call lost, and
+/// its lost calls carry their ids alone.
 pub const FOLD_VERSION: u16 = 138;
 
 impl Versions {

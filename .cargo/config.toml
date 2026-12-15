@@ -32,6 +32,6 @@ GIT_CEILING_DIRECTORIES = { value = "target", relative = true, force = true }
 # The task panel reads a session's lost `taskq` records from the queue journals (#s1051), by
 # running `taskq history` and reading `tasks/journal.ndjson`. What a test renders must not vary
 # with this machine's queues, so no cargo run reads one: a case that wants the fallback names a
-# stand-in `taskq` (`session_task_view_with`). Not forced, so a shell that sets it for a
-# `cargo run` of the monitor still can.
-CLAUDE_REPLAY_TASKQ = "none"
+# stand-in `taskq` (`session_task_view_with`). Forced, so a value exported in the shell never
+# makes a test read this machine's queues; to try the fallback, run the built binary itself.
+CLAUDE_REPLAY_TASKQ = { value = "none", force = true }

@@ -609,6 +609,7 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             {
                 task_ops.push(TaskOp::TaskqUnheard {
                     tool_use_id: id.to_string(),
+                    at: None,
                 });
             }
             let task_ops = task_ops.into_iter().map(Message::TaskOp);
@@ -2950,7 +2951,14 @@ mod tests {
         acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
             .unwrap();
         let tasks = acc.tasks();
-        assert_eq!(tasks.unheard, ["call-2", "exec-2"], "{tasks:#?}");
+        assert_eq!(tasks.unheard_ids(), ["call-2", "exec-2"], "{tasks:#?}");
+        assert!(
+            tasks
+                .unheard
+                .iter()
+                .all(|c| c.called.is_some() && c.returned.is_some()),
+            "each lost call keeps the times of its call and its result (#s1051): {tasks:#?}"
+        );
         assert_eq!(
             tasks
                 .items
