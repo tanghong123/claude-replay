@@ -363,7 +363,7 @@ mod tests {
         std::fs::write(
             &stand_in,
             format!(
-                "#!/bin/sh\ncase \"$*\" in *--shared*) cat '{}' ;; esac\n",
+                "#!/bin/sh\ncase \"$1 $2\" in 'history --shared') cat '{}' ;; esac\n",
                 shared.display()
             ),
         )
@@ -469,7 +469,7 @@ mod tests {
         std::fs::write(
             &stand_in,
             format!(
-                "#!/bin/sh\ncase \"$*\" in *--shared*) echo x >> '{}'; \
+                "#!/bin/sh\ncase \"$1 $2\" in 'history --shared') echo x >> '{}'; \
                  [ -f '{}' ] && exit 1; cat '{}' ;; esac\n",
                 count.display(),
                 fail.display(),
@@ -537,7 +537,7 @@ mod tests {
         let path = base.join("taskq");
         std::fs::write(
             &path,
-            format!("#!/bin/sh\ncase \"$*\" in *--shared*) {body} ;; esac\n"),
+            format!("#!/bin/sh\ncase \"$1 $2\" in 'history --shared') {body} ;; esac\n"),
         )
         .unwrap();
         #[cfg(unix)]
@@ -922,6 +922,150 @@ mod tests {
         let heard_whole = transcript("whole", &rec("a short brief"));
         assert_eq!(description(&heard_whole), "a short brief");
         assert_eq!(reads(), 2, "a row holding no cut copy reads no journal");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1068: a shared-queue row takes the status the queue holds, as a repository queue's row
+    /// takes its file's, where the queue changed the task after the transcript last heard of it:
+    /// a claim the session released out of the transcript's sight (a script's `taskq release`)
+    /// showed in progress for good. Where the transcript heard later than the queue's copy (a
+    /// machine that has not fetched), the transcript's status stands, and that counts a status a
+    /// lost call's command gave too. A row the queue lacks, or whose subject differs (another
+    /// repository's task of that number), keeps its status, and the queue adds no row.
+    #[test]
+    fn a_shared_row_takes_the_queue_s_status_where_the_queue_changed_it_after_the_transcript() {
+        let sid = format!("sess-shared-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let at = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let task = |id: &str, subject: &str, status: &str, updated: &str| {
+            serde_json::json!({"id": id, "subject": subject, "status": status,
+                "updated_at": updated, "description": "", "tier": "shared"})
+        };
+        let (listing, count) = (base.join("listing.json"), base.join("count"));
+        std::fs::write(
+            &listing,
+            serde_json::json!([
+                task("s5", "Five", "completed", &at(30, 0)),
+                task("s6", "Six", "in_progress", &at(30, 0)),
+                task("s7", "Seven", "in_progress", &at(0, 3)),
+                task("s9", "Other", "completed", &at(50, 0)),
+                task("s10", "Ten", "pending", &at(50, 0)),
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let taskq = base.join("taskq");
+        std::fs::write(
+            &taskq,
+            format!(
+                "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; cat '{}' ;; esac\n",
+                count.display(),
+                listing.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let l = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let heard = |id: &str, m: u32, s: u32, verb: &str, task: &str, subject: &str, to: &str| {
+            let record = serde_json::json!({"rid": format!("r-{id}"), "ts": at(m, s), "op": verb,
+                "task": task, "subject": subject, "tier": "shared",
+                "changes": {"status": {"to": to}}, "session": {"id": sid}});
+            [
+                l.call(
+                    Some(&at(m, s)),
+                    id,
+                    &format!("taskq {verb} {task}"),
+                    false,
+                ),
+                l.result(
+                    Some(&at(m, s + 1)),
+                    id,
+                    &format!("Task #{task} {verb}\n##taskq/v1 {record}"),
+                ),
+            ]
+        };
+        let mut lines = vec![l.user(&at(0, 0), "work the queue")];
+        lines.extend(heard("c5", 0, 5, "claim", "s5", "Five", "in_progress"));
+        lines.extend(heard("c6", 0, 10, "claim", "s6", "Six", "in_progress"));
+        lines.extend(heard("c7", 0, 15, "done", "s7", "Seven", "completed"));
+        lines.extend(heard("c8", 0, 20, "claim", "s8", "Eight", "in_progress"));
+        lines.extend(heard("c9", 0, 25, "claim", "s9", "Nine", "in_progress"));
+        // The done of s6 piped away: the command says what it did, at 10:40.
+        lines.push(l.call(
+            Some(&at(40, 0)),
+            "c6b",
+            "taskq done s6 > /dev/null",
+            false,
+        ));
+        lines.push(l.result(Some(&at(40, 2)), "c6b", ""));
+        lines.push(l.user(&at(59, 0), "thanks"));
+        let transcript = base.join(format!("{sid}.jsonl"));
+        std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+
+        let rows = |path: &Path, taskq: Option<&Path>| {
+            let session = crate::parse_session_as(Agent::CLAUDE, path).unwrap();
+            crate::discover::session_task_view_with(Agent::CLAUDE, path, &session.tasks, taskq)
+                .items
+                .iter()
+                .map(|t| format!("{} {} {:?}", t.id, t.subject, t.status))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&transcript, Some(&taskq)),
+            [
+                "s5 Five Completed",
+                "s6 Six Completed",
+                "s7 Seven Completed",
+                "s8 Eight InProgress",
+                "s9 Nine InProgress",
+            ],
+            "s5 released or closed out of the transcript's sight takes the queue's status; s6's \
+             piped done and s7's heard done are later than the queue's copy; s8 is not in the \
+             queue; s9 there is another task; s10 is no row of this session's"
+        );
+        assert_eq!(reads(), 1, "the queue's listing is read once");
+        // Another transcript of the same queue keeps that read.
+        let other = base.join("other.jsonl");
+        std::fs::write(&other, lines.join("\n") + "\n").unwrap();
+        assert_eq!(rows(&other, Some(&taskq))[0], "s5 Five Completed");
+        assert_eq!(reads(), 1, "one read for every transcript of a queue");
+        assert_eq!(
+            rows(&transcript, None)[0],
+            "s5 Five InProgress",
+            "no taskq named, no listing read"
+        );
+        // A session with no shared row runs no listing.
+        let local = base.join("local.jsonl");
+        std::fs::write(
+            &local,
+            [
+                l.user(&at(0, 0), "a local one"),
+                l.call(Some(&at(0, 5)), "q1", "taskq claim 3", false),
+                l.result(Some(&at(0, 6)), "q1", "Claimed task #3"),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        rows(&local, Some(&taskq));
+        assert_eq!(reads(), 1, "no shared row, no listing read");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
