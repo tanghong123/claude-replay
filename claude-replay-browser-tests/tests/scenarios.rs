@@ -31879,6 +31879,45 @@ fn failed_calls_fixture(name: &str) -> Fixture {
     }
 }
 
+/// A press where the reader's pointer would land (#s1054): a finger on a phone, the mouse at a desk,
+/// and only on a control nothing covers there (the last one `selector` matches). `above` presses
+/// 10px above the control's drawn top, inside the 44px a finger gets on a phone. Every flash goes
+/// first, so a landing is told by its own.
+fn press_as_the_reader(
+    tab: &headless_chrome::Tab,
+    phone: bool,
+    selector: &str,
+    what: &str,
+    above: bool,
+) {
+    eval(
+        tab,
+        "document.querySelectorAll('.source-flash').forEach(function(e){ e.classList.remove('source-flash'); }); 1",
+    );
+    let sel = serde_json::to_string(selector).unwrap();
+    let point = format!(
+        "var b = [...document.querySelectorAll({sel})].pop(); var r = b ? b.getBoundingClientRect() : null; \
+         var x = r ? r.left + r.width / 2 : 0, y = r ? ({above} ? r.top - 10 : r.top + r.height / 2) : 0;"
+    );
+    until(
+        tab,
+        &format!("(function(){{ {point} if (!b) return false; var h = document.elementFromPoint(x, y); return r.width > 0 && !!h && b.contains(h); }})()"),
+        what,
+        Duration::from_secs(10),
+        &format!("(function(){{ {point} if (!b) return 'none'; var h = document.elementFromPoint(x, y); return JSON.stringify({{ rect: [r.left, r.top, r.width, r.height].map(Math.round), at: [x, y].map(Math.round), hit: h ? h.tagName + '.' + h.className : null }}); }})()"),
+    );
+    let at = eval(
+        tab,
+        &format!("(function(){{ {point} return JSON.stringify([x, y]); }})()"),
+    );
+    let xy: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
+    if phone {
+        harness::finger_tap(tab, xy[0], xy[1]);
+    } else {
+        harness::mouse_click(tab, xy[0], xy[1]);
+    }
+}
+
 /// #s1054: a session reads Done while calls inside it failed, and a failed call was red on its own
 /// row only, which a folded run and a folded Agent process hide. Now the run's head counts the
 /// failed calls nested in it, by each one's own word, ahead of its +N −N; the section's head counts
@@ -32016,37 +32055,8 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
             ),
         );
     };
-    // A press is a real one, where the reader's pointer would land: a finger on the phone, the
-    // mouse at a desk, and only on a control nothing covers there. `above` presses 10px above the
-    // control's drawn top, inside the 44px a finger gets on a phone. Every flash goes first, so a
-    // landing is told by its own.
     let press = |selector: &str, what: &str, above: bool| {
-        eval(
-            tab,
-            "document.querySelectorAll('.source-flash').forEach(function(e){ e.classList.remove('source-flash'); }); 1",
-        );
-        let sel = serde_json::to_string(selector).unwrap();
-        let point = format!(
-            "var b = [...document.querySelectorAll({sel})].pop(); var r = b ? b.getBoundingClientRect() : null; \
-             var x = r ? r.left + r.width / 2 : 0, y = r ? ({above} ? r.top - 10 : r.top + r.height / 2) : 0;"
-        );
-        until(
-            tab,
-            &format!("(function(){{ {point} if (!b) return false; var h = document.elementFromPoint(x, y); return r.width > 0 && !!h && b.contains(h); }})()"),
-            what,
-            Duration::from_secs(10),
-            &format!("(function(){{ {point} if (!b) return 'none'; var h = document.elementFromPoint(x, y); return JSON.stringify({{ rect: [r.left, r.top, r.width, r.height].map(Math.round), at: [x, y].map(Math.round), hit: h ? h.tagName + '.' + h.className : null }}); }})()"),
-        );
-        let at = eval(
-            tab,
-            &format!("(function(){{ {point} return JSON.stringify([x, y]); }})()"),
-        );
-        let xy: Vec<f64> = serde_json::from_str(at.as_str().unwrap_or("[]")).unwrap_or_default();
-        if phone {
-            harness::finger_tap(tab, xy[0], xy[1]);
-        } else {
-            harness::mouse_click(tab, xy[0], xy[1]);
-        }
+        press_as_the_reader(tab, phone, selector, what, above);
     };
 
     // The run's own count, inside the run's head (itself a button): it lands the first failed
@@ -32206,4 +32216,211 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     let page = open_page_as(Surface::AppShell, &fx, 3462, "", Some((390, 844)), false);
     watch_for_settle(&page.tab);
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
+}
+
+/// A short session whose one turn makes three edits, each in a section of its own (a line of the
+/// agent's between them), each failed, then the turn's last words. A section holding one Edit shows
+/// the call's row as it opens, where a run's calls fold into the run's row.
+fn failed_edits_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = user_at("Fix the three files.", &now_minus(140));
+    for (i, file) in ["a.rs", "b.rs", "c.rs"].iter().enumerate() {
+        let id = format!("toolu_edit_{i}");
+        let at = 138 - 3 * i as u64;
+        t += &assistant_at(&format!("Editing {file} now, carefully."), &now_minus(at));
+        t += &edit_tool_at(&id, &format!("/repo/{file}"), &now_minus(at - 1));
+        t += &harness::error_result_at(
+            &id,
+            "<tool_use_error>String to replace not found in file.</tool_use_error>",
+            &now_minus(at - 2),
+        );
+    }
+    t += &assistant_at("None of the three edits applied.", &now_minus(100));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 1,
+    }
+}
+
+/// The app shell on a session too short for `open`'s readiness (three views of it), in a browser of
+/// its own: a desk 1280px wide or a phone held sideways (874px wide, as an iPhone 17 Pro), `height`
+/// tall (the desk's window, the phone's view).
+fn open_short(fx: &Fixture, port: u16, phone: bool, height: u32) -> Opened {
+    let (browser, tab) = harness::chrome_tab();
+    if phone {
+        harness::phone_turned(&tab, 874, height, Some(90));
+    } else {
+        harness::resize(&tab, 1280.0, f64::from(height));
+    }
+    harness::track_idle(&tab);
+    watch_for_settle(&tab);
+    let stores = Stores {
+        root: fx.base.join("stores"),
+    };
+    let monitor = Monitor::spawn(Kind::V1, port, &fx.base, Some(&stores), true);
+    monitor.pair(&tab);
+    monitor.open(&tab, &format!("?ui=app&session={}", sid_of(fx)));
+    until(
+        &tab,
+        "!!document.querySelector('.virtual-window') && document.querySelectorAll('.virtual-window [data-process-surface]').length > 0",
+        "the app shell to draw the session",
+        Duration::from_secs(30),
+        "document.querySelector('.virtual-window') ? document.querySelector('.virtual-window').children.length : 'no window'",
+    );
+    Opened {
+        tab,
+        _browser: browser,
+        _server: None,
+        monitor: Some(monitor),
+    }
+}
+
+/// Where the landed call `id` is (#s1054, below): its head against the section's head stuck above
+/// it (and whether its centre is its own, or covered), what lies below the call to the transcript's
+/// end, the landing a record inside a group is given (`groupLanding`), and the view's gap to the end.
+fn landed_call_geometry(tab: &headless_chrome::Tab, id: &str) -> serde_json::Value {
+    let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
+    let js = format!(
+        "(function(){{ var e = document.querySelector({sel}), t = document.querySelector('.transcript'); \
+           var s = e && e.closest('[data-process-surface]'), b = s && s.querySelector('.process-surface-headbar'); \
+           var h = e && (e.querySelector(':scope > .renderer-head') || e.querySelector('.renderer-head')); \
+           if (!t || !h || !b) return JSON.stringify({{ drawn: false }}); \
+           var tr = t.getBoundingClientRect(), er = e.getBoundingClientRect(), hr = h.getBoundingClientRect(), br = b.getBoundingClientRect(); \
+           var hit = document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2); \
+           return JSON.stringify({{ drawn: true, open: !e.classList.contains('closed'), flash: !!e.closest('.source-flash'), \
+             headTop: hr.top - tr.top, headBottom: hr.bottom - tr.top, headClear: !!hit && h.contains(hit), \
+             hit: hit ? hit.tagName.toLowerCase() + '.' + String(hit.className).split(' ')[0] : null, \
+             stuckTop: br.top - tr.top, stuckBottom: br.bottom - tr.top, \
+             landing: Math.max(parseFloat(getComputedStyle(t).scrollPaddingTop) || 18, Math.ceil((parseFloat(getComputedStyle(b).top) || 0) + br.height) + 12), \
+             below: t.scrollHeight - (er.top - tr.top - t.clientTop + t.scrollTop), gap: t.scrollHeight - t.clientHeight - t.scrollTop, \
+             client: t.clientHeight, inner: innerHeight, outer: outerHeight }}); }})()"
+    );
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null")).unwrap_or_default()
+}
+
+/// From the end of the session, the page following it, the last section's count pressed as the
+/// reader would: the failed call it lands, once that landing has flashed and whatever it set in
+/// motion has run out (a measure, a converge to the end).
+fn land_the_last_sections_failure(tab: &headless_chrome::Tab, phone: bool, what: &str) -> String {
+    const COUNT: &str = "[data-process-surface] .process-fail";
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a reader at the end of the session");
+    settle();
+    let id = eval(
+        tab,
+        &format!(
+            "(function(){{ var c = [...document.querySelectorAll({})].pop(); return c ? c.dataset.failJump.split(' ')[0] : ''; }})()",
+            serde_json::to_string(COUNT).unwrap()
+        ),
+    )
+    .as_str()
+    .unwrap_or("")
+    .to_string();
+    assert!(!id.is_empty(), "the last section counts its failed call");
+    press_as_the_reader(tab, phone, COUNT, what, false);
+    until(
+        tab,
+        &format!(
+            "(function(){{ var e = document.querySelector('[data-record-id=\"{id}\"]'); return !!e && !e.classList.contains('closed') && !!e.closest('.source-flash'); }})()"
+        ),
+        "the press to land the section's failed call, open and flashed",
+        Duration::from_secs(10),
+        &format!("JSON.stringify(document.querySelector('[data-record-id=\"{id}\"]') ? document.querySelector('[data-record-id=\"{id}\"]').className : 'not drawn')"),
+    );
+    harness::pause("the landing to settle", Duration::from_millis(800));
+    settle();
+    id
+}
+
+/// #s1054: a press on a count lands its call below the section's head, and the view stays there.
+/// From a reader at the end of the session, where the page follows it, a call landed within the
+/// follow slack of the end (80px) left the page following, and the next measure (the call's row
+/// opened, so the content grew) took the view back to the end: the call went up by what had been
+/// left below it, under the section's head stuck at the top. Measured on an iPhone's Home Screen app
+/// held sideways, the call's head at 62..92 under the section's at 51..91; in Safari, whose bars take
+/// that much more of the view, the same landing ended more than 80px short of the end and stayed. It
+/// takes a section that shows its call's row: a call inside a run, or in a section still folded, is
+/// landed in two moves, the run or the section first, which ends further from the end and stops the
+/// following before the call's own row is brought down (measured: a folded section holding a run
+/// and an Edit never kept the pin). A press now lands with the follow pin dropped, as a search's
+/// step does (#s762). At the true end nothing can take the call higher than its landing, so there
+/// it is drawn lower than the landing, below the section's head, with or without the change.
+/// What decides is the view's height: a first page measures the session as drawn, and a second, in
+/// a browser of its own (a page keeps the folds a reader opened for the tab's life, #114, and an
+/// open row does not grow), is sized so the landing ends 40px short of the end, whatever the fonts
+/// make of the lines. With the change taken away the call's head is under the section's.
+fn scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+    name: &str,
+    phone: bool,
+    ports: (u16, u16),
+) {
+    let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    // The first page: what lies below the call once it is open, and where a record inside a group
+    // lands.
+    let measured = failed_edits_fixture(&format!("{name}-measured"));
+    let first = open_short(&measured, ports.0, phone, if phone { 402 } else { 900 });
+    let id = land_the_last_sections_failure(&first.tab, phone, "the count to take a first press");
+    let drawn = landed_call_geometry(&first.tab, &id);
+    drop(first);
+    let want = (n(&drawn["below"]) + n(&drawn["landing"]) - 40.0).round();
+    let height = n(&drawn[if phone { "inner" } else { "outer" }]) + want - n(&drawn["client"]);
+    // Held sideways a phone is one only while its height is a phone's (PHONE_QUERY).
+    let most = if phone { 500.0 } else { 2000.0 };
+    assert!(
+        (200.0..=most).contains(&height),
+        "a view the landing can end 40px short of the end in (phone {phone}): {drawn}"
+    );
+
+    // The second page, the same session in a view that height, the call's row still folded.
+    let fx = failed_edits_fixture(&format!("{name}-pressed"));
+    let page = open_short(&fx, ports.1, phone, height as u32);
+    let tab = &page.tab;
+    let client = eval(tab, "document.querySelector('.transcript').clientHeight")
+        .as_f64()
+        .unwrap_or(f64::NAN);
+    assert!(
+        (client - want).abs() <= 2.0,
+        "the transcript is {want}px tall, so the landing ends 40px short of the end (it is \
+         {client}): {drawn}"
+    );
+    let again =
+        land_the_last_sections_failure(tab, phone, "the count to take a press from the end");
+    assert_eq!(again, id, "the second page lands the same failed call");
+    let landed = landed_call_geometry(tab, &id);
+    assert!(
+        landed["headClear"] == true && n(&landed["headTop"]) >= n(&landed["stuckBottom"]) - 0.5,
+        "the landed call's head stays below the section's head stuck above it, where it can be \
+         read and pressed, not taken back to the end under it (phone {phone}): {landed}"
+    );
+    let gap = n(&landed["gap"]);
+    assert!(
+        gap > 2.0 && gap <= 80.0,
+        "the landing ends within the follow slack of the end (80px), from a reader who was at the \
+         end: the condition this case is about (phone {phone}): {landed}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_failed_call_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+        "scenario-failed-near-end-app",
+        false,
+        (3463, 3465),
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_phone_held_sideways_failed_call_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_failed_call_landed_near_the_end_stays_below_its_head(
+        "scenario-failed-near-end-phone-app",
+        true,
+        (3464, 3466),
+    );
 }
