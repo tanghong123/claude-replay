@@ -4172,6 +4172,15 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
 /// would show partial counts as whole (a RENDER question for the owner); (2) the key turns up on a
 /// Glob or any other tool's result (`GLOB_SHAPE` would need its own look); (3) it arrives `false`,
 /// which would mean every Grep now carries it.
+///
+/// `truncated` (#s1066, the Qoder CLI, client 1.1.102-hotfix.6): last on every Grep result in its
+/// store, 15 in all, in every mode (13 content, one files_with_matches, one count). 14 are `false`.
+/// The one `true` also carries `appliedLimit` 40, with `numLines` 40 of `totalLines` 59, and its
+/// text states the limit. So it repeats what the card already shows, and the page draws nothing
+/// more for it. It is flat-known already (Glob's cut), so it joins this shape only so that `mode`
+/// stays known beside it. REVISIT if a Grep comes with `truncated: true` and either no
+/// `appliedLimit`, or text that does not say it was cut. Then the card would show partial lines as
+/// whole, which is a RENDER question for the owner.
 const GREP_SHAPE: &[&str] = &[
     "appliedLimit",
     "appliedOffset",
@@ -4184,6 +4193,7 @@ const GREP_SHAPE: &[&str] = &[
     "timedOut",
     "totalFiles",
     "totalLines",
+    "truncated",
 ];
 /// Every key a Glob result was met with (#349, client 2.1.285): the files (`filenames`,
 /// `numFiles`, `truncated` when it listed only the first hundred), `durationMs`, and since 2.1.285
@@ -4719,6 +4729,8 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // #s367 (client 2.1.318): a Grep stopped at its time limit, which its text states. A generic
     // word (a hook's cancel carries one too, and Bash's `timedOutAfterMs` is another), so known
     // only in Grep's shape; adding it also silences `mode` again, which came back beside it.
+    // #s1066 (the Qoder CLI, client 1.1.102-hotfix.6) added the flat-known `truncated` to the
+    // shape itself, which silences `mode` beside it the same way.
     ("timedOut", GREP_SHAPE),
     // Glob (#349): `totalMatches` is the matching files before the hundred-file cut, which the
     // text states when it cut ("Showing 100 of 348…") and lists when it did not; `countIsComplete`
