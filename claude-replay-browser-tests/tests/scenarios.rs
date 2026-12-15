@@ -32392,18 +32392,22 @@ fn scenario_shell_tab_brings_a_control_out_from_under_a_stuck_group_head(
         "the call's head takes focus"
     );
     tab.press_key("Tab").expect("Tab");
+    // Kept by what a redraw keeps: the record it is drawn in, and which of the like controls there.
     let marked = eval(
         tab,
         "(function(){ var a = document.activeElement, s = [...document.querySelectorAll('[data-process-surface]')].pop(); \
-           if (!a || !s.contains(a) || a.closest('.process-surface-headbar')) return a ? a.tagName + '.' + a.className : 'none'; \
-           a.setAttribute('data-case-next', ''); return 'marked'; })()",
+           var row = a ? a.closest('[data-record-id]') : null; \
+           if (!a || !row || !s.contains(a) || a.closest('.process-surface-headbar')) return a ? a.tagName + '.' + a.className : 'none'; \
+           var sel = a.tagName.toLowerCase() + [...a.classList].map(function(c){ return '.' + CSS.escape(c); }).join(''); \
+           window.__caseNext = { rid: row.dataset.recordId, sel: sel, nth: [...row.querySelectorAll(sel)].indexOf(a) }; return 'marked'; })()",
     );
     assert_eq!(
         marked.as_str(),
         Some("marked"),
         "Tab from the call's head reaches a control inside the section, below its head"
     );
-    let read = "(function(){ var t = document.querySelector('[data-case-next]'); if (!t) return JSON.stringify({ none: true }); \
+    let read = "(function(){ var k = window.__caseNext, row = k ? document.querySelector('[data-record-id=\"' + CSS.escape(k.rid) + '\"]') : null; \
+           var t = row ? row.querySelectorAll(k.sel)[k.nth] : null; if (!t) return JSON.stringify({ none: true }); \
            var s = [...document.querySelectorAll('[data-process-surface]')].pop(), h = s.querySelector('.process-surface-headbar').getBoundingClientRect(); \
            var sc = document.querySelector('.transcript').getBoundingClientRect(), r = t.getBoundingClientRect(); \
            var band = parseFloat(getComputedStyle(document.querySelector('.transcript')).getPropertyValue('--turn-band')) || 0; \
