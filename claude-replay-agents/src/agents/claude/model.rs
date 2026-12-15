@@ -16459,6 +16459,44 @@ mod tests {
         );
     }
 
+    /// #s1066: Grep results as the Qoder CLI writes them (client 1.1.102-hotfix.6), in all three
+    /// modes, each ending with `truncated`. The one met `true` carries `appliedLimit`, which its
+    /// text states.
+    #[test]
+    fn a_grep_result_carrying_truncated_is_known() {
+        let unknown = |v: &Value| -> Vec<String> {
+            unknown_tool_result_keys(v)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        for known in [
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:3:fn main() {}", "numLines": 1, "truncated": false}),
+            serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+                "content": "a.rs:1:x\n\n[Showing results with pagination = limit: 40]",
+                "numLines": 40, "totalLines": 59, "appliedLimit": 40, "truncated": true}),
+            serde_json::json!({"mode": "files_with_matches", "filenames": ["a.rs", "b.rs"],
+                "numFiles": 2, "truncated": false}),
+            serde_json::json!({"mode": "count", "numFiles": 2, "filenames": [],
+                "content": "a.rs:3\nb.rs:1", "numMatches": 4, "truncated": false}),
+        ] {
+            assert_eq!(
+                unknown(&known),
+                Vec::<String>::new(),
+                "a Grep carrying `truncated`, known: {known}"
+            );
+        }
+        assert_eq!(
+            unknown(
+                &serde_json::json!({"mode": "count", "numMatches": 4, "truncated": false,
+                "aKeyFromTheFuture": 1})
+            ),
+            vec!["aKeyFromTheFuture".to_string(), "mode".to_string()],
+            "a Grep key nobody has met still brings `mode` back beside `truncated`"
+        );
+    }
+
     #[test]
     fn a_generic_result_key_is_known_only_in_the_shape_it_was_judged_in() {
         let unknown = |v: &Value| -> Vec<String> {
