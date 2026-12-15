@@ -672,6 +672,20 @@ fn native_task_result(tur: &Value) -> bool {
     })
 }
 
+/// #s1076: whether the client moved a result's command to the background, read beside its text:
+/// Claude Code names the task it moved it to (`backgroundTaskId`, whether the call asked for it,
+/// the person moved it, or the client did at its time limit, under a sub-agent's cap or to deliver
+/// a message), and a Qwenwork-line client such as the Qoder CLI writes a result of `kind`
+/// "backgrounded" (#s375, #s925). A `taskq` call there prints its records after the result, so
+/// the fold is told (`TaskOp::TaskqMoved`). Neither need say "Command running in background",
+/// which the fold reads itself.
+fn moved_to_background(tur: &Value) -> bool {
+    tur.get("backgroundTaskId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
+        || tur.get("kind").and_then(Value::as_str) == Some("backgrounded")
+}
+
 /// #s272 mirror of the fold's `UserInbox` arm: pop a queued copy by its text (`queue` is `None`
 /// where the caller already did), then the person's turn for the first message with an id and
 /// the text it is for a later copy.
@@ -3711,6 +3725,13 @@ const TOOL_RESULT_READ: &[&str] = &[
     // file the client writes its output into, `<scratch>/<session id>/tasks/<task id>.output`. Read
     // onto the call (`ToolUse::background_output`), which a page offers as a file.
     "backgroundOutputPath",
+    // #s1076: moved OFF the ignored list. A Bash command the client ran in the background, from its
+    // start or moved there (by the call, the person, the client's time limit, a sub-agent's cap or
+    // to deliver a message: #s188, #s374, #s810), names the task it runs as. A non-empty one is
+    // read as the command having gone to the background (`moved_to_background`), so a `taskq`
+    // call's records, printed after the result, are still placed on the panel
+    // (`TaskOp::TaskqMoved`). The card shows the result's text, as before.
+    "backgroundTaskId",
     "bashEditDiff",
     // #s17: a Qwenwork Bash result's exit code, shown on the tool head as Codex's is.
     "exitCode",
@@ -3867,7 +3888,6 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // arrives in a sub-agent or on a result other than Bash, or a command stopped at this budget
     // leaves no notification saying it was stopped.
     "backgroundLimitMs",
-    "backgroundTaskId",
     "backgroundedByUser",
     // #s188, Bash (client 2.1.296): the boolean `true` on a result whose command the client moved
     // to the background so that a message that arrived while it ran could reach the model; one
@@ -4874,7 +4894,9 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     // false: a command that never started, which the card would draw as a call that ran.
     ("processStarted", QWENWORK_BASH_SHAPE),
     // #s375 (Qwenwork 1.1.59): a command the client moved to the background, one shape. `kind`
-    // ("backgrounded" in all 4) is the result's type tag. `backgroundReason` was "timeout" in all
+    // ("backgrounded" in all 4) is the result's type tag, READ since #s1076 as the command having
+    // gone to the background (`moved_to_background`: a `taskq` call's records, printed after the
+    // result, are still placed on the panel). `backgroundReason` was "timeout" in all
     // 4, which the notice the card shows states, and the client's source also names "model". `pid`
     // is the process's, which nothing on the page can use. `initialOutput` is what the command
     // printed before the move, empty in all 4; READ on Bash since #s925, which met it non-empty
@@ -6896,6 +6918,11 @@ fn decode_record(
                             if !native_task_result(&tur) {
                                 for op in taskq_ops(tid, &txt) {
                                     msgs.push(Message::TaskOp(op));
+                                }
+                                if moved_to_background(&tur) {
+                                    msgs.push(Message::TaskOp(TaskOp::TaskqMoved {
+                                        tool_use_id: tid.to_string(),
+                                    }));
                                 }
                             }
                             // #s594: read before the text moves into the result.
@@ -21539,7 +21566,7 @@ mod tests {
             ops[4]
         );
         assert!(
-            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks }
+            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks, .. }
                 if tool_use_id == "b1" && tasks == &["1"]),
             "{:#?}",
             ops[5]
@@ -21616,6 +21643,76 @@ mod tests {
             ["s7 Heard Completed"],
             "the lost create left no row, and the piped done still moved the status"
         );
+    }
+
+    /// #s1076: a result whose command the client moved to the background says so beside its
+    /// text, so a lost `taskq` call there is marked as run in the background and a record it
+    /// wrote after its result is its own. Claude Code names the task it moved the command to
+    /// (`backgroundTaskId`), whether the call asked for it, the person moved it, or the client did
+    /// at its time limit or to deliver a message; the Qoder CLI's result is of `kind`
+    /// "backgrounded". Neither need say "Command running in background", which a call that asked
+    /// for the background does. A plain result marks nothing.
+    #[test]
+    fn a_lost_taskq_call_moved_to_the_background_is_marked_so_by_its_result() {
+        let call = |id: &str, ts: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": "taskq done s5 --outcome shipped > /dev/null"}}]}})
+            .to_string()
+        };
+        let result = |id: &str, ts: &str, text: &str, tur: serde_json::Value| {
+            serde_json::json!({"type": "user", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                    "content": text}]}, "toolUseResult": tur})
+            .to_string()
+        };
+        let lines = [
+            call("m1", "2026-12-15T10:00:00Z"),
+            result(
+                "m1",
+                "2026-12-15T10:00:01Z",
+                "Command was moved to the background to deliver a message.",
+                serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+                    "backgroundTaskId": "bq7x2k", "backgroundedToDeliverMessage": true}),
+            ),
+            call("m2", "2026-12-15T10:00:02Z"),
+            result(
+                "m2",
+                "2026-12-15T10:00:03Z",
+                "Command moved to the background (task b925). Output: /tmp/skua/b925.output",
+                serde_json::json!({"kind": "backgrounded", "backgroundReason": "timeout",
+                    "taskId": "b925", "outputFile": "/tmp/skua/b925.output", "stdout": ""}),
+            ),
+            call("m3", "2026-12-15T10:00:04Z"),
+            result(
+                "m3",
+                "2026-12-15T10:00:05Z",
+                "",
+                serde_json::json!({"stdout": "", "stderr": "", "interrupted": false}),
+            ),
+        ];
+        let jsonl = lines.join("\n") + "\n";
+        // The Qoder CLI's store is read by the Qoder adapter, which decodes as this one does.
+        let adapters: [&dyn claude_replay_engine::seam::TranscriptAdapter; 2] = [
+            &crate::adapters::ClaudeAdapter,
+            &crate::adapters::QoderAdapter,
+        ];
+        for adapter in adapters {
+            let mut acc = claude_replay_engine::seam::SessionAccumulator::new(adapter);
+            acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+                .unwrap();
+            let tasks = acc.tasks();
+            assert_eq!(
+                tasks
+                    .unheard
+                    .iter()
+                    .map(|c| format!("{} {}", c.id, c.background))
+                    .collect::<Vec<_>>(),
+                ["m1 true", "m2 true", "m3 false"],
+                "{:?}: {tasks:#?}",
+                adapter.agent()
+            );
+        }
     }
 
     /// An `Artifact` publish is lifted out of prose into a fact: the block is labelled by
