@@ -60,13 +60,21 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   record is placed in the lost call that made it, by time and task, and only placed records count:
   a record no lost call made (a script's, or a subagent's, which carries the parent's session id
   and sits inside its span) changes nothing, so the panel never turns on whether some other call
-  lost its output. A call's records are those made while it ran, from its line to its result's,
-  two seconds spare at either end: for each task it named, and, for a call that left room for one
-  (a create, an id-less claim), any other. A call run in the background prints its record after
-  its result came back, so a named task with no record while it ran takes the first one after. A
-  call whose lines carry no time takes its named tasks' last records. Nothing else is placed: a
-  record long after a call is never the call's. A task is matched by number, whichever queue it
-  is in, so two queues' tasks of one number within one call's run are not told apart.
+  lost its output. A call's records are those made while it ran, from its start to its result's
+  line, two seconds spare at either end: for each task it named, and, for a call that left room
+  for some (creates, id-less claims), as many records of other tasks as it left room for, the
+  earliest first. A call starts at its line; a Codex command item is written when the command
+  finished, with how long it ran, so its call starts that long before the line (round 4: the
+  line's time alone left a window of four seconds, and `taskq claim s5 > /dev/null && cargo
+  test` had its record half a minute before it). A call run in the background prints its record
+  after its result came back, so a named task with no record while it ran takes the first one
+  after: the result says so (Claude Code's `Command running in background with ID:`), or the
+  command line ends in a lone `&`. A call run in the foreground that has none made none (taskq
+  refused it) and takes nothing, so a subagent's or a script's record minutes later stays theirs
+  (round 4; round 3 took the first record after any call). A call whose lines carry no time
+  takes its named tasks' last records. Nothing else is placed. A task is matched by number,
+  whichever queue it is in, so two queues' tasks of one number within one call's run are not
+  told apart.
 - **What they may change** (`taskq::recover_from_journal`): the placed records are replayed into a
   scratch fold. A task the panel lacks is added whole, its status included, and the list stays in
   id order. A row the panel has gets text it lacks, and its status moves to a placed record's only
@@ -74,7 +82,8 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   row's status before it. A later record stands instead: heard, the row already shows it; made out
   of the transcript's sight, it is not taken. A status the journal never reached stays: the journal
   may be older than the transcript (a box that has not fetched, a transcript copied from elsewhere)
-  and has not seen a `done` the transcript heard. Measured on one real session (2026-12-15): the
+  and has not seen a `done` the transcript heard. Measured on one real session (2026-12-15, at round
+  3, before a foreground call stopped taking records made after it): the
   panel goes from 164 rows to 242, the 78 added being 70 creates whose records were piped away and
   8 tasks a lost call named; and of the 241 rows the session's journal covers, the panel shows the
   session's last status on 213, against 115 without the fallback. Of the 28 left, 24 are claims

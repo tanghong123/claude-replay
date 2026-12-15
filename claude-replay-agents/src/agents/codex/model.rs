@@ -598,6 +598,21 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             // built together, before either branch shapes the command into blocks. Ordinals
             // are namespaced by the item id, which both halves share.
             let mut task_ops = taskq_create_ops(id, &command);
+            // The item is written when the command finished, with how long it ran, so its call
+            // started that long before the line (#s1051 round 4): a lost call takes the records
+            // made while it ran, and the line's time alone left it a window of a few seconds.
+            let ran = item.get("duration").and_then(|d| {
+                let secs = d.get("secs").and_then(Value::as_u64)?;
+                let nanos = d.get("nanos").and_then(Value::as_u64).unwrap_or(0);
+                Some(secs as f64 + nanos as f64 / 1e9)
+            });
+            if let (Some(end), Some(ran)) = (ts, ran) {
+                for op in &mut task_ops {
+                    if let TaskOp::TaskqExpect { at: at @ None, .. } = op {
+                        *at = Some(end - ran);
+                    }
+                }
+            }
             task_ops.extend(taskq_ops(id, &output));
             // An item with no output brings no result to the fold, which is where a call that
             // expected records learns it heard none (#s1053). Its records went where its
@@ -610,6 +625,7 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
                 task_ops.push(TaskOp::TaskqUnheard {
                     tool_use_id: id.to_string(),
                     at: None,
+                    background: false,
                 });
             }
             let task_ops = task_ops.into_iter().map(Message::TaskOp);

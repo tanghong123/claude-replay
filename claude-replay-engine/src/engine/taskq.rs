@@ -443,9 +443,20 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
             anon,
             tasks,
             at: None,
+            background: ends_in_background(cmd),
         });
     }
     out
+}
+
+/// Whether the command line ends by sending its last job to the background (`… &`), whose
+/// `taskq` calls then print their records after the call's result came back (#s1051 round 4).
+/// The whole line is read, not the job the `taskq` call is in: a line that runs `taskq` in the
+/// foreground and then backgrounds something else reads as background too, which lets its lost
+/// call take a record made after it, as every lost call could before.
+fn ends_in_background(cmd: &str) -> bool {
+    let line = cmd.trim_end();
+    line.ends_with('&') && !line.ends_with("&&")
 }
 
 /// Task ops carried by a shell tool's RESULT, from `taskq` records.
@@ -825,15 +836,17 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 
 /// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
 /// by task, as the task's design says. A call's records are those made while it ran, from its
-/// line to its result's, with two seconds spare at either end (a record's time is whole
-/// seconds): for each task it named, and, when it left room for one (a create, an id-less
-/// claim), for any other. A call run in the background prints its record after its result came
-/// back, so a task it named that has no record while it ran takes the first one after. A call
-/// whose lines carry no time takes the last record of each task it named, the one guess open to
-/// it. Nothing else is placed, so a record made long after a call (a script's) never counts as
-/// the call's. The op is not read: time and task tell a call's records from the rest. A task is
-/// matched by its number, whichever queue it is in: within one call's run, two queues' tasks of
-/// one number are not told apart.
+/// start to its result's line, with two seconds spare at either end (a record's time is whole
+/// seconds): for each task it named, and, when it left room for some (creates, id-less claims),
+/// as many records of other tasks as it left room for, the earliest first. A call run in the
+/// background ([`LostCall::background`]) prints its records after its result came back, so a
+/// task it named that has no record while it ran takes the first one after its start; a call run
+/// in the foreground that has none made none (taskq refused it), and takes nothing (round 4). A
+/// call whose lines carry no time takes the last record of each task it named, the one guess open
+/// to it. Nothing else is placed, so a record made after a foreground call (a subagent's, a
+/// script's) never counts as the call's. The op is not read: time and task tell a call's records
+/// from the rest. A task is matched by its number, whichever queue it is in: within one call's
+/// run, two queues' tasks of one number are not told apart.
 fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
     let task_of = |r: &Value| {
         r.get("task")
@@ -868,23 +881,24 @@ fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
                 continue;
             }
             let pick = match call.called {
-                Some(from) => mine
+                Some(from) if call.background => mine
                     .iter()
                     .copied()
                     .find(|&i| at_of(&records[i]).is_some_and(|at| at >= from - 2.0)),
+                Some(_) => None,
                 None => mine.last().copied(),
             };
             if let Some(i) = pick {
                 out[i] = true;
             }
         }
-        if call.anon > 0 {
-            for (i, r) in records.iter().enumerate() {
-                let task = task_of(r);
-                if !task.is_empty() && !call.tasks.contains(&task) && during(r) {
-                    out[i] = true;
-                }
-            }
+        // Room for `anon` more: a create, an id-less claim, each made one record.
+        let others = records.iter().enumerate().filter(|(_, r)| {
+            let task = task_of(r);
+            !task.is_empty() && !call.tasks.contains(&task) && during(r)
+        });
+        for (i, _) in others.take(call.anon as usize) {
+            out[i] = true;
         }
     }
     out
@@ -2061,6 +2075,7 @@ mod tests {
             anon: 1,
             called: secs(5),
             returned: secs(7),
+            background: false,
         }];
         let records = [
             rec("r1", 1, "create", "s20", "pending"),
@@ -2154,6 +2169,42 @@ mod tests {
             ),
             Completed,
             "a call run in the background printed its record after its result came back"
+        );
+        assert_eq!(
+            after("taskq done s5 --outcome ok > /dev/null &", ""),
+            Completed,
+            "a call its command line sent to the background with `&` did too"
+        );
+    }
+
+    /// A lost call that left room for one record of a task it did not name (a create, an id-less
+    /// claim) takes one, the earliest made while it ran, not every such record in its window
+    /// (#s1051 round 4): a subagent that creates a task in the same seconds, under the same
+    /// session id, keeps its row off the panel.
+    #[test]
+    fn a_lost_call_takes_only_as_many_unnamed_records_as_it_left_room_for() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let rec = |rid: &str, s: u32, task: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": "create", "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": "pending"}},
+                "session": {"id": "sess-1"}})
+        };
+        let lost = [LostCall {
+            id: "l1".into(),
+            anon: 1,
+            called: crate::engine::time::epoch_secs(&t(5)),
+            returned: crate::engine::time::epoch_secs(&t(9)),
+            ..LostCall::default()
+        }];
+        let mut list = TaskList::default();
+        recover_from_journal(
+            &mut list,
+            &[rec("r1", 6, "s30"), rec("r2", 7, "s31")],
+            &lost,
+        );
+        assert_eq!(
+            list.items.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["s30"]
         );
     }
 
@@ -2259,6 +2310,7 @@ mod tests {
             anon: 1,
             called: crate::engine::time::epoch_secs("2026-12-14T10:00:01Z"),
             returned: crate::engine::time::epoch_secs("2026-12-14T10:00:05Z"),
+            background: false,
         }];
         recover_from_journal(&mut list, &records, &lost);
         assert_eq!(

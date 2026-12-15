@@ -136,6 +136,10 @@ pub struct LostCall {
     pub called: Option<EpochSeconds>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<EpochSeconds>,
+    /// It ran in the background (#s1051 round 4): its result came back at once, and its records
+    /// were made after, when the command finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 impl TaskList {
@@ -239,7 +243,9 @@ pub enum TaskOp {
     /// it names (`tasks`, by number), and `anon` more for its creates and id-less calls, whose
     /// task only the record names. Emitted at the CALL by
     /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops); `at` is the call line's
-    /// time, which the accumulator stamps ([`TaskOp::at`], #s1051).
+    /// time, which the accumulator stamps ([`TaskOp::at`], #s1051), or the command's start where
+    /// the adapter knows it. `background`: the command line sends its `taskq` call to the
+    /// background with a trailing `&` (#s1051 round 4).
     TaskqExpect {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -248,6 +254,8 @@ pub enum TaskOp {
         tasks: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<EpochSeconds>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
     /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
     /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
@@ -261,11 +269,14 @@ pub enum TaskOp {
     /// or redirected away, it ran in the background, or a chain stopped. Recorded by
     /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
     /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`]; `at` is
-    /// the result line's time (#s1051).
+    /// the result line's time (#s1051). `background`: the result says the command went on in the
+    /// background, so its records come after it (#s1051 round 4).
     TaskqUnheard {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<EpochSeconds>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
 }
 
@@ -281,18 +292,22 @@ impl TaskOp {
                 anon,
                 tasks,
                 at: None,
+                background,
             } => Some(TaskOp::TaskqExpect {
                 tool_use_id: tool_use_id.clone(),
                 anon: *anon,
                 tasks: tasks.clone(),
                 at: ts,
+                background: *background,
             }),
             TaskOp::TaskqUnheard {
                 tool_use_id,
                 at: None,
+                background,
             } => Some(TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.clone(),
                 at: ts,
+                background: *background,
             }),
             _ => None,
         }
@@ -314,6 +329,9 @@ struct Expecting {
     /// When it was called (#s1051).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     called: Option<EpochSeconds>,
+    /// Its command line sent it to the background (#s1051 round 4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    background: bool,
 }
 
 /// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
@@ -534,6 +552,7 @@ impl TaskFold {
                 anon,
                 tasks,
                 at,
+                background,
             } => {
                 self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
                 if *anon > 0 || !tasks.is_empty() {
@@ -542,6 +561,7 @@ impl TaskFold {
                         anon: *anon,
                         tasks: tasks.clone(),
                         called: *at,
+                        background: *background,
                     });
                 }
             }
@@ -570,7 +590,11 @@ impl TaskFold {
             }
             // The call keeps what it still expected and when it ran, so the panel side can place
             // a journal record in it (#s1051).
-            TaskOp::TaskqUnheard { tool_use_id, at } => {
+            TaskOp::TaskqUnheard {
+                tool_use_id,
+                at,
+                background,
+            } => {
                 let pos = self
                     .expecting
                     .iter()
@@ -583,6 +607,7 @@ impl TaskFold {
                         anon: e.anon,
                         called: e.called,
                         returned: *at,
+                        background: e.background || *background,
                     });
                 }
             }
@@ -625,6 +650,8 @@ impl TaskFold {
             self.apply(&TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.to_string(),
                 at,
+                // Claude Code's result for a Bash call run with `run_in_background`.
+                background: text.contains("Command running in background with ID:"),
             });
         }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {
@@ -1191,6 +1218,7 @@ mod tests {
             anon: 0,
             tasks: vec!["5".into()],
             at: Some(10.0),
+            background: false,
         });
         f.on_tool_result_at("c1", "", Some(12.5));
         let lost = LostCall {
@@ -1199,6 +1227,7 @@ mod tests {
             anon: 0,
             called: Some(10.0),
             returned: Some(12.5),
+            background: false,
         };
         assert_eq!(f.snapshot().unheard, vec![lost.clone()]);
         let disk = TaskList {
