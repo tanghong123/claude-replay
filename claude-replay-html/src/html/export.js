@@ -68,6 +68,10 @@
   var consumed = 0; // JSONL lines already rendered
   var filter = null; // active tool-use filter (tool display name), or null
   var savedFolds = null; // fold open/closed snapshot to restore when filtering ends
+  // …and the reader's fold overrides (`userFolds`) as they were, put back with it (#s1075): the
+  // filter's landing (`goToId`) keeps the chain it opens there, which a reload or a live update
+  // would otherwise open again after the filter is gone. null while no filter is set.
+  var savedUserFolds = null;
 
   function $(id) { return document.getElementById(id); }
   function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
@@ -2122,6 +2126,7 @@
       // Snapshot every fold's open state (records, nested included) so Clear restores it.
       savedFolds = {};
       eachFoldRec(function (b) { if (b.id) savedFolds[b.id] = b.open ? "1" : "0"; });
+      savedUserFolds = Object.assign({}, userFolds);
     }
     filter = sel;
     if (!sel) {
@@ -2141,6 +2146,9 @@
           if (b.id && savedFolds[b.id] !== undefined) b.open = savedFolds[b.id] === "1" ? 1 : 0;
         });
       }
+      // The overrides go back with the folds, as the app shell's clear puts back its whole folds
+      // map (#s1075): a fold the filter's landing opened stays shut after a reload.
+      if (savedUserFolds) { userFolds = savedUserFolds; savedUserFolds = null; }
       vw.rebuildPrefix();
       refreshWindow();
       if (anchorId != null && idIndex[anchorId] != null) {
@@ -2474,7 +2482,8 @@
         y: Math.round(window.scrollY), // coarse fallback, for when the anchor is gone
         // #173 `codeOne` is deliberately NOT here: a pane's size/wrap override is ephemeral,
         // so a reload starts from the persisted baseline again, on both pages alike.
-        folds: userFolds, raws: rawOne, caps: Array.from(capOpen), seen: records.length
+        // A reload ends a filter, so while one is set the overrides saved are those it found.
+        folds: savedUserFolds || userFolds, raws: rawOne, caps: Array.from(capOpen), seen: records.length
       }));
     } catch (e) { /* private mode or quota: the view just starts fresh */ }
   }
