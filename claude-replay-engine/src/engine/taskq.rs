@@ -2097,6 +2097,66 @@ mod tests {
         );
     }
 
+    /// **#s1051 round 4: a record made after a lost call returned is that call's only when it ran
+    /// in the background.** The session heard s5's create and claim, then ran `taskq done s5` at
+    /// 10:01:00 with its output thrown away; its result came back at 10:01:02 with nothing in it.
+    /// The journal has no `done` from then: taskq refused it, and wrote nothing. Twenty minutes
+    /// later a subagent or a script, under the same session id, ran `taskq done s5`. That record
+    /// is not the lost call's, so the row keeps the claim the transcript heard; taking the first
+    /// record after the call's start moved it to Completed. The same call run in the background
+    /// came back at once and printed its record when it finished, so there the later record is the
+    /// call's.
+    #[test]
+    fn a_record_made_after_a_lost_call_returned_is_its_own_only_when_it_ran_in_the_background() {
+        use crate::engine::tasks::TaskStatus::*;
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, op: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": op, "task": "s5",
+                "subject": "t", "changes": {"status": {"from": null, "to": to}},
+                "session": {"id": "sess-1"}})
+        };
+        let records = [
+            rec("r1", 0, 1, "create", "pending"),
+            rec("r2", 0, 2, "claim", "in_progress"),
+            rec("r3", 21, 0, "done", "completed"),
+        ];
+        let after = |cmd: &str, result: &str| {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", cmd) {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", result, secs(1, 2));
+            let lost = fold.snapshot().unheard;
+            assert_eq!(lost.len(), 1, "{cmd}: {lost:#?}");
+            let mut list = TaskList {
+                items: vec![TaskItem {
+                    id: "s5".into(),
+                    subject: "t".into(),
+                    status: InProgress,
+                    ..TaskItem::default()
+                }],
+                ..TaskList::default()
+            };
+            recover_from_journal(&mut list, &records, &lost);
+            list.items[0].status
+        };
+        assert_eq!(
+            after("taskq done s5 --outcome ok > /dev/null", ""),
+            InProgress,
+            "a refused call run in the foreground made no record; a later one is not its own"
+        );
+        assert_eq!(
+            after(
+                "taskq done s5 --outcome ok",
+                "Command running in background with ID: b7"
+            ),
+            Completed,
+            "a call run in the background printed its record after its result came back"
+        );
+    }
+
     /// A call for taskq's help changes nothing, so it names no task and expects no record.
     /// Measured on a real session (2026-12-14, #s1051): `taskq claim -h` put a row named `-h`
     /// on the panel, in progress, and named the call lost.

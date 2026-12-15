@@ -2970,6 +2970,48 @@ mod tests {
         );
     }
 
+    /// **#s1051 round 4: a Codex command item ran from its start, not from its end.** The item
+    /// brings the command and its output on one line, written when the command finished, with
+    /// how long it ran. `taskq claim s5 > /dev/null && cargo test` wrote its record about 30 s
+    /// before that line; the lost call takes the records made while it ran, so it must start
+    /// where the command did. Taking the line's time for both ends left a 4 s window that held
+    /// no record of the call's.
+    #[test]
+    fn a_codex_command_item_s_lost_call_starts_where_the_command_did() {
+        let epoch = |s: &str| epoch_secs(s);
+        let lines = [
+            serde_json::json!({"timestamp": "2026-12-14T10:00:00Z", "type": "session_meta",
+                "payload": {"cwd": "/repo", "originator": "codex-tui", "cli_version": "0.147.0"}}),
+            serde_json::json!({"timestamp": "2026-12-14T10:01:40Z", "type": "event_msg",
+                "payload": {"type": "item_completed", "item": {
+                    "type": "CommandExecution", "id": "exec-1",
+                    "command": ["/bin/zsh", "-lc", "taskq claim s5 > /dev/null && cargo test"],
+                    "cwd": "file:///repo", "status": "completed", "exit_code": 0,
+                    "duration": {"secs": 40, "nanos": 500000000},
+                    "formatted_output": "test result: ok. 3 passed\n"}}}),
+        ];
+        let jsonl = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let mut acc = SessionAccumulator::new(&crate::adapters::CodexAdapter);
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard_ids(), ["exec-1"], "{tasks:#?}");
+        let call = &tasks.unheard[0];
+        assert_eq!(
+            (call.called, call.returned),
+            (
+                epoch("2026-12-14T10:01:00Z").map(|s| s - 0.5),
+                epoch("2026-12-14T10:01:40Z")
+            ),
+            "the call starts its duration before the item's line, and returns at it"
+        );
+    }
+
     /// Codex 0.147's `functions.exec` transport is not a shell command. Its paired
     /// `item_completed` events are the semantic operations the real TUI renders; the adapter
     /// maps those to the existing Bash/Edit/TodoWrite vocabulary and drops wrapper receipts.
