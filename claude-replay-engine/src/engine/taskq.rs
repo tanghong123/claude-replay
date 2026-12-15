@@ -2708,13 +2708,6 @@ mod tests {
             ("taskq done s5 & wait", true, false),
             ("taskq done s5 # not & here", true, false),
             ("cat > notes <<EOF\ntaskq done s5 &\nEOF", true, false),
-            // The line, not the job: the create runs in the foreground beside a background
-            // `done`, and is read as run in the background with it (#s1082).
-            (
-                "taskq done s5 & taskq create --subject x > /dev/null",
-                true,
-                false,
-            ),
         ] {
             assert_eq!(
                 ends_in_background(cmd),
@@ -2722,6 +2715,58 @@ mod tests {
                 "{cmd} (its records print after its result: {after})"
             );
         }
+    }
+
+    /// **#s1082: a create run in the foreground beside a background job is read as run in the
+    /// background**, as `docs/notes/task-panel.md` (Limits) says: whether a call ran there is
+    /// one answer for the whole line. taskq refused the create, which made no record; two
+    /// minutes later a subagent, under the same session id, created s12. Beside `taskq done s5
+    /// &` the refused create takes that record and the panel gains s12. Held so a change to it is
+    /// seen, not as the shell's answer, which is that the create ran in the foreground and takes
+    /// nothing, as it does beside `taskq done s5;`.
+    #[test]
+    fn a_foreground_create_beside_a_background_job_is_read_as_run_in_the_background() {
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": op, "task": task,
+                "subject": format!("task {task}"),
+                "changes": {"status": {"from": null, "to": to}}, "session": {"id": "sess-1"}})
+        };
+        let records = [
+            rec("r1", 1, 0, "done", "s5", "completed"),
+            rec("r2", 3, 0, "create", "s12", "pending"),
+        ];
+        let rows = |line: &str| {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", line) {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", "", secs(1, 1));
+            let lost = fold.snapshot().unheard.clone();
+            assert_eq!(lost.len(), 1, "{line}: {lost:#?}");
+            let mut list = TaskList {
+                items: vec![TaskItem {
+                    id: "s5".into(),
+                    subject: "task s5".into(),
+                    ..TaskItem::default()
+                }],
+                ..TaskList::default()
+            };
+            recover_from_journal(&mut list, &records, &lost);
+            list.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("taskq done s5 & taskq create --subject x > /dev/null"),
+            ["s5", "s12"],
+            "beside a background job, the refused create takes a later create record"
+        );
+        assert_eq!(
+            rows("taskq done s5; taskq create --subject x > /dev/null"),
+            ["s5"],
+            "with no background job on the line, it takes nothing"
+        );
     }
 
     /// **#s1082: a `$'…'` string holding `\'` hides the `&` after it**, as

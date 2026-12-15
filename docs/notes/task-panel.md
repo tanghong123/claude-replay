@@ -153,8 +153,10 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   scan, not a shell: an `&` inside a group or loop that is not itself sent there (`( taskq done
   s5 & )`, `{ taskq done s5 & }`) is missed, as before #s1076; `taskq done s5 & wait`, an `&` in
   a comment and a heredoc's line are taken for one; and it holds for the whole line, so a
-  refused create in the foreground beside a background job is read as run in the background
-  (the cases: `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`). A
+  refused create in the foreground beside a background job is read as run in the background,
+  and takes a new task's create record made after its result (the cases:
+  `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`, and for the whole
+  line `a_foreground_create_beside_a_background_job_is_read_as_run_in_the_background`). A
   `$'…'` string holding `\'` hides the `&` after it, so a create sent to the background there is
   read as refused and takes no record (the case:
   `a_dollar_quote_holding_an_escaped_quote_hides_a_background_create_s_ampersand`); where that
