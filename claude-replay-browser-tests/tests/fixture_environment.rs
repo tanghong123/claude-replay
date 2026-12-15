@@ -546,6 +546,16 @@ enum Res {
     Unread(String, usize),
 }
 
+/// How a function bound a name before a point in it.
+enum Binder {
+    /// `let name = …`: where its value starts.
+    Let(usize),
+    /// `for (…, name, …) in [table]`: the table's `[`, and which cell is the name.
+    Table(usize, usize),
+    /// `let Struct { …, name, … } = …`: a field, read where the struct is written.
+    Destructured,
+}
+
 /// A file's code with its comments taken out and every string's and char's text emptied, so that
 /// neither a doc comment's number nor a page script's brace reads as code; each byte keeps its line.
 fn code_of(text: &str) -> (String, Vec<usize>) {
@@ -678,11 +688,23 @@ fn split_top(code: &str, lo: usize, hi: usize, angles: bool) -> Vec<(usize, usiz
 }
 
 /// The end of the expression starting at `at`: the first of `stops` outside its brackets, or the
-/// bracket that closes the one it sits in.
+/// bracket that closes the one it sits in. An `=` or a `|` stops it only alone: one in `==`, `!=`,
+/// `<=`, `>=`, `=>` or `||` is part of the expression.
 fn expression_end(code: &[u8], at: usize, stops: &[u8]) -> usize {
+    let alone = |i: usize| {
+        let (before, after) = (i.checked_sub(1).map(|p| code[p]), code.get(i + 1));
+        match code[i] {
+            b'=' => {
+                !matches!(after, Some(b'=' | b'>'))
+                    && !matches!(before, Some(b'=' | b'!' | b'<' | b'>'))
+            }
+            b'|' => after != Some(&b'|') && before != Some(b'|'),
+            _ => true,
+        }
+    };
     let mut depth = 0;
     let mut i = at;
-    while i < code.len() && !(depth == 0 && stops.contains(&code[i])) {
+    while i < code.len() && !(depth == 0 && stops.contains(&code[i]) && alone(i)) {
         match code[i] {
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' if depth == 0 => break,
@@ -829,11 +851,32 @@ impl Suite<'_> {
                 .map_or_else(|_| unread(), |n| vec![Res::Number(n, lines[s])]);
         }
         if self.re.branch.is_match(expr) {
-            return self
-                .arms(file, s, e)
+            let arms = self.arms(file, s, e);
+            if arms.is_empty() {
+                return unread();
+            }
+            return arms
                 .into_iter()
                 .flat_map(|arm| self.resolve(file, k, arm, depth + 1))
                 .collect();
+        }
+        // A name bound again before here is that binding, not the port the function was given.
+        if let Some(c) = self.re.slot.captures(expr) {
+            if let Some(k) = k.filter(|&k| self.binder(file, k, &c[1], s).is_some()) {
+                if c.get(2).is_some() {
+                    return unread();
+                }
+                let offset: u32 = c.get(3).map_or(0, |m| m.as_str().parse().unwrap());
+                return self
+                    .binding(file, Some(k), &c[1], s, depth)
+                    .into_iter()
+                    .map(|r| match r {
+                        Res::Number(n, line) => Res::Number(n + offset, line),
+                        Res::Forward(from, o) => Res::Forward(from, o + offset),
+                        other => other,
+                    })
+                    .collect();
+            }
         }
         if let Some((from, offset)) = self.slot(k, expr) {
             return vec![Res::Forward(from, offset)];
@@ -884,8 +927,48 @@ impl Suite<'_> {
         out
     }
 
-    /// What `name` is bound to before `at` in the function `k`: by the nearest `let` or `for` over
-    /// a table, or out of a struct.
+    /// Where `name` is bound before `at` in the function `k`, by the nearest of: a `let` whose
+    /// value has ended by then (so `let port = port + 1;` reads the `port` it was given), a `for`
+    /// over a table whose table has, and a struct destructured. Nearest by the text, not by scope:
+    /// a `let` in a block that has closed would stand in for the binding outside it, a shape no
+    /// case writes.
+    fn binder(&self, file: usize, k: usize, name: &str, at: usize) -> Option<Binder> {
+        let text = &self.code[file].0;
+        let b = text.as_bytes();
+        let (lo, _) = self.funs[k].body;
+        let body = &text[lo..at];
+        let escaped = regex::escape(name);
+        let assign = Regex::new(&format!(r"\blet (?:mut )?{escaped}(?:: u16)? = ")).unwrap();
+        let by_let = assign
+            .find_iter(body)
+            .filter(|m| expression_end(b, lo + m.end(), b";") < at)
+            .last()
+            .map(|m| (lo + m.start(), Binder::Let(lo + m.end())));
+        let by_table = self
+            .re
+            .table
+            .captures_iter(body)
+            .filter_map(|c| {
+                let i = c[1].split(',').map(str::trim).position(|n| n == name)?;
+                let whole = c.get(0).unwrap();
+                let open = lo + whole.end() - 1;
+                (close_of(b, open) < at).then_some((lo + whole.start(), Binder::Table(open, i)))
+            })
+            .last();
+        let destructured =
+            Regex::new(&format!(r"\blet \w+ \{{[^}}]*\b{escaped}\b[^}}]*\}} = ")).unwrap();
+        let by_struct = destructured
+            .find_iter(body)
+            .last()
+            .map(|m| (lo + m.start(), Binder::Destructured));
+        [by_let, by_table, by_struct]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(start, _)| *start)
+            .map(|(_, binder)| binder)
+    }
+
+    /// What `name` is bound to before `at` in the function `k` (see `binder`).
     fn binding(
         &self,
         file: usize,
@@ -899,33 +982,12 @@ impl Suite<'_> {
         let Some(k) = k else {
             return unread();
         };
-        let (lo, _) = self.funs[k].body;
-        let body = &text[lo..at];
-        let escaped = regex::escape(name);
-        let assign = Regex::new(&format!(r"\blet (?:mut )?{escaped}(?:: u16)? = ")).unwrap();
-        let by_let = assign
-            .find_iter(body)
-            .last()
-            .map(|m| (lo + m.start(), lo + m.end()));
-        let by_table = self
-            .re
-            .table
-            .captures_iter(body)
-            .filter_map(|c| {
-                let i = c[1].split(',').map(str::trim).position(|n| n == name)?;
-                Some((
-                    lo + c.get(0).unwrap().start(),
-                    lo + c.get(0).unwrap().end() - 1,
-                    i,
-                ))
-            })
-            .last();
-        match (by_let, by_table) {
-            (Some((start, value)), table) if table.is_none_or(|t| t.0 < start) => {
+        match self.binder(file, k, name, at) {
+            Some(Binder::Let(value)) => {
                 let end = expression_end(text.as_bytes(), value, b";");
                 self.resolve(file, Some(k), trimmed(text, value, end), depth + 1)
             }
-            (_, Some((_, open, i))) => {
+            Some(Binder::Table(open, i)) => {
                 let mut out = Vec::new();
                 for (s, e) in split_top(text, open + 1, close_of(text.as_bytes(), open), false) {
                     let cells = (text[s..e].starts_with('(') && text[s..e].ends_with(')'))
@@ -937,15 +999,8 @@ impl Suite<'_> {
                 }
                 out
             }
-            _ => {
-                let destructured =
-                    Regex::new(&format!(r"\blet \w+ \{{[^}}]*\b{escaped}\b[^}}]*\}} = ")).unwrap();
-                if destructured.is_match(body) {
-                    vec![Res::NoKey]
-                } else {
-                    unread()
-                }
-            }
+            Some(Binder::Destructured) => vec![Res::NoKey],
+            None => unread(),
         }
     }
 }
@@ -976,11 +1031,12 @@ fn reach(
 /// The port scan (#s1074): every port the cases ask for a monitor on, read from their code. A
 /// function takes a port when a parameter is a `u16` or a `(u16, u16)`, so a new helper needs no
 /// entry here. Each port argument of a call to one is followed to what it is: a number (or every
-/// arm of an `if` or a `match`, each followed in turn); a port the function around the call was
-/// itself given (passed on, with any `+ k`); a name it bound before the call, by the nearest `let`
-/// or `for` over a table; a field of a struct it destructured, which is read where the struct is
-/// written (`port: 3347`, followed the same way); or a port chosen at run time (`….port`,
-/// `kernel_port()`). Anything else, a missing argument too, is reported unread. One form is not
+/// arm of an `if` or a `match`, each followed in turn); a name the function around the call bound
+/// before it, by the nearest `let` or `for` over a table, else a port that function was itself
+/// given (passed on, with any `+ k`); a field of a struct it destructured, which is read where the
+/// struct is written (`port: 3347`, followed the same way); or a port chosen at run time, as the
+/// whole argument (`….port`, `kernel_port(…)`). Anything else, a missing argument too, is
+/// reported unread. One form is not
 /// followed: a struct's port field written in shorthand (`Sheet { port }`). A number counts against
 /// the cases that reach where it is written: the case it sits in, or every case that calls the
 /// helper it sits in. `files` are a test file's name, under `tests/`, and its text; the harness's
@@ -995,10 +1051,11 @@ fn port_scan(files: &[(String, String)]) -> PortScan {
         branch: Regex::new(r"^(?:if|match)\b").unwrap(),
         pair: Regex::new(r"^\(\s*(\d+)\s*,\s*(\d+)\s*\)$").unwrap(),
         slot: Regex::new(r"^(\w+)(?:\.([01]))?(?:\s*\+\s*(\d+))?$").unwrap(),
-        runtime: Regex::new(r"\.port\b|\bkernel_port\(").unwrap(),
+        runtime: Regex::new(r#"^[\w.()"]*\.port(?:\(\))?$|^kernel_port\([^;]*\)$"#).unwrap(),
         word: Regex::new(r"^\w+$").unwrap(),
         table: Regex::new(r"\bfor \(([\w, ]+)\) in \[").unwrap(),
-        implemented: Regex::new(r"\bimpl(?:<[^>]*>)?\s+(\w+)").unwrap(),
+        implemented: Regex::new(r"\bimpl(?:<[^>]*>)?\s+(?:[\w:]+(?:<[^>]*>)?\s+for\s+)?(\w+)")
+            .unwrap(),
     };
     let code: Vec<(String, Vec<usize>)> = files.iter().map(|(_, text)| code_of(text)).collect();
     let in_harness = |file: usize| files[file].0.starts_with("harness/");
@@ -1131,7 +1188,10 @@ fn port_scan(files: &[(String, String)]) -> PortScan {
                         (Res::Number(c[2].parse().unwrap(), lines[s]), 1),
                     ]
                 } else {
-                    match suite.slot(outer, arg) {
+                    let rebound = suite.re.slot.captures(arg).is_some_and(|c| {
+                        outer.is_some_and(|o| suite.binder(file, o, &c[1], s).is_some())
+                    });
+                    match suite.slot(outer, arg).filter(|_| !rebound) {
                         Some((from, offset)) if from.len() == 2 => {
                             vec![(Res::Forward(from, offset), 0)]
                         }
@@ -1351,6 +1411,14 @@ fn hook(app_port: u16) {
     let port = if classic() { 0 } else { app_port };
     open(Surface::AppShell, &fx("hook"), port);
 }
+fn shifted(port: u16) {
+    let port = port + 1;
+    open(Surface::AppShell, &fx("shifted"), port);
+}
+fn widened(port: u16) {
+    let port = if wide() { port } else { port + 2 };
+    open(Surface::AppShell, &fx("widened"), port);
+}
 #[test]
 fn case_a() {
     let page = open(Surface::AppShell, &fx("a"), 64001);
@@ -1413,6 +1481,24 @@ fn case_i() {
     open(Surface::AppShell, &fx("i"), port);
     harness_world();
 }
+#[test]
+fn case_k() {
+    shifted(64043);
+    widened(64040);
+    let port = match size() {
+        Size::Wide => 64045,
+        Size::Narrow if tall() => 64046,
+        _ => {
+            64047
+        }
+    };
+    open(Surface::AppShell, &fx("k"), port);
+    let port = if a() == b() { 64048 } else if c() != d() { 64049 } else { 64050 };
+    open(Surface::AppShell, &fx("k"), port);
+    open(Surface::AppShell, &fx("k"), pick(m.port) + 64051);
+    sheet(Sheet { name: "k", port: if phone() == true { 64014 } else { 64015 } });
+    sheet(Sheet { name: "k", port: if a | b { 64052 } else { 64053 } });
+}
 "#;
     let other = r#"
 #[test]
@@ -1453,8 +1539,22 @@ fn case_j() {
         (64011, vec![at("case_h", "64011")]),
         (64012, vec![at("case_i", "64012")]),
         (64013, vec![at("case_i", "64013")]),
+        (64014, vec![at("case_k", "64014")]),
+        (64015, vec![at("case_k", "64014")]),
         (64020, vec![at("case_g", "64020"), at("case_h", "64020")]),
         (64030, vec![in_harness("case_i"), in_harness("case_j")]),
+        // A port the helper was given, bound again before it is passed on: `port + 1`, and each
+        // arm of an `if` that holds it.
+        (64040, vec![at("case_k", "64040")]),
+        (64042, vec![at("case_k", "64040")]),
+        (64043, vec![at("case_k", "64043")]),
+        (64044, vec![at("case_k", "64043")]),
+        (64045, vec![at("case_k", "64045")]),
+        (64046, vec![at("case_k", "64046")]),
+        (64047, vec![at("case_k", "64047")]),
+        (64048, vec![at("case_k", "64048")]),
+        (64049, vec![at("case_k", "64048")]),
+        (64050, vec![at("case_k", "64048")]),
     ]
     .into_iter()
     .map(|(port, at)| (port, at.into_iter().collect()))
@@ -1467,7 +1567,9 @@ fn case_j() {
             unread("choose()", "open(… choose() …)"),
             unread("pick() }", "open(… pick() …)"),
             unread("&fx(\"h\"));", "open(…) has no argument 2"),
+            unread("pick(m.port)", "open(… pick(m.port) + 64051 …)"),
             unread("port: pick()", "port … pick()"),
+            unread("if a | b", "port … if a"),
         ]
     );
     assert!(scan.takes_a_port.contains("port_is_free"));
