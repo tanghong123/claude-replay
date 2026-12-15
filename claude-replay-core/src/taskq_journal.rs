@@ -503,6 +503,23 @@ mod tests {
             (1, 4),
             "and so does one past the keep time"
         );
+        // A read cut short prints part of the journal and no error a reader sees: what the last
+        // read found stays, since a journal only grows.
+        std::fs::remove_file(&fail).unwrap();
+        let line = |rid: &str| {
+            serde_json::json!({"rid": rid, "ts": "2026-12-14T10:00:00Z", "op": "create",
+                "task": "s1", "subject": "t", "session": {"id": sid}})
+            .to_string()
+                + "\n"
+        };
+        std::fs::write(&records, line("r1") + &line("r2")).unwrap();
+        assert_eq!(read(4, hour), 2, "the whole journal");
+        std::fs::write(&records, line("r2")).unwrap();
+        assert_eq!(
+            read(5, hour),
+            2,
+            "part of it: r1 is kept from the last read"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

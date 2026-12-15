@@ -1989,6 +1989,9 @@ mod tests {
     ///   record would show it claimed;
     /// - s23: no lost call made its records, so they change nothing, where reading every record
     ///   of the session (round 1) moved it;
+    /// - s24: the call named it and its `done` was lost, but a release long after the call (a
+    ///   script's) is the session's last word, and no lost call made it, so the row keeps what
+    ///   the transcript heard, where a call's named task taken from its start on moved it;
     /// - s19, the call's create, is added, in id order.
     #[test]
     fn a_lost_call_s_record_moves_a_row_only_as_the_session_s_last_word_on_it() {
@@ -2012,12 +2015,13 @@ mod tests {
                 row("s21", Completed),
                 row("s22", Pending),
                 row("s23", InProgress),
+                row("s24", InProgress),
             ],
             ..TaskList::default()
         };
         let lost = [LostCall {
             id: "l1".into(),
-            tasks: vec!["20".into(), "21".into()],
+            tasks: vec!["20".into(), "21".into(), "24".into()],
             anon: 1,
             called: secs(5),
             returned: secs(7),
@@ -2034,6 +2038,9 @@ mod tests {
             rec("r9", 2, "claim", "s23", "in_progress"),
             rec("r10", 20, "release", "s23", "pending"),
             rec("r11", 6, "create", "s19", "pending"),
+            rec("r12", 2, "claim", "s24", "in_progress"),
+            rec("r13", 6, "done", "s24", "completed"),
+            rec("r14", 40, "release", "s24", "pending"),
         ];
         let mut records = records.to_vec();
         records.sort_by_key(|r| r["ts"].as_str().unwrap_or_default().to_string());
@@ -2048,7 +2055,8 @@ mod tests {
                 "s20 Pending",
                 "s21 Completed",
                 "s22 Pending",
-                "s23 InProgress"
+                "s23 InProgress",
+                "s24 InProgress"
             ]
         );
     }
