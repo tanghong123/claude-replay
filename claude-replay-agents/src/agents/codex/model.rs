@@ -597,10 +597,21 @@ fn semantic_exec_messages(value: &Value, fallback_cwd: &str) -> Option<Vec<Messa
             // ran and the records it printed — so the drafts and the ids they resolve are
             // built together, before either branch shapes the command into blocks. Ordinals
             // are namespaced by the item id, which both halves share.
-            let task_ops = taskq_create_ops(id, &command)
-                .into_iter()
-                .chain(taskq_ops(id, &output))
-                .map(Message::TaskOp);
+            let mut task_ops = taskq_create_ops(id, &command);
+            task_ops.extend(taskq_ops(id, &output));
+            // An item with no output brings no result to the fold, which is where a call that
+            // expected records learns it heard none (#s1053). Its records went where its
+            // output did, so the item says so itself.
+            if output.trim().is_empty()
+                && task_ops
+                    .iter()
+                    .any(|op| matches!(op, TaskOp::TaskqExpect { .. }))
+            {
+                task_ops.push(TaskOp::TaskqUnheard {
+                    tool_use_id: id.to_string(),
+                });
+            }
+            let task_ops = task_ops.into_iter().map(Message::TaskOp);
             if let Some(mut exploration) = command_exploration_messages(item, id, &command, &cwd) {
                 exploration.splice(
                     0..0,
@@ -1431,7 +1442,8 @@ fn decode_value(value: Value, cwd: &mut String, msgs: &mut Vec<Message>) {
                         msgs.push(Message::TaskOp(op));
                     }
                     // A `taskq create` in a shell command: the draft, awaiting the id its
-                    // output will announce. Only the command carries the description.
+                    // output will announce. The command carries the description whole; the
+                    // record cuts it at 8192 characters (taskq rev 5; none before).
                     if let Some(cmd) = codex_shell_script(raw_name, &input) {
                         for op in taskq_create_ops(call_id, &cmd) {
                             msgs.push(Message::TaskOp(op));
@@ -2772,7 +2784,8 @@ mod tests {
     /// output on the SAME item, which is why that half pairs create to id within one item.
     ///
     /// Both halves matter and they carry different things: the record announces the id, and
-    /// only the command line carries the description.
+    /// the command line carries the description whole (these records, like those from before
+    /// taskq rev 5, carry none; a rev 5 record carries it cut at 8192 characters).
     #[test]
     fn taskq_records_build_a_task_panel_from_either_codex_shell_shape() {
         let record = |op: &str, task: &str, subject: &str, from: &str, to: &str| {
@@ -2869,12 +2882,83 @@ mod tests {
         assert_eq!(
             rows,
             [
-                // The id came from the record, the description only from the command, and
+                // The id came from the record, the description from the command (the
+                // records here carry none), and
                 // the `done` — which arrived by the OTHER shape entirely — still landed.
                 "#q1 Land the seam move [completed] move the decode into the engine".to_string(),
                 "#q2 Wire codex [pending] both shapes".to_string(),
             ],
             "`gh issue create` is another tool's verb and must not become a third task"
+        );
+    }
+
+    /// The whole fold names a Codex call whose records were lost, on both shell shapes
+    /// (#s1053). On the raw call the result arrives on a line of its own; on the orchestration
+    /// item the command and its output come together, and an empty output — a call redirected
+    /// to `/dev/null` — is no result at all, so the item itself says what it lost. Calls whose
+    /// records printed are heard on either shape.
+    #[test]
+    fn a_codex_session_names_its_taskq_calls_whose_records_were_lost_on_either_shape() {
+        let record = |rid: &str, op: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"ts\":\"2026-12-14T10:00:00Z\",\"op\":\"{op}\",\
+                 \"task\":\"3\",\"subject\":\"Wire codex\",\
+                 \"changes\":{{\"status\":{{\"from\":null,\"to\":\"{to}\"}}}}}}"
+            )
+        };
+        let raw = |id: &str, cmd: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:01Z", "type": "response_item",
+                "payload": {"type": "function_call", "name": "exec_command", "call_id": id,
+                    "arguments": serde_json::json!({"cmd": cmd}).to_string()}})
+        };
+        let raw_out = |id: &str, output: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:02Z", "type": "response_item",
+                "payload": {"type": "function_call_output", "call_id": id, "output": output}})
+        };
+        let item = |id: &str, cmd: &str, output: &str| {
+            serde_json::json!({"timestamp": "2026-12-14T10:00:03Z", "type": "event_msg",
+                "payload": {"type": "item_completed", "item": {
+                    "type": "CommandExecution", "id": id,
+                    "command": ["/bin/zsh", "-lc", cmd],
+                    "cwd": "file:///repo", "status": "completed", "exit_code": 0,
+                    "formatted_output": output}}})
+        };
+        let lines = [
+            serde_json::json!({"timestamp": "2026-12-14T10:00:00Z", "type": "session_meta",
+                "payload": {"cwd": "/repo", "originator": "codex-tui", "cli_version": "0.147.0"}}),
+            raw("call-1", "taskq create --subject 'Wire codex'"),
+            raw_out(
+                "call-1",
+                &format!("Task #3 created\n{}", record("r1", "create", "pending")),
+            ),
+            raw("call-2", "taskq create --subject 'Lost' > /dev/null"),
+            raw_out("call-2", ""),
+            item(
+                "exec-1",
+                "taskq claim 3",
+                &format!("{}\n", record("r2", "claim", "in_progress")),
+            ),
+            item("exec-2", "taskq done 3 > /dev/null", ""),
+        ];
+        let jsonl = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let mut acc = SessionAccumulator::new(&crate::adapters::CodexAdapter);
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard, ["call-2", "exec-2"], "{tasks:#?}");
+        assert_eq!(
+            tasks
+                .items
+                .iter()
+                .map(|t| format!("{} {:?}", t.id, t.status))
+                .collect::<Vec<_>>(),
+            ["q3 Completed"],
+            "the lost create left no row; the lost done still moved the status by its command"
         );
     }
 
