@@ -32287,8 +32287,9 @@ fn task_updates_fixture(name: &str) -> Fixture {
 }
 
 /// #s1070: the same shape for the Agents pane's jump: three sections, each one `Agent` call and its
-/// result between lines of the agent's. Only the last one's sub-agent has a transcript, so the pane
-/// lists that one, and its jump goes to the last section's call.
+/// result between lines of the agent's. Only the last one's sub-agent has a transcript, but the pane
+/// can list a jump for each (measured: its first jump named the first section's call), so the case
+/// presses the one that names the last section's call.
 fn agent_spawns_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
