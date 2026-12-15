@@ -270,11 +270,14 @@ bar, the classic sidebar and bar) passes `"acquire"`, as a step does: within the
 end it lets go, and a click that lands the last turn at the true end goes on following. The classic
 page had a second fault under its link: `goToId` opened the row's chain on the records alone, and
 the next turn's re-emission shut the activity over the landed row. It now keeps that chain in
-`userFolds`, as the app shell keeps it in its folds, so a filter's or a turn's landing keeps what
-it opened too, and the view's saved folds carry it. One case is not closed: an app shell that
-opens at a link while following places the tail, and the link's jump writes nothing there; its
-input stamp forgets the tail's write, and that write's late scroll event, read as the reader's at
-the true end, takes the pin back (an engine matter, open).
+`userFolds`, as the app shell keeps it in its folds, and the view's saved folds carry it. A
+filter's landing goes through `goToId` too, so setting the filter snapshots `userFolds` with the
+folds and clearing it puts both back, as the app shell's clear puts back its whole folds map: what
+the filter opened is shut again, after a reload as well (a reload while filtered saves the
+overrides the filter found). One case is not closed: an app shell that opens at a link while
+following places the tail, and the link's jump writes nothing there; its input stamp forgets the
+tail's write, and that write's late scroll event, read as the reader's at the true end, takes the
+pin back (an engine matter, #s1081).
 `app_shell_a_{failed_call,link,task_jump}_landed_near_the_end_stays_below_its_head`,
 `…_an_agent_jump_…` and the phone-sideways failed-call and link cases hold it near the end: a first
 page measures the session, and a second, in a browser of its own, is sized so the landing ends 40px
@@ -283,6 +286,9 @@ short of the end. At the true end:
 `{classic_page,app_shell}_a_link_landed_at_the_end_of_a_live_session_stays`,
 `app_shell_a_link_followed_at_the_end_of_a_live_session_stays` and
 `{classic_page,app_shell}_a_turn_click_at_the_end_of_a_live_session_lets_go_within_the_slack`.
+The task and agent cases at the true end, and the artifact case near it, pass on the code before
+#s1075 and are coverage. `classic_page_tool_filter_hides_and_lands` reloads after clearing its
+filter and holds the Read's activity row shut.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
