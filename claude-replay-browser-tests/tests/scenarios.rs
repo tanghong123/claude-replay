@@ -4803,7 +4803,7 @@ fn classic_page_the_call_carries_its_fleet() {
 fn app_shell_the_call_carries_its_fleet() {
     let _serial = serial();
     let fx = fixture_workflow("scenario-fleet-app");
-    let page = open(Surface::AppShell, &fx, 2908);
+    let page = open(Surface::AppShell, &fx, 9413);
     scenario_the_call_carries_its_fleet(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -4923,7 +4923,7 @@ fn classic_page_the_turn_bar_names_and_returns() {
 fn app_shell_the_turn_bar_names_and_returns() {
     let _serial = serial();
     let fx = fixture("scenario-turnbar-app", 40);
-    let page = open(Surface::AppShell, &fx, 2907);
+    let page = open(Surface::AppShell, &fx, 9412);
     scenario_the_turn_bar_names_and_returns(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -5100,7 +5100,7 @@ fn classic_page_text_fields_keep_the_zoom_keys() {
 fn app_shell_text_fields_keep_the_zoom_keys() {
     let _serial = serial();
     let fx = fixture("scenario-zoomkeys-app", 30);
-    let page = open(Surface::AppShell, &fx, 2916);
+    let page = open(Surface::AppShell, &fx, 9414);
     scenario_text_fields_keep_the_zoom_keys(&page.tab, Surface::AppShell);
 }
 
@@ -7646,7 +7646,7 @@ fn classic_page_holds_inside_a_long_open_turn_through_rewrites() {
 fn app_shell_holds_inside_a_long_open_turn_through_rewrites() {
     let _serial = serial();
     let fx = open_turn_fixture("scenario-open-turn-app");
-    let page = open(Surface::AppShell, &fx, 2877);
+    let page = open(Surface::AppShell, &fx, 9403);
     scenario_reading_inside_a_long_open_turn_holds_through_rewrites(
         &page.tab,
         Surface::AppShell,
@@ -7884,7 +7884,7 @@ fn app_shell_holds_through_growth_above_the_reader() {
 fn app_shell_lets_the_thumb_own_the_position_while_dragged() {
     let _serial = serial();
     let fx = open_turn_fixture("scenario-thumb-app");
-    let page = open(Surface::AppShell, &fx, 2879);
+    let page = open(Surface::AppShell, &fx, 9404);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -8898,7 +8898,7 @@ fn classic_page_a_blocks_own_size_step_onto_the_end_is_no_follow() {
 fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
     let _serial = serial();
     let fx = wrapped_code_end_fixture("scenario-block-size-end-app");
-    let page = open(Surface::AppShell, &fx, 3991);
+    let page = open(Surface::AppShell, &fx, 9464);
     scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -9996,7 +9996,7 @@ fn classic_page_spot_controls_hold_their_slot() {
 fn app_shell_spot_controls_hold_their_slot() {
     let _serial = serial();
     let fx = filter_fixture("scenario-spot-slot-app");
-    let page = open(Surface::AppShell, &fx, 2885);
+    let page = open(Surface::AppShell, &fx, 9405);
     scenario_spot_controls_hold_their_slot(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -10347,7 +10347,7 @@ fn classic_page_marks_every_hit_and_searches_text() {
 fn app_shell_marks_every_hit_and_searches_text() {
     let _serial = serial();
     let fx = search_fixture("scenario-search-app");
-    let page = open(Surface::AppShell, &fx, 2885);
+    let page = open(Surface::AppShell, &fx, 9406);
     scenario_every_hit_marked_and_text_haystack(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -10416,7 +10416,7 @@ fn classic_page_shows_user_turn_timestamps() {
 fn app_shell_shows_user_turn_timestamps() {
     let _serial = serial();
     let fx = time_fixture("scenario-time-app");
-    let page = open(Surface::AppShell, &fx, 2886);
+    let page = open(Surface::AppShell, &fx, 9407);
     scenario_user_turn_timestamps(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -12782,7 +12782,7 @@ fn classic_page_turn_ordinal_is_the_turns_own() {
 fn app_shell_turn_ordinal_is_the_turns_own() {
     let _serial = serial();
     let fx = ordinal_fixture("scenario-ordinal-app");
-    let page = open(Surface::AppShell, &fx, 2894);
+    let page = open(Surface::AppShell, &fx, 9408);
     scenario_turn_ordinal_is_the_turns_own(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -12986,7 +12986,7 @@ fn classic_page_tool_heads_carry_state_exit_and_duration() {
 fn app_shell_tool_heads_carry_state_exit_and_duration() {
     let _serial = serial();
     let fx = fixture_codex("scenario-toolhead-app", 12);
-    let page = open(Surface::AppShell, &fx, 2896);
+    let page = open(Surface::AppShell, &fx, 9409);
     scenario_tool_heads_carry_state_exit_and_duration(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13273,7 +13273,7 @@ fn classic_page_a_call_stopped_before_it_ran_says_why() {
 fn app_shell_a_call_stopped_before_it_ran_says_why() {
     let _serial = serial();
     let fx = fixture_blocked("scenario-blocked-app");
-    let page = open(Surface::AppShell, &fx, 3164);
+    let page = open(Surface::AppShell, &fx, 9434);
     scenario_a_call_stopped_before_it_ran_says_why(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13591,7 +13591,7 @@ fn classic_page_a_bare_result_reads_as_a_result_row() {
 fn app_shell_a_bare_result_reads_as_a_result_row() {
     let _serial = serial();
     let fx = fixture_bare_result("scenario-bare-app", 14);
-    let page = open(Surface::AppShell, &fx, 2898);
+    let page = open(Surface::AppShell, &fx, 9411);
     scenario_a_bare_result_reads_as_a_result_row(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13600,7 +13600,7 @@ fn app_shell_a_bare_result_reads_as_a_result_row() {
 fn app_shell_a_launched_spawn_is_not_a_running_head() {
     let _serial = serial();
     let fx = fixture_spawns("scenario-spawn-app", 14);
-    let page = open(Surface::AppShell, &fx, 2897);
+    let page = open(Surface::AppShell, &fx, 9410);
     scenario_a_launched_spawn_is_not_a_running_head(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13760,7 +13760,7 @@ fn classic_page_numbered_code_has_the_width() {
 fn app_shell_numbered_code_has_the_width() {
     let _serial = serial();
     let fx = fixture_write("scenario-numcode-app", 12);
-    let page = open(Surface::AppShell, &fx, 2920);
+    let page = open(Surface::AppShell, &fx, 9415);
     scenario_numbered_code_has_the_width(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -13864,7 +13864,7 @@ fn classic_page_a_pasted_image_opens() {
 fn app_shell_a_pasted_image_opens() {
     let _serial = serial();
     let fx = fixture_pasted_image("scenario-paste-app", 8);
-    let page = open(Surface::AppShell, &fx, 2921);
+    let page = open(Surface::AppShell, &fx, 9416);
     scenario_a_pasted_image_opens(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -17387,7 +17387,7 @@ fn classic_page_the_tail_is_a_wall() {
 fn app_shell_the_tail_is_a_wall() {
     let _serial = serial();
     let fx = fixture_tall_prose("scenario-tail-wall-app");
-    let page = open(Surface::AppShell, &fx, 2938);
+    let page = open(Surface::AppShell, &fx, 9417);
     scenario_the_tail_is_a_wall(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -17484,7 +17484,7 @@ fn classic_page_the_page_stops_growing_once_it_knows_what_a_record_costs() {
 fn app_shell_the_page_stops_growing_once_it_knows_what_a_record_costs() {
     let _serial = serial();
     let fx = fixture_tall_prose("scenario-learned-height-app");
-    let page = open(Surface::AppShell, &fx, 2940);
+    let page = open(Surface::AppShell, &fx, 9418);
     scenario_the_page_stops_growing_once_it_knows_what_a_record_costs(
         &page.tab,
         Surface::AppShell,
@@ -18641,7 +18641,7 @@ fn classic_page_a_glide_s_first_step_back_keeps_its_last_unit() {
 fn app_shell_a_glide_s_first_step_back_keeps_its_last_unit() {
     let _serial = serial();
     let fx = fixture("scenario-glide-first-app", 120);
-    let page = open(Surface::AppShell, &fx, 3980);
+    let page = open(Surface::AppShell, &fx, 9440);
     scenario_a_glide_s_first_step_back_keeps_its_last_unit(&page.tab, Surface::AppShell);
 }
 
@@ -18741,7 +18741,7 @@ fn classic_page_a_record_in_a_downward_glide_keeps_its_last_unit() {
 fn app_shell_a_record_in_a_downward_glide_keeps_its_last_unit() {
     let _serial = serial();
     let fx = fixture("scenario-glide-records-app", 60);
-    let page = open(Surface::AppShell, &fx, 3979);
+    let page = open(Surface::AppShell, &fx, 9439);
     scenario_a_record_in_a_downward_glide_keeps_its_last_unit(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19693,7 +19693,7 @@ fn classic_page_a_delivered_file_is_offered_like_any_path() {
 fn app_shell_a_delivered_file_is_offered_like_any_path() {
     let _serial = serial();
     let fx = delivered_file_fixture("scenario-delivered-app");
-    let page = open(Surface::AppShell, &fx, 2982);
+    let page = open(Surface::AppShell, &fx, 9419);
     scenario_a_delivered_file_is_offered_like_any_path(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19937,7 +19937,7 @@ fn classic_page_an_image_is_one_click_away() {
 fn app_shell_an_image_is_one_click_away() {
     let _serial = serial();
     let fx = image_fixture("scenario-oneclick-app");
-    let page = open(Surface::AppShell, &fx, 2983);
+    let page = open(Surface::AppShell, &fx, 9420);
     scenario_an_image_is_one_click_away(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20079,7 +20079,7 @@ fn classic_page_command_output_is_readable_in_both_themes() {
 fn app_shell_command_output_is_readable_in_both_themes() {
     let _serial = serial();
     let fx = caps_fixture("scenario-contrast-app");
-    let page = open(Surface::AppShell, &fx, 2985);
+    let page = open(Surface::AppShell, &fx, 9455);
     scenario_command_output_is_readable_in_both_themes(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20147,7 +20147,7 @@ fn parity_probe() {
             Surface::Classic => "parity-probe-classic",
             Surface::AppShell => "parity-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2986 };
+        let port = if surface == Surface::Classic { 0 } else { 9456 };
         let page = open(surface, &fx, port);
         jump_to_end(&page.tab, surface);
         await_tail(&page.tab, surface, "a fresh open to land at the tail");
@@ -20294,7 +20294,7 @@ fn classic_page_a_read_says_which_file() {
 fn app_shell_a_read_says_which_file() {
     let _serial = serial();
     let fx = parity_fixture("parity-read-app");
-    let page = open(Surface::AppShell, &fx, 2987);
+    let page = open(Surface::AppShell, &fx, 9421);
     scenario_a_read_says_which_file(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20357,7 +20357,7 @@ fn classic_page_a_bodyless_record_still_names_its_target() {
 fn app_shell_a_bodyless_record_still_names_its_target() {
     let _serial = serial();
     let fx = image_fixture("parity-bodyless-app");
-    let page = open(Surface::AppShell, &fx, 2988);
+    let page = open(Surface::AppShell, &fx, 9458);
     scenario_a_bodyless_record_still_names_its_target(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -21435,7 +21435,7 @@ fn fold_growth_probe() {
             Surface::Classic => "grow-probe-classic",
             Surface::AppShell => "grow-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2992 };
+        let port = if surface == Surface::Classic { 0 } else { 9460 };
         let page = open(surface, &fx, port);
         let tab = &page.tab;
         jump_to_end(tab, surface);
@@ -21717,7 +21717,7 @@ fn app_shell_expand_all_opens_the_section_it_expands() {
 fn app_shell_expand_all_reaches_what_the_turn_produces_next() {
     let _serial = serial();
     let fx = growing_turn_fixture("bulk-live-app");
-    let page = open(Surface::AppShell, &fx, 2994);
+    let page = open(Surface::AppShell, &fx, 9461);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -23665,7 +23665,7 @@ fn app_shell_a_query_and_a_tool_facet_narrow_each_other() {
 fn app_shell_the_search_box_shows_its_own_query() {
     let _serial = serial();
     let fx = needle_fixture("searchbox-width-app");
-    let page = open(Surface::AppShell, &fx, 3046);
+    let page = open(Surface::AppShell, &fx, 9423);
     let tab = &page.tab;
     let query = "uo(R): needle";
     let probe = "(function(){ var box = document.querySelector('.header-searchbox'); var input = document.getElementById('transcriptSearchInput'); var count = document.getElementById('transcriptSearchCount'); var ids = ['findPrev', 'findNext', 'transcriptWholeWords', 'filterTranscriptBtn']; var rects = ids.map(function (id) { var el = document.getElementById(id); if (!el || !el.offsetWidth) return null; var r = el.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { id: id, left: Math.round(r.left), right: Math.round(r.right), hit: !!hit && el.contains(hit) }; }); return JSON.stringify({ bar: [...document.querySelector('.topbar').children].filter(function (c) { return c.offsetWidth; }).map(function (c) { return (c.id || c.className) + ':' + Math.round(c.getBoundingClientRect().width); }).join(' '), head: [...document.querySelector('.session-heading').children].map(function (c) { var cs = getComputedStyle(c); return (c.id || c.className) + ':' + Math.round(c.getBoundingClientRect().width) + '/' + cs.flexShrink + '/' + cs.minWidth; }).join(' '), box: Math.round(box.getBoundingClientRect().width), title: (function(){ var t = document.getElementById('sessionTitle'); t.textContent = 'A session whose name needs every pixel the top bar can give it'; var r = t.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.right), Math.round(box.getBoundingClientRect().left), t.scrollWidth, t.clientWidth, t.textContent]; })(), input: [input.scrollWidth, input.clientWidth], field: (function(){ var f = document.getElementById('searchField'); return f ? [f.scrollWidth, f.clientWidth] : null; })(), chips: (function(){ var c = document.querySelector('.search-chips'); return c ? [c.scrollWidth, c.clientWidth, c.classList.contains('has-chips')] : null; })(), values: [...document.querySelectorAll('.search-chip-value')].map(function (v) { return [v.scrollWidth, v.clientWidth, v.textContent]; }), parts: [...box.children].filter(function (c) { return c.offsetWidth; }).map(function (c) { return (c.id || c.className.split(' ')[0]) + ':' + Math.round(c.getBoundingClientRect().width); }).join(' '), count: [count.scrollWidth, count.clientWidth, count.textContent], rects: rects }); })()";
@@ -24255,7 +24255,7 @@ fn classic_page_a_focused_fold_head_keeps_its_focus_through_growth() {
 fn app_shell_a_focused_fold_head_keeps_its_focus_through_growth() {
     let _serial = serial();
     let fx = growth_focus_fixture("growth-focus-app");
-    let page = open(Surface::AppShell, &fx, 3136);
+    let page = open(Surface::AppShell, &fx, 9427);
     scenario_a_focused_fold_head_keeps_its_focus_through_growth(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -24325,7 +24325,7 @@ fn review_grow(tab: &headless_chrome::Tab, fx: &Fixture, prompt: &str, reply: &s
 fn app_shell_a_focus_restored_after_growth_counts_no_search_mark() {
     let _serial = serial();
     let fx = growth_focus_review_fixture("growth-focus-marks-app", false);
-    let page = open(Surface::AppShell, &fx, 3137);
+    let page = open(Surface::AppShell, &fx, 9428);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -24376,7 +24376,7 @@ fn app_shell_a_focus_restored_after_growth_counts_no_search_mark() {
 fn app_shell_a_focus_restored_after_a_pickup_is_not_the_next_queued_prompt() {
     let _serial = serial();
     let fx = growth_focus_review_fixture("growth-focus-pickup-app", true);
-    let page = open(Surface::AppShell, &fx, 3138);
+    let page = open(Surface::AppShell, &fx, 9429);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
@@ -25808,7 +25808,7 @@ fn app_shell_command_k_is_a_jump_to_ranked_by_recency() {
     )
     .unwrap();
 
-    let m = Monitor::spawn(Kind::V1, 3044, &base, Some(&stores), true);
+    let m = Monitor::spawn(Kind::V1, 9422, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     m.open(&tab, "?ui=app");
@@ -29733,7 +29733,7 @@ fn classic_page_marks_a_reply_the_client_withdrew() {
 fn app_shell_marks_a_reply_the_client_withdrew() {
     let _serial = serial();
     let fx = withdrawn_fixture("scenario-withdrawn-app");
-    let page = open(Surface::AppShell, &fx, 3118);
+    let page = open(Surface::AppShell, &fx, 9426);
     scenario_a_reply_the_client_withdrew_is_marked(&page.tab, Surface::AppShell);
 }
 
@@ -30041,7 +30041,7 @@ fn classic_page_shows_an_agent_accounts_notice_as_the_tools_divider() {
 fn app_shell_shows_an_agent_accounts_notice_as_the_tools_divider() {
     let _serial = serial();
     let fx = notice_fixture("scenario-notice-app");
-    let page = open(Surface::AppShell, &fx, 3196);
+    let page = open(Surface::AppShell, &fx, 9435);
     scenario_a_notice_is_the_tools_divider_and_a_copy_is_text(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -30698,7 +30698,7 @@ fn classic_page_shows_the_report_a_message_sent_brought_back() {
 fn app_shell_shows_the_report_a_message_sent_brought_back() {
     let _serial = serial();
     let fx = handback_fixture("scenario-handback-app");
-    let page = open(Surface::AppShell, &fx, 3110);
+    let page = open(Surface::AppShell, &fx, 9424);
     scenario_a_message_sent_shows_the_report_it_brought_back(&page.tab, Surface::AppShell);
 }
 

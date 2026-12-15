@@ -260,14 +260,20 @@ pub fn session_tasks(agent: Agent, path: &Path) -> Option<crate::engine::tasks::
 ///    the queues' journals ([`taskq_journal`](crate::taskq_journal)), each placed in the lost
 ///    call that made it, by time and task. Only those count: they may add the rows a piped
 ///    create left out, fill empty text, and move a status where the lost record is the
-///    session's last word on the task.
+///    session's last word on the task. A row holding a description a heard record cut at 8 KB
+///    reads them too, with or without a lost call, and every row holding a cut text takes the
+///    whole text from them
+///    ([`taskq::whole_text_from_journal`](crate::engine::taskq::whole_text_from_journal),
+///    #s1058).
 /// 3. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
 ///    `taskq` queue fills empty text only, and only where the subject agrees. It never adds a
 ///    row: that queue belongs to the repository, not to this session.
 ///
 /// Steps 2 and 3 cost nothing when there is nothing to find: no journal is read unless a call
-/// lost its records, and the queue is not even looked for unless some task is missing text a
-/// queue could supply, which is the usual case for a session that never touched `taskq`.
+/// lost its records or a row holds a description cut at 8 KB, and the queue is not even looked
+/// for unless some
+/// task is missing text a queue could supply, which is the usual case for a session that never
+/// touched `taskq`.
 ///
 /// The repository is located from [`project_path`], so a moved or renamed checkout still
 /// resolves. A session that `cd`s into a DIFFERENT repository mid-run is anchored to the one
@@ -294,7 +300,8 @@ pub fn session_task_view_with(
     taskq: Option<&Path>,
 ) -> crate::engine::tasks::TaskList {
     let mut tasks = crate::engine::tasks::merged(oplog, session_tasks(agent, path));
-    if let Some(taskq) = taskq.filter(|_| !oplog.unheard.is_empty()) {
+    let cut = crate::engine::taskq::cut_briefs(&tasks);
+    if let Some(taskq) = taskq.filter(|_| !oplog.unheard.is_empty() || cut > 0) {
         if let Some(session) = session_id(path) {
             let span = crate::taskq_journal::transcript_span(agent, path);
             let records: Vec<_> = crate::taskq_journal::session_records(
@@ -302,12 +309,15 @@ pub fn session_task_view_with(
                 project_path(path).as_deref(),
                 &session,
                 path,
-                oplog.unheard.len(),
+                (oplog.unheard.len(), cut),
             )
             .into_iter()
             .filter(|r| crate::taskq_journal::within(r, span))
             .collect();
-            crate::engine::taskq::recover_from_journal(&mut tasks, &records, &oplog.unheard);
+            if !oplog.unheard.is_empty() {
+                crate::engine::taskq::recover_from_journal(&mut tasks, &records, &oplog.unheard);
+            }
+            crate::engine::taskq::whole_text_from_journal(&mut tasks, &records);
         }
     }
     let wants_text = tasks
