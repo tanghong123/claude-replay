@@ -647,7 +647,13 @@ pub const COMPACT_AFTER: usize = 256;
 /// `TaskqUnheard::at`), which place each journal record in the call that made it. A v137 fold
 /// stands up a row named `-h` for `taskq claim -h`, in progress, and names the call lost, and
 /// its lost calls carry their ids alone.
-pub const FOLD_VERSION: u16 = 138;
+///
+/// v139: #s1051 round 4 — a lost call carries whether it ran in the background
+/// (`LostCall::background`, from `TaskqExpect::background` and `TaskqUnheard::background`), and
+/// a Codex command item's call starts its duration before its line. A v138 fold, which only the
+/// branch's own builds wrote, marks no call background and starts a Codex item's call at its
+/// line, so its lost calls place fewer journal records.
+pub const FOLD_VERSION: u16 = 139;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

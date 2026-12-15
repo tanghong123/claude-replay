@@ -63,7 +63,8 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
   lost its output. A call's records are those made while it ran, from its start to its result's
   line, two seconds spare at either end: for each task it named, and, for a call that left room
   for some (creates, id-less claims), as many records of other tasks as it left room for, the
-  earliest first. A call starts at its line; a Codex command item is written when the command
+  earliest first among those no call has taken: every call's named tasks are placed first, so two
+  creates sent together, or two seconds apart, take one record each. A call starts at its line; a Codex command item is written when the command
   finished, with how long it ran, so its call starts that long before the line (round 4: the
   line's time alone left a window of four seconds, and `taskq claim s5 > /dev/null && cargo
   test` had its record half a minute before it). A call run in the background prints its record

@@ -859,12 +859,15 @@ fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
             .and_then(Value::as_str)
             .and_then(crate::engine::time::epoch_secs)
     };
+    let during = |call: &LostCall, r: &Value| match (call.called, call.returned, at_of(r)) {
+        (Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
+        _ => false,
+    };
     let mut out = vec![false; records.len()];
+    // Every call's named tasks first, so a record a call named is never used up as another's
+    // unnamed one.
     for call in calls {
-        let during = |r: &Value| match (call.called, call.returned, at_of(r)) {
-            (Some(from), Some(to), Some(at)) => at >= from - 2.0 && at <= to + 2.0,
-            _ => false,
-        };
+        let during = |r: &Value| during(call, r);
         for task in call.tasks.iter().filter(|t| !t.is_empty()) {
             let mine: Vec<usize> = (0..records.len())
                 .filter(|&i| task_of(&records[i]) == *task)
@@ -892,12 +895,22 @@ fn placed(records: &[Value], calls: &[LostCall]) -> Vec<bool> {
                 out[i] = true;
             }
         }
-        // Room for `anon` more: a create, an id-less claim, each made one record.
-        let others = records.iter().enumerate().filter(|(_, r)| {
-            let task = task_of(r);
-            !task.is_empty() && !call.tasks.contains(&task) && during(r)
-        });
-        for (i, _) in others.take(call.anon as usize) {
+    }
+    // Then each call's room for `anon` more (a create, an id-less claim, each made one record),
+    // from the records no call has taken yet, the earliest first: two calls whose runs overlap
+    // (two creates sent together, or two seconds apart) take one record each, not the same one.
+    for call in calls {
+        let free: Vec<usize> = (0..records.len())
+            .filter(|&i| {
+                let task = task_of(&records[i]);
+                !out[i]
+                    && !task.is_empty()
+                    && !call.tasks.contains(&task)
+                    && during(call, &records[i])
+            })
+            .take(call.anon as usize)
+            .collect();
+        for i in free {
             out[i] = true;
         }
     }
@@ -2143,7 +2156,7 @@ mod tests {
                 fold.apply(&op);
             }
             fold.on_tool_result_at("c1", result, secs(1, 2));
-            let lost = fold.snapshot().unheard;
+            let lost = fold.snapshot().unheard.clone();
             assert_eq!(lost.len(), 1, "{cmd}: {lost:#?}");
             let mut list = TaskList {
                 items: vec![TaskItem {
@@ -2205,6 +2218,61 @@ mod tests {
         assert_eq!(
             list.items.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["s30"]
+        );
+    }
+
+    /// Two lost calls whose runs overlap each take a record of their own (#s1051 round 4
+    /// review): two creates sent in one message run side by side, and two sent two seconds apart
+    /// overlap in the two seconds spare at either end. Each left room for one record; taking the
+    /// earliest in the window for both gave them the same one and dropped the other task's row.
+    /// A record a call named is not used up as another's unnamed one.
+    #[test]
+    fn overlapping_lost_calls_each_take_a_record_of_their_own() {
+        let t = |s: u32| format!("2026-12-14T10:00:{s:02}Z");
+        let secs = |s: u32| crate::engine::time::epoch_secs(&t(s));
+        let rec = |rid: &str, s: u32, op: &str, task: &str| {
+            serde_json::json!({"rid": rid, "ts": t(s), "op": op, "task": task,
+                "subject": "t", "changes": {"status": {"from": null, "to": "pending"}},
+                "session": {"id": "sess-1"}})
+        };
+        let call = |id: &str, from: u32, to: u32, anon: u32, tasks: &[&str]| LostCall {
+            id: id.into(),
+            tasks: tasks.iter().map(|t| t.to_string()).collect(),
+            anon,
+            called: secs(from),
+            returned: secs(to),
+            ..LostCall::default()
+        };
+        let ids = |lost: &[LostCall], records: &[serde_json::Value]| {
+            let mut list = TaskList::default();
+            recover_from_journal(&mut list, records, lost);
+            list.items.into_iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+        let creates = [rec("r1", 6, "create", "s30"), rec("r2", 7, "create", "s31")];
+        assert_eq!(
+            ids(
+                &[call("a", 5, 8, 1, &[]), call("b", 5, 8, 1, &[])],
+                &creates
+            ),
+            ["s30", "s31"],
+            "two creates sent together"
+        );
+        assert_eq!(
+            ids(
+                &[call("a", 5, 6, 1, &[]), call("b", 7, 8, 1, &[])],
+                &creates
+            ),
+            ["s30", "s31"],
+            "two creates two seconds apart"
+        );
+        let mixed = [rec("r1", 6, "claim", "s5"), rec("r2", 7, "create", "s31")];
+        assert_eq!(
+            ids(
+                &[call("a", 5, 8, 1, &[]), call("b", 5, 8, 0, &["5"])],
+                &mixed
+            ),
+            ["s5", "s31"],
+            "a create beside a call that named s5 takes its own record, not s5's"
         );
     }
 
