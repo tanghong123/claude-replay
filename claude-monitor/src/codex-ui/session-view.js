@@ -3022,7 +3022,8 @@ const readerPlaces = new Map(); // what a block holds → { left: where the read
 let sidewaysKey = "";
 const blockHolds = new WeakMap();
 /** What `block` holds, as `readerPlaces` knows it across the elements a unit is drawn into: its
- *  text's length and ends, read once per element. Two blocks holding the same text share a place. */
+ *  tag, its text's length and its first and last 96 characters, read once per element. Two blocks
+ *  alike in those share a place, as two log lines that differ only in their middle do. */
 function holdsOf(block) {
   let holds = blockHolds.get(block);
   if (holds === undefined) {
@@ -3033,16 +3034,26 @@ function holdsOf(block) {
   return holds;
 }
 // A scroll inside the transcript, of a block the search looked at for this query: the reader's place
-// where it is not where the search left it. Where the search left it no longer fits the line (the
-// window widened), the browser lowered the offset to what the line has left to show, and that is
-// still where the search left it: taken for the reader's, a block drawn anew was given it and left
-// scrolled once the query was cleared. A card head's offset is never the reader's.
+// where it is not where the search left it. The browser lowers an offset that no longer fits the
+// line when the window widens, to what the line has left to show: a block left past its line's end
+// (by the search, or by the reader where they set a place) and now sitting at that end. That keeps
+// its owner: where the search left it is still the search's, and taken for the reader's, a block
+// drawn anew was given it and left scrolled once the query was cleared; a place the reader set is
+// still theirs. Any other scroll is the reader's, also once the search's offset no longer fits: the
+// write that puts a block drawn anew back at the reader's place, or a drag after the widening, is
+// not the browser's (#s1073 review). A card head's offset is never the reader's.
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
-  if (was.left > block.scrollWidth - block.clientWidth + 1) { was.left = block.scrollLeft; readerPlaces.delete(holdsOf(block)); return; }
+  const end = block.scrollWidth - block.clientWidth;
+  const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
+  if ((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) {
+    if (place) place.left = block.scrollLeft;
+    else was.left = block.scrollLeft;
+    return;
+  }
   if (block.classList.contains("renderer-target")) return;
-  if (Math.abs(block.scrollLeft - was.left) < 2) readerPlaces.delete(holdsOf(block));
+  if (Math.abs(block.scrollLeft - was.left) < 2) { if (readerPlaces.size) readerPlaces.delete(holdsOf(block)); }
   else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, searched: was.left, from: was.from });
 }, { capture: true, passive: true, signal });
 /** The block that scrolls `mark` sideways, or null while none does: a block that fits its line, or
