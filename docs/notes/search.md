@@ -158,7 +158,15 @@ the box said "1 hit", at 390px every such hit. `revealHitsSideways` (`session-vi
 each block that holds hits and shows none of them to its first (the current one where it holds it),
 its `scrollLeft` alone: typing never moves the transcript up or down. A block is looked at once per
 query, so one the reader scrolls back stays where they put it, through a redraw of its unit too; one
-moved for a query it no longer matches goes back where it was, unless the reader moved it since. A
+moved for a query it no longer matches goes back where it was, unless the reader moved it since.
+A unit the engine draws as a new element (a live turn that grows, a phone turned, a unit mounted
+again) draws its blocks anew at their lines' start, so where the reader put a block is kept for the
+rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
+the block's own scroll events, and the new block is put back there rather than moved to its hit
+again (#s1073). A card head's command is always put back once a query no longer matches it, since
+the reader cannot scroll it: an offset the search did not leave there is the browser's, which lowers
+it when the window widens, and it was read as the reader's, leaving an ellipsis before blank space.
+A
 block that fits its line at the first look, or has no size yet, is looked for again at the next
 render, so a narrower width that makes it overflow still brings its hit into sight once. Only scroll
 offsets are written: a head's command holding a hit is clipped rather than ellipsed by the
@@ -167,4 +175,6 @@ ellipsis however far the box scrolls), because a class written on a mounted head
 differ from the one a redraw draws, the engine replaced it (#s755) and the reader's sideways place
 in it was lost. The cases are `a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it`
 and its desktop twin (`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the
-viewport history.
+viewport history. A new element is a call appended to the session's last agent process
+(`a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew` and its desktop twin), and
+a head widened under the search is `a_phone_search_puts_a_card_head_back_after_the_window_widened`.

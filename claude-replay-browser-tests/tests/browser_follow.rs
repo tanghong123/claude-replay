@@ -39537,7 +39537,6 @@ fn sideways_place_kept_through_a_new_element(
             tab,
             "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !!p.__beforeTurn; })()",
         );
-        eprintln!("#s1073 probe: the phone turned kept the output's element: {kept}");
         assert_eq!(
             output(),
             20,
