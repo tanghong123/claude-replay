@@ -661,7 +661,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// v139 fold read only the line's last `&` and Claude Code's text, so it marks some calls
 /// background that are not (`taskq done s5 & sleep 1`, a foreground `taskq` before a job sent
 /// there) and misses others (`… & disown`, a moved command), and keeps no count of creates.
-pub const FOLD_VERSION: u16 = 140;
+///
+/// v141: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
+/// (`TaskList::cut_heard`), which a kept journal read is set against. A v140 fold counts none, so
+/// its kept read stands until it expires.
+pub const FOLD_VERSION: u16 = 141;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
