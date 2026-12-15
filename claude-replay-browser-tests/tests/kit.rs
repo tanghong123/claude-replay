@@ -299,7 +299,7 @@ fn the_web_app_mounts_from_the_kits_second_entry_with_its_own_server_and_version
             &harness::rfc3339_secs_ago(60),
         )),
     );
-    let monitor = Monitor::spawn(Kind::V1, 3314, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9436, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     let mut answers = kit_answers("");
@@ -2268,7 +2268,7 @@ fn a_host_serves_a_tab_of_its_own_from_the_kit() {
     .concat()
     .replace("\"cwd\":\"/r\"", &format!("\"cwd\":\"{}\"", repo.display()));
     stores.claude_session(SID, &jsonl);
-    let monitor = Monitor::spawn(Kind::V1, 3315, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9437, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     // The host's page carries a query of its own, which every tab keeps, and a fragment, which
