@@ -7,11 +7,14 @@
 //! journal's copy carries the session that made it (`session.id`), so a session's own records
 //! can be read back from there and placed in the lost call that made each
 //! ([`recover_from_journal`](crate::engine::taskq::recover_from_journal) says how, and what they
-//! may change). `docs/notes/task-panel.md` has the whole of it.
+//! may change). A record a transcript did hear has its longer texts cut, which the journal's copy
+//! keeps whole since taskq 0.83.2, so a row holding a cut text takes the whole one from there
+//! ([`whole_text_from_journal`](crate::engine::taskq::whole_text_from_journal), #s1058).
+//! `docs/notes/task-panel.md` has the whole of it.
 //!
 //! Discovery-side, like [`queue_tasks`](crate::engine::taskq::queue_tasks): what a journal holds
 //! is a fact about now, read where the answer is served, and only for a session whose fold named
-//! a lost call. The journals read:
+//! a lost call, or whose rows hold a description cut at 8 KB. The journals read:
 //! - the repository's own queue: `tasks/journal.ndjson` at the git root, a plain file;
 //! - its shared queue: `taskq history --shared --ndjson --repo <the session's folder>`;
 //! - the person's queues: `taskq history --user --ndjson`, and the same with `--local`.
@@ -19,8 +22,9 @@
 //! The shared journal of a busy repository is large (here on 2026-12-14: 17k records and 15 MB,
 //! a quarter second to read, and 79 MB, 1.4 s, for another), and the monitor builds the task view
 //! on every pull, so what one read of a journal finds for a transcript is kept until it loses
-//! another call, or for [`KEEP`] ([`session_records`]): once per queue per load, as the task's
-//! design set. Reading takes no lock on the queue and never fetches.
+//! another call or hears another description cut, or for [`KEEP`] ([`session_records`]): once per
+//! queue per load, as the task's design set. Reading takes no lock on the queue and never
+//! fetches.
 //!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
@@ -100,8 +104,8 @@ fn journals(folder: Option<&Path>) -> Vec<Journal> {
 struct Read {
     /// When it was read.
     at: Instant,
-    /// How many of the transcript's calls had lost their records then.
-    lost: usize,
+    /// What the transcript wanted of the journals then (`session_records`).
+    wanting: (usize, usize),
     records: Arc<Vec<Value>>,
 }
 
@@ -117,14 +121,16 @@ fn kept() -> &'static Mutex<Kept> {
 
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
 /// oldest first, each once, for the transcript at `path`. `taskq` is the program
-/// [`taskq_from_env`] names, and `lost` how many of the transcript's calls have lost their
-/// records.
+/// [`taskq_from_env`] names, and `wanting` what the transcript wants of the journals: how many
+/// of its calls lost their records, and how many of its rows hold a description a record cut at
+/// 8 KB (#s1058).
 ///
-/// A journal is read again for a transcript only once `lost` has grown since its last read, or
-/// [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq 1.4 s
-/// to print (2026-12-14), and the monitor builds the task view on every pull. A record a lost
-/// call made is in the journal before its result reaches the transcript, so the read its loss
-/// starts finds it. A `taskq` that hangs is given up on after five seconds, and every later read
+/// A journal is read again for a transcript only once either count has grown since its last
+/// read, or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq
+/// 1.4 s to print (2026-12-14), and the monitor builds the task view on every pull. A record a
+/// lost call made, or one whose cut copy a result printed, is in the journal before its result
+/// reaches the transcript, so the read it starts finds it. A `taskq` that hangs is given up on
+/// after five seconds, and every later read
 /// while it still runs gets no answer at once ([`run_bounded_env`](crate::probe::run_bounded_env)),
 /// so a hung queue holds a view up once.
 ///
@@ -139,9 +145,9 @@ pub fn session_records(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    lost: usize,
+    wanting: (usize, usize),
 ) -> Vec<Value> {
-    records_kept(taskq, folder, session_id, path, lost, KEEP)
+    records_kept(taskq, folder, session_id, path, wanting, KEEP)
 }
 
 fn records_kept(
@@ -149,7 +155,7 @@ fn records_kept(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    lost: usize,
+    wanting: (usize, usize),
     keep: Duration,
 ) -> Vec<Value> {
     if session_id.is_empty() {
@@ -162,8 +168,10 @@ fn records_kept(
             let kept = kept().lock().unwrap();
             let last = kept.get(&key);
             (
-                last.filter(|r| lost <= r.lost && r.at.elapsed() < keep)
-                    .map(|r| Arc::clone(&r.records)),
+                last.filter(|r| {
+                    wanting.0 <= r.wanting.0 && wanting.1 <= r.wanting.1 && r.at.elapsed() < keep
+                })
+                .map(|r| Arc::clone(&r.records)),
                 last.map(|r| Arc::clone(&r.records)),
             )
         };
@@ -206,7 +214,7 @@ fn records_kept(
                     key,
                     Read {
                         at: Instant::now(),
-                        lost,
+                        wanting,
                         records: Arc::clone(&records),
                     },
                 );
@@ -477,7 +485,7 @@ mod tests {
         let hour = Duration::from_secs(3600);
         let transcript = base.join(format!("{sid}.jsonl"));
         let read = |lost: usize, keep: Duration| {
-            records_kept(&stand_in, Some(&base), &sid, &transcript, lost, keep).len()
+            records_kept(&stand_in, Some(&base), &sid, &transcript, (lost, 0), keep).len()
         };
         let reads = || {
             std::fs::read_to_string(&count)
@@ -808,6 +816,112 @@ mod tests {
             "its own done, from the command, and its create, from the journal"
         );
         assert_eq!(reads(), 3, "the subagent lost another call: read again");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1058: a record a transcript heard carries a description past 8 KB cut, at 8191
+    /// characters and an ellipsis, and the journal's copy keeps it whole (taskq 0.83.2,
+    /// agentdev#s1791, Hong's choice on #s1052). A row holding a cut copy takes the whole text
+    /// from this session's records in the journals, though no call lost its records; a row
+    /// holding none reads no journal at all.
+    #[test]
+    fn a_heard_record_s_cut_description_takes_the_whole_text_from_the_journal() {
+        let sid = format!("sess-whole-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let head: String = "the brief goes on "
+            .repeat(500)
+            .chars()
+            .take(8191)
+            .collect();
+        let whole = format!("{head} and ends past the cut");
+        let cut = format!("{head}…");
+        let rec = |desc: &str| {
+            serde_json::json!({"rid": "w1", "ts": "2026-12-14T10:00:03Z", "op": "create",
+                "task": "s40", "subject": "Long brief", "tier": "shared",
+                "changes": {"status": {"from": null, "to": "pending"},
+                            "description": {"from": null, "to": desc}},
+                "session": {"id": sid, "name": "di-replay"}})
+            .to_string()
+        };
+        let (journal, count) = (base.join("shared.ndjson"), base.join("count"));
+        std::fs::write(&journal, rec(&whole) + "\n").unwrap();
+        let taskq = stand_in(
+            &base,
+            &format!(
+                "echo x >> '{}'; cat '{}'",
+                count.display(),
+                journal.display()
+            ),
+        );
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let l = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        let transcript = |name: &str, record: &str| {
+            let path = base.join(format!("{name}.jsonl"));
+            std::fs::write(
+                &path,
+                [
+                    l.user("2026-12-14T10:00:00Z", "file the long brief"),
+                    l.call(
+                        Some("2026-12-14T10:00:02Z"),
+                        "c1",
+                        "taskq create --subject 'Long brief' --description \"$D\"",
+                        false,
+                    ),
+                    l.result(
+                        Some("2026-12-14T10:00:04Z"),
+                        "c1",
+                        &format!("Task #s40 created successfully: Long brief\n##taskq/v1 {record}"),
+                    ),
+                ]
+                .join("\n")
+                    + "\n",
+            )
+            .unwrap();
+            path
+        };
+        let description = |path: &Path| {
+            let session = crate::parse_session_as(Agent::CLAUDE, path).unwrap();
+            assert!(session.tasks.unheard_ids().is_empty(), "nothing was lost");
+            crate::discover::session_task_view_with(
+                Agent::CLAUDE,
+                path,
+                &session.tasks,
+                Some(&taskq),
+            )
+            .items
+            .iter()
+            .find(|t| t.id == "s40")
+            .map(|t| t.description.clone())
+            .unwrap_or_default()
+        };
+        let heard_cut = transcript("cut", &rec(&cut));
+        assert_eq!(
+            description(&heard_cut),
+            whole,
+            "the cut copy the transcript heard takes the journal's whole text"
+        );
+        assert_eq!(reads(), 1, "read once, for the row holding a cut copy");
+        assert_eq!(description(&heard_cut), whole);
+        assert_eq!(reads(), 1, "the next view of it keeps that read");
+        // A lost call and a cut row are counted apart: one more loss with one cut row fewer is
+        // still more lost, and reads again.
+        records_kept(&taskq, Some(&repo), &sid, &heard_cut, (1, 0), KEEP);
+        assert_eq!(reads(), 2, "another lost call reads again");
+        let heard_whole = transcript("whole", &rec("a short brief"));
+        assert_eq!(description(&heard_whole), "a short brief");
+        assert_eq!(reads(), 2, "a row holding no cut copy reads no journal");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

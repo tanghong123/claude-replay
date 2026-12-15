@@ -252,6 +252,21 @@ decides, unwalked. It all rests on the offset reaching `maxTop` wherever `innerH
 than the box, as iOS's Safari does; a desktop's pinch zoom keeps `innerHeight` the window's, so its
 end stays the box's, and an element frame has no `zoomedIn`. Headless Chrome cannot zoom, so the
 node contract holds it with the walk's numbers and the Simulator walk accepts it.
+**A jump to a record lets go of the end (#s762, #s1054, #s1070).** A commanded move with no pin
+keeps following where it lands within the hold slack of the end (80px, `command()`), and a jump that
+lands a record inside a section opens that record's row (`revealNavigationContext`), so the content
+grows after the landing. With the pin kept the next measure took the view back to the end, and the
+record went up by what had been left below it, under its section's head stuck at the top: measured
+first on an iPhone held sideways for a press on a count of failed calls (#s1054), then in headless
+Chrome for a link to a record, the Tasks pane's jump and the Agents pane's jump (#s1070). So the app
+shell's `jumpToRecord` drops the pin for those, as it does for a search's or a filter's step and the
+move to the top. A turn step keeps it only at the true end (`pin: "acquire"`, #s502). A click on a
+turn and the preview's jump to an artifact still keep it within the slack, and the second move of a
+link to a record nested in another (`landOnHash`'s `revealElement`, no pin of its own) takes it
+again at the true end, where a press on a failure count passes `pin: "drop"`; no case has shown
+those wrong. `app_shell_a_{failed_call,link,task_jump}_landed_near_the_end_stays_below_its_head`,
+`…_an_agent_jump_…` and the phone-sideways failed-call and link cases hold it: a first page measures
+the session, and a second, in a browser of its own, is sized so the landing ends 40px short of the end.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is
