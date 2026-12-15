@@ -8244,6 +8244,16 @@ fn scenario_tool_filter_hides_and_lands(
             || before.as_str().unwrap_or("").contains(":closed:"),
         "before filtering the Read row is a closed fold (or inside one): {before}"
     );
+    // The classic page's folds on the Read's chain, the activity row and the tool itself, for the
+    // reload step below.
+    let classic_folds = "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); if (!f) return 'absent'; var row = f; while (row.parentElement && row.parentElement.closest('.fold')) row = row.parentElement.closest('.fold'); return 'row:' + (row.dataset.open === '1' ? 'open' : 'closed') + ' tool:' + (f.dataset.open === '1' ? 'open' : 'closed'); })()";
+    let folds_before = eval(tab, classic_folds);
+    if surface == Surface::Classic {
+        assert_eq!(
+            folds_before, "row:closed tool:closed",
+            "before filtering the Read's activity row and the Read are both shut"
+        );
+    }
     assert!(
         eval(tab, bash_visible).as_i64().unwrap_or(0) >= 1,
         "Bash rows are visible before filtering"
@@ -8287,6 +8297,63 @@ fn scenario_tool_filter_hides_and_lands(
         after.as_str().unwrap_or("").contains(":closed:"),
         "the Read fold is back to closed, as it was: {after}"
     );
+    // #s1075 review: what the filter opened stays shut after a reload. The filter's landing goes
+    // through `goToId`, which keeps the chain it opens in the reader's fold overrides (`userFolds`)
+    // so a live update cannot shut it over a link's landing, and the view saves those overrides.
+    // Clearing the filter put the folds back and left the overrides, so the reload opened the
+    // Read's activity row again. Classic only: the app shell's filter hides nothing since #133, its
+    // case went with it, and its clear puts back its whole folds map.
+    if surface == Surface::Classic {
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "clearing the filter shuts the Read's activity row again"
+        );
+        eval(tab, "location.reload(); 'ok'");
+        std::thread::sleep(Duration::from_millis(1500));
+        until(
+            tab,
+            &format!("{classic_folds} !== 'absent'"),
+            "the page to come back after the reload",
+            Duration::from_secs(30),
+            classic_folds,
+        );
+        jump_to_end(tab, surface);
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "after a reload the folds the filter opened are shut, as they were before it"
+        );
+        // A reload ends a filter too, so one made while filtered saves the overrides the filter
+        // found, and the page comes back with the row shut.
+        assert_eq!(eval(tab, select), "selected", "the Read filter again");
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            "row:open tool:open",
+            "the filter opens the Read's chain again"
+        );
+        eval(tab, "location.reload(); 'ok'");
+        std::thread::sleep(Duration::from_millis(1500));
+        until(
+            tab,
+            &format!("{classic_folds} !== 'absent'"),
+            "the page to come back after a reload while filtered",
+            Duration::from_secs(30),
+            classic_folds,
+        );
+        jump_to_end(tab, surface);
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "after a reload made while filtered the folds the filter opened are shut"
+        );
+    }
 }
 
 #[test]
@@ -32576,8 +32643,10 @@ fn land_the_last_sections_call(
 /// in two (`revealElement`), which is not this case: from a reader at the end the first move drops
 /// the pin, so the second can take it back only at the true end (`a_link_landed_at_the_end_of_a_live_session_…`).
 ///
-/// #s1075: the preview pane's jump to where an artifact was published kept the pin the same way,
-/// on a section holding one `Artifact` call.
+/// #s1075: the preview pane's jump to where an artifact was published, on a section holding one
+/// `Artifact` call, is held here too. It is coverage, not a red case: it passes on the code before
+/// #s1075. Where the artifact jump's kept pin did show is the true end of a live session
+/// (`app_shell_an_artifact_jump_landed_at_the_end_of_a_live_session_stays`).
 fn scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
     name: &str,
     phone: bool,
@@ -32849,6 +32918,8 @@ fn record_place(tab: &headless_chrome::Tab, id: &str) -> serde_json::Value {
 /// an artifact did not (measured with a turn of 246px: the page still following, the view at the
 /// new end, the Artifact call carried from 376px to 104px). So the record ends at or below its
 /// landing line, no lower than it landed, and the view more than the slack short of the end.
+/// The task and agent cases are coverage: they pass on the code before #s1075, since #s1070's
+/// `"drop"` already held them. The artifact case is the one that was red.
 fn scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
     name: &str,
     jump: NearEndJump,
@@ -33194,18 +33265,21 @@ fn scenario_a_turn_click_at_the_end_of_a_live_session(
          ({card:?})"
     );
     harness::pause("the reader rests", Duration::from_secs(1));
+    // Turn `before`'s own header, a second later and after the session writes on: `resting`'s
+    // `card` is whichever turn is at the top, which says nothing of the landed turn.
     let rested = resting(tab, surface);
+    let card_rested = turn_header_top(tab, surface, i64::from(before));
     grow_by_a_turn(tab, surface, fx, 0);
     let after = resting(tab, surface);
     let card_after = turn_header_top(tab, surface, i64::from(before));
     assert!(
         card.is_some()
+            && card == card_rested
             && card == card_after
-            && rested["card"] == landed["card"]
             && after["gap"].as_i64().is_some_and(|g| g > 80),
         "turn {before} stays where the click landed it, a second later and as the session writes \
          on below it, and the view does not follow the turn ({surface:?}): landed {landed} \
-         ({card:?}), rested {rested}, after {after} ({card_after:?})"
+         ({card:?}), rested {rested} ({card_rested:?}), after {after} ({card_after:?})"
     );
 
     // The bar at the end names the last turn, now one more; its landing is the true end. That
