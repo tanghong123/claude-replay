@@ -2762,8 +2762,11 @@ mod tests {
             ["s5", "s12"],
             "beside a background job, the refused create takes a later create record"
         );
+        // The `;` stands apart: the word reader does not split on it, so `s5;` would name no task,
+        // the done's own record would fill the create's slot, and this half would pass however the
+        // line were read.
         assert_eq!(
-            rows("taskq done s5; taskq create --subject x > /dev/null"),
+            rows("taskq done s5 ; taskq create --subject x > /dev/null"),
             ["s5"],
             "with no background job on the line, it takes nothing"
         );
