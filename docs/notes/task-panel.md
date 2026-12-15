@@ -150,15 +150,16 @@ claim the session released out of sight (a script's `taskq release`) showed in p
 - **When it is taken** (`tasks::status_from_shared`). A shared copy is only as fresh as its last
   fetch, so taking it outright would undo a `done` the transcript heard, viewed on a machine that
   has not fetched it. The fold keeps when the transcript last heard of each task
-  (`TaskList::heard`, `TaskOp::TaskqSeen`, FOLD_VERSION 140): a heard record's own time (taskq's
-  clock, which `updated_at` carries for the same change), or the call line of a state verb whose
-  command gave the status, where its record was lost; a record the journal fallback placed counts
-  at its own time. The queue's status is taken where its `updated_at` is at or after that time,
-  and where the subjects agree. A row with no such time, or no subject (a stub a lost
+  (`TaskList::heard`, `TaskOp::TaskqSeen`, which moved `FOLD_VERSION`): a heard record's own time
+  (taskq's clock, which `updated_at` carries for the same change), or the call line of a state
+  verb whose command gave the status, where its record was lost; a record the journal fallback
+  placed counts at its own time. The queue's status is taken where its `updated_at` is at or after
+  that time, and where the subjects agree. A row with no such time, or no subject (a stub a lost
   `cd ../x && taskq done s8 > /dev/null` can leave, from another repository's queue), takes
   nothing; `enrich_from_queue` lets a stub match a repository task on its id. Only the status is
   taken, never a row. A cancelled task reads as pending, as its heard record does
-  (`TaskStatus::parse`).
+  (`TaskStatus::parse`). `--dump` and `--dump --json` carry no task panel; the TUI and the pages
+  do.
 - **Cost.** 0.25 s and 11 MB for this repository's 1,076 tasks (taskq 0.83.11, 2026-12-15). What
   a read found is kept for ten minutes (`KEEP`) by the queue (its repository root), so every
   transcript of one queue shares it: at most one read per queue per ten minutes in a process (the
@@ -168,6 +169,9 @@ claim the session released out of sight (a script's `taskq release`) showed in p
   those ten minutes; what the transcript hears shows at once.
 - **Limits.** `taskq list` has no filter by id, so a read is the whole listing; asking taskq for
   one would be a contract change for its owner. A command that taskq refused still gives its
-  status (as before) and, at its call's time, outranks an older listing. The case:
+  status (as before) and, at its call's time, outranks an older listing. A task renamed out of
+  the transcript's sight no longer agrees with its row, which then takes no status from the
+  queue. Every record moves `updated_at` to its own `ts`, a `log` too (checked on taskq 0.83.11),
+  so a log the transcript heard after a release it did not counts the release. The case:
   `a_shared_row_takes_the_queue_s_status_where_the_queue_changed_it_after_the_transcript`
   (`taskq_journal.rs`).

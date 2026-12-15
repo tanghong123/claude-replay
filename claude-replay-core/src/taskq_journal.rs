@@ -287,17 +287,19 @@ pub fn within(rec: &Value, span: (Option<f64>, Option<f64>)) -> bool {
 
 /// What a shared queue's listing gives a row (#s1068): the fields
 /// [`status_from_shared`](crate::engine::tasks::status_from_shared) reads, and nothing else of
-/// the 11 MB `taskq list` prints for this repository.
+/// the 11 MB `taskq list` prints for this repository. Each field is read as any JSON value and
+/// kept only when it is a string, so a task whose field is `null` or a number gives no row and
+/// costs the others nothing.
 #[derive(serde::Deserialize)]
 struct Listed {
     #[serde(default)]
-    id: String,
+    id: Value,
     #[serde(default)]
-    subject: String,
+    subject: Value,
     #[serde(default)]
-    status: String,
+    status: Value,
     #[serde(default)]
-    updated_at: String,
+    updated_at: Value,
 }
 
 /// What one read of a shared queue's listing found, and when.
@@ -354,13 +356,16 @@ fn shared_tasks_kept(
         Some(listed) => Arc::new(crate::engine::tasks::TaskList {
             items: listed
                 .into_iter()
-                .filter(|t| crate::engine::tasks::is_shared_id(&t.id))
-                .map(|t| crate::engine::tasks::TaskItem {
-                    id: t.id,
-                    subject: t.subject,
-                    status: crate::engine::tasks::TaskStatus::parse(&t.status),
-                    updated: t.updated_at,
-                    ..Default::default()
+                .filter_map(|t| {
+                    let text = |v: &Value| v.as_str().map(str::to_string);
+                    let id = text(&t.id).filter(|id| crate::engine::tasks::is_shared_id(id))?;
+                    Some(crate::engine::tasks::TaskItem {
+                        id,
+                        subject: text(&t.subject)?,
+                        status: crate::engine::tasks::TaskStatus::parse(t.status.as_str()?),
+                        updated: text(&t.updated_at)?,
+                        ..Default::default()
+                    })
                 })
                 .collect(),
             ..Default::default()
@@ -1046,17 +1051,31 @@ mod tests {
                 task("s7", "Seven", "in_progress", &at(0, 3)),
                 task("s9", "Other", "completed", &at(50, 0)),
                 task("s10", "Ten", "pending", &at(50, 0)),
+                task("s11", "Eleven", "completed", &at(50, 0)),
             ])
             .to_string(),
+        )
+        .unwrap();
+        // The journal holds one record, which a third session's lost `claim --next` made.
+        let (next, history) = (format!("{sid}-next"), base.join("history.ndjson"));
+        std::fs::write(
+            &history,
+            serde_json::json!({"rid": "r-n1", "ts": at(45, 1), "op": "claim", "task": "s11",
+                "subject": "Eleven", "tier": "shared", "changes": {"status": {"to": "in_progress"}},
+                "session": {"id": next}})
+            .to_string()
+                + "\n",
         )
         .unwrap();
         let taskq = base.join("taskq");
         std::fs::write(
             &taskq,
             format!(
-                "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; cat '{}' ;; esac\n",
+                "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; cat '{}' ;; \
+                 'history --shared') cat '{}' ;; esac\n",
                 count.display(),
-                listing.display()
+                listing.display(),
+                history.display()
             ),
         )
         .unwrap();
@@ -1129,6 +1148,31 @@ mod tests {
         std::fs::write(&other, lines.join("\n") + "\n").unwrap();
         assert_eq!(rows(&other, Some(&taskq))[0], "s5 Five Completed");
         assert_eq!(reads(), 1, "one read for every transcript of a queue");
+        // A record the journal placed in a lost call counts as heard at its own time: the claim
+        // the call named no task for, closed later out of the transcript's sight.
+        let n = Lines {
+            sid: &next,
+            cwd: &repo,
+            side: false,
+        };
+        let lost_next = base.join(format!("{next}.jsonl"));
+        std::fs::write(
+            &lost_next,
+            [
+                n.user(&at(44, 0), "take the next one"),
+                n.call(
+                    Some(&at(45, 0)),
+                    "n1",
+                    "taskq claim --next --shared > /dev/null",
+                    false,
+                ),
+                n.result(Some(&at(45, 2)), "n1", ""),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        assert_eq!(rows(&lost_next, Some(&taskq)), ["s11 Eleven Completed"]);
         assert_eq!(
             rows(&transcript, None)[0],
             "s5 Five InProgress",
@@ -1168,7 +1212,7 @@ mod tests {
         );
         std::fs::write(
             &listing,
-            r#"[{"id": "s5", "subject": "Five", "status": "completed", "updated_at": "2026-12-14T10:30:00Z"}, {"id": "u3", "subject": "Mine", "status": "pending"}]"#,
+            r#"[{"id": "s5", "subject": "Five", "status": "completed", "updated_at": "2026-12-14T10:30:00Z"}, {"id": "u3", "subject": "Mine", "status": "pending"}, {"id": "s6", "subject": null, "status": "completed", "updated_at": "2026-12-14T10:30:00Z"}, {"id": 7, "updated_at": 5}]"#,
         )
         .unwrap();
         let taskq = base.join("taskq");
@@ -1206,7 +1250,11 @@ mod tests {
                 .unwrap_or_default()
         };
         let five = ["s5 Completed 2026-12-14T10:30:00Z"];
-        assert_eq!(ids(hour, &repo), five, "a shared queue's tasks alone");
+        assert_eq!(
+            ids(hour, &repo),
+            five,
+            "a shared queue's tasks alone, and a task whose field is not a string gives no row"
+        );
         assert_eq!(reads(), 1);
         assert_eq!(ids(hour, &repo.join(".git").join("x")), five);
         assert_eq!(
