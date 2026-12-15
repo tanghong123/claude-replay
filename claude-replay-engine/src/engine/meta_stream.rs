@@ -654,10 +654,18 @@ pub const COMPACT_AFTER: usize = 256;
 /// branch's own builds wrote, marks no call background and starts a Codex item's call at its
 /// line, so its lost calls place fewer journal records.
 ///
-/// v140: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
-/// (`TaskList::cut_heard`), which a kept journal read is set against. A v139 fold counts none, so
+/// v140: #s1076 — a lost `taskq` call runs in the background when its job ends with a lone `&`
+/// (`& disown` after it, a group or a loop sent there whole), or when the adapter says the
+/// client moved it there (`TaskqMoved`: Claude Code's `backgroundTaskId`, the Qoder CLI's `kind`
+/// "backgrounded"); and a lost call keeps how many of its creates went unheard (`creates`). A
+/// v139 fold read only the line's last `&` and Claude Code's text, so it marks some calls
+/// background that are not (`taskq done s5 & sleep 1`, a foreground `taskq` before a job sent
+/// there) and misses others (`… & disown`, a moved command), and keeps no count of creates.
+///
+/// v141: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
+/// (`TaskList::cut_heard`), which a kept journal read is set against. A v140 fold counts none, so
 /// its kept read stands until it expires.
-pub const FOLD_VERSION: u16 = 140;
+pub const FOLD_VERSION: u16 = 141;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
