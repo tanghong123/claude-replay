@@ -5127,10 +5127,14 @@ function letGoOfTheTurn() {
  *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end,
  *  and a press on a count of failed calls (#s1054, `landOnFailure`): from a reader at the end, a
  *  call landed within the hold slack of it (80px) kept the pin, and the next measure took the view
- *  back to the end, the call under its section's head stuck at the top. */
+ *  back to the end, the call under its section's head stuck at the top. So do a link to a record
+ *  (`landOnHash`), the Tasks pane's jump and the Agents pane's jump (#s1070): each opens the row it
+ *  lands (`revealNavigationContext`), and each was taken back to the end the same way. The list is
+ *  written in the call, not held in a constant of the view's: a const below a function the mount
+ *  may call first is in its temporal dead zone. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" || reveal === "failure" ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, ["search", "filter", "top", "failure", "hash", "task", "agent"].includes(reveal) ? "drop" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }

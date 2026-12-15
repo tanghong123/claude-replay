@@ -7,6 +7,7 @@
 //! `TranscriptAdapter`-seam pattern as `subagent_source`. Codex has no independent side store;
 //! its task panel is reconstructed from transcript snapshots.
 
+use crate::model::EpochSeconds;
 use serde::{Deserialize, Serialize};
 
 /// A task's lifecycle state. Unknown strings map to [`TaskStatus::Pending`].
@@ -109,18 +110,47 @@ pub struct TaskLogEntry {
 pub struct TaskList {
     pub items: Vec<TaskItem>,
     /// The `taskq` calls whose results came back without a record for every mutation they
-    /// ran, by call id, in the order their results came (#s1053): piped or redirected away,
-    /// run in the background, or cut short in a chain. The queue's journal still holds those
-    /// records, and the panel side reads it for a session that has any (#s1051). Not drawn.
+    /// ran, in the order their results came (#s1053): piped or redirected away, run in the
+    /// background, or cut short in a chain. The queue's journal still holds those records, and
+    /// the panel side reads it for a session that has any, placing each record in the call that
+    /// made it (#s1051). Not drawn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unheard: Vec<String>,
+    pub unheard: Vec<LostCall>,
+}
+
+/// A `taskq` call whose records the transcript lost (#s1053), with what it still expected and
+/// when it ran (#s1051), so a journal record can be placed in the call that made it
+/// ([`recover_from_journal`](crate::engine::taskq::recover_from_journal)).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LostCall {
+    /// The call's id.
+    pub id: String,
+    /// The tasks it named whose records did not come back, by number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<String>,
+    /// How many of its creates and id-less mutations did not come back.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub anon: u32,
+    /// When it was called, and when its result came: the times of their transcript lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called: Option<EpochSeconds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<EpochSeconds>,
+    /// It ran in the background (#s1051 round 4): its result came back at once, and its records
+    /// were made after, when the command finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 impl TaskList {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
-    fn sort(&mut self) {
+    /// The ids of the [`unheard`](Self::unheard) calls, in order.
+    pub fn unheard_ids(&self) -> Vec<&str> {
+        self.unheard.iter().map(|c| c.id.as_str()).collect()
+    }
+    pub(crate) fn sort(&mut self) {
         // An id may carry a queue prefix — `q27` for the taskq repo queue, `u12` for its
         // user tier, bare for the harness's own tools — so split it and sort by (prefix,
         // NUMBER). Sorting the whole string instead would file `q10` between `q1` and `q2`,
@@ -212,13 +242,20 @@ pub enum TaskOp {
     /// What a `taskq` call expects to hear back in its result (#s1053): a record for each task
     /// it names (`tasks`, by number), and `anon` more for its creates and id-less calls, whose
     /// task only the record names. Emitted at the CALL by
-    /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops).
+    /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops); `at` is the call line's
+    /// time, which the accumulator stamps ([`TaskOp::at`], #s1051), or the command's start where
+    /// the adapter knows it. `background`: the command line sends its `taskq` call to the
+    /// background with a trailing `&` (#s1051 round 4).
     TaskqExpect {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "is_zero_u32")]
         anon: u32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<EpochSeconds>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
     /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
     /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
@@ -231,8 +268,50 @@ pub enum TaskOp {
     /// The call's result came back short of what it expected (#s1053): its records were piped
     /// or redirected away, it ran in the background, or a chain stopped. Recorded by
     /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
-    /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`].
-    TaskqUnheard { tool_use_id: String },
+    /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`]; `at` is
+    /// the result line's time (#s1051). `background`: the result says the command went on in the
+    /// background, so its records come after it (#s1051 round 4).
+    TaskqUnheard {
+        tool_use_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<EpochSeconds>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
+    },
+}
+
+impl TaskOp {
+    /// This op stamped with the time of the transcript line it came on, when it is a `taskq`
+    /// call's op that keeps one and has none yet (#s1051); `None` for any other op. Stamped
+    /// before it is applied, so the op the fold records carries the time and a replay of the log
+    /// places a journal record as the fold did.
+    pub fn at(&self, ts: Option<EpochSeconds>) -> Option<TaskOp> {
+        match self {
+            TaskOp::TaskqExpect {
+                tool_use_id,
+                anon,
+                tasks,
+                at: None,
+                background,
+            } => Some(TaskOp::TaskqExpect {
+                tool_use_id: tool_use_id.clone(),
+                anon: *anon,
+                tasks: tasks.clone(),
+                at: ts,
+                background: *background,
+            }),
+            TaskOp::TaskqUnheard {
+                tool_use_id,
+                at: None,
+                background,
+            } => Some(TaskOp::TaskqUnheard {
+                tool_use_id: tool_use_id.clone(),
+                at: ts,
+                background: *background,
+            }),
+            _ => None,
+        }
+    }
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -247,18 +326,27 @@ struct Expecting {
     anon: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tasks: Vec<String>,
+    /// When it was called (#s1051).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    called: Option<EpochSeconds>,
+    /// Its command line sent it to the background (#s1051 round 4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    background: bool,
 }
 
-/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
-/// cuts with `…` at 120 characters (a subject, an active form), or 8192 for a description,
-/// counting characters, and a cut copy never replaces the whole text a command gave. Only those
-/// two lengths count, so a real edit that happens to end in an ellipsis still lands.
+/// What is left of a text a `taskq` record cut, without its ellipsis, or `None` for a text no
+/// record cut (#s1053, #s1058): taskq ends a text it cuts with `…` at 120 characters (a subject,
+/// an active form), or 8192 for a description, counting characters. Only those two lengths
+/// count, so a real text that happens to end in an ellipsis is never taken for a cut one.
+pub fn cut_head(text: &str) -> Option<&str> {
+    text.strip_suffix('…')
+        .filter(|head| matches!(head.chars().count(), 119 | 8191))
+}
+
+/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): a cut copy never
+/// replaces the whole text a command gave.
 fn cut_of(new: &str, old: &str) -> bool {
-    new.strip_suffix('…').is_some_and(|head| {
-        matches!(head.chars().count(), 119 | 8191)
-            && old.len() > head.len()
-            && old.starts_with(head)
-    })
+    cut_head(new).is_some_and(|head| old.len() > head.len() && old.starts_with(head))
 }
 
 /// One entry of a [`TaskOp::Snapshot`] — the neutral shape a `TodoWrite` item maps onto.
@@ -466,6 +554,8 @@ impl TaskFold {
                 tool_use_id,
                 anon,
                 tasks,
+                at,
+                background,
             } => {
                 self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
                 if *anon > 0 || !tasks.is_empty() {
@@ -473,6 +563,8 @@ impl TaskFold {
                         tool_use_id: tool_use_id.clone(),
                         anon: *anon,
                         tasks: tasks.clone(),
+                        called: *at,
+                        background: *background,
                     });
                 }
             }
@@ -499,10 +591,27 @@ impl TaskFold {
                     self.expecting.remove(pos);
                 }
             }
-            TaskOp::TaskqUnheard { tool_use_id } => {
-                self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
-                if !self.list.unheard.contains(tool_use_id) {
-                    self.list.unheard.push(tool_use_id.clone());
+            // The call keeps what it still expected and when it ran, so the panel side can place
+            // a journal record in it (#s1051).
+            TaskOp::TaskqUnheard {
+                tool_use_id,
+                at,
+                background,
+            } => {
+                let pos = self
+                    .expecting
+                    .iter()
+                    .position(|e| &e.tool_use_id == tool_use_id);
+                let e = pos.map(|p| self.expecting.remove(p)).unwrap_or_default();
+                if !self.list.unheard.iter().any(|c| &c.id == tool_use_id) {
+                    self.list.unheard.push(LostCall {
+                        id: tool_use_id.clone(),
+                        tasks: e.tasks,
+                        anon: e.anon,
+                        called: e.called,
+                        returned: *at,
+                        background: e.background || *background,
+                    });
                 }
             }
         }
@@ -531,12 +640,21 @@ impl TaskFold {
     /// transcript data rather than in an op — without it a replay of the log strands every
     /// create in `pending` and rebuilds an empty list.
     pub fn on_tool_result(&mut self, tool_use_id: &str, text: &str) {
+        self.on_tool_result_at(tool_use_id, text, None);
+    }
+
+    /// [`on_tool_result`](Self::on_tool_result), with the time of the result's transcript line,
+    /// which a `taskq` call that lost its records keeps (#s1051).
+    pub fn on_tool_result_at(&mut self, tool_use_id: &str, text: &str, at: Option<EpochSeconds>) {
         // A `taskq` call still expecting records when its result arrives has lost them
         // (#s1053): its own records came as ops ahead of this result, and answered for what
         // they could.
         if self.expecting.iter().any(|e| e.tool_use_id == tool_use_id) {
             self.apply(&TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.to_string(),
+                at,
+                // Claude Code's result for a Bash call run with `run_in_background`.
+                background: text.contains("Command running in background with ID:"),
             });
         }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {
@@ -676,7 +794,8 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
 /// none, and a record piped or redirected away never reached the transcript. Then the fold has
 /// only the COMMAND, and a description built in a shell variable, a heredoc or `$(cat …)` was
 /// consumed by the shell before taskq ran. There is nothing to recover from the transcript in
-/// that case; the queue's file has it, where this machine holds the queue.
+/// that case; the queue's file has it, where this machine holds the queue, and the journals have
+/// a lost record's (`recover_from_journal`, #s1051).
 ///
 /// Deliberately NOT [`merged`]'s "disk wins, and disk may add". That contract fits a
 /// SESSION-scoped store (`~/.claude/tasks/<session-id>/`), where every file belongs to the
@@ -1092,7 +1211,8 @@ mod tests {
 
     /// #s1053 round 3: the calls whose `taskq` records were lost are the op-log's alone (no task
     /// file names them), so a session with native task files keeps them through the merge. The
-    /// panel side (#s1051) reads them from what `merged` returns.
+    /// panel side (#s1051) reads them from what `merged` returns, each with what it still
+    /// expected and the times of its call and its result, which place a journal record in it.
     #[test]
     fn merged_keeps_the_calls_whose_records_were_lost() {
         let mut f = TaskFold::default();
@@ -1100,9 +1220,19 @@ mod tests {
             tool_use_id: "c1".into(),
             anon: 0,
             tasks: vec!["5".into()],
+            at: Some(10.0),
+            background: false,
         });
-        f.on_tool_result("c1", "");
-        assert_eq!(f.snapshot().unheard, ["c1"]);
+        f.on_tool_result_at("c1", "", Some(12.5));
+        let lost = LostCall {
+            id: "c1".into(),
+            tasks: vec!["5".into()],
+            anon: 0,
+            called: Some(10.0),
+            returned: Some(12.5),
+            background: false,
+        };
+        assert_eq!(f.snapshot().unheard, vec![lost.clone()]);
         let disk = TaskList {
             items: vec![TaskItem {
                 id: "3".into(),
@@ -1111,8 +1241,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(merged(f.snapshot(), Some(disk)).unheard, ["c1"]);
-        assert_eq!(merged(f.snapshot(), None).unheard, ["c1"]);
+        assert_eq!(merged(f.snapshot(), Some(disk)).unheard, vec![lost.clone()]);
+        assert_eq!(merged(f.snapshot(), None).unheard, vec![lost]);
     }
 
     /// #125: an UPDATE for a task this transcript never created yields a stub whose
