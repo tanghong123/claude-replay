@@ -33,8 +33,9 @@ build box runs the binaries at once and a shared one moves a case off its own (#
 gave the cases that shared one ports from 9401 up, and native mode's from 19849 up):
 `no_two_cases_ask_for_the_same_monitor_port` finds every function that takes a port by a `u16`
 or `(u16, u16)` parameter and follows each call's port to a number, through its `let`s and
-tables, what the function was given and a struct's `port:` field, and fails on a number two cases reach and on
-a port it cannot follow (a struct field in shorthand, `{ port }`, it does not read). Write the
+tables, what the function was given and a struct's `port:` field, and fails on a number two
+cases reach and on a port it cannot follow (a struct field in shorthand, `{ port }`, it does
+not read). Write the
 number in the case, or in a helper only one case calls: a helper that picks among several by an
 `if` reads as giving each to all its callers; a restart under an open page is `Monitor::respawn`,
 which brings the same monitor, its environment and arguments, back on the port the page is on, or

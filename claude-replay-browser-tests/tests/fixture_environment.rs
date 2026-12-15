@@ -871,8 +871,12 @@ impl Suite<'_> {
                     .binding(file, Some(k), &c[1], s, depth)
                     .into_iter()
                     .map(|r| match r {
-                        Res::Number(n, line) => Res::Number(n + offset, line),
+                        // A 0 is no port, plus anything.
+                        Res::Number(n, line) if n != 0 => Res::Number(n + offset, line),
                         Res::Forward(from, o) => Res::Forward(from, o + offset),
+                        // A field read where its struct is written, or a run-time port, has no
+                        // number to add `+ k` to: the port it gives is no other's to count.
+                        Res::NoKey if offset != 0 => Res::Unread(expr.to_string(), lines[s]),
                         other => other,
                     })
                     .collect();
@@ -890,14 +894,20 @@ impl Suite<'_> {
         unread()
     }
 
-    /// The value of each arm of the `if` or `match` at `code[s..e]`.
+    /// The value of each arm of the `if` or `match` at `code[s..e]`, or none when the expression
+    /// does not end with its last arm's `}`: one cut short (`if a { 1 } else if let Some(p)`) or
+    /// one that goes on (`if a { 1 } else { 2 } + 3200`).
     fn arms(&self, file: usize, s: usize, e: usize) -> Vec<(usize, usize)> {
         let text = &self.code[file].0;
         let b = text.as_bytes();
         let matching = text[s..e].starts_with("match");
         let mut out = Vec::new();
+        let mut last = None;
         let mut i = s;
         while i < e {
+            if b[i] == b'{' {
+                last = Some(close_of(b, i));
+            }
             match b[i] {
                 b'(' | b'[' => i = close_of(b, i),
                 b'{' if matching => {
@@ -923,6 +933,9 @@ impl Suite<'_> {
                 _ => {}
             }
             i += 1;
+        }
+        if last.map(|close| close + 1) != Some(e) {
+            return Vec::new();
         }
         out
     }
@@ -1031,13 +1044,13 @@ fn reach(
 /// The port scan (#s1074): every port the cases ask for a monitor on, read from their code. A
 /// function takes a port when a parameter is a `u16` or a `(u16, u16)`, so a new helper needs no
 /// entry here. Each port argument of a call to one is followed to what it is: a number (or every
-/// arm of an `if` or a `match`, each followed in turn); a name the function around the call bound
-/// before it, by the nearest `let` or `for` over a table, else a port that function was itself
-/// given (passed on, with any `+ k`); a field of a struct it destructured, which is read where the
-/// struct is written (`port: 3347`, followed the same way); or a port chosen at run time, as the
-/// whole argument (`….port`, `kernel_port(…)`). Anything else, a missing argument too, is
-/// reported unread. One form is not
-/// followed: a struct's port field written in shorthand (`Sheet { port }`). A number counts against
+/// arm of an `if` or a `match` that ends with its last arm, each followed in turn); a name the
+/// function around the call bound before it, by the nearest `let` or `for` over a table, else a
+/// port that function was itself given (passed on, with any `+ k`); a field of a struct it
+/// destructured, which is read where the struct is written (`port: 3347`, followed the same way);
+/// or a port chosen at run time, as the whole argument (`….port`, `kernel_port(…)`). Anything
+/// else, a missing argument and a `+ k` on a field or a run-time port too, is reported unread.
+/// One form is not followed: a struct's port field written in shorthand (`Sheet { port }`). A number counts against
 /// the cases that reach where it is written: the case it sits in, or every case that calls the
 /// helper it sits in. `files` are a test file's name, under `tests/`, and its text; the harness's
 /// are under `harness/`.
@@ -1419,6 +1432,14 @@ fn widened(port: u16) {
     let port = if wide() { port } else { port + 2 };
     open(Surface::AppShell, &fx("widened"), port);
 }
+fn fixed(port: u16) {
+    let port = 64054;
+    open(Surface::AppShell, &fx("fixed"), port);
+}
+fn sheet_next(case: Sheet) {
+    let Sheet { name, port } = case;
+    open(Surface::AppShell, &fx(name), port + 1);
+}
 #[test]
 fn case_a() {
     let page = open(Surface::AppShell, &fx("a"), 64001);
@@ -1496,8 +1517,14 @@ fn case_k() {
     let port = if a() == b() { 64048 } else if c() != d() { 64049 } else { 64050 };
     open(Surface::AppShell, &fx("k"), port);
     open(Surface::AppShell, &fx("k"), pick(m.port) + 64051);
+    fixed(64055);
+    let port = if classic() { 0 } else { 64056 };
+    open(Surface::AppShell, &fx("k"), port + 1);
+    let port = if wide() { 64058 } else { 64059 } + 1;
+    open(Surface::AppShell, &fx("k"), port);
     sheet(Sheet { name: "k", port: if phone() == true { 64014 } else { 64015 } });
     sheet(Sheet { name: "k", port: if a | b { 64052 } else { 64053 } });
+    sheet(Sheet { name: "k", port: if a() { 64060 } else if let Some(p) = q { p } else { 64061 } });
 }
 "#;
     let other = r#"
@@ -1555,6 +1582,10 @@ fn case_j() {
         (64048, vec![at("case_k", "64048")]),
         (64049, vec![at("case_k", "64048")]),
         (64050, vec![at("case_k", "64048")]),
+        // A parameter set to a number of the helper's own; and a 0 arm plus `+ 1` is still none.
+        (64054, vec![at("case_k", "let port = 64054")]),
+        (64055, vec![at("case_k", "64055")]),
+        (64057, vec![at("case_k", "64056")]),
     ]
     .into_iter()
     .map(|(port, at)| (port, at.into_iter().collect()))
@@ -1564,12 +1595,15 @@ fn case_j() {
     assert_eq!(
         scan.unread,
         vec![
+            unread("&fx(name), port + 1", "open(… port + 1 …)"),
             unread("choose()", "open(… choose() …)"),
             unread("pick() }", "open(… pick() …)"),
             unread("&fx(\"h\"));", "open(…) has no argument 2"),
             unread("pick(m.port)", "open(… pick(m.port) + 64051 …)"),
+            unread("64058", "open(… if wide() { 64058 } else { 64059 } + 1 …)",),
             unread("port: pick()", "port … pick()"),
             unread("if a | b", "port … if a"),
+            unread("64060", "port … if a() { 64060 } else if let Some(p)"),
         ]
     );
     assert!(scan.takes_a_port.contains("port_is_free"));
