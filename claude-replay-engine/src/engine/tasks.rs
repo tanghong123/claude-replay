@@ -116,6 +116,15 @@ pub struct TaskList {
     /// made it (#s1051). Not drawn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unheard: Vec<LostCall>,
+    /// When the transcript last heard of each `taskq` task, by its row id (#s1068): the latest
+    /// record a result printed for it, at the record's own time (taskq's clock, which the queue's
+    /// `updated_at` for the same change carries), or the call whose command gave its status
+    /// where the record was lost, at the call's time. The panel side sets it against the shared
+    /// queue's `updated_at` ([`status_from_shared`]), so a queue's copy that has not caught up
+    /// with what the transcript heard (a machine that has not fetched) never replaces it. Not
+    /// drawn.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub heard: std::collections::BTreeMap<String, EpochSeconds>,
 }
 
 /// A `taskq` call whose records the transcript lost (#s1053), with what it still expected and
@@ -278,6 +287,17 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         background: bool,
     },
+    /// The transcript heard of the `taskq` task `task_id` at `at` (#s1068): a record a result
+    /// printed, at the record's own time ([`taskq_ops`](crate::engine::taskq::taskq_ops)), or a
+    /// state verb's command, which gives the task's status whether or not its record comes back,
+    /// at the call line's time, which the accumulator stamps ([`TaskOp::at`],
+    /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops)). Kept in
+    /// [`TaskList::heard`], the latest per task; with no time it keeps nothing.
+    TaskqSeen {
+        task_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<EpochSeconds>,
+    },
 }
 
 impl TaskOp {
@@ -309,6 +329,10 @@ impl TaskOp {
                 at: ts,
                 background: *background,
             }),
+            TaskOp::TaskqSeen { task_id, at: None } => Some(TaskOp::TaskqSeen {
+                task_id: task_id.clone(),
+                at: ts,
+            }),
             _ => None,
         }
     }
@@ -316,6 +340,19 @@ impl TaskOp {
 
 fn is_zero_u32(n: &u32) -> bool {
     *n == 0
+}
+
+/// Keep `at` as when the transcript heard of `task_id`, unless it heard of it later already
+/// ([`TaskList::heard`], #s1068).
+pub fn heard_at(
+    heard: &mut std::collections::BTreeMap<String, EpochSeconds>,
+    task_id: &str,
+    at: EpochSeconds,
+) {
+    let kept = heard.entry(task_id.to_string()).or_insert(at);
+    if at > *kept {
+        *kept = at;
+    }
 }
 
 /// A `taskq` call whose result has not yet answered for every record it expects (#s1053).
@@ -614,6 +651,11 @@ impl TaskFold {
                     });
                 }
             }
+            TaskOp::TaskqSeen { task_id, at } => {
+                if let Some(at) = *at {
+                    heard_at(&mut self.list.heard, task_id, at);
+                }
+            }
         }
     }
 
@@ -773,8 +815,9 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
     };
     let mut out = disk;
     // The calls whose `taskq` records were lost are the op-log's alone: no task file names
-    // them (#s1053).
+    // them (#s1053). So is when the transcript heard of each task (#s1068).
     out.unheard = oplog.unheard.clone();
+    out.heard = oplog.heard.clone();
     for t in &oplog.items {
         if !out.items.iter().any(|d| d.id == t.id) {
             out.items.push(t.clone());
@@ -873,6 +916,48 @@ pub fn enrich_from_queue(list: &mut TaskList, queue: &TaskList) {
         }
         if item.blocks.is_empty() {
             item.blocks = disk.blocks.clone();
+        }
+    }
+}
+
+/// Whether `id` is a row of a shared `taskq` queue: `s` and the task's number (#s1068).
+pub fn is_shared_id(id: &str) -> bool {
+    id.strip_prefix('s')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Bring a shared-queue row's STATUS up to date from the queue's listing (#s1068), as
+/// [`enrich_from_queue`] does a repository queue's row from its file. The queue is where a task's
+/// current state lives, and a session that moved a task out of the transcript's sight (a
+/// script's `taskq release`, a piped call whose record the journals did not place) left its row
+/// showing what the transcript last heard.
+///
+/// Unlike a repository queue's files, a shared queue on this machine is only as fresh as its last
+/// fetch, so its status is taken only where the queue changed the task at or after the time the
+/// transcript last heard of it ([`TaskList::heard`]): a `done` the transcript heard, viewed on a
+/// machine whose copy still says in progress, stays done. A row with no such time takes nothing.
+/// Only the status is taken, never a row: the queue holds every agent's tasks. And only where
+/// the row's subject agrees with the queue's: a row with no subject (a stub a lost
+/// `cd ../x && taskq done s8 > /dev/null` can leave, from another repository's queue) takes
+/// nothing, where `enrich_from_queue` lets a stub match on its id.
+pub fn status_from_shared(list: &mut TaskList, queue: &TaskList) {
+    let TaskList { items, heard, .. } = list;
+    for item in items.iter_mut() {
+        if !is_shared_id(&item.id) || item.subject.is_empty() {
+            continue;
+        }
+        let Some(&heard) = heard.get(&item.id) else {
+            continue;
+        };
+        let Some(disk) = queue
+            .items
+            .iter()
+            .find(|d| d.id == item.id && same_subject(&item.subject, &d.subject))
+        else {
+            continue;
+        };
+        if crate::engine::time::epoch_secs(&disk.updated).is_some_and(|at| at >= heard) {
+            item.status = disk.status;
         }
     }
 }

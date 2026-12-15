@@ -653,7 +653,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// a Codex command item's call starts its duration before its line. A v138 fold, which only the
 /// branch's own builds wrote, marks no call background and starts a Codex item's call at its
 /// line, so its lost calls place fewer journal records.
-pub const FOLD_VERSION: u16 = 139;
+///
+/// v140: #s1068 — the fold keeps when the transcript last heard of each `taskq` task
+/// (`TaskList::heard`, from `TaskOp::TaskqSeen`: a heard record's own time, or a state verb's
+/// call line), which a shared queue's row sets against the queue's `updated_at` before it takes
+/// the queue's status. A v139 fold keeps no such time, so its shared rows never take one.
+pub const FOLD_VERSION: u16 = 140;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

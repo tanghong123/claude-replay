@@ -26,6 +26,10 @@
 //! queue per load, as the task's design set. Reading takes no lock on the queue and never
 //! fetches.
 //!
+//! A shared queue's listing is read here too ([`shared_tasks`], #s1068), for a session with a
+//! row of that queue: the status the queue holds stands where the queue changed the task after
+//! the transcript last heard of it.
+//!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
 //! nothing they render varies with this machine's queues.
@@ -279,6 +283,95 @@ pub fn within(rec: &Value, span: (Option<f64>, Option<f64>)) -> bool {
         return false;
     };
     span.0.is_none_or(|from| at >= from - 2.0) && span.1.is_none_or(|to| at <= to + 2.0)
+}
+
+/// What a shared queue's listing gives a row (#s1068): the fields
+/// [`status_from_shared`](crate::engine::tasks::status_from_shared) reads, and nothing else of
+/// the 11 MB `taskq list` prints for this repository.
+#[derive(serde::Deserialize)]
+struct Listed {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    updated_at: String,
+}
+
+/// What one read of a shared queue's listing found, and when.
+type KeptListing = HashMap<String, (Instant, Arc<crate::engine::tasks::TaskList>)>;
+
+fn kept_listings() -> &'static Mutex<KeptListing> {
+    static KEPT: OnceLock<Mutex<KeptListing>> = OnceLock::new();
+    KEPT.get_or_init(Default::default)
+}
+
+/// Every task in the shared queue of the repository `folder` lies in (#s1068), as
+/// `taskq list --shared --all --json` prints it, each with its id, subject, status and when the
+/// queue last changed it; `None` when there is none to give. The repository is found from
+/// `folder` (`git_root`), so every transcript of one queue shares a read.
+///
+/// The listing is the queue's current state as this machine last fetched it, never fetched
+/// here and read without a lock: 0.25 s and 11 MB for this repository's 1,076 tasks (taskq
+/// 0.83.11, 2026-12-15), and the monitor builds the task view on every pull, so what a read found
+/// is kept for [`KEEP`], one read per queue. A read that fails, prints nothing or prints what is
+/// not a listing (a repository whose shared queue this machine never accepted, a `taskq` given
+/// up on after five seconds) gives what the last one found, or nothing, and is not tried again
+/// until [`KEEP`] has passed.
+pub fn shared_tasks(
+    taskq: &Path,
+    folder: Option<&Path>,
+) -> Option<Arc<crate::engine::tasks::TaskList>> {
+    shared_tasks_kept(taskq, folder, KEEP)
+}
+
+fn shared_tasks_kept(
+    taskq: &Path,
+    folder: Option<&Path>,
+    keep: Duration,
+) -> Option<Arc<crate::engine::tasks::TaskList>> {
+    let folder = folder?;
+    let repo = crate::engine::taskq::git_root(folder).unwrap_or_else(|| folder.to_path_buf());
+    let key = format!("{}\u{0}{}", taskq.display(), repo.display());
+    let last = kept_listings().lock().unwrap().get(&key).cloned();
+    if let Some((at, tasks)) = &last {
+        if at.elapsed() < keep {
+            return (!tasks.items.is_empty()).then(|| Arc::clone(tasks));
+        }
+    }
+    // The folder joins its flag with `=`, so one whose name starts with `-` is never a flag.
+    let program = taskq.to_string_lossy();
+    let flag = format!("--repo={}", repo.display());
+    let text = crate::probe::run_bounded_env(
+        &[&program, "list", "--shared", "--all", "--json", &flag],
+        &[],
+        LIMIT,
+    );
+    let listed = text.and_then(|t| serde_json::from_str::<Vec<Listed>>(&t).ok());
+    let tasks = match listed {
+        Some(listed) => Arc::new(crate::engine::tasks::TaskList {
+            items: listed
+                .into_iter()
+                .filter(|t| crate::engine::tasks::is_shared_id(&t.id))
+                .map(|t| crate::engine::tasks::TaskItem {
+                    id: t.id,
+                    subject: t.subject,
+                    status: crate::engine::tasks::TaskStatus::parse(&t.status),
+                    updated: t.updated_at,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        None => last.map(|(_, tasks)| tasks).unwrap_or_default(),
+    };
+    kept_listings()
+        .lock()
+        .unwrap()
+        .insert(key, (Instant::now(), Arc::clone(&tasks)));
+    (!tasks.items.is_empty()).then_some(tasks)
 }
 
 #[cfg(test)]
@@ -988,12 +1081,7 @@ mod tests {
                 "task": task, "subject": subject, "tier": "shared",
                 "changes": {"status": {"to": to}}, "session": {"id": sid}});
             [
-                l.call(
-                    Some(&at(m, s)),
-                    id,
-                    &format!("taskq {verb} {task}"),
-                    false,
-                ),
+                l.call(Some(&at(m, s)), id, &format!("taskq {verb} {task}"), false),
                 l.result(
                     Some(&at(m, s + 1)),
                     id,
@@ -1008,12 +1096,7 @@ mod tests {
         lines.extend(heard("c8", 0, 20, "claim", "s8", "Eight", "in_progress"));
         lines.extend(heard("c9", 0, 25, "claim", "s9", "Nine", "in_progress"));
         // The done of s6 piped away: the command says what it did, at 10:40.
-        lines.push(l.call(
-            Some(&at(40, 0)),
-            "c6b",
-            "taskq done s6 > /dev/null",
-            false,
-        ));
+        lines.push(l.call(Some(&at(40, 0)), "c6b", "taskq done s6 > /dev/null", false));
         lines.push(l.result(Some(&at(40, 2)), "c6b", ""));
         lines.push(l.user(&at(59, 0), "thanks"));
         let transcript = base.join(format!("{sid}.jsonl"));
@@ -1066,6 +1149,84 @@ mod tests {
         .unwrap();
         rows(&local, Some(&taskq));
         assert_eq!(reads(), 1, "no shared row, no listing read");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1068: a shared queue's listing is read again only once [`KEEP`] has passed, and a read
+    /// that fails or prints what is not a listing gives what the last one found, so a row never
+    /// loses the status the queue gave it to a queue that stopped answering.
+    #[test]
+    fn a_shared_listing_is_kept_and_a_failed_read_gives_the_last() {
+        let base = std::env::temp_dir().join(format!("tq-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git").join("x")).unwrap();
+        let (listing, count, fail) = (
+            base.join("listing.json"),
+            base.join("count"),
+            base.join("fail"),
+        );
+        std::fs::write(
+            &listing,
+            r#"[{"id": "s5", "subject": "Five", "status": "completed", "updated_at": "2026-12-14T10:30:00Z"}, {"id": "u3", "subject": "Mine", "status": "pending"}]"#,
+        )
+        .unwrap();
+        let taskq = base.join("taskq");
+        std::fs::write(
+            &taskq,
+            format!(
+                "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') echo x >> '{}'; \
+                 [ -f '{}' ] && {{ echo 'not a listing'; exit 1; }}; cat '{}' ;; esac\n",
+                count.display(),
+                fail.display(),
+                listing.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let reads = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let hour = Duration::from_secs(3600);
+        let ids = |keep: Duration, folder: &Path| {
+            shared_tasks_kept(&taskq, Some(folder), keep)
+                .map(|l| {
+                    l.items
+                        .iter()
+                        .map(|t| format!("{} {:?} {}", t.id, t.status, t.updated))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let five = ["s5 Completed 2026-12-14T10:30:00Z"];
+        assert_eq!(ids(hour, &repo), five, "a shared queue's tasks alone");
+        assert_eq!(reads(), 1);
+        assert_eq!(ids(hour, &repo.join(".git").join("x")), five);
+        assert_eq!(
+            reads(),
+            1,
+            "a folder inside the same repository keeps the read"
+        );
+        std::fs::write(&fail, "").unwrap();
+        assert_eq!(
+            ids(Duration::ZERO, &repo),
+            five,
+            "a failed read gives the last"
+        );
+        assert_eq!(reads(), 2);
+        assert_eq!(
+            ids(hour, &repo),
+            five,
+            "and is not tried again until the keep time"
+        );
+        assert_eq!(reads(), 2);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
