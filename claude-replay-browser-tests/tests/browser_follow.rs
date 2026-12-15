@@ -39473,7 +39473,7 @@ fn sideways_place_kept_through_a_new_element(
     type_search(tab, "dingo");
     harness::until(
         tab,
-        &format!("(function(){{ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){{ return e.textContent.indexOf('quokka') >= 0; }}), h = [...document.querySelectorAll('.transcript .renderer-target')].find(function(e){{ return e.textContent.indexOf('dingo') >= 0; }}); return !!p && !!h && p.scrollLeft > 0 && h.scrollLeft > 0; }})()"),
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }), h = [...document.querySelectorAll('.transcript .renderer-target')].find(function(e){ return e.textContent.indexOf('dingo') >= 0; }); return !!p && !!h && p.scrollLeft > 0 && h.scrollLeft > 0; })()",
         &format!("the output and the command moved to their hits (phone {phone})"),
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
