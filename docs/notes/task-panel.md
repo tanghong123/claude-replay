@@ -95,15 +95,24 @@ this ships). Hong asked for the fix to live in the tools; di-agentdev's evaluati
 - **Whole text** (#s1058, Hong's choice on #s1052). A mutation prints its record with a
   description past 8 KB, and a subject or active form past 120 characters, cut with `…`, and that
   is the copy a transcript hears; the journal's copy keeps every text whole since taskq 0.83.2
-  (agentdev#s1791). A row holding a cut text (`tasks::cut_head`, by the two lengths only) takes
-  the latest text of the same field that the session's records of the same task give and that runs
-  on past the cut (`taskq::whole_text_from_journal`), whether or not a call was lost. A journal
-  written before 0.83.2 holds only the cut copy, and the row keeps it. Notes, outcomes and criteria
-  are not on the panel's rows, so their cut copies are left as they are.
-- **Cost.** Only a transcript with an unheard call, or a row holding a cut text, reads anything:
-  once per queue per load, as the design set. A journal is read again for a transcript only once it
-  has lost another call or holds another cut row, or after ten minutes (`KEEP`), kept by the
-  journal and the transcript's path, so a subagent's losses read
+  (agentdev#s1791; `history --ndjson` prints the journal's lines as they are). A row holding a
+  description cut at 8 KB (`taskq::cut_briefs`) makes the panel read the journals, whether or not a
+  call was lost, and whenever they are read, every row holding a cut text (`tasks::cut_head`, by
+  the two lengths only) takes the latest text of the same field that the session's records of the
+  same task give and that runs on past the cut (`taskq::whole_text_from_journal`). A text cut at
+  120 characters reads nothing of its own: taskq before rev 5 cut every description there, and
+  those journals hold only the cut copy. A journal written before 0.83.2 holds only the cut copy,
+  and the row keeps it. The row keeps no record id, so the latest such text wins even when the
+  transcript did not see it (a subagent's or a script's later edit of the same task). A cut copy
+  heard from another session's record (an echoed journal line) is never filled, since only this
+  session's records are read. Notes, outcomes and criteria are not on the panel's rows. No journal
+  here held a text past the cut when this was written (2026-12-15: none of about 114k records in
+  four journals), so what the panel shows today is unchanged.
+- **Cost.** Only a transcript with an unheard call, or a row holding a description cut at 8 KB,
+  reads anything: once per queue per load, as the design set. A journal is read again for a
+  transcript only once it has lost another call or holds another such row (the two counted apart),
+  or after ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's
+  losses read
   for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
   and the monitor builds the view on every pull. A read takes no lock on the queue and never
   fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,

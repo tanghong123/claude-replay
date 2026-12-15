@@ -834,19 +834,18 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
     }
 }
 
-/// How many rows of `list` hold a text a `taskq` record cut ([`cut_head`]), which the journal's
-/// copy may hold whole (#s1058).
+/// How many rows of `list` hold a description a `taskq` record cut at 8 KB ([`cut_head`]), which
+/// the journal's copy may hold whole (#s1058): what makes the panel read the journals for whole
+/// text. A text cut at 120 characters does not: taskq before rev 5 cut every description there,
+/// and those journals hold only the cut copy, so a session of that time would read them on every
+/// load for nothing. Such a text is still made whole when the journals are read anyway.
 ///
 /// [`cut_head`]: crate::engine::tasks::cut_head
-pub fn cut_rows(list: &TaskList) -> usize {
+pub fn cut_briefs(list: &TaskList) -> usize {
     use crate::engine::tasks::cut_head;
     list.items
         .iter()
-        .filter(|t| {
-            cut_head(&t.subject).is_some()
-                || cut_head(&t.description).is_some()
-                || cut_head(&t.active_form).is_some()
-        })
+        .filter(|t| cut_head(&t.description).is_some_and(|head| head.chars().count() == 8191))
         .count()
 }
 
@@ -2196,7 +2195,16 @@ mod tests {
                 "s7 [Seven] [a whole brief…] []",
             ]
         );
-        assert_eq!(cut_rows(&list), 2, "s5 and s6 still hold cut copies");
+        assert_eq!(cut_briefs(&list), 2, "s5 and s6 still hold cut briefs");
+        let short_cut = TaskList {
+            items: vec![row("s8", &cut(&title), &cut(&title), &cut(&doing))],
+            ..TaskList::default()
+        };
+        assert_eq!(
+            cut_briefs(&short_cut),
+            0,
+            "a text cut at 120 characters reads no journal of its own"
+        );
     }
 
     /// What a lost call's records may do to the rows (#s1051 round 2). One call lost its output:

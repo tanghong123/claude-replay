@@ -14,7 +14,7 @@
 //!
 //! Discovery-side, like [`queue_tasks`](crate::engine::taskq::queue_tasks): what a journal holds
 //! is a fact about now, read where the answer is served, and only for a session whose fold named
-//! a lost call, or whose rows hold a cut text. The journals read:
+//! a lost call, or whose rows hold a description cut at 8 KB. The journals read:
 //! - the repository's own queue: `tasks/journal.ndjson` at the git root, a plain file;
 //! - its shared queue: `taskq history --shared --ndjson --repo <the session's folder>`;
 //! - the person's queues: `taskq history --user --ndjson`, and the same with `--local`.
@@ -22,8 +22,9 @@
 //! The shared journal of a busy repository is large (here on 2026-12-14: 17k records and 15 MB,
 //! a quarter second to read, and 79 MB, 1.4 s, for another), and the monitor builds the task view
 //! on every pull, so what one read of a journal finds for a transcript is kept until it loses
-//! another call or hears another cut text, or for [`KEEP`] ([`session_records`]): once per queue
-//! per load, as the task's design set. Reading takes no lock on the queue and never fetches.
+//! another call or hears another description cut, or for [`KEEP`] ([`session_records`]): once per
+//! queue per load, as the task's design set. Reading takes no lock on the queue and never
+//! fetches.
 //!
 //! [`TASKQ_ENV`] names the `taskq` to run, and `none` (or nothing) reads no journal at all, the
 //! file included: tests, the byte gate and every `cargo` run get that (`.cargo/config.toml`), so
@@ -103,8 +104,8 @@ fn journals(folder: Option<&Path>) -> Vec<Journal> {
 struct Read {
     /// When it was read.
     at: Instant,
-    /// How much the transcript wanted of the journals then (`session_records`).
-    wanting: usize,
+    /// What the transcript wanted of the journals then (`session_records`).
+    wanting: (usize, usize),
     records: Arc<Vec<Value>>,
 }
 
@@ -120,12 +121,12 @@ fn kept() -> &'static Mutex<Kept> {
 
 /// Every record `session_id` made in the journals a session in `folder` may have written to,
 /// oldest first, each once, for the transcript at `path`. `taskq` is the program
-/// [`taskq_from_env`] names, and `wanting` how much the transcript wants of the journals: how
-/// many of its calls lost their records, and how many of its rows hold a text a record cut
-/// (#s1058).
+/// [`taskq_from_env`] names, and `wanting` what the transcript wants of the journals: how many
+/// of its calls lost their records, and how many of its rows hold a description a record cut at
+/// 8 KB (#s1058).
 ///
-/// A journal is read again for a transcript only once `wanting` has grown since its last read,
-/// or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq
+/// A journal is read again for a transcript only once either count has grown since its last
+/// read, or [`KEEP`] has passed: the shared journal of one repository here is 79 MB and takes taskq
 /// 1.4 s to print (2026-12-14), and the monitor builds the task view on every pull. A record a
 /// lost call made, or one whose cut copy a result printed, is in the journal before its result
 /// reaches the transcript, so the read it starts finds it. A `taskq` that hangs is given up on
@@ -144,7 +145,7 @@ pub fn session_records(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    wanting: usize,
+    wanting: (usize, usize),
 ) -> Vec<Value> {
     records_kept(taskq, folder, session_id, path, wanting, KEEP)
 }
@@ -154,7 +155,7 @@ fn records_kept(
     folder: Option<&Path>,
     session_id: &str,
     path: &Path,
-    wanting: usize,
+    wanting: (usize, usize),
     keep: Duration,
 ) -> Vec<Value> {
     if session_id.is_empty() {
@@ -167,8 +168,10 @@ fn records_kept(
             let kept = kept().lock().unwrap();
             let last = kept.get(&key);
             (
-                last.filter(|r| wanting <= r.wanting && r.at.elapsed() < keep)
-                    .map(|r| Arc::clone(&r.records)),
+                last.filter(|r| {
+                    wanting.0 <= r.wanting.0 && wanting.1 <= r.wanting.1 && r.at.elapsed() < keep
+                })
+                .map(|r| Arc::clone(&r.records)),
                 last.map(|r| Arc::clone(&r.records)),
             )
         };
@@ -482,7 +485,7 @@ mod tests {
         let hour = Duration::from_secs(3600);
         let transcript = base.join(format!("{sid}.jsonl"));
         let read = |lost: usize, keep: Duration| {
-            records_kept(&stand_in, Some(&base), &sid, &transcript, lost, keep).len()
+            records_kept(&stand_in, Some(&base), &sid, &transcript, (lost, 0), keep).len()
         };
         let reads = || {
             std::fs::read_to_string(&count)
@@ -910,9 +913,15 @@ mod tests {
             "the cut copy the transcript heard takes the journal's whole text"
         );
         assert_eq!(reads(), 1, "read once, for the row holding a cut copy");
+        assert_eq!(description(&heard_cut), whole);
+        assert_eq!(reads(), 1, "the next view of it keeps that read");
+        // A lost call and a cut row are counted apart: one more loss with one cut row fewer is
+        // still more lost, and reads again.
+        records_kept(&taskq, Some(&repo), &sid, &heard_cut, (1, 0), KEEP);
+        assert_eq!(reads(), 2, "another lost call reads again");
         let heard_whole = transcript("whole", &rec("a short brief"));
         assert_eq!(description(&heard_whole), "a short brief");
-        assert_eq!(reads(), 1, "a row holding no cut copy reads no journal");
+        assert_eq!(reads(), 2, "a row holding no cut copy reads no journal");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
