@@ -8831,7 +8831,7 @@ fn classic_page_a_blocks_own_size_step_onto_the_end_is_no_follow() {
 fn app_shell_a_blocks_own_size_step_onto_the_end_is_no_follow() {
     let _serial = serial();
     let fx = wrapped_code_end_fixture("scenario-block-size-end-app");
-    let page = open(Surface::AppShell, &fx, 3991);
+    let page = open(Surface::AppShell, &fx, 9464);
     scenario_a_blocks_own_size_step_onto_the_end_is_no_follow(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -19994,7 +19994,7 @@ fn classic_page_command_output_is_readable_in_both_themes() {
 fn app_shell_command_output_is_readable_in_both_themes() {
     let _serial = serial();
     let fx = caps_fixture("scenario-contrast-app");
-    let page = open(Surface::AppShell, &fx, 2985);
+    let page = open(Surface::AppShell, &fx, 9455);
     scenario_command_output_is_readable_in_both_themes(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -20062,7 +20062,7 @@ fn parity_probe() {
             Surface::Classic => "parity-probe-classic",
             Surface::AppShell => "parity-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2986 };
+        let port = if surface == Surface::Classic { 0 } else { 9456 };
         let page = open(surface, &fx, port);
         jump_to_end(&page.tab, surface);
         await_tail(&page.tab, surface, "a fresh open to land at the tail");
@@ -20272,7 +20272,7 @@ fn classic_page_a_bodyless_record_still_names_its_target() {
 fn app_shell_a_bodyless_record_still_names_its_target() {
     let _serial = serial();
     let fx = image_fixture("parity-bodyless-app");
-    let page = open(Surface::AppShell, &fx, 2988);
+    let page = open(Surface::AppShell, &fx, 9458);
     scenario_a_bodyless_record_still_names_its_target(&page.tab, Surface::AppShell, &fx);
 }
 
@@ -21350,7 +21350,7 @@ fn fold_growth_probe() {
             Surface::Classic => "grow-probe-classic",
             Surface::AppShell => "grow-probe-app",
         });
-        let port = if surface == Surface::Classic { 0 } else { 2992 };
+        let port = if surface == Surface::Classic { 0 } else { 9460 };
         let page = open(surface, &fx, port);
         let tab = &page.tab;
         jump_to_end(tab, surface);
@@ -21632,7 +21632,7 @@ fn app_shell_expand_all_opens_the_section_it_expands() {
 fn app_shell_expand_all_reaches_what_the_turn_produces_next() {
     let _serial = serial();
     let fx = growing_turn_fixture("bulk-live-app");
-    let page = open(Surface::AppShell, &fx, 2994);
+    let page = open(Surface::AppShell, &fx, 9461);
     let tab = &page.tab;
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");

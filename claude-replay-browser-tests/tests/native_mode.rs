@@ -192,11 +192,12 @@ fn shutdown_confirmation(tab: &headless_chrome::Tab, root: &std::path::Path) {
     assert_eq!(eval(tab, "window.shutdownStops"), 3);
     eval(tab, "window.fetch = window.shutdownFetch; true");
 }
-fn run(mobile: bool, unix: bool) {
-    run_sized(mobile, unix, 390, 844);
+/// Each case names its own port (#s1074): six cases shared two, chosen in here.
+fn run(mobile: bool, unix: bool, port: u16) {
+    run_sized(mobile, unix, 390, 844, port);
 }
 
-fn run_sized(mobile: bool, unix: bool, width: u32, height: u32) {
+fn run_sized(mobile: bool, unix: bool, width: u32, height: u32, port: u16) {
     let _serial = serial();
     let root = base(match (mobile, unix, width > height) {
         (false, false, _) => "native-desktop",
@@ -222,7 +223,7 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32) {
     let rollout = stores.codex_session("native-owned", &history);
     let native = native::NativeServer::start_transport(
         &project,
-        &root.join(if mobile { "state-19842" } else { "state-19841" }),
+        &root.join(format!("state-{port}")),
         &rollout,
         unix,
     );
@@ -246,7 +247,7 @@ fn run_sized(mobile: bool, unix: bool, width: u32, height: u32) {
     ];
     let monitor = Monitor::spawn_with_args(
         Kind::V1,
-        if mobile { 19842 } else { 19841 },
+        port,
         &root,
         Some(&stores),
         true,
@@ -1976,12 +1977,12 @@ fn native_search_steps_move_on_when_the_composer_covers_the_whole_column() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_desktop_lifecycle() {
-    run(false, false);
+    run(false, false, 19841);
 }
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_lifecycle() {
-    run(true, false);
+    run(true, false, 19842);
 }
 
 #[test]
@@ -2012,23 +2013,23 @@ fn native_cli_configuration_does_not_implicitly_pair() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_unix_desktop_lifecycle() {
-    run(false, true);
+    run(false, true, 19849);
 }
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_unix_phone_lifecycle() {
-    run(true, true);
+    run(true, true, 19850);
 }
 
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_landscape_lifecycle() {
-    run_sized(true, false, 844, 390);
+    run_sized(true, false, 844, 390, 19851);
 }
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_wide_phone_unix_lifecycle() {
-    run_sized(true, true, 926, 428);
+    run_sized(true, true, 926, 428, 19852);
 }
 
 /// #s771: a receipt store already past the warning line when native mode comes on is said at once,
@@ -2038,7 +2039,7 @@ fn native_wide_phone_unix_lifecycle() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_mode_warns_of_a_nearly_full_receipt_store() {
-    receipt_warning(None);
+    receipt_warning(None, 19846);
 }
 
 /// #s771 review: on a phone held upright the notice sits in native mode's composer too, whole,
@@ -2047,7 +2048,7 @@ fn native_mode_warns_of_a_nearly_full_receipt_store() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_warns_of_a_nearly_full_receipt_store() {
-    receipt_warning(Some((390, 844)));
+    receipt_warning(Some((390, 844)), 19847);
 }
 
 /// #s771 third review: held sideways below the wide phone's column, the list (and with it the mark
@@ -2058,18 +2059,15 @@ fn native_phone_warns_of_a_nearly_full_receipt_store() {
 #[test]
 #[ignore = "requires release native Monitor and Chrome"]
 fn native_phone_sideways_warns_of_a_nearly_full_receipt_store() {
-    receipt_warning(Some((874, 402)));
+    receipt_warning(Some((874, 402)), 19848);
 }
 
-fn receipt_warning(size: Option<(u32, u32)>) {
+/// The case names its port (#s1074): a port chosen inside a helper is one the port scan cannot
+/// tell apart from one every caller shares.
+fn receipt_warning(size: Option<(u32, u32)>, port: u16) {
     let _serial = serial();
     let mobile = size.is_some();
     let sideways = size.is_some_and(|(width, height)| width > height);
-    let port = match (mobile, sideways) {
-        (false, _) => 19846,
-        (true, false) => 19847,
-        (true, true) => 19848,
-    };
     let root = base(match (mobile, sideways) {
         (false, _) => "native-receipts",
         (true, false) => "native-phone-receipts",

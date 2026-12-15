@@ -3110,7 +3110,7 @@ fn finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_finger_on_the_page_holds_the_outline_panes_until_its_click() {
     let _serial = serial();
-    let (_m, _b, tab, path) = open(2767, "by-turn-finger", &session(120), true, false, "");
+    let (_m, _b, tab, path) = open(9441, "by-turn-finger", &session(120), true, false, "");
     harness::until(
         &tab,
         LAID_OUT,
