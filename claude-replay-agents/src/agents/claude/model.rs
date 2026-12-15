@@ -6554,7 +6554,8 @@ fn decode_record(
                             msgs.push(Message::TaskOp(op));
                         }
                         // A `taskq create` in a Bash command: the draft, awaiting the id its
-                        // result will announce. Only the command carries the description.
+                        // result will announce. The command carries the description whole; the
+                        // record cuts it at 8192 characters (taskq rev 5; none before).
                         // The decode itself is the engine's (`seam::taskq_create_ops`) —
                         // Claude's part is knowing that the command lives at `input.command`.
                         if name == "Bash" {
@@ -21454,20 +21455,27 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Four, in this order: the command's draft; the HUMAN output line, which stands the
-        // task up even when the record was piped away; the record doing the same from the
-        // other side; and the resolve that lands the draft over both.
+        // Six, in this order: the command's draft, and what the call expects to hear back
+        // (#s1053); the HUMAN output line, which stands the task up even when the record was
+        // piped away; the record doing the same from the other side; the resolve that lands the
+        // draft over both; and what the result held, which answers the expectation.
         assert_eq!(
             ops.len(),
-            4,
-            "draft + human line + record stub + resolve: {ops:#?}"
+            6,
+            "draft + expect + human line + record stub + resolve + heard: {ops:#?}"
         );
         assert!(
             matches!(ops[0], TaskOp::Create { subject, .. } if subject == "Scaffold"),
             "{:#?}",
             ops[0]
         );
-        for k in [1, 2] {
+        assert!(
+            matches!(ops[1], TaskOp::TaskqExpect { tool_use_id, anon: 1, tasks }
+                if tool_use_id == "b1" && tasks.is_empty()),
+            "{:#?}",
+            ops[1]
+        );
+        for k in [2, 3] {
             assert!(
                 matches!(ops[k], TaskOp::Update { task_id, subject: Some(s), .. }
                     if task_id == "q1" && s == "Scaffold"),
@@ -21476,9 +21484,80 @@ mod tests {
             );
         }
         assert!(
-            matches!(ops[3], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
+            matches!(ops[4], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
             "{:#?}",
-            ops[3]
+            ops[4]
+        );
+        assert!(
+            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks }
+                if tool_use_id == "b1" && tasks == &["1"]),
+            "{:#?}",
+            ops[5]
+        );
+    }
+
+    /// The whole fold, from the transcript (#s1053): the adapter must put a call's expectation
+    /// ahead of its result, and what the result held ahead of the result itself, or a call that
+    /// was heard is named lost and one that was lost never is. A create whose record printed is
+    /// heard; one redirected to `/dev/null`, its result empty, is named; a `done` piped through
+    /// `head` that kept the human line but not the record is named too.
+    #[test]
+    fn a_claude_session_names_its_taskq_calls_whose_records_were_lost() {
+        let call = |id: &str, ts: &str, cmd: &str| {
+            serde_json::json!({"type": "assistant", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": cmd}}]}})
+            .to_string()
+        };
+        let result = |id: &str, ts: &str, text: &str| {
+            serde_json::json!({"type": "user", "timestamp": ts, "sessionId": "s-1",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": id,
+                    "content": text}]}})
+            .to_string()
+        };
+        let record =
+            "##taskq/v1 {\"rid\":\"r1\",\"ts\":\"2026-12-14T10:00:01Z\",\"op\":\"create\",\
+                      \"task\":\"s7\",\"subject\":\"Heard\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
+        let lines = [
+            call(
+                "b1",
+                "2026-12-14T10:00:00Z",
+                "taskq create --subject 'Heard'",
+            ),
+            result(
+                "b1",
+                "2026-12-14T10:00:02Z",
+                &format!("Task #s7 created successfully: Heard\n{record}"),
+            ),
+            call(
+                "b2",
+                "2026-12-14T10:00:03Z",
+                "taskq create --subject 'Lost' > /dev/null",
+            ),
+            result("b2", "2026-12-14T10:00:04Z", ""),
+            call(
+                "b3",
+                "2026-12-14T10:00:05Z",
+                "taskq done s7 --outcome shipped | head -1",
+            ),
+            result("b3", "2026-12-14T10:00:06Z", "Completed task #s7"),
+        ];
+        let mut acc =
+            claude_replay_engine::seam::SessionAccumulator::new(&crate::adapters::ClaudeAdapter);
+        let jsonl = lines.join("\n") + "\n";
+        acc.advance_reader(&mut std::io::Cursor::new(jsonl.as_bytes()))
+            .unwrap();
+        let tasks = acc.tasks();
+        assert_eq!(tasks.unheard, ["b2", "b3"], "{tasks:#?}");
+        assert_eq!(
+            tasks
+                .items
+                .iter()
+                .map(|t| format!("{} {} {:?}", t.id, t.subject, t.status))
+                .collect::<Vec<_>>(),
+            ["s7 Heard Completed"],
+            "the lost create left no row, and the piped done still moved the status"
         );
     }
 

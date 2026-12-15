@@ -3838,17 +3838,14 @@ fn tail_pulse_reads_a_command_s_note_for_the_model_as_aside() {
 /// Per-push credit attribution: `MetricsAccumulator::push_credits` and `MetricsEvent::credits`
 /// attribute each credit-billed push to its resolved model (including zero-token turns and
 /// credits-only compactions), preserve `MetricsEvent::id` when credits move without token deltas,
-/// survive cursor resume without changing `FOLD_VERSION`, and leave non-credit agents untouched.
+/// survive cursor resume, and leave non-credit agents untouched. `push_credits` is transient: it
+/// is never written into the accumulator's state, so it needs no `FOLD_VERSION` move of its own.
 #[test]
 fn push_credits_propagates_through_qoder_adapters_and_metrics_fold() {
     use claude_replay_agents::adapters::QoderAdapter;
     use claude_replay_agents::{AntigravityAdapter, QoderWorkAdapter};
     use claude_replay_engine::adapter::TranscriptAdapter;
-    use claude_replay_engine::engine::meta_stream::FOLD_VERSION;
     use claude_replay_engine::metrics_fold::{FoldStart, MetricsFold};
-
-    // FOLD_VERSION must remain unchanged: `push_credits` is strictly transient.
-    assert_eq!(FOLD_VERSION, 135);
 
     // Both QoderAdapter and QoderWorkAdapter delegate `push_credits` through `Box<dyn MetricsAccumulator>`.
     let zero_tok_turn: serde_json::Value = serde_json::json!({

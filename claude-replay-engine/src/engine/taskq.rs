@@ -23,8 +23,15 @@
 //! ```
 //!
 //! Both halves are needed because they carry different things — the record has the id, and
-//! only the command has the DESCRIPTION. An adapter that wires only the result half still
-//! gets correctly-titled tasks; it just loses their briefs.
+//! the command has the description WHOLE, where the record carries it to 8 KB (taskq rev 5)
+//! and every other text to 120 characters. The command loses where the shell rewrote its
+//! text (`--description "$D"`): the record then has the only copy. An adapter that wires only
+//! the result half still gets correctly-titled tasks with their briefs to 8 KB.
+//!
+//! The two halves also say which calls LOST their records (#s1053): the call states the
+//! mutations it runs ([`TaskOp::TaskqExpect`]), the result the records it holds
+//! ([`TaskOp::TaskqHeard`]), and the fold names a call whose result came back short
+//! ([`TaskList::unheard`]), for the panel side to read the queue's journal (#s1051).
 //!
 //! Wired for Claude Code (and so QoderWork, which delegates to that family) and for Codex.
 
@@ -45,9 +52,11 @@ pub const TASKQ_SENTINEL: &str = "##taskq/v1";
 ///
 /// Deliberately not a shell: no expansion, no substitution, no operator parsing. It exists to
 /// recover the literal text of a `--description` argument, and anything it cannot read
-/// literally it leaves alone — a wrong description is worse than none.
-fn shell_words(cmd: &str) -> (Vec<String>, bool) {
-    let (mut out, mut cur, mut has) = (Vec::new(), String::new(), false);
+/// literally it leaves alone — a wrong description is worse than none. So each word says
+/// whether the shell would have rewritten it first ([`Word::expanded`]).
+fn shell_words(cmd: &str) -> (Vec<Word>, bool) {
+    let mut out = Vec::new();
+    let (mut cur, mut has, mut expanded) = (String::new(), false, false);
     let mut chars = cmd.chars().peekable();
     let (mut dq, mut sq) = (false, false);
     while let Some(c) = chars.next() {
@@ -70,20 +79,59 @@ fn shell_words(cmd: &str) -> (Vec<String>, bool) {
             }
             c if c.is_whitespace() && !dq && !sq => {
                 if has {
-                    out.push(std::mem::take(&mut cur));
+                    out.push(Word {
+                        text: std::mem::take(&mut cur),
+                        expanded: std::mem::take(&mut expanded),
+                    });
                     has = false;
                 }
             }
             c => {
+                // Outside single quotes the shell rewrites a backtick, and a `$` that starts a
+                // parameter, a substitution or an arithmetic expansion. A `$` before a space,
+                // a closing quote or the end is a dollar sign, and `\$` came through the arm
+                // above as text.
+                if !sq
+                    && (c == '`'
+                        || c == '$' && chars.peek().is_some_and(|&n| starts_expansion(n, dq)))
+                {
+                    expanded = true;
+                }
                 cur.push(c);
                 has = true;
             }
         }
     }
     if has {
-        out.push(cur);
+        out.push(Word {
+            text: cur,
+            expanded,
+        });
     }
     (out, !dq && !sq)
+}
+
+/// One word of a shell command as [`shell_words`] reads it.
+struct Word {
+    /// The word with its quoting taken off.
+    text: String,
+    /// Whether the shell rewrote part of it before the program saw it: a `$` that starts an
+    /// expansion, or a backtick, outside single quotes and not escaped (#s1053). `"$D"`,
+    /// `"Intro: $D"` and `"built at `date`"` are; `'Intro: $D'` and `"costs \$5"` are not.
+    /// The text of such a word is not what taskq received, so it is never recorded as if it
+    /// were: the record, which taskq printed after the shell was done, has the real text.
+    expanded: bool,
+}
+
+/// Whether `$` followed by `next` starts an expansion: a name (`$D`, `$1`), `${…}`, `$(…)`,
+/// one of the special parameters, or, outside double quotes, `$'…'` and `$"…"`.
+fn starts_expansion(next: char, in_double_quotes: bool) -> bool {
+    next.is_ascii_alphanumeric()
+        || matches!(
+            next,
+            '_' | '{' | '(' | '@' | '*' | '#' | '?' | '$' | '!' | '-'
+        )
+        || !in_double_quotes && matches!(next, '\'' | '"')
 }
 
 /// One `taskq` subcommand recovered from a Bash command line: its verb, the task id when the
@@ -97,6 +145,8 @@ struct TaskqCall {
     active_form: String,
     /// `update --status <s>`; empty for the verbs that imply their own.
     status: String,
+    /// `--dry-run`: taskq says what it would do and prints no record (#s1053).
+    dry_run: bool,
 }
 
 /// The flags of taskq's mutating verbs that take no value (from `taskq <verb> --help`, taskq as
@@ -133,9 +183,8 @@ const VALUELESS: &[&str] = &[
 
 /// The `taskq` calls in one Bash command, in order — subject, description, active form.
 ///
-/// The RECORDS a create prints carry no description (measured: their `changes` hold only
-/// `status` and `blockedBy`), because the record is an audit line, not a store. The text the
-/// panel wants is in the COMMAND, which is why this reads both halves. Pairing is by ORDINAL
+/// The COMMAND has a create's text whole, where its record cuts the description at 8 KB and
+/// carried none before taskq rev 5, which is why this reads both halves. Pairing is by ORDINAL
 /// within the one Bash call: the k-th `create` in the command produced the k-th create record
 /// in its output. Verified across the motivating session — 31 batched calls, every one
 /// matching in count.
@@ -158,8 +207,8 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
     if !balanced {
         return Vec::new();
     }
-    let is_taskq = |w: &String| {
-        let base = w.rsplit('/').next().unwrap_or(w);
+    let is_taskq = |w: &Word| {
+        let base = w.text.rsplit('/').next().unwrap_or(&w.text);
         base == "taskq" || base == "$TQ" || base == "${TQ}"
     };
     let mut out = Vec::new();
@@ -170,8 +219,8 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
             i += 1;
             continue;
         }
-        let verb = words[i].clone();
-        // `create`/`update` for the TEXT a record does not carry, and the state verbs for the
+        let verb = words[i].text.clone();
+        // `create`/`update` for the TEXT a record carries cut, and the state verbs for the
         // status a record carries but may never have reached the transcript — a mutation
         // whose stdout was piped or redirected loses its record, and the skill's rule against
         // that is a rule agents break. Measured on the session that reported it: 17 `done`
@@ -188,15 +237,19 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
             ..Default::default()
         };
         i += 1;
-        // Every verb but `create` takes the id positionally, before its flags.
-        if call.verb != "create" && i < words.len() && !words[i].starts_with("--") {
-            call.task = words[i].clone();
+        // Every verb but `create` takes the id positionally, before its flags. An id the shell
+        // supplied (`taskq done "$T"`) names no task this transcript can see.
+        if call.verb != "create" && i < words.len() && !words[i].text.starts_with("--") {
+            if !words[i].expanded {
+                call.task = words[i].text.clone();
+            }
             i += 1;
         }
-        while i < words.len() && (words[i].starts_with("--") || words[i] == "-m") {
+        while i < words.len() && (words[i].text.starts_with("--") || words[i].text == "-m") {
+            let flag = words[i].text.as_str();
             // `stop`'s directions take no value; `--retire` closes a lock as cancelled.
-            if matches!(words[i].as_str(), "--cancel" | "--release" | "--retire") {
-                call.status = if words[i] == "--release" {
+            if matches!(flag, "--cancel" | "--release" | "--retire") {
+                call.status = if flag == "--release" {
                     "pending"
                 } else {
                     "cancelled"
@@ -205,23 +258,28 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
                 i += 1;
                 continue;
             }
+            call.dry_run |= flag == "--dry-run";
             // A flag that takes no value is skipped alone, or it would take the next flag as its
             // value and the reading would stop at that flag's value (#s609:
             // `create --top-level --subject X` lost its subject and description). So is a flag
             // written with its value in the same word (`--type=bug`).
-            if VALUELESS.contains(&words[i].as_str()) || words[i].contains('=') {
+            if VALUELESS.contains(&flag) || flag.contains('=') {
                 i += 1;
                 continue;
             }
             if i + 1 >= words.len() {
                 break;
             }
-            let value = if unexpanded(&words[i + 1]) {
+            // A value the shell rewrote is not the text taskq received (#s1053): `$D` in the
+            // panel where the brief belongs was observed on two unrelated sessions (2026-08-30),
+            // and `"Intro: $D"` kept it there after a whole-value check dropped the first form.
+            // Empty is the honest answer from the command; the record has the real text.
+            let value = if words[i + 1].expanded {
                 String::new()
             } else {
-                words[i + 1].clone()
+                words[i + 1].text.clone()
             };
-            match words[i].as_str() {
+            match flag {
                 "--subject" => call.subject = value,
                 "--description" => call.description = value,
                 "--active-form" => call.active_form = value,
@@ -236,31 +294,12 @@ fn taskq_calls(cmd: &str) -> Vec<TaskqCall> {
     out
 }
 
-/// Whether a recovered value is a bare shell EXPANSION rather than text — `$D`, `${DESC}`,
-/// `$1`, `$(cat …)`. [`shell_words`] is deliberately not a shell, so it hands back the
-/// reference verbatim; recording that puts the literal string `$D` in the panel where the
-/// description belongs (observed on two unrelated sessions, 2026-08-30, both from agents
-/// that built the text in a variable and passed `--description "$D"`).
-///
-/// Empty is the honest answer: the panel says "no recorded description", which is true,
-/// instead of showing a variable name that means nothing to a reader.
-///
-/// Only a WHOLE-value reference counts. A description that merely CONTAINS a `$` is left
-/// alone — "costs $5" is prose someone single-quoted, and dropping it would lose real text
-/// to catch a case that is already ambiguous.
-fn unexpanded(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix('$') else {
-        return false;
-    };
-    // `$(…)` — command substitution, whose output no transcript records.
-    if rest.starts_with('(') {
-        return value.ends_with(')');
-    }
-    let name = rest
-        .strip_prefix('{')
-        .and_then(|n| n.strip_suffix('}'))
-        .unwrap_or(rest);
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+/// A task id as a call and a record can both name it, for telling which records a call's
+/// result holds (#s1053): the number alone, so `s12`, `#s12` and `12` agree. A command may name
+/// a shared task bare where its record prefixes it.
+fn task_key(id: &str) -> String {
+    id.trim_start_matches(|c: char| !c.is_ascii_digit())
+        .to_string()
 }
 
 /// A `taskq` task's id as the PANEL must key it — `q` before a repo-tier number.
@@ -295,10 +334,25 @@ fn queue_id(task: &str) -> String {
 /// Takes the command LINE, not a tool input: adapters disagree about where it lives
 /// (Claude's `input.command` is a string, Codex's is `input.cmd` or an argv array whose
 /// `-lc` payload is the script), and unwrapping that is the adapter's job, not this one's.
+///
+/// Last comes what the call expects to hear back ([`TaskOp::TaskqExpect`], #s1053): a record
+/// for each task it names, and one for each create or id-less call, whose task only the record
+/// names. [`taskq_ops`] says what the result held, and the fold names the call when its
+/// result comes back short.
 pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
     let mut out = Vec::new();
     let mut nth_create = 0usize;
+    let (mut anon, mut tasks) = (0u32, Vec::new());
     for call in taskq_calls(cmd) {
+        // A dry run says what taskq would do: it changes nothing and prints no record.
+        if call.dry_run {
+            continue;
+        }
+        if call.task.is_empty() {
+            anon += 1;
+        } else {
+            tasks.push(task_key(&call.task));
+        }
         match call.verb.as_str() {
             "create" => {
                 out.push(TaskOp::Create {
@@ -337,10 +391,11 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
                     add_blocked_by: Vec::new(),
                 });
             }
-            // An `update --description` carries the FULL new text; the record it prints
-            // truncates it to ~120 chars with an ellipsis (design §9 — it is an audit line,
-            // not a store), so the command is the only place the real text exists. Applied
-            // here rather than from the record for exactly that reason.
+            // An `update --description` carries the WHOLE new text; the record it prints cuts
+            // it at 8 KB with an ellipsis (taskq rev 5; 120 characters before), so the command
+            // is applied here, and the fold keeps it when the record's cut copy lands after.
+            // Where the shell rewrote the value, the command says nothing and the record's
+            // text stands (#s1053).
             "update" if !call.task.is_empty() => {
                 let field = |s: String| (!s.is_empty()).then_some(s);
                 let (description, subject, active_form, status) = (
@@ -372,6 +427,13 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
             _ => {}
         }
     }
+    if anon > 0 || !tasks.is_empty() {
+        out.push(TaskOp::TaskqExpect {
+            tool_use_id: call_id.to_string(),
+            anon,
+            tasks,
+        });
+    }
     out
 }
 
@@ -389,16 +451,19 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 ///
 /// * `create` → a [`TaskOp::Resolve`] for the draft the COMMAND side emitted
 ///   ([`taskq_create_ops`]), paired by ordinal within the same Bash call. The two halves are
-///   read because they carry different things: the record has the id, and only the command has
-///   the DESCRIPTION — a record's `changes` hold `status` and `blockedBy` and nothing else
-///   (measured across every create in the motivating session), the record being an audit line
-///   rather than a store.
+///   read because they carry different things: the record has the id, and the command has the
+///   description whole, where the record cuts it at 8 KB (taskq rev 5; before it, a create's
+///   record carried none).
 /// * `claim`/`done`/`cancel`/`release`/`update` → [`TaskOp::Update`], with the status taken
-///   from `changes.status.to` — the record states the transition rather than implying it.
+///   from `changes.status.to` — the record states the transition rather than implying it — and
+///   the text an `update` record states, with or without a status (#s1053).
 /// * `log` → a no-op here: a progress note changes no field the panel shows, and mapping it to
 ///   an `Update` would be recording a change that did not happen.
 /// * `archive`/`delete`/`renumber` → left alone for now; they mean "leave the list", which the
 ///   append-only fold cannot express (the same reason `Snapshot` exists for `TodoWrite`).
+///
+/// Last comes what the result held ([`TaskOp::TaskqHeard`], #s1053): the task each record
+/// names, a `log`'s aside, which the fold sets against what the call expected.
 ///
 /// Re-seeing a record is HARMLESS and needs no dedupe state, which is what keeps this a
 /// per-line decode like every other: `taskq list --with-history` echoes other agents' records
@@ -409,6 +474,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
 pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
     let mut out = Vec::new();
     let mut nth_create = 0usize;
+    let mut heard = Vec::new();
     for line in text.lines() {
         // **The human line, for a create whose record did not survive.** `taskq create`
         // prints `Task #12 created successfully: <subject>` BEFORE its record, so the two
@@ -466,6 +532,13 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         if task.is_empty() {
             continue; // nothing to address
         }
+        // A record counts toward what the result held, an echo included: the fold sets them
+        // against the tasks the call named (#s1053). A `log` does not: no verb a call is
+        // expected for prints one as its own record, so a note that came back says nothing of
+        // a claim, a done or an update beside it whose record went to `/dev/null`.
+        if str_of("op") != "log" {
+            heard.push(task_key(task));
+        }
         // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
         let to = |field: &str| {
             rec.pointer(&format!("/changes/{field}/to"))
@@ -474,8 +547,9 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
         };
         match str_of("op") {
             "create" => {
-                // rev 5 publishes the description (and active form) a create was given,
-                // bounded at 8 KB rather than the 120 chars everything else gets. That is
+                // rev 5 publishes the description (and active form) a create was given, the
+                // description cut at 8192 characters rather than the 120 everything else gets
+                // (the active form included). That is
                 // the ONLY copy for text the shell ate before the transcript saw it — a
                 // `--description "$D"`, a heredoc, a `$(cat …)` — and, since rev 5 also made
                 // repo queues machine-local, the only copy at all when the transcript is read
@@ -499,8 +573,8 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
                     add_blocked_by: Vec::new(),
                 });
                 // Then resolve the draft the COMMAND emitted, by ordinal within this call
-                // (`taskq_create_ops`) — that draft carries the description, which no record
-                // does.
+                // (`taskq_create_ops`) — that draft carries the description whole, where the
+                // shell left it alone.
                 out.push(TaskOp::Resolve {
                     tool_use_id: format!("taskq:{call_id}#{nth_create}"),
                     id: Some(queue_id(task)),
@@ -515,9 +589,18 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
             "claim" | "done" | "cancel" | "release" | "update" => {
                 let status = to("status");
                 let marks = lineage(&rec, task);
-                if status.is_none() {
-                    // e.g. a description-only edit — nothing the panel renders, unless it
-                    // moved the task's marks (an `update --follows-up`, #s606)
+                let (description, active_form, renamed) =
+                    (to("description"), to("activeForm"), to("subject"));
+                // An edit of the text alone still reaches the panel (#s1053): for
+                // `taskq update 7 --description "$D"` the record has the only copy of the new
+                // text, since the command's value is the shell's. A record that moves neither
+                // the status nor the text gives only the marks it moved (an
+                // `update --follows-up`, #s606).
+                if status.is_none()
+                    && description.is_none()
+                    && active_form.is_none()
+                    && renamed.is_none()
+                {
                     out.extend(marks);
                     continue;
                 }
@@ -529,15 +612,19 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
                 // says nothing more. A taskq record DOES name its task, so passing the subject
                 // on every state op is what keeps a resumed or mid-session view from rendering
                 // a row with no content.
-                let subject = Some(str_of("subject").to_string()).filter(|s| !s.is_empty());
+                // A rename states its new subject in `changes` as well; either is the subject
+                // the task has after this record.
+                let subject = renamed
+                    .or_else(|| Some(str_of("subject").to_string()).filter(|s| !s.is_empty()));
                 out.push(TaskOp::Update {
                     task_id: queue_id(task),
                     status,
                     subject,
                     // rev 5: an edit publishes its new text at 8 KB. Before it, the record
-                    // truncated to 120 and the command was the only full copy.
-                    description: to("description"),
-                    active_form: to("activeForm"),
+                    // truncated to 120 and the command was the only full copy. A cut copy
+                    // never replaces the whole text a command gave (the fold's `cut_of`).
+                    description,
+                    active_form,
                     add_blocks: Vec::new(),
                     add_blocked_by: Vec::new(),
                 });
@@ -545,6 +632,12 @@ pub fn taskq_ops(call_id: &str, text: &str) -> Vec<TaskOp> {
             }
             _ => {}
         }
+    }
+    if !heard.is_empty() {
+        out.push(TaskOp::TaskqHeard {
+            tool_use_id: call_id.to_string(),
+            tasks: heard,
+        });
     }
     out
 }
@@ -645,7 +738,10 @@ pub fn queue_tasks(anchor: &Path) -> Option<TaskList> {
             }
         }
     }
-    (!items.is_empty()).then_some(TaskList { items })
+    (!items.is_empty()).then_some(TaskList {
+        items,
+        ..TaskList::default()
+    })
 }
 
 /// The repository root at or above `dir` — the first ancestor holding a `.git` entry.
@@ -677,6 +773,14 @@ fn git_root(dir: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ops that change the panel, without the bookkeeping of what a call expected and heard
+    /// (#s1053), which `the_fold_names_the_taskq_calls_whose_records_were_lost` holds.
+    fn panel(ops: Vec<TaskOp>) -> Vec<TaskOp> {
+        ops.into_iter()
+            .filter(|op| !matches!(op, TaskOp::TaskqExpect { .. } | TaskOp::TaskqHeard { .. }))
+            .collect()
+    }
 
     /// #s609: a flag that takes no value is skipped alone, so the flags after it still give the
     /// draft its text; a flag with a value still takes it, `stop`'s directions read wherever they
@@ -798,7 +902,7 @@ mod tests {
         .join("\n");
 
         // The RESULT half yields only resolves — the drafts they land come from the command.
-        let ops = taskq_ops("b1", &text);
+        let ops = panel(taskq_ops("b1", &text));
         let expect = |op: &TaskOp| -> String {
             match op {
                 TaskOp::Create {
@@ -846,15 +950,16 @@ mod tests {
             "the log note, the rid-less record and the mangled line contribute nothing"
         );
 
-        // The COMMAND half supplies what no record carries: the description, in full. The
-        // record truncates to ~120 chars by design, so the command is the only source.
+        // The COMMAND half supplies the description whole; the record cuts it at 8 KB (120
+        // characters before taskq rev 5), so the command is the source where the shell left
+        // its text alone.
         let cmd = "TQ=/x/taskq\n\"$TQ\" create --subject \"Scaffold the monorepo\" \
                    --active-form \"Scaffolding\" --description \"npm workspaces at root\"\n\
                    \"$TQ\" create --subject \"Engine: inline diffs\" --description \"the engine\"\n\
                    gh issue create --title \"not a task\"\n\
                    \"$TQ\" update 1 --description \"a longer, edited brief\"";
         assert_eq!(
-            taskq_create_ops("b1", cmd)
+            panel(taskq_create_ops("b1", cmd))
                 .iter()
                 .map(expect)
                 .collect::<Vec<_>>(),
@@ -862,8 +967,8 @@ mod tests {
                 "create(taskq:b1#0, Scaffold the monorepo, desc=npm workspaces at root)"
                     .to_string(),
                 "create(taskq:b1#1, Engine: inline diffs, desc=the engine)".to_string(),
-                // An `update --description` carries the FULL text; the record's copy is
-                // truncated, so this is where an edited brief comes from.
+                // An `update --description` carries the WHOLE text; the record's copy is cut
+                // at 8 KB, so this is where an edited brief comes from.
                 "update(q1, , , desc=a longer, edited brief)".to_string(),
             ],
             "`gh issue create` is another tool's verb and must not become a task"
@@ -871,7 +976,7 @@ mod tests {
 
         // Re-seeing a result is harmless: an echoed create record resolves an ordinal this
         // call never created, which lands nothing (`join` returns on an unknown id).
-        let again: Vec<String> = taskq_ops("b1", &text).iter().map(expect).collect();
+        let again: Vec<String> = panel(taskq_ops("b1", &text)).iter().map(expect).collect();
         assert_eq!(again.len(), 6, "records re-read identically");
     }
 
@@ -1184,7 +1289,7 @@ mod tests {
             "##taskq/v1 {\"rid\":\"r1\",\"op\":\"done\",\"task\":\"7\",\"subject\":\"s\",\
                        \"changes\":{\"status\":{\"from\":null,\"to\":\"completed\"}}}";
         assert_eq!(
-            taskq_ops("b1", printed).len(),
+            panel(taskq_ops("b1", printed)).len(),
             1,
             "column 0 is the CLI's own output"
         );
@@ -1342,7 +1447,7 @@ mod tests {
                     \"task\":\"47\",\"subject\":\"Daemon: one server, many documents\",\
                     \"changes\":{\"status\":{\"from\":\"in_progress\",\"to\":\"completed\"},\
                     \"outcome\":{\"from\":null,\"to\":\"shipped\"}}}";
-        let ops = taskq_ops("b9", done);
+        let ops = panel(taskq_ops("b9", done));
         assert_eq!(ops.len(), 1, "{ops:#?}");
         let TaskOp::Update {
             task_id,
@@ -1485,5 +1590,329 @@ mod tests {
         }))
         .unwrap();
         assert!(t.top_level && t.follows_up.is_empty());
+    }
+
+    /// The fold of one `taskq` call: its command at the call, then its result, as an adapter
+    /// feeds them, returning the fold so a case reads the row and what went unheard.
+    fn fold_call(fold: &mut crate::engine::tasks::TaskFold, call: &str, cmd: &str, result: &str) {
+        for op in taskq_create_ops(call, cmd) {
+            fold.apply(&op);
+        }
+        for op in taskq_ops(call, result) {
+            fold.apply(&op);
+        }
+        fold.on_tool_result(call, result);
+    }
+
+    /// **#s1053: text the shell expanded is not the text taskq received.** Only a WHOLE-value
+    /// reference used to be dropped, so `--description "Intro: $D"` put the literal `$D` on
+    /// the panel while the record beside it carried the real text, and the command won. A
+    /// value is the shell's whenever a `$` that starts an expansion, or a backtick, stands
+    /// outside single quotes; single-quoted prose and an escaped `\$` are still text.
+    #[test]
+    fn text_the_shell_expanded_gives_way_to_the_record() {
+        let desc = |cmd: &str| {
+            taskq_create_ops("x1", cmd)
+                .into_iter()
+                .find_map(|op| match op {
+                    TaskOp::Create { description, .. } => Some(description),
+                    _ => None,
+                })
+                .expect("a create")
+        };
+        for form in [
+            "\"Intro: $D\"",
+            "\"Intro: ${D}\"",
+            "\"built at `date`\"",
+            "\"see $(cat f) here\"",
+            "Intro:$D",
+        ] {
+            assert_eq!(
+                desc(&format!("taskq create --subject S --description {form}")),
+                "",
+                "{form}: the shell rewrote it before taskq saw it"
+            );
+        }
+        for (form, text) in [
+            ("'Intro: $D'", "Intro: $D"),
+            ("\"costs \\$5\"", "costs $5"),
+            ("\"price in $\"", "price in $"),
+            ("\"a $ sign\"", "a $ sign"),
+        ] {
+            assert_eq!(
+                desc(&format!("taskq create --subject S --description {form}")),
+                text,
+                "{form} reached taskq as written"
+            );
+        }
+        // On the fold: the record's text stands where the command's was the shell's.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(
+            &mut fold,
+            "x2",
+            "taskq create --subject 'With a brief' --description \"Intro: $D\"",
+            "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s30\",\"subject\":\"With a brief\",\
+             \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"},\
+             \"description\":{\"from\":null,\"to\":\"Intro: the real brief\"}}}",
+        );
+        let t = &fold.snapshot().items[0];
+        assert_eq!(
+            (t.id.as_str(), t.description.as_str()),
+            ("s30", "Intro: the real brief")
+        );
+        // A task id the shell supplied names no task the transcript can see.
+        assert!(
+            taskq_create_ops("x3", "taskq done \"$T\" --outcome shipped")
+                .iter()
+                .all(|op| !matches!(op, TaskOp::Update { .. })),
+            "taskq done \"$T\": the id is the shell's"
+        );
+    }
+
+    /// **#s1053: an update that changes only the text reaches the panel.** taskq prints an
+    /// update's new description in its record (8 KB since rev 5), but a record whose changes
+    /// hold no status used to give only its marks, so `taskq update 7 --description "$D"`
+    /// changed nothing on the panel: the command's value is the shell's, and the record's was
+    /// dropped. A record cut at 8 KB never replaces the whole text the command gave.
+    #[test]
+    fn an_update_of_the_text_alone_reaches_the_panel() {
+        let create =
+            "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s40\",\"subject\":\"Edited\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"},\
+                      \"description\":{\"from\":null,\"to\":\"old\"}}}";
+        let update = |rid: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s40\",\"subject\":\"Edited\",\
+                 \"changes\":{{\"description\":{{\"from\":\"old\",\"to\":{}}}}}}}",
+                serde_json::Value::String(to.to_string())
+            )
+        };
+        // With the command half, its value the shell's.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(&mut fold, "u0", "taskq create --subject Edited", create);
+        fold_call(
+            &mut fold,
+            "u1",
+            "taskq update s40 --description \"$D\"",
+            &update("r2", "new text"),
+        );
+        assert_eq!(fold.snapshot().items[0].description, "new text");
+        // The record alone.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_ops("u2", create)
+            .into_iter()
+            .chain(taskq_ops("u3", &update("r3", "newer")))
+        {
+            fold.apply(&op);
+        }
+        assert_eq!(fold.snapshot().items[0].description, "newer");
+        // A literal past 8 KB: the command has it whole, the record cuts it with an ellipsis.
+        let whole = "w".repeat(9000);
+        let cut = format!("{}…", &whole[..8191]);
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(&mut fold, "u4", "taskq create --subject Edited", create);
+        fold_call(
+            &mut fold,
+            "u5",
+            &format!("taskq update s40 --description '{whole}'"),
+            &update("r4", &cut),
+        );
+        assert_eq!(
+            fold.snapshot().items[0].description.len(),
+            9000,
+            "the record's cut copy does not replace the whole text"
+        );
+    }
+
+    /// **#s1053: the fold says which `taskq` calls lost their records.** A mutation piped or
+    /// redirected away, or run in the background, leaves its result without the record the
+    /// panel reads; the queue's journal still has it, and the panel side reads it only for a
+    /// session that needs it (#s1051). A call is unheard when its result came back with no
+    /// record for one of the mutations it ran; a call still running is not, nor is a dry run.
+    #[test]
+    fn the_fold_names_the_taskq_calls_whose_records_were_lost() {
+        let rec = |rid: &str, op: &str, task: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"{op}\",\"task\":\"{task}\",\"subject\":\"S\",\
+                 \"changes\":{{\"status\":{{\"from\":\"pending\",\"to\":\"in_progress\"}}}}}}"
+            )
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        // Heard: each record came back.
+        fold_call(
+            &mut fold,
+            "h1",
+            "taskq create --subject S --description d",
+            &rec("r1", "create", "s50"),
+        );
+        fold_call(
+            &mut fold,
+            "h2",
+            "taskq claim s50",
+            &rec("r2", "claim", "s50"),
+        );
+        fold_call(
+            &mut fold,
+            "h3",
+            "taskq claim --next -m go",
+            &rec("r3", "claim", "s51"),
+        );
+        // Not a mutation, or nothing printed by design.
+        fold_call(&mut fold, "n1", "taskq list --shared", "");
+        fold_call(&mut fold, "n2", "taskq claim --next --dry-run", "");
+        // Lost: piped away, redirected, half of a chain, a background run.
+        fold_call(
+            &mut fold,
+            "l1",
+            "taskq create --subject T --description d > /dev/null",
+            "",
+        );
+        fold_call(
+            &mut fold,
+            "l2",
+            "taskq done s50 --outcome ok 2>&1 | head -3",
+            "Ran task #s50",
+        );
+        fold_call(
+            &mut fold,
+            "l3",
+            "taskq claim s52 && taskq log s52 -m started",
+            &rec("r4", "log", "s53"),
+        );
+        fold_call(
+            &mut fold,
+            "l4",
+            "taskq update s50 --description \"$D\" &",
+            "Command running in background with ID: b1",
+        );
+        // Still running: its result has not come back.
+        for op in taskq_create_ops("r9", "taskq done s50") {
+            fold.apply(&op);
+        }
+        assert_eq!(
+            fold.snapshot().unheard,
+            vec!["l1", "l2", "l3", "l4"],
+            "the calls whose results came back without their records"
+        );
+        // A replay of the recorded log rebuilds the same list.
+        let mut replay = crate::engine::tasks::TaskFold::default();
+        for op in fold.drain_recorded() {
+            replay.apply_recorded(&op);
+        }
+        assert_eq!(replay.snapshot(), fold.snapshot());
+    }
+
+    /// **#s1053 round 3: an update record that moves one text field alone reaches the panel,
+    /// and a cut copy of any of them never replaces the whole text the command gave.** taskq cuts
+    /// an active form and a subject at 120 characters in its record (Python counts characters,
+    /// not bytes), so a 150-character `--active-form` came back as 119 characters and an
+    /// ellipsis, and now that a record applies without a status, that copy replaced the whole.
+    #[test]
+    fn an_update_record_of_one_text_field_lands_and_its_cut_copy_does_not() {
+        let create =
+            "##taskq/v1 {\"rid\":\"r1\",\"op\":\"create\",\"task\":\"s60\",\"subject\":\"Start\",\
+                      \"changes\":{\"status\":{\"from\":null,\"to\":\"pending\"}}}";
+        // A record names its task by the subject it has AFTER the change, cut like any text.
+        let update = |rid: &str, subject: &str, field: &str, to: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"update\",\"task\":\"s60\",\"subject\":{},\
+                 \"changes\":{{\"{field}\":{{\"from\":\"\",\"to\":{}}}}}}}",
+                serde_json::Value::String(subject.to_string()),
+                serde_json::Value::String(to.to_string())
+            )
+        };
+        let row = |fold: &crate::engine::tasks::TaskFold| fold.snapshot().items[0].clone();
+        // The record alone, carrying only the subject, then only the active form.
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_ops("a0", create)
+            .into_iter()
+            .chain(taskq_ops(
+                "a1",
+                &update("r2", "Renamed", "subject", "Renamed"),
+            ))
+            .chain(taskq_ops(
+                "a2",
+                &update("r3", "Renamed", "activeForm", "Renaming it"),
+            ))
+        {
+            fold.apply(&op);
+        }
+        let t = row(&fold);
+        assert_eq!(
+            (t.subject.as_str(), t.active_form.as_str()),
+            ("Renamed", "Renaming it"),
+            "a record that moves only the subject, or only the active form, lands"
+        );
+        // A literal past 120 characters, none of them ASCII: the command has it whole, the
+        // record cuts it to 119 characters and an ellipsis.
+        let whole: String = "正在处理任务".chars().cycle().take(150).collect();
+        let cut = format!("{}…", whole.chars().take(119).collect::<String>());
+        fold_call(
+            &mut fold,
+            "a3",
+            &format!("taskq update s60 --active-form '{whole}'"),
+            &update("r4", "Renamed", "activeForm", &cut),
+        );
+        assert_eq!(
+            row(&fold).active_form.chars().count(),
+            150,
+            "the record's cut copy of the active form does not replace the whole text"
+        );
+        fold_call(
+            &mut fold,
+            "a4",
+            &format!("taskq update s60 --subject '{whole}'"),
+            &update("r5", &cut, "subject", &cut),
+        );
+        assert_eq!(
+            row(&fold).subject.chars().count(),
+            150,
+            "…nor of the subject"
+        );
+        // A later record names the task by that cut subject; the whole one stays.
+        for op in taskq_ops(
+            "a5",
+            &format!(
+                "##taskq/v1 {{\"rid\":\"r6\",\"op\":\"claim\",\"task\":\"s60\",\"subject\":{},\
+                 \"changes\":{{\"status\":{{\"from\":\"pending\",\"to\":\"in_progress\"}}}}}}",
+                serde_json::Value::String(cut.clone())
+            ),
+        ) {
+            fold.apply(&op);
+        }
+        assert_eq!(row(&fold).subject, whole);
+    }
+
+    /// **#s1053 round 3: a `log` record answers for no mutation.** A note is not the record a
+    /// claim, a done or an update prints, so a chain whose mutation went to `/dev/null` and
+    /// whose log came back still lost that mutation's record, even when the log names the SAME
+    /// task (the case `l3` above names another), and even for a create, whose task only its
+    /// record names.
+    #[test]
+    fn a_log_record_does_not_answer_for_a_lost_mutation() {
+        let log = |rid: &str, task: &str| {
+            format!(
+                "##taskq/v1 {{\"rid\":\"{rid}\",\"op\":\"log\",\"task\":\"{task}\",\"subject\":\"S\",\
+                 \"changes\":{{}}}}"
+            )
+        };
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        fold_call(
+            &mut fold,
+            "g1",
+            "taskq update s5 --description \"$D\" > /dev/null && taskq log s5 -m x",
+            &log("r1", "s5"),
+        );
+        fold_call(
+            &mut fold,
+            "g2",
+            "taskq create --subject T > /dev/null && taskq log s9 -m x",
+            &log("r2", "s9"),
+        );
+        assert_eq!(
+            fold.snapshot().unheard,
+            vec!["g1", "g2"],
+            "the log came back; the mutation's record did not"
+        );
     }
 }

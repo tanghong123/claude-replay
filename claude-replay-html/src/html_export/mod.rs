@@ -4444,6 +4444,7 @@ mod tests {
                 status: crate::engine::TaskStatus::InProgress,
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let (oracle, _children) = agent_meta(Agent::CLAUDE, "/repo", &info, &blocks, &m, &tasks);
         let maintained = crate::engine::SessionMeta::build(&blocks);

@@ -628,7 +628,14 @@ pub const COMPACT_AFTER: usize = 256;
 /// and a compaction's `compactUsage`, count `input_tokens` as the whole prompt: the new input is
 /// that less the cache read and the cache write, each where the input holds it. A v134 fold counts
 /// the cached part twice, once as input and once as a cache read.
-pub const FOLD_VERSION: u16 = 135;
+///
+/// v136: #s1053 — three `taskq` corrections. A command value the shell rewrote anywhere in it
+/// (`"Intro: $D"`, a backtick) is not recorded, so the record's text stands; an `update` record
+/// that moves only the text lands it, and a record's cut copy never replaces whole text; and the
+/// op log carries what each call expected and heard (`TaskqExpect`, `TaskqHeard`,
+/// `TaskqUnheard`), so the task list names the calls whose records were lost. A v135 fold shows
+/// `$D` in such a brief, drops a text-only update, and names no lost call.
+pub const FOLD_VERSION: u16 = 136;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

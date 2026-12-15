@@ -108,6 +108,12 @@ pub struct TaskLogEntry {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TaskList {
     pub items: Vec<TaskItem>,
+    /// The `taskq` calls whose results came back without a record for every mutation they
+    /// ran, by call id, in the order their results came (#s1053): piped or redirected away,
+    /// run in the background, or cut short in a chain. The queue's journal still holds those
+    /// records, and the panel side reads it for a session that has any (#s1051). Not drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unheard: Vec<String>,
 }
 
 impl TaskList {
@@ -203,6 +209,55 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         follows_up: String,
     },
+    /// What a `taskq` call expects to hear back in its result (#s1053): a record for each task
+    /// it names (`tasks`, by number), and `anon` more for its creates and id-less calls, whose
+    /// task only the record names. Emitted at the CALL by
+    /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops).
+    TaskqExpect {
+        tool_use_id: String,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        anon: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<String>,
+    },
+    /// The tasks the records in a call's RESULT name, by number (#s1053), a `log` record's
+    /// aside, from [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
+    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
+    TaskqHeard {
+        tool_use_id: String,
+        tasks: Vec<String>,
+    },
+    /// The call's result came back short of what it expected (#s1053): its records were piped
+    /// or redirected away, it ran in the background, or a chain stopped. Recorded by
+    /// [`TaskFold::on_tool_result`], like [`Resolve`](Self::Resolve), because the result is
+    /// transcript data rather than a task op. Lands the call in [`TaskList::unheard`].
+    TaskqUnheard { tool_use_id: String },
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A `taskq` call whose result has not yet answered for every record it expects (#s1053).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+struct Expecting {
+    tool_use_id: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    anon: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tasks: Vec<String>,
+}
+
+/// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): taskq ends a text it
+/// cuts with `…` at 120 characters (a subject, an active form), or 8192 for a description,
+/// counting characters, and a cut copy never replaces the whole text a command gave. Only those
+/// two lengths count, so a real edit that happens to end in an ellipsis still lands.
+fn cut_of(new: &str, old: &str) -> bool {
+    new.strip_suffix('…').is_some_and(|head| {
+        matches!(head.chars().count(), 119 | 8191)
+            && old.len() > head.len()
+            && old.starts_with(head)
+    })
 }
 
 /// One entry of a [`TaskOp::Snapshot`] — the neutral shape a `TodoWrite` item maps onto.
@@ -238,6 +293,12 @@ pub struct TaskFold {
     /// it in the same arm that applies the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     held: Option<(String, Vec<TaskItem>)>,
+    /// `taskq` calls whose results have not yet answered for every record they expect
+    /// (#s1053). A call leaves when its records are all heard, or when its result comes back
+    /// short and lands it in [`TaskList::unheard`]; one still running stays. Serialized with
+    /// the fold, like `held`, so a checkpoint between a call and its result still knows it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    expecting: Vec<Expecting>,
     /// Ops applied since the last [`drain_recorded`](Self::drain_recorded) — the meta record's
     /// delta. Not part of the fold's value, so it is skipped by serde and by `PartialEq`.
     #[serde(skip)]
@@ -328,13 +389,20 @@ impl TaskFold {
                 if let Some(s) = status {
                     item.status = TaskStatus::parse(s);
                 }
-                if let Some(s) = subject {
+                // A `taskq` record's cut copy never replaces the whole text (#s1053).
+                if let Some(s) = subject.as_ref().filter(|s| !cut_of(s, &item.subject)) {
                     item.subject = s.clone();
                 }
-                if let Some(s) = description {
+                if let Some(s) = description
+                    .as_ref()
+                    .filter(|s| !cut_of(s, &item.description))
+                {
                     item.description = s.clone();
                 }
-                if let Some(s) = active_form {
+                if let Some(s) = active_form
+                    .as_ref()
+                    .filter(|s| !cut_of(s, &item.active_form))
+                {
                     item.active_form = s.clone();
                 }
                 for b in add_blocks {
@@ -393,6 +461,49 @@ impl TaskFold {
                     item.follows_up = follows_up.clone();
                 }
             }
+            TaskOp::TaskqExpect {
+                tool_use_id,
+                anon,
+                tasks,
+            } => {
+                self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
+                if *anon > 0 || !tasks.is_empty() {
+                    self.expecting.push(Expecting {
+                        tool_use_id: tool_use_id.clone(),
+                        anon: *anon,
+                        tasks: tasks.clone(),
+                    });
+                }
+            }
+            // A record for a task the call named answers for it; any other record (a create's,
+            // an id-less claim's) answers for one of its anonymous ones. An echo of another
+            // call's record can stand in for a lost one only where the call left room for it.
+            TaskOp::TaskqHeard { tool_use_id, tasks } => {
+                let Some(pos) = self
+                    .expecting
+                    .iter()
+                    .position(|e| &e.tool_use_id == tool_use_id)
+                else {
+                    return;
+                };
+                let e = &mut self.expecting[pos];
+                for t in tasks {
+                    if let Some(i) = e.tasks.iter().position(|x| x == t) {
+                        e.tasks.remove(i);
+                    } else if e.anon > 0 {
+                        e.anon -= 1;
+                    }
+                }
+                if e.anon == 0 && e.tasks.is_empty() {
+                    self.expecting.remove(pos);
+                }
+            }
+            TaskOp::TaskqUnheard { tool_use_id } => {
+                self.expecting.retain(|e| &e.tool_use_id != tool_use_id);
+                if !self.list.unheard.contains(tool_use_id) {
+                    self.list.unheard.push(tool_use_id.clone());
+                }
+            }
         }
     }
 
@@ -419,6 +530,14 @@ impl TaskFold {
     /// transcript data rather than in an op — without it a replay of the log strands every
     /// create in `pending` and rebuilds an empty list.
     pub fn on_tool_result(&mut self, tool_use_id: &str, text: &str) {
+        // A `taskq` call still expecting records when its result arrives has lost them
+        // (#s1053): its own records came as ops ahead of this result, and answered for what
+        // they could.
+        if self.expecting.iter().any(|e| e.tool_use_id == tool_use_id) {
+            self.apply(&TaskOp::TaskqUnheard {
+                tool_use_id: tool_use_id.to_string(),
+            });
+        }
         if !self.pending.iter().any(|(id, _)| id == tool_use_id) {
             return; // not a create we are waiting on — record nothing
         }
@@ -514,7 +633,8 @@ impl TaskFold {
 
 /// Merge the live on-disk state over the op-log reconstruction: disk wins per task id
 /// (it is the queue's current truth and carries full detail); op-log items fill in for
-/// pruned/gc'd files. The result keeps id order.
+/// pruned/gc'd files. The result keeps id order, and the op-log's
+/// [`unheard`](TaskList::unheard) calls.
 /// **This viewer MIRRORS the agent's task store; it is not the archive of record.**
 ///
 /// Recorded because the tempting fix keeps presenting itself (owner decision, #155). Claude
@@ -533,6 +653,9 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
         return oplog.clone();
     };
     let mut out = disk;
+    // The calls whose `taskq` records were lost are the op-log's alone: no task file names
+    // them (#s1053).
+    out.unheard = oplog.unheard.clone();
     for t in &oplog.items {
         if !out.items.iter().any(|d| d.id == t.id) {
             out.items.push(t.clone());
@@ -547,10 +670,12 @@ pub fn merged(oplog: &TaskList, disk: Option<TaskList>) -> TaskList {
 /// this never adds a task and never removes one. It fills text the transcript lacks, and it
 /// takes STATUS from disk outright, because the queue is where a task's current state lives.
 ///
-/// Why the transcript has gaps at all: a `taskq create`'s record carries no description, so
-/// the fold reads it from the COMMAND — and a description built in a shell variable, a
-/// heredoc or `$(cat …)` was consumed by the shell before taskq ran. There is nothing to
-/// recover from the transcript in that case; the queue's file has it.
+/// Why the transcript has gaps at all: since taskq rev 5 a create's or an update's record
+/// carries the description, cut at 8192 characters, but a record from before rev 5 carries
+/// none, and a record piped or redirected away never reached the transcript. Then the fold has
+/// only the COMMAND, and a description built in a shell variable, a heredoc or `$(cat …)` was
+/// consumed by the shell before taskq ran. There is nothing to recover from the transcript in
+/// that case; the queue's file has it, where this machine holds the queue.
 ///
 /// Deliberately NOT [`merged`]'s "disk wins, and disk may add". That contract fits a
 /// SESSION-scoped store (`~/.claude/tasks/<session-id>/`), where every file belongs to the
@@ -800,8 +925,9 @@ mod tests {
 
     /// Disk wins per id; op-log items survive for pruned files; order holds.
     /// The repo queue fills GAPS, and nothing else. A `taskq create` whose description was
-    /// built in a shell variable leaves the op-log with a subject and no text; the queue's
-    /// file has the text. Everything else about the row stays the transcript's.
+    /// built in a shell variable, and whose record carries none (one from before taskq rev 5),
+    /// leaves the op-log with a subject and no text; the queue's file has the text. Everything
+    /// else about the row stays the transcript's.
     ///
     /// The subject is the discriminator, not the id: a taskq queue is REPO-scoped, so a bare
     /// numeric id collides across queues and across a session's own native tasks. Each guard
@@ -817,7 +943,8 @@ mod tests {
         };
         let mut list = TaskList {
             items: vec![
-                // The reported case: subject survived, description was eaten by the shell.
+                // The reported case: subject survived, description was eaten by the shell,
+                // and the record (before rev 5) carried none.
                 item("1", "Land the seam move", "", ""),
                 // Half a row: the description survived, the active form did not. Pins
                 // FILL rather than OVERWRITE — the queue supplies the missing half and
@@ -837,6 +964,7 @@ mod tests {
                     "",
                 ),
             ],
+            ..Default::default()
         };
         let mut queue = TaskList {
             items: vec![
@@ -858,6 +986,7 @@ mod tests {
                 // Present in the queue, absent from the transcript: never added.
                 item("9", "Someone else's task", "not this session's", ""),
             ],
+            ..Default::default()
         };
         // The queue also knows a status the transcript cannot: a task is usually FINISHED by
         // a later session than the one that filed it. Reported on a crux-web session holding
@@ -951,12 +1080,38 @@ mod tests {
                 status: TaskStatus::Completed,
                 ..TaskItem::default()
             }],
+            ..Default::default()
         };
         let m = merged(f.snapshot(), Some(disk));
         assert_eq!(m.items.len(), 2);
         assert_eq!(m.items[0].subject, "from disk (richer)", "disk wins for #3");
         assert_eq!(m.items[0].status, TaskStatus::Completed);
         assert_eq!(m.items[1].id, "7", "op-log fills the pruned file");
+    }
+
+    /// #s1053 round 3: the calls whose `taskq` records were lost are the op-log's alone (no task
+    /// file names them), so a session with native task files keeps them through the merge. The
+    /// panel side (#s1051) reads them from what `merged` returns.
+    #[test]
+    fn merged_keeps_the_calls_whose_records_were_lost() {
+        let mut f = TaskFold::default();
+        f.apply(&TaskOp::TaskqExpect {
+            tool_use_id: "c1".into(),
+            anon: 0,
+            tasks: vec!["5".into()],
+        });
+        f.on_tool_result("c1", "");
+        assert_eq!(f.snapshot().unheard, ["c1"]);
+        let disk = TaskList {
+            items: vec![TaskItem {
+                id: "3".into(),
+                subject: "a native task".into(),
+                ..TaskItem::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(merged(f.snapshot(), Some(disk)).unheard, ["c1"]);
+        assert_eq!(merged(f.snapshot(), None).unheard, ["c1"]);
     }
 
     /// #125: an UPDATE for a task this transcript never created yields a stub whose
@@ -991,6 +1146,7 @@ mod tests {
                 subject: "the real subject".into(),
                 ..TaskItem::default()
             }],
+            ..Default::default()
         };
         let m = merged(f.snapshot(), Some(disk));
         assert_eq!(m.items[0].subject, "the real subject");
