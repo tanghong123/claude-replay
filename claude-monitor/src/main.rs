@@ -595,6 +595,28 @@ mod tests {
         assert!(!help.contains("ui=classic") && !help.contains("TWO INTERFACES"));
     }
 
+    /// #s1059: `--agents` names every agent the monitor reads, and takes each name it gives, so
+    /// the help never lists an agent the monitor does not read nor leaves out one it does.
+    #[test]
+    fn the_help_names_every_agent_the_monitor_reads() {
+        let help = super::help_text();
+        let line = help
+            .split("--agents LIST")
+            .nth(2)
+            .expect("the help describes --agents")
+            .split("\n  --")
+            .next()
+            .unwrap();
+        // Whole words: "qoder" is inside "qoderwork", so a substring would pass a help that
+        // left qoder out.
+        let words: Vec<&str> = line.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        for adapter in claude_replay_core::adapters() {
+            let label = adapter.agent().label();
+            assert!(words.contains(&label), "--agents names {label}: {line}");
+            assert_eq!(super::parse_agent_name(label).unwrap(), adapter.agent());
+        }
+    }
+
     /// #s938: a hand-off names the root of the monitor it reused, the `--port` it did not use
     /// when that differs from the running monitor's, and a command that runs a separate one under
     /// a root of its own, on the port asked for or else the next one up.

@@ -755,6 +755,9 @@ struct State {
     /// The scan's moves (#s294), built once per scan at the start of `prove_by_growth` from the
     /// rows the scan just read, and read again by `assemble`.
     moves: Moves,
+    /// Every agent the last scan read whose store listed no session (#s1059), for the list to say
+    /// so: an agent with no row otherwise reads the same as one the monitor does not read.
+    empty_agents: Vec<Agent>,
 }
 
 impl State {
@@ -1729,6 +1732,19 @@ impl Index {
             }
             listed.push((*a, self.transcripts_of(*a)));
         }
+        // #s1059: an agent read with nothing listed is said, so an empty store is never mistaken
+        // for an agent the monitor does not read. A host that chose its stores reads only the agents
+        // it chose a store for; the rest are not said.
+        st.empty_agents = listed
+            .iter()
+            .filter(|(_, paths)| paths.is_empty())
+            .map(|(a, _)| a.agent())
+            .filter(|agent| {
+                self.stores
+                    .as_ref()
+                    .is_none_or(|stores| stores.iter().any(|(chosen, _)| chosen == agent))
+            })
+            .collect();
         self.progress
             .total
             .store(listed.iter().map(|(_, paths)| paths.len()).sum(), SeqCst);
@@ -2941,7 +2957,15 @@ impl Index {
                 out
             })
             .collect();
-        json!({ "groups": out, "ignoredCount": hidden_count })
+        let mut answer = json!({ "groups": out, "ignoredCount": hidden_count });
+        if !st.empty_agents.is_empty() {
+            answer["emptyAgents"] = json!(st
+                .empty_agents
+                .iter()
+                .map(|agent| agent.label())
+                .collect::<Vec<_>>());
+        }
+        answer
     }
 }
 
@@ -5902,6 +5926,66 @@ mod tests {
         assert_eq!(first_event_ts(&path, Agent::CLAUDE), None);
         assert_eq!(last_event_ts(&path, Agent::CODEX), None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// #s1059: an agent the monitor reads and finds no session for is named in the index, so the
+    /// page can say it has none; an agent with a session is not, and neither is an agent a host did
+    /// not choose. A folder that is there but holds nothing this version reads counts as none.
+    #[test]
+    fn the_index_names_each_agent_it_read_without_a_session() {
+        let base = std::env::temp_dir().join(format!("cm-index-empty-{}", std::process::id()));
+        let _env = StateEnv::set(base.join("state"));
+        let _ = std::fs::remove_dir_all(&base);
+        let claude = base.join("claude").join("-tmp-empty-repo");
+        std::fs::create_dir_all(&claude).unwrap();
+        let ts = iso_utc(SystemTime::now() - Duration::from_secs(600));
+        std::fs::write(
+            claude.join("cccccccc-0000-4000-8000-000000001059.jsonl"),
+            format!(
+                "{{\"sessionId\":\"x\",\"type\":\"user\",\"cwd\":\"/tmp/empty-repo\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n"
+            ),
+        )
+        .unwrap();
+        // Qoder's folder is there and empty; Antigravity's brain holds a conversation folder with
+        // no transcript this version reads; Codex, QoderWork and Qwenwork have no folder at all.
+        std::fs::create_dir_all(base.join("qoder")).unwrap();
+        std::fs::create_dir_all(base.join("agy").join("brain").join("conversation-1")).unwrap();
+        std::env::set_var("CLAUDE_PROJECTS_DIR", base.join("claude"));
+        std::env::set_var("QODER_PROJECTS_DIR", base.join("qoder"));
+        std::env::set_var("QODERWORK_PROJECTS_DIR", base.join("qw"));
+        std::env::set_var("QWENWORK_PROJECTS_DIR", base.join("qwen"));
+        std::env::set_var("CODEX_HOME", base.join("codex"));
+        std::env::remove_var("CODEX_SESSIONS_DIR");
+        std::env::set_var("ANTIGRAVITY_CLI_HOME", base.join("agy"));
+        let named = |json: &Value| {
+            let mut names: Vec<String> = json["emptyAgents"]
+                .as_array()
+                .unwrap_or_else(|| panic!("the index names empty agents: {json}"))
+                .iter()
+                .map(|name| name.as_str().expect("each is a name").to_string())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let idx =
+            Index::new(base.join("cache"), base.join("state"), Vec::new()).without_process_probes();
+        let json: Value = serde_json::from_str(&idx.sessions_json(|_| {})).unwrap();
+        assert_eq!(
+            named(&json),
+            ["antigravity", "codex", "qoder", "qoderwork", "qwenwork"],
+            "every agent read without a session, and not claude, which has one"
+        );
+
+        // A host's chosen stores: only the agents it chose are said.
+        let hosted = Index::new(base.join("cache-2"), base.join("state"), Vec::new())
+            .with_stores(vec![(Agent::ANTIGRAVITY, base.join("chosen-agy"))])
+            .without_process_probes();
+        let json: Value = serde_json::from_str(&hosted.sessions_json(|_| {})).unwrap();
+        assert_eq!(named(&json), ["antigravity"]);
+
+        std::env::remove_var("ANTIGRAVITY_CLI_HOME");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

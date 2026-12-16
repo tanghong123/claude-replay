@@ -30,7 +30,7 @@ import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHu
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -7788,4 +7788,32 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");
   assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys");
   console.log("#s1054 failed call count cases passed");
+}
+
+// #s1059: the line at the session list's foot naming the agents the monitor read and found no
+// session for. An agent with no session has no head in the tree, which read as "not supported" to a
+// tester whose help listed it, so the list names each such agent, in Chinese for a browser whose
+// first language is Chinese and in English otherwise. It names no folder.
+{
+  assert.equal(noteLanguage(["zh-CN", "en"]), "zh");
+  assert.equal(noteLanguage(["zh"]), "zh");
+  assert.equal(noteLanguage(["zh-Hant-TW"]), "zh");
+  assert.equal(noteLanguage(["en-US", "zh-CN"]), "en", "only the first language decides");
+  assert.equal(noteLanguage([]), "en");
+  assert.equal(noteLanguage(["zhx"]), "en");
+  const names = { antigravity: "Antigravity", codex: "Codex", qoder: "Qoder" };
+  const nameOf = id => names[id];
+  const ids = ["antigravity", "codex", "qoder"];
+  assert.equal(emptyAgentsLine(undefined), "", "no line while every agent read has a session");
+  assert.equal(emptyAgentsLine([]), "");
+  assert.equal(emptyAgentsLine(ids, "en", nameOf), "No sessions found for Antigravity, Codex and Qoder");
+  assert.equal(emptyAgentsLine(ids.slice(0, 1), "en", nameOf), "No sessions found for Antigravity");
+  assert.equal(emptyAgentsLine(ids.slice(0, 2), "en", nameOf), "No sessions found for Antigravity and Codex");
+  assert.equal(emptyAgentsLine(ids, "zh", nameOf), "未找到 Antigravity、Codex、Qoder 的会话");
+  assert.equal(emptyAgentsLine(ids.slice(0, 1), "zh", nameOf), "未找到 Antigravity 的会话");
+  // An unknown language speaks English, an id with no name stands for itself, and anything that is
+  // not an id is passed over.
+  assert.equal(emptyAgentsLine(["qoder"], "fr"), "No sessions found for qoder");
+  assert.equal(emptyAgentsLine([{ agent: "codex" }, "", null, "qoder"], "en", nameOf), "No sessions found for Qoder");
+  console.log("#s1059 empty agents line cases passed");
 }
