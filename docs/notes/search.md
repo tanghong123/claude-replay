@@ -178,7 +178,13 @@ line's start would otherwise keep it, the current hit out of sight
 (`a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew`). It is written as a
 place rather than let in as input, because a step held for its records lands when they arrive
 (`landHeldJump`), not when the reader acts, and an input window opened then would let the browser's
-next scroll of that block pass for the reader's.
+next scroll of that block pass for the reader's. The place is where the step wanted the block, the
+offset that shows its hit, never the line's end that stopped the move: taken for a place at the end,
+the turn upright took the block to the longer line's end and cut the hit (#s1083 review). At any
+width the block goes to `min(place, end)`, so the hit is whole at both
+(`a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_a_turn_that_draws_its_block_anew`,
+`…_after_turns_that_keep_its_block`). The step also ends the reader's input on the block, so its own
+scroll is not taken for theirs.
 
 **After any change of a block's width, each block holding a hit goes where its owner wants it**
 (#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
@@ -193,11 +199,14 @@ mid-turn (Chrome 954 where the line's end settles at 1258; Safari 1931, which is
 observer's own writes are no input of the reader's either, so a place is never overwritten by the
 offset a narrower line allowed. When the window
 widens, the browser lowers an offset that no longer fits the line to the line's end, and that is
-the browser's even during the reader's input. On the iPhone, WebKit scrolled a block twice as the
-phone turned sideways: to the narrower line's end, then 8px short of it. That second scroll was
-taken for the reader's place, and the block drawn anew when the phone turned back was put there, its
-hit cut at the box's edge. Chrome makes one of its own on the turn (measured: one scroll to 954
-where the line's end settles at 1258, the element kept), and
+the browser's. Only a scroll that follows the reader's own input on that block (a key names none)
+and lands at the line's end, where their place lay past it, sets a place at the line's end
+(`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`).
+On the iPhone, WebKit scrolled a block twice as the phone turned sideways: to the narrower line's
+end, then 8px short of it. That second scroll was taken for the reader's place, and the block drawn
+anew when the phone turned back was put there, its hit cut at the box's edge. Chrome makes one of
+its own on the turn (measured: one scroll to 954 where the line's end settles at 1258, the element
+kept), and
 `a_phone_search_keeps_a_block_at_its_line_s_end_through_a_turn_s_settle_scroll` then makes WebKit's
 from the page, turns back and grows the unit;
 `a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set` grows it while sideways and then
