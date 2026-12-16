@@ -91,5 +91,8 @@ closed only the card landed on the transcript and left the overlay for a second.
 two off a glyph presses the strip's own box (its padding, or the 2px gap between glyphs), and WebKit
 then moves the click onto the nearest glyph, as on #s750's pill: so a press there leaves the decision
 to its click, which acts as a tap on the glyph it lands on (the open glyph folds, the other swaps)
-and closes the overlay anywhere else. Held by ten cases in `browser_follow.rs` whose names hold
-`column_glyph`, `column_overlay` or `open_in_the_outline` (ports 9471–9480).
+or on the overlay's row it lands on (8px from the strip; the overlay stays), and closes the overlay
+anywhere else. Escape gives the glyph its focus back with a ring only for a reader on the keyboard:
+an overlay a key opened, or one a key (Tab, an arrow) was pressed in. Held by ten cases in
+`browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or `open_in_the_outline`
+(ports 9471–9480).
