@@ -3249,6 +3249,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
   assert.ok(viewSrc.includes("if (((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) || !readerScrolled(block)) {\n    if (!place) was.left = block.scrollLeft;\n    return;\n  }"), "#s1083: a sideways scroll that follows no input of the reader's (a turn's settle, a widening, the page's own write) records no place of the reader's, and leaves a place they set as they set it");
   assert.ok(viewSrc.includes("function readerMoves(event) {\n  const target = event.target, type = event.type;\n  noteReaderInput(event);") && /\|\| \(!!input && now - input\.at < READER_SCROLL_GAP && \(input\.key \|\| block\.contains\(input\.target\)\)\);/.test(viewSrc), "#s1083: the reader's input counts for a block's scroll only on that block (a key names none), and only shortly before it");
+  assert.match(viewSrc, /function revealSideways\(mark\) \{[^]*?readerInput = \{ at: performance\.now\(\), target: block, key: false \};\n\s+block\.scrollLeft \+= m\.left - b\.left/, "#s1083: a step's sideways move is the reader's, so a block drawn anew is put back where the step moved it");
   console.log("#111 search haystack cases passed");
 }
 

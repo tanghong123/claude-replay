@@ -2990,6 +2990,9 @@ function revealSideways(mark) {
     if (!/(auto|scroll)/.test(getComputedStyle(block).overflowX)) continue;
     const b = block.getBoundingClientRect(), m = mark.getBoundingClientRect();
     if (m.left >= b.left && m.right <= b.right) return;
+    // A step is the reader's own act (#s1083): its move is a place they set, kept for a block drawn
+    // anew, where another hit in sight would leave the current one out of it.
+    readerInput = { at: performance.now(), target: block, key: false };
     block.scrollLeft += m.left - b.left - Math.min(48, b.width / 4);
     return;
   }
@@ -3039,8 +3042,9 @@ function holdsOf(block) {
 // finger lifts stays theirs. A turn of the phone ends it. On the iPhone, WebKit scrolled a block
 // twice as the phone turned sideways, the second time 8px short of the line's end, and that scroll
 // was taken for a place the reader set: the block drawn anew when the phone turned back was put
-// there, its hit cut. The page's own writes (the search's, a step's, the put-back of a block drawn
-// anew) and the browser's (a widening's lowering, a turn's settle) are no input of the reader's.
+// there, its hit cut. The page's own writes (the search's, the put-back of a block drawn anew) and
+// the browser's (a widening's lowering, a turn's settle) are no input of the reader's; a step's
+// sideways move is (`revealSideways`), as the reader asked for it.
 const READER_SCROLL_GAP = 400;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 let readerInput = null; // { at, target, key: whether a key, which names no block } the reader's last
