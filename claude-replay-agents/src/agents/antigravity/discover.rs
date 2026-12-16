@@ -445,17 +445,22 @@ fn has_direct_transcripts(dir: &Path) -> bool {
 /// Supports three layouts:
 /// 1. Single `brain/` directory: `root` is named `brain` or directly contains
 ///    `<uuid>/.system_generated/logs/transcript*.jsonl` (home is `root.parent()`).
-/// 2. Single `<home>` directory: `root/brain` is a directory. Its slots are not searched for
-///    further homes.
+/// 2. Single `<home>` directory: `root/brain` is a directory, not a link. Its slots are not
+///    searched for further homes. A home whose `brain` is a link is not this layout: the
+///    container walk runs under it instead.
 /// 3. Container directory: bounded breadth-first walk up to [`MAX_CONTAINER_DEPTH`] levels
 ///    below `root` (skipping symlinks and noise directories, and stopping descent at each
 ///    discovered `<home>`), collecting every `<home>` whose `<home>/brain` is a directory,
 ///    sorted deterministically by path. The walk is bounded in depth, not width: a root as wide
-///    as `$HOME` reads every folder three levels down.
+///    as `$HOME` has every folder down to two levels below it read, and a `brain` looked for in
+///    each folder one level further.
 ///
-/// A link is followed only when it is `root` itself. A `brain` that is a link is skipped in
-/// layout 2 as in layout 3 (#s1085), so a home lists the same whether it is the root or sits
-/// inside one; naming the linked `brain` itself as the root (layout 1) reads it.
+/// A link to a home or to a `brain` is followed only when it is `root` itself (#s1085): a
+/// linked `brain` is skipped in layout 2 as in layout 3, so a home lists the same whether it is
+/// the root or sits inside one, and naming the linked `brain` itself as the root (layout 1) reads
+/// it. A brain's own contents are read through links, as the default scan reads them. The default
+/// scan does follow a home's linked `brain`; a rooted call skips it so that a link from one slot
+/// to another's brain cannot list that brain twice.
 fn expand_root(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     // Case 1: Single `brain/` directory (backward-compatible).
     if root.file_name() == Some(OsStr::new("brain")) || has_direct_transcripts(root) {
@@ -586,6 +591,11 @@ pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
 /// complement of [`store_transcripts_in`] on the same root (it takes that call's recorded catalog
 /// reads), preserving every physical sub-agent copy across distinct slots inside `root` in
 /// deterministic path order. One id can be listed once per slot, as there.
+///
+/// The record is kept per home, not per root, as the default pair's is: the two calls are each
+/// other's exact complement when they run back to back on one root, with no other rooted call on
+/// an overlapping home between them (another thread's included). Out of that order a home whose
+/// record is missing is read live.
 pub fn store_subagent_transcripts_in(root: &Path) -> Vec<(PathBuf, String, String)> {
     let (homes, brains) = expand_root(root);
     if brains.is_empty() {
