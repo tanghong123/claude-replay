@@ -2074,7 +2074,7 @@
 @media(hover:hover){
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:hover{background:var(--hover)}
 }
-#sessionView .session-navigator>.outline-rail>button[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
+#sessionView .session-navigator>.outline-rail>button[data-nav-card-open][aria-expanded="true"]{background:var(--hover);color:var(--ink)}
 #sessionView.pl-outline-bar .workspace>.topbar{column-gap:4px;padding-right:10px}
 #sessionView.pl-outline-bar .workspace>.topbar>.top-spacer{display:none}
 #sessionView.pl-outline-bar .workspace>.topbar>.header-search-cluster{flex:1 1 auto;min-width:0}

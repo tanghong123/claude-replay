@@ -5791,7 +5791,8 @@ var phoneDock, placeDockJump;
     else overlayOpenTimer = setTimeout(() => openOverlay(glyph), OVERLAY_OPEN_MS);
   };
   // A keyboard's focus inside keeps it while the mouse is away; a mouse press's does not (Chrome focuses
-  // a pressed button, with no focus ring, #s548).
+  // a pressed button, with no focus ring, #s548). A task's card opened from it is part of the area and
+  // folds with it, rather than staying over a list that has gone, its row with it.
   const leaveOverlay = event => {
     if (event.pointerType !== "mouse") return;
     clearTimeout(overlayOpenTimer);
@@ -5799,7 +5800,9 @@ var phoneDock, placeDockJump;
     clearTimeout(overlayCloseTimer);
     overlayCloseTimer = setTimeout(() => {
       const active = viewRoot.active();
-      if (overlayGlyph && !hovered(...overlayArea()) && !(inOverlayArea(active) && active.matches(":focus-visible"))) closePane();
+      if (!overlayGlyph || hovered(...overlayArea()) || (inOverlayArea(active) && active.matches(":focus-visible"))) return;
+      if (!taskPopover.hidden) closeTaskPopover(false);
+      closePane();
     }, OVERLAY_GRACE_MS);
   };
   const stayOverlay = event => { if (event.pointerType === "mouse") clearTimeout(overlayCloseTimer); };
@@ -5831,8 +5834,10 @@ var phoneDock, placeDockJump;
     if (tap && overlayGlyph === glyph) { closePane(); return true; }
     openOverlay(glyph);
     if (!tap && event.detail === 0 && overlayGlyph === glyph) {
-      const rows = [...menuBody.querySelectorAll(".outline-turn-row.current, button, [tabindex='0']")].filter(node => node.getClientRects().length);
-      (rows[0] || menu.querySelector(".phone-pane-close"))?.focus({ preventScroll: true });
+      // The current turn, where the list is centred, or else its first control drawn.
+      const drawn = node => node.getClientRects().length > 0;
+      const row = menuBody.querySelector(".outline-turn-row.current") || [...menuBody.querySelectorAll("button, [tabindex='0']")].find(drawn);
+      (row || menu.querySelector(".phone-pane-close"))?.focus({ preventScroll: true });
     }
     return true;
   };
