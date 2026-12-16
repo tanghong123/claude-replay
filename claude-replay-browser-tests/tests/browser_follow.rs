@@ -40504,8 +40504,7 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, path: TurnPath) {
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_known_red_s1083()
-{
+fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block() {
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3478, "sideways-turn-kept", true, true, 8);
     sideways_turn_path(&tab, TurnPath::Kept);
@@ -40526,4 +40525,137 @@ fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_bloc
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3481, "sideways-turn-mixed", true, true, 8);
     sideways_turn_path(&tab, TurnPath::KeptThenAnew);
+}
+
+/// #s1083: a place the reader set holds through two turns of a phone that keep the block's element.
+/// `koala` is in sight at the start of the output's third line, so the search leaves the output at
+/// its start and any offset along the line is the reader's; 300px down, the output's unit is kept
+/// through every turn. `at_end` false: upright, the reader puts the output 60px short of its line's
+/// end, which is past the line's end held sideways. Turned sideways, the browser lowers the offset
+/// (Chrome to 954 at a width from mid-turn, where the line's end settles at 1258); turned back, it
+/// makes no scroll at all, so only the page can put the block back at the reader's offset. `at_end`
+/// true: held sideways, the reader puts the output at its line's end. Turned upright, the line has
+/// more to show and the browser makes no scroll, so the block stays short of the new end unless the
+/// page takes it there; turned sideways again, it is at the line's end once more.
+fn sideways_turn_keeps_a_reader_place(tab: &headless_chrome::Tab, at_end: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    type_search(tab, "koala");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.querySelectorAll('mark.search-mark').length === 2; }})()"),
+        "the output's two hits marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, 300);
+    let first = sideways_snapshot(tab);
+    assert!(
+        first["left"] == 0 && first["end"].as_i64().unwrap_or(-1) > 300,
+        "the search left the output at its start, a hit in sight there: {first}"
+    );
+    // Each turn: the phase it starts, and the width and angle it turns to.
+    let turn = |phase: &str, (w, h, angle): (u32, u32, u32)| {
+        harness::eval(tab, &format!("window.__sw.phase = {phase:?}; 1"));
+        history_mark(tab);
+        harness::phone_turned(tab, w, h, Some(angle));
+        until_remeasured(
+            tab,
+            &format!("the phone's turn ({phase}) to draw the window again"),
+        );
+        harness::pause(
+            "anything the turn set moving to arrive",
+            Duration::from_millis(500),
+        );
+        sideways_snapshot(tab)
+    };
+    const SIDEWAYS: (u32, u32, u32) = (844, 390, 90);
+    const UPRIGHT: (u32, u32, u32) = (390, 844, 0);
+    let set_at = if at_end {
+        turn("sideways, before the place", SIDEWAYS)
+    } else {
+        first.clone()
+    };
+    let end_there = set_at["end"].as_i64().unwrap_or(-1);
+    let place = if at_end { end_there } else { end_there - 60 };
+    reader_scrolls_output(tab, place);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let before = sideways_snapshot(tab);
+    assert_eq!(
+        before["left"], place,
+        "the reader put the output at {place}: {before}"
+    );
+    let (one, two) = if at_end {
+        (UPRIGHT, SIDEWAYS)
+    } else {
+        (SIDEWAYS, UPRIGHT)
+    };
+    let mid = turn("the first turn", one);
+    let last = turn("the second turn", two);
+    let log = sideways_log(tab);
+    let record = format!(
+        "set at {set_at}\nbefore the turns {before}\nafter the first {mid}\nafter the second {last}\nevents {log}"
+    );
+    eprintln!("#s1083 reader's place through kept turns, at the end {at_end}:\n{record}");
+
+    let node = |s: &serde_json::Value| s["node"].as_i64().unwrap_or(-1);
+    assert!(
+        node(&before) > 0 && node(&before) == node(&mid) && node(&mid) == node(&last),
+        "the output's element is the same object through both turns:\n{record}"
+    );
+    let mid_end = mid["end"].as_i64().unwrap_or(-1);
+    if at_end {
+        assert!(
+            mid_end > place,
+            "turned upright, the line has more to show than at the end held sideways:\n{record}"
+        );
+        assert_eq!(
+            mid["left"], mid_end,
+            "turned upright, a place the reader set at the line's end is at the new line's end, its \
+             last characters in sight:\n{record}"
+        );
+        assert_eq!(
+            last["left"], place,
+            "turned sideways again, the output is at the line's end:\n{record}"
+        );
+    } else {
+        assert!(
+            mid_end > 0 && mid_end < place,
+            "held sideways, the line has less left to show than the reader's place, so the browser \
+             lowers the offset:\n{record}"
+        );
+        assert_eq!(
+            mid["left"], mid_end,
+            "held sideways, the output is at the line's end, as near the reader's place as the line \
+             lets it be:\n{record}"
+        );
+        assert_eq!(
+            last["left"], place,
+            "turned back upright, the output is where the reader put it, short of the line's \
+             end:\n{record}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_short_of_the_line_s_end_through_a_turn_that_keeps_its_block() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3482, "sideways-turn-kept-place", true, true, 8);
+    sideways_turn_keeps_a_reader_place(&tab, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3483, "sideways-turn-kept-end", true, true, 8);
+    sideways_turn_keeps_a_reader_place(&tab, true);
 }
