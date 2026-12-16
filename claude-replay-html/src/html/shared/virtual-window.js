@@ -1597,9 +1597,14 @@ class VirtualWindow {
 
   /** The engine's latest instant write while no scroll event has reported it, with the writes before
    *  it and a clamp's offset that go with it, for `keepUnheardWrite` (#s1081). Null for a write
-   *  already heard, which no event is coming for, and for a smooth one, which the stamp stops. */
+   *  already heard, which no event is coming for (a smooth one's arrival included), and for a smooth
+   *  one still travelling, which the stamp stops. Null too while the box has been hidden: the first
+   *  transaction with it back forgets the writes, the move the hide took being over (`transact`), and
+   *  clears `wasHidden` before the command's `after` could tell, so it is read here, before the
+   *  transaction. A command queued behind that return reads it too and keeps nothing, as before
+   *  #s1081. */
   unheardWrite() {
-    if (typeof this.wrote !== "number" || this.latestHeard) return null;
+    if (typeof this.wrote !== "number" || this.latestHeard || this.wasHidden) return null;
     return { wrote: this.wrote, writes: this.recentWrites.slice(), clampedFrom: this.clampedFrom };
   }
 
@@ -1684,6 +1689,8 @@ class VirtualWindow {
     if (Math.abs(top - wrote.to) <= 1) {
       this.wrote = wrote.to;
       this.trace("arrived", { top: Math.round(top) });
+      // This event reported it: none is coming for a stamp to keep (`unheardWrite`, #s1081).
+      this.latestHeard = true;
       if (!this.viewportMounted()) this.updateWindow();
       this.scheduleRemember();
       // The window is where it will stay now (#209): the spies a transaction could not repaint

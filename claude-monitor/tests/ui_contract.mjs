@@ -4029,6 +4029,31 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
         vw.command("jump", pos, { pin: "drop" });
         assert.equal(vw.wrote, 3890, "a command with no stamp forgets nothing, as before (#s1081)");
       }
+      {
+        // A smooth reveal arrives at the end after an instant write no event reported: the arrival's
+        // event reported the offset, so a stamped command there keeps nothing.
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, { wrote: { from: 3700, to: 3890, last: 3800 }, recentWrites: [], latestHeard: false, topSeen: 3800, following: false });
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.wrote, 3890, "setup: the smooth write arrived (#s1081)");
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a smooth write whose arrival was heard is forgotten: no event is coming (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's (#s1081)");
+      }
+      {
+        // The box came back from hidden and the command's transaction is the first since: it forgets
+        // the writes (`transact`, the hide's move is over) and clears the flag before `after` runs.
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          wasHidden: true,
+          transact(cause, options) { this.forgetWrites(); this.unheard = null; this.wasHidden = false; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a stamped command whose transaction is the box's return keeps no write from before the hide (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's (#s1081)");
+      }
     }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new
