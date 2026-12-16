@@ -432,7 +432,7 @@ git --git-dir "$D/store.git" cat-file -t "$OLD"   # 输出 commit，说明本机
   "at": "2026-10-03T07:15:00.000Z",
   "host": "b-laptop",
   "machine": "3f9a1c0b7e22",
-  "mdrev": "1.1.99",
+  "mdrev": "1.1.100",
   "body": "Why two stores and not one?",
   "anchor": {"exact": "…", "prefix": "…", "suffix": "…", "start": 120, "end": 168, "space": "source", "side": "to"}
 }
