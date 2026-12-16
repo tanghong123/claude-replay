@@ -8244,6 +8244,16 @@ fn scenario_tool_filter_hides_and_lands(
             || before.as_str().unwrap_or("").contains(":closed:"),
         "before filtering the Read row is a closed fold (or inside one): {before}"
     );
+    // The classic page's folds on the Read's chain, the activity row and the tool itself, for the
+    // reload step below.
+    let classic_folds = "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); if (!f) return 'absent'; var row = f; while (row.parentElement && row.parentElement.closest('.fold')) row = row.parentElement.closest('.fold'); return 'row:' + (row.dataset.open === '1' ? 'open' : 'closed') + ' tool:' + (f.dataset.open === '1' ? 'open' : 'closed'); })()";
+    let folds_before = eval(tab, classic_folds);
+    if surface == Surface::Classic {
+        assert_eq!(
+            folds_before, "row:closed tool:closed",
+            "before filtering the Read's activity row and the Read are both shut"
+        );
+    }
     assert!(
         eval(tab, bash_visible).as_i64().unwrap_or(0) >= 1,
         "Bash rows are visible before filtering"
@@ -8287,6 +8297,63 @@ fn scenario_tool_filter_hides_and_lands(
         after.as_str().unwrap_or("").contains(":closed:"),
         "the Read fold is back to closed, as it was: {after}"
     );
+    // #s1075 review: what the filter opened stays shut after a reload. The filter's landing goes
+    // through `goToId`, which keeps the chain it opens in the reader's fold overrides (`userFolds`)
+    // so a live update cannot shut it over a link's landing, and the view saves those overrides.
+    // Clearing the filter put the folds back and left the overrides, so the reload opened the
+    // Read's activity row again. Classic only: the app shell's filter hides nothing since #133, its
+    // case went with it, and its clear puts back its whole folds map.
+    if surface == Surface::Classic {
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "clearing the filter shuts the Read's activity row again"
+        );
+        eval(tab, "location.reload(); 'ok'");
+        std::thread::sleep(Duration::from_millis(1500));
+        until(
+            tab,
+            &format!("{classic_folds} !== 'absent'"),
+            "the page to come back after the reload",
+            Duration::from_secs(30),
+            classic_folds,
+        );
+        jump_to_end(tab, surface);
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "after a reload the folds the filter opened are shut, as they were before it"
+        );
+        // A reload ends a filter too, so one made while filtered saves the overrides the filter
+        // found, and the page comes back with the row shut.
+        assert_eq!(eval(tab, select), "selected", "the Read filter again");
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            "row:open tool:open",
+            "the filter opens the Read's chain again"
+        );
+        eval(tab, "location.reload(); 'ok'");
+        std::thread::sleep(Duration::from_millis(1500));
+        until(
+            tab,
+            &format!("{classic_folds} !== 'absent'"),
+            "the page to come back after a reload while filtered",
+            Duration::from_secs(30),
+            classic_folds,
+        );
+        jump_to_end(tab, surface);
+        settle();
+        settle();
+        assert_eq!(
+            eval(tab, classic_folds),
+            folds_before,
+            "after a reload made while filtered the folds the filter opened are shut"
+        );
+    }
 }
 
 #[test]
@@ -10846,7 +10913,64 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    // The Read sits inside an activity: open the chain so its row (and its link) is visible.
+    let link = copy_the_last_read_rows_link(tab, surface);
+    // Open the page at the link — a real load, not a same-document hash change (which fires no
+    // navigation event): leave the page first. The row is on screen with its chain open.
+    tab.navigate_to("about:blank").unwrap();
+    tab.wait_until_navigated().unwrap();
+    tab.navigate_to(&link).unwrap();
+    tab.wait_until_navigated().unwrap();
+    let landed = last_read_row_landed(surface);
+    until(
+        tab,
+        &format!("{landed} === 'open:chain-open:inview'"),
+        "the deep link to land on the open Read row",
+        Duration::from_secs(30),
+        landed,
+    );
+    // #s988: the row lands where the page lands a record, below the bars over the view's top, and
+    // its head is what the screen shows there: the classic page's `GOTO_Y`; the app shell's
+    // `landing` (its scroll-padding-top), or below a process's own head where the row sits inside
+    // one (`groupLanding`: where the head sticks, its height and 12px, which a phone's 12px landing
+    // is below; at a desk the head sticks below the turn bar since #s1054, so 31 + 40 + 12). The
+    // app shell landed it at a fixed 18px, under its turn bar, and held it there.
+    settle();
+    settle();
+    let at = probe(tab, last_read_row_head(surface));
+    eprintln!("{surface:?} #s988: the deep-linked row's head {at}");
+    let (top, line) = (
+        at["top"].as_f64().unwrap_or(f64::NAN),
+        at["line"].as_f64().unwrap_or(f64::NAN),
+    );
+    // On the line, or below it where the session ends too soon after the row to bring it up there.
+    assert!(
+        (top >= line - 2.0 && (top <= line + 2.0 || at["atEnd"] == true)) && at["seen"] == true,
+        "{surface:?}: the deep-linked row lands on the page's landing line (or below it at the session's end), its head in sight: {at}"
+    );
+}
+
+/// Whether the last Read row is open, its chain of folds open, and in view, as one word each
+/// (`open:chain-open:inview` once a link has landed it).
+fn last_read_row_landed(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); if (!f) return 'absent'; var row = f; while (row.parentElement && row.parentElement.closest('.fold')) row = row.parentElement.closest('.fold'); var r = f.getBoundingClientRect(); return (f.dataset.open === '1' ? 'open' : 'closed') + ':' + (row.dataset.open === '1' ? 'chain-open' : 'chain-closed') + ':' + (r.height > 0 && r.top >= -2 && r.top < innerHeight ? 'inview' : 'offscreen'); })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); if (!t) return 'absent'; var ren = t.querySelector(':scope > .renderer'); var outer = t.parentElement && t.parentElement.closest('.renderer'); var r = t.getBoundingClientRect(); var s = document.querySelector('.transcript').getBoundingClientRect(); return (ren.classList.contains('closed') ? 'closed' : 'open') + ':' + (outer ? (outer.classList.contains('closed') ? 'chain-closed' : 'chain-open') : 'chain-open') + ':' + (r.height > 0 && r.top >= s.top - 2 && r.top < s.bottom ? 'inview' : 'offscreen'); })()",
+    }
+}
+
+/// Where the last Read row's head is (`top`, from the top of the view), the line a landing puts it
+/// on (`line`), whether it is what the screen shows there (`seen`), and whether the view is at the
+/// session's end (`atEnd`).
+fn last_read_row_head(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var d = document.scrollingElement || document.documentElement; return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit), atEnd: d.scrollTop >= d.scrollHeight - d.clientHeight - 2, gap: Math.round(d.scrollHeight - d.clientHeight - d.scrollTop) }; })()",
+        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0, ht = hb ? parseFloat(getComputedStyle(hb).top) || 0 : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(ht + hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2, gap: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) }; })()",
+    }
+}
+
+/// The last Read row's link to itself, as its own control copies it: the row sits inside an
+/// activity, so the chain is opened first, which puts the row and its link in view.
+fn copy_the_last_read_rows_link(tab: &headless_chrome::Tab, surface: Surface) -> String {
     for _ in 0..6 {
         let step = match surface {
             Surface::Classic => eval(tab, "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-kind=\"read\"]')].pop(); if (!f) return 'none'; var chain = []; for (var e = f; e; e = e.parentElement.closest('.fold')) chain.push(e); var closed = chain.reverse().find(function (x) { return x.dataset.open === '0'; }); if (!closed) return 'open'; closed.querySelector('.fold-h').click(); return 'clicked'; })()"),
@@ -10869,46 +10993,7 @@ fn scenario_deep_link_to_a_tool_row(tab: &headless_chrome::Tab, surface: Surface
         link.contains('#'),
         "the link carries the record id: {link:?}"
     );
-    // Open the page at the link — a real load, not a same-document hash change (which fires no
-    // navigation event): leave the page first. The row is on screen with its chain open.
-    tab.navigate_to("about:blank").unwrap();
-    tab.wait_until_navigated().unwrap();
-    tab.navigate_to(&link).unwrap();
-    tab.wait_until_navigated().unwrap();
-    let landed = match surface {
-        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); if (!f) return 'absent'; var row = f; while (row.parentElement && row.parentElement.closest('.fold')) row = row.parentElement.closest('.fold'); var r = f.getBoundingClientRect(); return (f.dataset.open === '1' ? 'open' : 'closed') + ':' + (row.dataset.open === '1' ? 'chain-open' : 'chain-closed') + ':' + (r.height > 0 && r.top >= -2 && r.top < innerHeight ? 'inview' : 'offscreen'); })()",
-        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); if (!t) return 'absent'; var ren = t.querySelector(':scope > .renderer'); var outer = t.parentElement && t.parentElement.closest('.renderer'); var r = t.getBoundingClientRect(); var s = document.querySelector('.transcript').getBoundingClientRect(); return (ren.classList.contains('closed') ? 'closed' : 'open') + ':' + (outer ? (outer.classList.contains('closed') ? 'chain-closed' : 'chain-open') : 'chain-open') + ':' + (r.height > 0 && r.top >= s.top - 2 && r.top < s.bottom ? 'inview' : 'offscreen'); })()",
-    };
-    until(
-        tab,
-        &format!("{landed} === 'open:chain-open:inview'"),
-        "the deep link to land on the open Read row",
-        Duration::from_secs(30),
-        landed,
-    );
-    // #s988: the row lands where the page lands a record, below the bars over the view's top, and
-    // its head is what the screen shows there: the classic page's `GOTO_Y`; the app shell's
-    // `landing` (its scroll-padding-top), or below a process's own head where the row sits inside
-    // one (`groupLanding`: where the head sticks, its height and 12px, which a phone's 12px landing
-    // is below; at a desk the head sticks below the turn bar since #s1054, so 31 + 40 + 12). The
-    // app shell landed it at a fixed 18px, under its turn bar, and held it there.
-    let head = match surface {
-        Surface::Classic => "(function(){ var f = [...document.querySelectorAll('#stream .fold[data-tool=\"Read\"]')].pop(); var h = f && f.querySelector(':scope > .fold-h'); if (!h) return { err: 'gone' }; var r = h.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var d = document.scrollingElement || document.documentElement; return { top: Math.round(r.top), line: 120, seen: !!hit && f.contains(hit), atEnd: d.scrollTop >= d.scrollHeight - d.clientHeight - 2 }; })()",
-        Surface::AppShell => "(function(){ var t = [...document.querySelectorAll('.renderer-turn[data-tool-name=\"Read\"]')].pop(); var s = document.querySelector('.transcript'); if (!t || !s) return { err: 'gone' }; var r = t.getBoundingClientRect(); var hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(10, r.height / 2)); var g = t.closest('[data-process-surface]'), hb = g && g.querySelector('.process-surface-headbar'), hh = hb ? hb.getBoundingClientRect().height : 0, ht = hb ? parseFloat(getComputedStyle(hb).top) || 0 : 0; var pad = parseFloat(getComputedStyle(s).scrollPaddingTop) || 18; return { top: Math.round(r.top - s.getBoundingClientRect().top), line: Math.round(hh > 0 ? Math.max(pad, Math.ceil(ht + hh) + 12) : pad), seen: !!hit && t.contains(hit), atEnd: s.scrollTop >= s.scrollHeight - s.clientHeight - 2 }; })()",
-    };
-    settle();
-    settle();
-    let at = probe(tab, head);
-    eprintln!("{surface:?} #s988: the deep-linked row's head {at}");
-    let (top, line) = (
-        at["top"].as_f64().unwrap_or(f64::NAN),
-        at["line"].as_f64().unwrap_or(f64::NAN),
-    );
-    // On the line, or below it where the session ends too soon after the row to bring it up there.
-    assert!(
-        (top >= line - 2.0 && (top <= line + 2.0 || at["atEnd"] == true)) && at["seen"] == true,
-        "{surface:?}: the deep-linked row lands on the page's landing line (or below it at the session's end), its head in sight: {at}"
-    );
+    link
 }
 
 #[test]
@@ -32392,6 +32477,8 @@ enum NearEndJump {
     Task,
     /// The Agents pane's jump to where the parent launched its sub-agent.
     Agent,
+    /// The preview pane's jump to where an artifact was last published (#s1075).
+    Artifact,
 }
 
 /// From the end of the session, the page following it, the last section's call landed by `jump`
@@ -32407,6 +32494,7 @@ fn land_the_last_sections_call(
     const COUNT: &str = "[data-process-surface] .process-fail";
     const TASK_JUMP: &str = "#taskPopover .task-popover-jump";
     const AGENT_JUMP: &str = "#navigatorAgents .outline-agent-spawn";
+    const ARTIFACT_JUMP: &str = "#previewBody .artifacts-jump";
     jump_to_end(tab, Surface::AppShell);
     await_tail(tab, Surface::AppShell, "a reader at the end of the session");
     settle();
@@ -32474,6 +32562,12 @@ fn land_the_last_sections_call(
             );
             call_of(&last)
         }
+        NearEndJump::Artifact => {
+            open_the_artifacts_pane(tab);
+            // The last row is the last page published: its jump names the last section's call.
+            let record = eval(tab, &format!("[...document.querySelectorAll({})].pop().dataset.artifactRecord", serde_json::to_string(ARTIFACT_JUMP).unwrap()));
+            call_of(record.as_str().unwrap_or(""))
+        }
     };
     assert!(
         !id.is_empty(),
@@ -32501,6 +32595,7 @@ fn land_the_last_sections_call(
         }
         NearEndJump::Task => press_as_the_reader(tab, phone, TASK_JUMP, what, false),
         NearEndJump::Agent => press_as_the_reader(tab, phone, &agent_jump, what, false),
+        NearEndJump::Artifact => press_as_the_reader(tab, phone, ARTIFACT_JUMP, what, false),
     }
     until(
         tab,
@@ -32545,7 +32640,13 @@ fn land_the_last_sections_call(
 /// (`jumpToRecord`'s list). Each is pressed here from a reader at the end, on a section of its own
 /// kind: an Edit for a link, a TaskUpdate for a task, an Agent call for a sub-agent. The link names
 /// a call that is a record of its own (one move); a link to a record nested in another is landed
-/// in two (`revealElement`), which is not this case.
+/// in two (`revealElement`), which is not this case: from a reader at the end the first move drops
+/// the pin, so the second can take it back only at the true end (`a_link_landed_at_the_end_of_a_live_session_…`).
+///
+/// #s1075: the preview pane's jump to where an artifact was published, on a section holding one
+/// `Artifact` call, is held here too. It is coverage, not a red case: it passes on the code before
+/// #s1075. Where the artifact jump's kept pin did show is the true end of a live session
+/// (`app_shell_an_artifact_jump_landed_at_the_end_of_a_live_session_stays`).
 fn scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
     name: &str,
     phone: bool,
@@ -32559,6 +32660,7 @@ fn scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
             NearEndJump::Failure | NearEndJump::Link => failed_edits_fixture(&name),
             NearEndJump::Task => task_updates_fixture(&name),
             NearEndJump::Agent => agent_spawns_fixture(&name),
+            NearEndJump::Artifact => artifact_publishes_fixture(&name),
         }
     };
     // The first page: what lies below the call once it is open, and where a record inside a group
@@ -32581,6 +32683,9 @@ fn scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
     let fx = fixture("pressed");
     let page = open_short(&fx, ports.1, phone, height as u32);
     let tab = &page.tab;
+    if matches!(jump, NearEndJump::Artifact) {
+        open_the_artifacts_pane(tab);
+    }
     let client = eval(tab, "document.querySelector('.transcript').clientHeight")
         .as_f64()
         .unwrap_or(f64::NAN);
@@ -32676,4 +32781,606 @@ fn app_shell_an_agent_jump_landed_near_the_end_stays_below_its_head() {
         NearEndJump::Agent,
         (9307, 9308),
     );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_an_artifact_jump_landed_near_the_end_stays_below_its_head() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_near_the_end_stays_below_its_head(
+        "scenario-artifact-near-end-app",
+        false,
+        NearEndJump::Artifact,
+        (9501, 9502),
+    );
+}
+
+/// The preview pane open on its roster of the three pages `artifact_publishes_fixture` publishes,
+/// each row with its jump. The pane takes some height from the transcript as it opens (18px at a
+/// desk), so a case that sizes the transcript opens it first.
+fn open_the_artifacts_pane(tab: &headless_chrome::Tab) {
+    eval(tab, "if (document.getElementById('app').classList.contains('preview-off')) document.getElementById('previewBtn').click(); 'ok'");
+    until(
+        tab,
+        "document.querySelectorAll('#previewBody .artifacts-row [data-artifact-record]').length === 3",
+        "the preview pane to list the three published pages, each with its jump",
+        Duration::from_secs(20),
+        "(document.getElementById('previewBody') || {}).innerHTML",
+    );
+    settle();
+}
+
+/// #s1075: the same shape for the preview pane's jump to where an artifact was published: three
+/// sections, each one `Artifact` call between lines of the agent's, each publishing a page of its
+/// own, so the pane lists three rows and the last row's jump names the last section's call.
+fn artifact_publishes_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = user_at("Publish the three pages.", &now_minus(140));
+    for i in 0..3u64 {
+        let at = 138 - 3 * i;
+        t += &assistant_at(
+            &format!("Publishing page {i} now, carefully."),
+            &now_minus(at),
+        );
+        t += &harness::artifact_publish_at(
+            &format!("toolu_art_{i}"),
+            &format!("/w/page-{i}.html"),
+            &format!("Page {i}"),
+            "📄",
+            &format!("https://claude.ai/code/artifact/page-{i}"),
+            &now_minus(at - 1),
+        );
+    }
+    // A closing answer of some lines, so the near-end case's view (what lies below the last call
+    // and its landing, less 40px) is taller than the shortest a window here gives (measured: a
+    // 297px transcript asked for, 315px given).
+    t += &assistant_at(
+        &format!(
+            "The three pages are published. {}",
+            "Each one is a page of its own, linked from the pane. ".repeat(10)
+        ),
+        &now_minus(100),
+    );
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 1,
+    }
+}
+
+// ── scenario: a landing at the end of a live session stays through its growth (#s1075) ───────
+
+/// The scroller's whole height.
+fn scroll_height(tab: &headless_chrome::Tab, surface: Surface) -> f64 {
+    eval(tab, &format!("{}.scrollHeight", surface.scroller()))
+        .as_f64()
+        .unwrap_or(f64::NAN)
+}
+
+/// The session goes on: an exchange, `k` naming it, appended to its transcript as an agent writes
+/// it, and then a wait until the page has it (the scroller is more than 200px taller, well past
+/// the follow slack) and whatever it set in motion has run out. The premise every case below
+/// needs: a session that did not grow moves for nobody.
+fn grow_by_a_turn(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64) {
+    grow_by(tab, surface, fx, k, false);
+}
+
+/// [`grow_by_a_turn`], with a turn taller than the whole view by more than 100px, for a landing
+/// held at the end: it sits at most a view's height below its landing line, and once the turn
+/// gives room the hold puts it on that line, so the view then ends more than the follow slack
+/// short of the new end whatever the fonts make of the turn. A turn of 60 phrases was 552px in
+/// CI's Chrome, and a task jump landed 502px below its line ended 50px short of the new end.
+fn grow_past_the_view(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64) {
+    grow_by(tab, surface, fx, k, true);
+}
+
+fn grow_by(tab: &headless_chrome::Tab, surface: Surface, fx: &Fixture, k: u64, tall: bool) {
+    let before = scroll_height(tab, surface);
+    let view = eval(tab, &format!("{}.clientHeight", surface.scroller()))
+        .as_f64()
+        .unwrap_or(f64::NAN);
+    let (phrases, more) = if tall {
+        (400, view + 100.0)
+    } else {
+        (60, 200.0)
+    };
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at(
+                &format!("live question {k}: one more"),
+                &now_minus(40 - 2 * k)
+            ),
+            assistant_at(
+                &format!(
+                    "live answer {k}: {}",
+                    "plain words for the tail. ".repeat(phrases)
+                ),
+                &now_minus(39 - 2 * k)
+            ),
+        ),
+    );
+    until(
+        tab,
+        &format!("{}.scrollHeight > {before} + {more}", surface.scroller()),
+        &format!("the page to draw the turn the session wrote, more than {more}px taller"),
+        Duration::from_secs(20),
+        &format!("{}.scrollHeight", surface.scroller()),
+    );
+    settle();
+    harness::pause("the growth to settle", Duration::from_millis(1000));
+    settle();
+}
+
+/// Where the record `id` is: its top below the scroller's top, and the view's gap to the end.
+fn record_place(tab: &headless_chrome::Tab, id: &str) -> serde_json::Value {
+    let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
+    let js = format!(
+        "(function(){{ var e = document.querySelector({sel}), t = document.querySelector('.transcript'); if (!e || !t) return JSON.stringify({{ drawn: false }}); \
+           return JSON.stringify({{ drawn: true, top: e.getBoundingClientRect().top - t.getBoundingClientRect().top, gap: t.scrollHeight - t.clientHeight - t.scrollTop, height: t.scrollHeight }}); }})()"
+    );
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null")).unwrap_or_default()
+}
+
+/// #s1075: a jump that lands a record at the true end of a live session, from a reader the page
+/// follows, leaves the page not following, so the turns the session goes on writing land below
+/// the record and the view does not follow them. Landed at the true end, the record sits below its
+/// landing line, where the end stopped it; the engine holds a commanded landing until the reader
+/// moves, so as the turn below gives it room it rises to that line and stays there (measured: a
+/// TaskUpdate from 329px to the line at 83, the page not following). A jump that kept the pin
+/// there (one with no pin of its own keeps it within the hold slack, the true end included) let
+/// the next turn carry the landing off: the view went to the new end and the record above its line
+/// by what the turn had left over. The Tasks pane's and the Agents pane's jumps drop the pin since
+/// #s1070, which no case had shown at the true end of a live session; the preview pane's jump to
+/// an artifact did not (measured with a turn of 246px: the page still following, the view at the
+/// new end, the Artifact call carried from 376px to 104px). So the record ends at or below its
+/// landing line, no lower than it landed, and the view more than the slack short of the end.
+/// The task and agent cases are coverage: they pass on the code before #s1075, since #s1070's
+/// `"drop"` already held them. The artifact case is the one that was red.
+fn scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
+    name: &str,
+    jump: NearEndJump,
+    port: u16,
+) {
+    let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    let fx = match jump {
+        NearEndJump::Failure | NearEndJump::Link => failed_edits_fixture(name),
+        NearEndJump::Task => task_updates_fixture(name),
+        NearEndJump::Agent => agent_spawns_fixture(name),
+        NearEndJump::Artifact => artifact_publishes_fixture(name),
+    };
+    // A window tall enough that what lies below each fixture's last call, and its landing, fit.
+    let page = open_short(&fx, port, false, 1100);
+    let tab = &page.tab;
+    let id = land_the_last_sections_call(tab, false, jump, "the jump to take a press from the end");
+    let landed = record_place(tab, &id);
+    let line = n(&landed_call_geometry(tab, &id)["landing"]);
+    assert!(
+        landed["drawn"] == true && n(&landed["gap"]) <= 2.0 && n(&landed["top"]) >= line - 1.0,
+        "the premise: the landing is at the session's true end, below the call's landing line \
+         ({line}px, {jump:?}): {landed}, {}",
+        landed_call_geometry(tab, &id)
+    );
+    grow_past_the_view(tab, Surface::AppShell, &fx, 0);
+    let after = record_place(tab, &id);
+    let top = n(&after["top"]);
+    assert!(
+        after["drawn"] == true
+            && top >= line - 1.0
+            && top <= n(&landed["top"]) + 1.0
+            && n(&after["gap"]) > 80.0,
+        "the landed call stays at or below its landing line ({line}px) as the session writes on \
+         below it, and the view does not follow the turn ({jump:?}): landed {landed}, after \
+         {after}, {}",
+        landed_call_geometry(tab, &id)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_task_jump_landed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
+        "scenario-task-live-end-app",
+        NearEndJump::Task,
+        9503,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_an_agent_jump_landed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
+        "scenario-agent-live-end-app",
+        NearEndJump::Agent,
+        9504,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_an_artifact_jump_landed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays(
+        "scenario-artifact-live-end-app",
+        NearEndJump::Artifact,
+        9505,
+    );
+}
+
+/// Twelve turns, then a turn that reads a short file (the Read folds into an activity, so a link
+/// to it names a record nested in another) and answers in a line: the Read's landing is at the
+/// session's end.
+fn link_at_the_end_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut transcript = long_session(12, Shape::default());
+    transcript += &user_at("question end: read the short file", &now_minus(80));
+    transcript += &assistant_at("Reading the short file.", &now_minus(70));
+    transcript += &read_tool_at("t-end-read", "/tmp/short-file.txt", &now_minus(60));
+    transcript += &tool_result_lines("t-end-read", 3, &now_minus(50));
+    transcript += &assistant_at("answer end: read", &now_minus(46));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1075: a link to a record nested in another (a Read inside an activity), where the record's
+/// landing is at the true end of a live session: the turns the session goes on writing land below
+/// it, and it stays where it landed. With `load` the page is opened at the link (both pages); else
+/// the link is followed in the app shell already open, from a reader it follows (`hashchange`;
+/// the classic page lands a link only as it loads).
+///
+/// It was red on both. The app shell lands such a link in two moves (`landOnHash`): the record
+/// that holds it, which drops the pin (#s1070), then the row itself (`revealElement`), which passed
+/// no pin, so at the true end it took the pin back (a move with no pin acquires it there). The
+/// classic page's deep link (`goToId`, no pin) did the same from the page it opened. Either way
+/// the next turn carried the row off the top. On the classic page a second fault came first: the
+/// chain `goToId` opened was kept on the records alone, the live update re-emitted the turn with
+/// its authored folds, and the activity shut over the row (b24 and b25 open at the landing, shut
+/// after the turn, the page not following throughout). With that fixed, the pin is what the
+/// case tells: a deep link with no pin goes red again.
+fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+    load: bool,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let link = copy_the_last_read_rows_link(tab, surface);
+    // The turn the session writes gives the row room to rise to its landing line, and what is left
+    // over is the view's distance from the new end, which must be past the slack. On the classic
+    // page the row at the end sat at 486px against its line at 120, and a turn of about 450px left
+    // 87px. So its window is made shorter, until the row at the end sits 150px below its line (a
+    // window that already puts it no more than 200px below is left alone). The app shell's row
+    // sits 164px below its line at 83, and its page is left as the case found it: not following
+    // as it unloads, the link's chain opened by the copy's clicks. The sizing's jump to the end
+    // would leave it following, and a page that opens following at a link meets a fault of its
+    // own (the tail placement's scroll event, heard after the link's jump as the reader's, takes
+    // the end back), which is not this case's.
+    let head = last_read_row_head(surface);
+    let mut sizing = Vec::new();
+    for _ in 0..4 {
+        if !matches!(surface, Surface::Classic) {
+            break;
+        }
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the reader at the end, the row's chain open");
+        settle();
+        let at = probe(tab, head);
+        sizing.push(at.clone());
+        let (Some(top), Some(line)) = (at["top"].as_i64(), at["line"].as_i64()) else {
+            panic!("the row's head at the end ({surface:?}): {sizing:?}");
+        };
+        let off = top - line - 150;
+        if off <= 50 {
+            break;
+        }
+        let outer = eval(tab, "outerHeight").as_i64().unwrap_or(900);
+        let want = outer - off;
+        assert!(
+            (450..=1400).contains(&want),
+            "a window whose end has the row 150px below its line ({surface:?}): {want}px, \
+             {sizing:?}"
+        );
+        harness::resize(tab, 1400.0, want as f64);
+        until(
+            tab,
+            &format!("Math.abs(outerHeight - {want}) <= 1"),
+            "the window at the height that puts the row 150px below its line at the end",
+            Duration::from_secs(5),
+            "[outerHeight, innerHeight]",
+        );
+        settle();
+    }
+    if load {
+        tab.navigate_to("about:blank").unwrap();
+        tab.wait_until_navigated().unwrap();
+        tab.navigate_to(&link).unwrap();
+        tab.wait_until_navigated().unwrap();
+    } else {
+        let id = link.rsplit('#').next().unwrap_or("").to_string();
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the reader back at the end");
+        settle();
+        until_engine_quiet(tab);
+        assert!(
+            at_tail(tab, surface),
+            "the premise: the reader is at the end, the page following it, right before the link"
+        );
+        eval(
+            tab,
+            &format!(
+                "location.hash = '#' + {}; 1",
+                serde_json::to_string(&id).unwrap()
+            ),
+        );
+    }
+    let landed = last_read_row_landed(surface);
+    until(
+        tab,
+        &format!("{landed} === 'open:chain-open:inview'"),
+        "the link to land on the open Read row",
+        Duration::from_secs(30),
+        landed,
+    );
+    settle();
+    harness::pause("the landing to settle", Duration::from_millis(800));
+    settle();
+    let at = probe(tab, head);
+    assert!(
+        at["seen"] == true && at["gap"].as_i64().is_some_and(|g| g <= 2),
+        "the premise: the row lands in sight at the session's true end ({surface:?}, load {load}): {at}"
+    );
+    grow_past_the_view(tab, surface, fx, 0);
+    let after = probe(tab, head);
+    // At or below its landing line, where the landing's hold brings it once there is room, and no
+    // lower than it landed (`scenario_shell_a_call_landed_at_the_end_of_a_live_session_stays`).
+    let (line, top) = (
+        at["line"].as_f64().unwrap_or(f64::NAN),
+        after["top"].as_f64().unwrap_or(f64::NAN),
+    );
+    assert!(
+        top >= line - 1.0
+            && top <= at["top"].as_f64().unwrap_or(f64::NAN) + 1.0
+            && after["gap"].as_i64().is_some_and(|g| g > 80),
+        "the linked row stays at or below its landing line as the session writes on below it, and \
+         the view does not follow the turn ({surface:?}, load {load}): landed {at}, after {after}, \
+         sizing {sizing:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_link_landed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    let fx = link_at_the_end_fixture("scenario-link-live-end-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+        true,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_link_landed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    let fx = link_at_the_end_fixture("scenario-link-live-end-app");
+    let page = open(Surface::AppShell, &fx, 9506);
+    scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        true,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_link_followed_at_the_end_of_a_live_session_stays() {
+    let _serial = serial();
+    let fx = link_at_the_end_fixture("scenario-link-followed-live-end-app");
+    let page = open(Surface::AppShell, &fx, 9507);
+    scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        false,
+    );
+}
+
+/// #s1075: from the end of a live session whose last two turns fit within about a screen, a click
+/// on the turn before the last in the page's turn list (the classic sidebar, the app shell's Turns
+/// pane) lands it within the follow slack of the end, and the page lets go of the end there, as a
+/// turn step does (`pin: "acquire"`, #s502): the turn the session writes next lands below it, and
+/// it stays where it landed. The click kept the pin within the hold slack (80px), so the next turn
+/// carried the reader back to the end. A press on the turn bar there names the last turn, whose
+/// landing is the true end: that is the reader going to the latest turn, and the page goes on
+/// following, so the next turn is followed. That half tells `acquire` from `drop`.
+fn scenario_a_turn_click_at_the_end_of_a_live_session(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    let to_the_end = || {
+        jump_to_end(tab, surface);
+        await_tail(tab, surface, "the jump to the end");
+        settle();
+        until_engine_quiet(tab);
+    };
+    let before = fx.turns - 1;
+    // The window is sized so that turn `before`'s landing ends 40px short of the end, whatever the
+    // fonts make of the lines (measured at 757px: 88px short on the app shell, where the slack is
+    // 80, and at the end on the classic page). At the end its header is `card` from the view's top
+    // and its landing line `landing`, so its landing leaves `landing - card` below the view, and a
+    // view taller by d puts the header d lower.
+    let mut sizing = Vec::new();
+    for _ in 0..4 {
+        to_the_end();
+        let rest = resting(tab, surface);
+        let card = turn_header_top(tab, surface, i64::from(before));
+        sizing.push(serde_json::json!({ "rest": rest, "card": card }));
+        let (Some(card), Some(landing)) = (card, rest["landing"].as_i64()) else {
+            panic!("turn {before}'s header, mounted at the end ({surface:?}): {sizing:?}");
+        };
+        let off = landing - card - 40;
+        if off.abs() <= 4 {
+            break;
+        }
+        let outer = eval(tab, "outerHeight").as_i64().unwrap_or(900);
+        let want = outer + off;
+        assert!(
+            (450..=1400).contains(&want),
+            "a window whose landing of turn {before} ends 40px short of the end ({surface:?}): \
+             {want}px, {sizing:?}"
+        );
+        harness::resize(tab, 1400.0, want as f64);
+        until(
+            tab,
+            &format!("Math.abs(outerHeight - {want}) <= 1"),
+            "the window at the height that puts the landing 40px short of the end",
+            Duration::from_secs(5),
+            "[outerHeight, innerHeight]",
+        );
+        settle();
+    }
+    to_the_end();
+    let at_end = resting(tab, surface);
+    let landing = at_end["landing"].as_i64().unwrap_or(0);
+    // What the landing leaves below the view, read before the click: the app shell, keeping the
+    // pin, was back at the end before the click's settle was over (a measure after the landing),
+    // so the landing itself is never seen short of the end there.
+    let short = turn_header_top(tab, surface, i64::from(before)).map(|card| landing - card);
+    assert!(
+        short.is_some_and(|s| s > 2 && s <= 80),
+        "the premise: turn {before}'s landing ends within the follow slack of the end, short of \
+         the true end ({surface:?}): {short:?}px, at the end {at_end}, sizing {sizing:?}"
+    );
+    assert!(
+        harness::jump_to_turn(tab, surface, before),
+        "turn {before}'s entry in the turn list: {at_end}"
+    );
+    settle();
+    until_engine_quiet(tab);
+    let landed = resting(tab, surface);
+    let card = turn_header_top(tab, surface, i64::from(before));
+    assert!(
+        landed["top"].as_i64() == Some(i64::from(before))
+            && card.is_some_and(|c| (c - landing).abs() <= 2)
+            && landed["gap"].as_i64().is_some_and(|g| g > 2),
+        "the click lands turn {before} on the landing line ({landing}px), {short:?}px short of the \
+         end, and the page leaves it there ({surface:?}): at the end {at_end}, landed {landed} \
+         ({card:?})"
+    );
+    harness::pause("the reader rests", Duration::from_secs(1));
+    // Turn `before`'s own header, a second later and after the session writes on: `resting`'s
+    // `card` is whichever turn is at the top, which says nothing of the landed turn.
+    let rested = resting(tab, surface);
+    let card_rested = turn_header_top(tab, surface, i64::from(before));
+    grow_by_a_turn(tab, surface, fx, 0);
+    let after = resting(tab, surface);
+    let card_after = turn_header_top(tab, surface, i64::from(before));
+    assert!(
+        card.is_some()
+            && card == card_rested
+            && card == card_after
+            && after["gap"].as_i64().is_some_and(|g| g > 80),
+        "turn {before} stays where the click landed it, a second later and as the session writes \
+         on below it, and the view does not follow the turn ({surface:?}): landed {landed} \
+         ({card:?}), rested {rested} ({card_rested:?}), after {after} ({card_after:?})"
+    );
+
+    // The bar at the end names the last turn, now one more; its landing is the true end. That
+    // turn is the one the session wrote above, and the window was sized for the turn before it:
+    // under the classic page's landing line (120px, the app shell's is 52) the turn ran 34px past
+    // the window's foot, so its landing was short of the end, and only the pin a click used to
+    // keep took the view on to the end. So the window is made taller where it needs to be, by
+    // the same reading as above, until the turn's header sits at the end 40px below its landing
+    // line: a landing there cannot leave the end, and the press lands the turn at the true end
+    // by geometry. A window that already gives that is left alone. The bar names the last turn
+    // at the end wherever its header is (the classic page's end rule, #89).
+    let latest = i64::from(fx.turns) + 1;
+    for _ in 0..4 {
+        to_the_end();
+        let rest = resting(tab, surface);
+        let card = turn_header_top(tab, surface, latest);
+        sizing.push(serde_json::json!({ "rest": rest, "card": card, "latest": latest }));
+        let (Some(card), Some(landing)) = (card, rest["landing"].as_i64()) else {
+            panic!("turn {latest}'s header, mounted at the end ({surface:?}): {sizing:?}");
+        };
+        let off = landing + 40 - card;
+        if off <= 4 {
+            break;
+        }
+        let outer = eval(tab, "outerHeight").as_i64().unwrap_or(900);
+        let want = outer + off;
+        assert!(
+            (450..=1400).contains(&want),
+            "a window whose landing of turn {latest} is the true end ({surface:?}): {want}px, \
+             {sizing:?}"
+        );
+        harness::resize(tab, 1400.0, want as f64);
+        until(
+            tab,
+            &format!("Math.abs(outerHeight - {want}) <= 1"),
+            "the window at the height that puts the last turn's landing at the true end",
+            Duration::from_secs(5),
+            "[outerHeight, innerHeight]",
+        );
+        settle();
+    }
+    to_the_end();
+    let named = harness::sticky_turn(tab, surface).map(|b| b.0);
+    assert_eq!(
+        named,
+        Some(latest),
+        "the premise: at the end the turn bar names the last turn ({surface:?}): {}",
+        resting(tab, surface)
+    );
+    harness::click_sticky_turn(tab, surface);
+    settle();
+    until_engine_quiet(tab);
+    let pressed = resting(tab, surface);
+    assert!(
+        pressed["gap"].as_i64().is_some_and(|g| g <= 2),
+        "the premise: the press on the bar lands the last turn at the true end ({surface:?}): \
+         {pressed}, sizing {sizing:?}"
+    );
+    grow_by_a_turn(tab, surface, fx, 1);
+    assert!(
+        at_tail(tab, surface),
+        "a press that lands the last turn at the true end goes on following, so the turn the \
+         session writes next is followed ({surface:?}): pressed {pressed}, after {}",
+        resting(tab, surface)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_turn_click_at_the_end_of_a_live_session_lets_go_within_the_slack() {
+    let _serial = serial();
+    let fx = fixture("scenario-turn-click-live-end-classic", 30);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_turn_click_at_the_end_of_a_live_session(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_turn_click_at_the_end_of_a_live_session_lets_go_within_the_slack() {
+    let _serial = serial();
+    let fx = fixture("scenario-turn-click-live-end-app", 30);
+    let page = open(Surface::AppShell, &fx, 9508);
+    scenario_a_turn_click_at_the_end_of_a_live_session(&page.tab, Surface::AppShell, &fx);
 }
