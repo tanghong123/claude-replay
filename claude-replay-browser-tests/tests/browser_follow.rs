@@ -34752,6 +34752,11 @@ const TURNS_PANE_JS: &str = "(function () { var list = document.getElementById('
 
 /// A real wheel (CDP `mouseWheel`) at a point: the browser scrolls whatever is under it.
 fn wheel_at(tab: &headless_chrome::Tab, x: f64, y: f64, dy: f64) {
+    wheel_xy_at(tab, x, y, 0.0, dy);
+}
+
+/// [`wheel_at`] with a sideways part too (`dx`, positive scrolls toward the line's end).
+fn wheel_xy_at(tab: &headless_chrome::Tab, x: f64, y: f64, dx: f64, dy: f64) {
     use headless_chrome::protocol::cdp::Input::{
         DispatchMouseEvent, DispatchMouseEventTypeOption as Kind,
     };
@@ -34769,7 +34774,7 @@ fn wheel_at(tab: &headless_chrome::Tab, x: f64, y: f64, dy: f64) {
         tilt_x: None,
         tilt_y: None,
         twist: None,
-        delta_x: Some(0.0),
+        delta_x: Some(dx),
         delta_y: Some(dy),
         pointer_Type: None,
     })
@@ -39292,6 +39297,27 @@ fn sideways_left(tab: &headless_chrome::Tab, selector: &str, word: &str) -> i64 
     .unwrap_or(-1)
 }
 
+/// The reader scrolls the output holding `quokka` sideways to `left`, with their own input on it
+/// (#s1083): a finger's touch on a phone, a wheel on a desktop, and the offset written as the
+/// gesture moves it. Only a scroll that follows the reader's input is a place the reader set, so a
+/// bare write from the page stands in for the browser's own scroll, not for the reader's. The input
+/// events are the page's own (a set offset needs an exact place); a case that needs the browser's
+/// own gesture uses [`wheel_xy_at`]. Returns when the scroll has been delivered.
+fn reader_scrolls_output(tab: &headless_chrome::Tab, left: i64) {
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){{ return /quokka/.test(p.textContent); }}); var r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20); window.__readerScrolled = null; p.addEventListener('scroll', function(){{ window.__readerScrolled = Math.round(p.scrollLeft); }}, {{ once: true }}); var touch = window.TouchEvent && navigator.maxTouchPoints > 0; if (touch) {{ var t = new Touch({{ identifier: 7, target: p, clientX: x, clientY: y }}), m = new Touch({{ identifier: 7, target: p, clientX: x - 12, clientY: y }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchmove', {{ touches: [m], targetTouches: [m], changedTouches: [m], bubbles: true }})); }} else p.dispatchEvent(new WheelEvent('wheel', {{ deltaX: {left} - p.scrollLeft, clientX: x, clientY: y, bubbles: true }})); p.scrollLeft = {left}; if (touch) {{ var e = new Touch({{ identifier: 7, target: p, clientX: x - 12, clientY: y }}); p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [e], bubbles: true }})); }} return 1; }})()"),
+    );
+    harness::until(
+        tab,
+        &format!("window.__readerScrolled === {left}"),
+        &format!("the reader's scroll to {left} to be delivered"),
+        Duration::from_secs(5),
+        "window.__readerScrolled",
+    );
+    harness::pause("the reader's scroll to land", Duration::from_millis(300));
+}
+
 /// Marks where the viewport's history stands, for `until_remeasured`.
 fn history_mark(tab: &headless_chrome::Tab) {
     harness::eval(
@@ -39411,9 +39437,10 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
         harness::eval(tab, head).as_i64().unwrap_or(-1) > 0,
         "the command moved to its hit (phone {phone})"
     );
+    reader_scrolls_output(tab, 20);
     harness::eval(
         tab,
-        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.scrollLeft = 20; p.__readerScrolledBack = true; var s = window.__viewportHistory.states; window.__beforeRedraw = s[s.length - 1]; return 1; })()",
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__readerScrolledBack = true; var s = window.__viewportHistory.states; window.__beforeRedraw = s[s.length - 1]; return 1; })()",
     );
     if phone {
         harness::phone(tab, 375, 844);
@@ -39495,11 +39522,11 @@ fn sideways_place_kept_through_a_new_element(
         "anything the typing set moving to arrive",
         Duration::from_millis(400),
     );
+    reader_scrolls_output(tab, 20);
     harness::eval(
         tab,
-        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.scrollLeft = 20; p.__readerScrolledBack = true; return 1; })()",
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__readerScrolledBack = true; return 1; })()",
     );
-    harness::pause("the reader's scroll to land", Duration::from_millis(300));
     assert_eq!(
         output(),
         20,
@@ -39713,13 +39740,7 @@ fn sideways_place_kept_through_a_widening(
         Duration::from_millis(400),
     );
     let searched = output();
-    let to_reader = |left: i64| {
-        harness::eval(
-            tab,
-            &format!("(function(){{ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){{ return /quokka/.test(p.textContent); }}); p.scrollLeft = {left}; return 1; }})()"),
-        );
-        harness::pause("the reader's scroll to land", Duration::from_millis(300));
-    };
+    let to_reader = |left: i64| reader_scrolls_output(tab, left);
     to_reader(20);
     assert_eq!(output(), 20, "the reader scrolled the output back");
     history_mark(tab);
@@ -39803,4 +39824,246 @@ fn a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place() {
     let _serial = serial();
     let (_m, _b, tab, path) = sideways_world_at(3473, "sideways-widened-drag", true, false);
     sideways_place_kept_through_a_widening(&tab, &path, Some(30));
+}
+
+/// #s1083: a scroll the browser makes while a phone's turn settles is not a place the reader set.
+/// On the iPhone Simulator (Safari, the keyboard down), a block the search had left at its hit,
+/// which was also its line's end, and the reader had dragged back and then to the end again, got
+/// two scroll events as the phone turned sideways: the lowering to the narrower line's end, then
+/// one 8px short of it that nobody's input made. The search took that second one for the reader's
+/// place, and when the phone turned back and the unit was drawn anew, the new block was put there,
+/// its hit cut at the box's edge. Chrome makes one of its own here (measured: one scroll to 954 where
+/// the line's end settles at 1258, the element kept), and the case then makes WebKit's from the
+/// page as well: 8px short of the line's end, neither the old place nor the end. The reader's own
+/// moves are a real wheel.
+fn sideways_settle_of_a_turn(
+    tab: &headless_chrome::Tab,
+    transcript: &std::path::Path,
+    turn_back: bool,
+) {
+    const OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
+    open_every_fold(tab);
+    let output = || sideways_left(tab, "pre", "quokka");
+    let end = || {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}; return p ? p.scrollWidth - p.clientWidth : -1; }})()"),
+        )
+        .as_i64()
+        .unwrap_or(-1)
+    };
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let upright_end = end();
+    assert!(
+        (output() - upright_end).abs() <= 1 && upright_end > 300,
+        "the search left the output at its hit, which is its line's end, as on the walk: {} of {upright_end}",
+        output()
+    );
+
+    // The reader's own wheel on the output: back along its line, then to its end again. The
+    // session's end is drawn below the output, so the transcript is first brought up or down (its
+    // own offset, never the output's) to show it under the turn bar.
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {OUTPUT}, s = document.querySelector('.transcript'); s.scrollTop += p.getBoundingClientRect().top - s.getBoundingClientRect().top - 120; return 1; }})()"),
+    );
+    harness::pause(
+        "the transcript to come to rest over the output",
+        Duration::from_millis(600),
+    );
+    let at: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}, r = p.getBoundingClientRect(), t = document.querySelector('.transcript').getBoundingClientRect(); var top = Math.max(r.top, t.top), bottom = Math.min(r.bottom, t.bottom), x = r.left + r.width / 2, y = (top + bottom) / 2; return JSON.stringify({{ x: x, y: y, shown: bottom - top, under: p.contains(document.elementFromPoint(x, y)) }}); }})()"),
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap_or_default();
+    assert!(
+        at["shown"].as_f64().unwrap_or(0.0) > 10.0 && at["under"] == true,
+        "the output is on screen, under the point the wheel turns at: {at}"
+    );
+    let (x, y) = (
+        at["x"].as_f64().unwrap_or(0.0),
+        at["y"].as_f64().unwrap_or(0.0),
+    );
+    wheel_xy_at(tab, x, y, -600.0, 0.0);
+    harness::until(
+        tab,
+        &format!(
+            "(function(){{ var p = {OUTPUT}; return p.scrollLeft < {upright_end} - 100; }})()"
+        ),
+        "the reader's wheel to scroll the output back",
+        Duration::from_secs(5),
+        &format!("{OUTPUT}.scrollLeft"),
+    );
+    harness::pause("the wheel to come to rest", Duration::from_millis(400));
+    wheel_xy_at(tab, x, y, 4000.0, 0.0);
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {OUTPUT}; return Math.abs(p.scrollLeft - (p.scrollWidth - p.clientWidth)) <= 1; }})()"),
+        "the reader's wheel to scroll the output to its line's end again",
+        Duration::from_secs(5),
+        &format!("{OUTPUT}.scrollLeft"),
+    );
+    harness::pause("the wheel to come to rest", Duration::from_millis(400));
+
+    // Turned sideways: the line has less left to show, and the browser lowers the offset to it.
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {OUTPUT}; p.__beforeTurn = true; window.__turnScrolls = []; p.addEventListener('scroll', function(){{ window.__turnScrolls.push(Math.round(p.scrollLeft)); }}); return 1; }})()"),
+    );
+    history_mark(tab);
+    harness::phone_turned(tab, 844, 390, Some(90));
+    until_remeasured(tab, "the phone turned sideways to draw the window again");
+    let sideways_end = end();
+    let turned = harness::eval(
+        tab,
+        &format!("(function(){{ var p = {OUTPUT}, m = p.querySelector('mark.search-mark'), b = p.getBoundingClientRect(), h = m ? m.getBoundingClientRect() : null; return JSON.stringify({{ kept: !!p.__beforeTurn, scrolls: window.__turnScrolls, box: [Math.round(b.left + p.clientLeft), p.clientWidth, p.scrollWidth], mark: h && [Math.round(h.left), Math.round(h.right)] }}); }})()"),
+    );
+    // Chrome lowers it too, and not always to the final end: measured, one scroll to 954 where the
+    // line's end settled at 1258 (it lowered the offset while the layout was still moving), the
+    // element kept. That is a turn's settle scroll of Chrome's own.
+    assert!(
+        sideways_end > 30
+            && sideways_end < upright_end - 1
+            && output() <= sideways_end
+            && output() > 0,
+        "turned sideways, the browser lowered the output to the shorter line's end or short of it: \
+         {} of {sideways_end} (upright {upright_end}); {turned}",
+        output()
+    );
+    eprintln!("#s1083 the turn sideways: {turned}");
+
+    // The browser's scroll as the turn settles: neither the old place nor the line's end, and no
+    // input of the reader's before it. `settle` writes it and waits for its scroll event.
+    let settle = sideways_end - 8;
+    let settle_at = |left: i64, what: &str| {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}; window.__settled = null; p.addEventListener('scroll', function(){{ window.__settled = Math.round(p.scrollLeft); }}, {{ once: true }}); p.scrollLeft = {left}; return 1; }})()"),
+        );
+        harness::until(
+            tab,
+            &format!("window.__settled === {left}"),
+            what,
+            Duration::from_secs(5),
+            "window.__settled",
+        );
+        harness::pause("the settle's scroll to be read", Duration::from_millis(300));
+        assert_eq!(
+            output(),
+            left,
+            "the settle left the output {left}, short of the line's end {sideways_end} and not \
+             where the reader left it upright ({upright_end})"
+        );
+    };
+    settle_at(settle, "the browser's settle scroll to be delivered");
+    let grow = || {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}; p.__beforeGrowth = true; return 1; }})()"),
+        );
+        harness::append(
+            transcript,
+            &(harness::bash_call_at(
+                "./bin/ingest --resume",
+                "b1083_more",
+                &harness::now_minus(100),
+            ) + &harness::tool_result_text(
+                "b1083_more",
+                "resumed shard=17",
+                &harness::now_minus(99),
+            )),
+        );
+        harness::until(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}; return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; }})()"),
+            "the grown process drawn as a new element",
+            Duration::from_secs(20),
+            "document.querySelector('.transcript').textContent.slice(-200)",
+        );
+        harness::pause("the redraw to settle", Duration::from_millis(500));
+    };
+
+    if !turn_back {
+        // Still sideways, the unit drawn anew: no place was recorded, so the new block is brought to
+        // its hit (the line's end here) rather than put back where the settle left the old one.
+        grow();
+        assert_eq!(
+            output(),
+            sideways_end,
+            "a block drawn anew after the browser's settle scroll is brought to its hit, not put \
+             where the settle left the block it replaces ({settle})"
+        );
+        // Nor does a settle make the block the reader's: where it rests is still the search's, so
+        // once the query is cleared it goes back to its line's start.
+        settle_at(
+            settle,
+            "a second settle scroll, on the new block, to be delivered",
+        );
+        type_search(tab, "");
+        harness::pause("the query's marks to go", Duration::from_millis(600));
+        assert_eq!(
+            output(),
+            0,
+            "a block the browser's settle scroll moved is back at its start once the query is \
+             cleared: the settle set no place of the reader's"
+        );
+        return;
+    }
+
+    // Turned back upright and the unit drawn anew, as WebKit draws it after a turn: the new block is
+    // at its line's end, its hit whole, as the reader left it.
+    history_mark(tab);
+    harness::phone_turned(tab, 390, 844, Some(0));
+    until_remeasured(tab, "the phone turned upright to draw the window again");
+    grow();
+    let hit: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {OUTPUT}, m = p.querySelector('mark.search-mark'); if (!m) return '{{}}'; var b = p.getBoundingClientRect(), l = b.left + p.clientLeft, r = l + p.clientWidth, h = m.getBoundingClientRect(); return JSON.stringify({{ mark: [Math.round(h.left * 10) / 10, Math.round(h.right * 10) / 10], box: [Math.round(l), Math.round(r)], whole: h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 }}); }})()"),
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        output(),
+        upright_end,
+        "a block the reader left at its line's end, turned sideways and back, is drawn anew at its \
+         line's end, not where the browser's settle scroll left it ({settle}); its hit: {hit}"
+    );
+    assert_eq!(
+        hit["whole"], true,
+        "the hit is whole inside its block: {hit}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_block_at_its_line_s_end_through_a_turn_s_settle_scroll() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3474, "sideways-settle-back", true, false);
+    sideways_settle_of_a_turn(&tab, &path, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3475, "sideways-settle-side", true, false);
+    sideways_settle_of_a_turn(&tab, &path, false);
 }
