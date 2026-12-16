@@ -4188,7 +4188,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), clamp: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and so is the offset from before a clamp the engine took as its own (#s1013); any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const glided = !user && !this\.following && !this\.pinching && this\.glides && this\.touchGlide && before != null && top > before \+ 0\.5;\n\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user \|\| glided, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), a reader not following acquires only the furthest end, never by a pinch (#s989), and by their own glide's move down there (#s1089)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4646,6 +4646,54 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.match(engine, /this\.trace\("scroll", \{ user, up, spring, pinch: this\.pinching, verdict, gap: Math\.round\(gap\), reach: Math\.round\(reach\),/, "…and each scroll's trace row says whether it was a pinch and the reach it was judged by, for the next walk (#s989)");
   }
   console.log("#s989 a spread at the end acquires nothing cases passed");
+}
+
+// #s1089: the momentum of the reader's own fling is their move. An iPhone walk: a reader not following
+// flicks down, the finger lifts 314px short of the end, and the glide carries the view onto it with no
+// input behind it, long past the 300ms intent window; the page stayed not following and the next turn
+// left it 3,493px above the end. Each order on the engine itself: a scroll event 1000ms after the last
+// input, the touch glide on or off, the offset before it (`topSeen`) and after.
+{
+  const end = 3890;
+  const make = (before, top, fields) => {
+    const at = { top };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => at.top, maxTop: () => end },
+      gapToBottom: () => end - at.top,
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false, pinching: false,
+      unheard: null, latestHeard: false, userIntentMs: 300, pendingScroll: true,
+      lastInputStamp: performance.now() - 1000, lastUserInput: performance.now() - 1000,
+      wrote: null, recentWrites: [], topSeen: before, glides: true, touchGlide: true,
+      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    vw.healed = 0;
+    vw.convergeBottom = () => { vw.healed++; };
+    vw.onScroll({ timeStamp: performance.now() });
+    return vw;
+  };
+  assert.equal(make(3576, end).following, true, "a glide that carries a reader not following onto the true end takes the pin, its input long past (#s1089)");
+  assert.equal(make(3800, end + 40).following, true, "…and so does one that overshoots past the end, as iOS's momentum does");
+  assert.equal(make(3576, end - 1).following, true, "…within the acquire slack of it");
+  assert.equal(make(3576, end - 40).following, false, "a glide that stops 40px short of the end, within the hold, takes nothing (#s1089)");
+  assert.equal(make(3000, end - 400).following, false, "…nor one that stops 400px short");
+  assert.equal(make(3576, end, { touchGlide: false }).following, false, "a move onto the end with no glide and no input is the browser's, and takes nothing, as before");
+  assert.equal(make(3576, end, { glides: false }).following, false, "…nor on a page that asked for no glide");
+  assert.equal(make(3950, end).following, false, "a clamp pulling the offset up onto the end while a glide lasts takes nothing: a glide's move to the end is a move down (#s1004)");
+  assert.equal(make(3576, end, { pinching: true }).following, false, "a pinch while a glide lasts takes nothing, as before (#s989)");
+  {
+    const follower = make(end, end - 190, { following: true });
+    assert.deepEqual([follower.following, follower.healed], [true, 1], "a follower's glide is judged as before: a move up with no input behind it, past the heal slack, is healed");
+  }
+  {
+    // The reader's new touch catches the glide: its input makes the next event theirs, by the clock.
+    const caught = make(3576, end, { lastInputStamp: performance.now() - 10, lastUserInput: performance.now() - 10 });
+    assert.equal(caught.following, true, "an event inside a new touch's intent window is the reader's at the end, as before");
+  }
+  const engine = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
+  assert.match(engine, /lag: Math\.round\(at - this\.lastInputStamp\), glide: glided \}\);/, "…and each scroll's trace row says whether a glide's move was judged the reader's, for the next walk (#s1089)");
+  console.log("#s1089 a glide onto the end takes the pin cases passed");
 }
 
 // #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit

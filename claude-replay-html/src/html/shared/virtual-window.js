@@ -3076,8 +3076,18 @@ class VirtualWindow {
     // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
     // the end; a follower's pinch is judged by where it leaves the view, within the hold, whichever way
     // it moves (`up`, #s995).
-    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
+    // #s1089: the momentum of the reader's own fling is their move too. A fling glides on with no
+    // input behind it, so once the intent window has closed its scroll events are no one's by the
+    // clock (`user`), and one that carried a reader not following onto the true end took nothing: the
+    // next turn left them 3,493px above it on an iPhone, where a finger pushing to the end took the pin.
+    // So, for a reader not following only, a move DOWN made while the touch glide lasts is judged as
+    // the reader's: at the true end it takes the pin, anywhere short of it nothing. Only down: a clamp
+    // as the page got shorter pulls the offset up onto the end, and while a glide lasts a move across a
+    // relayout is counted the reader's (`movedByReader`), so the transaction does not take that clamp
+    // as its own (#s1004). Nor a pinch (#s989). A follower's glide is judged as before.
+    const glided = !user && !this.following && !this.pinching && this.glides && this.touchGlide && before != null && top > before + 0.5;
+    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();

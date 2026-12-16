@@ -1889,7 +1889,7 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
 
 #[test]
 #[ignore = "needs a local Chrome"]
-fn classic_page_a_fling_whose_momentum_reaches_the_end_follows_known_red_s1089() {
+fn classic_page_a_fling_whose_momentum_reaches_the_end_follows() {
     let _serial = serial();
     let fx = fixture("scenario-fling-end-classic", 20);
     let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
@@ -1898,7 +1898,7 @@ fn classic_page_a_fling_whose_momentum_reaches_the_end_follows_known_red_s1089()
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_fling_whose_momentum_reaches_the_end_follows_known_red_s1089() {
+fn app_shell_a_fling_whose_momentum_reaches_the_end_follows() {
     let _serial = serial();
     let fx = fixture("scenario-fling-end-app", 20);
     let page = open_phone(Surface::AppShell, &fx, 9513, "trace=viewport");
