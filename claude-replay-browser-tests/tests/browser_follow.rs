@@ -7728,7 +7728,7 @@ fn the_app_shell_view_lays_itself_out_where_its_own_box_differs_from_the_window(
 fn a_host_hides_the_session_view_and_the_session_list_with_their_hidden_attribute() {
     let _serial = serial();
     let base = base("host-hidden");
-    let monitor = Monitor::spawn(Kind::V1, 3115, &base, None, true);
+    let monitor = Monitor::spawn(Kind::V1, 9425, &base, None, true);
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
     harness::resize(&tab, 1280.0, 800.0);
@@ -9900,7 +9900,7 @@ fn app_shell_lists_a_session_started_in_another_s_scratch_under_its_project() {
     );
     let wt = format!("/tmp/claude-502/-w-knack/{parent}/scratchpad/wt-1");
     stores.claude_session(child, &session(child, &wt, 400, "fix t1 in this worktree"));
-    let monitor = Monitor::spawn(Kind::V1, 2960, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9453, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -13556,7 +13556,7 @@ fn the_app_shell_resizes_the_session_list() {
     let stores = Stores::new(&base);
     let sid = "cccccccc-0000-4000-8000-000000000096".to_string();
     stores.claude_session(&sid, &harness::long_session(10, harness::Shape::default()));
-    let monitor = Monitor::spawn(Kind::V1, 2876, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9402, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     monitor.pair(&tab);
@@ -13717,7 +13717,7 @@ fn the_app_shell_resizes_the_pane_with_the_pointer() {
         DispatchMouseEvent, DispatchMouseEventTypeOption, MouseButton,
     };
     let _serial = serial();
-    let (monitor, _browser, tab) = shell_with_a_session("appshell-pane-resize", 2876);
+    let (monitor, _browser, tab) = shell_with_a_session("appshell-pane-resize", 9443);
     harness::resize(&tab, 1440.0, 900.0);
     harness::eval(&tab, "document.getElementById('previewBtn').click(); 'ok'");
     let settled = "(function(){ var v = document.getElementById('sessionView'); return !v.classList.contains('preview-off') && v.getAnimations().length === 0 && document.getElementById('resizer').getBoundingClientRect().width > 0; })()";
@@ -15998,7 +15998,7 @@ fn the_app_shell_lays_out_its_list_by_the_owners_order() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_swaps_the_list_and_its_rail_at_once_where_the_pane_overlays() {
     let _serial = serial();
-    let (monitor, _browser, tab) = shell_with_a_session("appshell-rail-swap", 2876);
+    let (monitor, _browser, tab) = shell_with_a_session("appshell-rail-swap", 9444);
     // Press the control in sight (collapse on the list, expand on the rail) and read at once: getAnimations
     // flushes the style change, so a glide the press started is already there.
     let press = "(function(){ var app = document.getElementById('app'); var on = !app.classList.contains('sidebar-off'); document.getElementById(on ? 'sidebarCollapse' : 'sidebarMiniExpand').click(); return { rail: app.classList.contains('sidebar-off'), glides: app.getAnimations().filter(function(a){ return a instanceof CSSTransition && a.transitionProperty === 'grid-template-columns'; }).length, first: getComputedStyle(app).gridTemplateColumns.split(' ')[0] }; })()";
@@ -16563,7 +16563,7 @@ fn shell_with_a_session_in(
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_info_pane_labels_stay_smaller_than_the_card_heads() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-labels", 2878);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-labels", 9445);
     // The info card has to be open for its groups to exist.
     harness::eval(&tab, "(function(){ var card = document.querySelector('[data-nav-card=\"session\"]'); if (card && !card.classList.contains('open')) card.querySelector('.outline-card-head').click(); return 'ok'; })()");
     harness::until(
@@ -16755,7 +16755,7 @@ fn the_app_shell_raw_user_text_keeps_the_turns_own_surface() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_include_hidden_reads_as_a_checked_box() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-include-hidden", 2882);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-include-hidden", 9446);
     // Hide something, so the checkbox has a reason to exist.
     harness::until(
         &tab,
@@ -16816,7 +16816,7 @@ fn the_app_shell_include_hidden_reads_as_a_checked_box() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_raw_toggle_reveals_the_same_way_on_every_turn() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-raw-visibility", 2884);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-raw-visibility", 9447);
     // Turn the global raw preference ON — the state that used to pin every user turn's toggle.
     harness::eval(&tab, "document.getElementById('readingBtn').click()");
     harness::until(
@@ -16900,7 +16900,7 @@ fn the_app_shell_raw_toggle_reveals_the_same_way_on_every_turn() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_chooses_which_outline_panes_exist() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-pane-picker", 2889);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-pane-picker", 9448);
     harness::until(
         &tab,
         "!!document.getElementById('navigatorPanesTrigger')",
@@ -16969,7 +16969,7 @@ fn the_app_shell_chooses_which_outline_panes_exist() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_reopens_a_toggled_shut_pane_by_pulling() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-reopen-by-pull", 2892);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-reopen-by-pull", 9449);
     let body_of = "(function(k){ var b = document.querySelector('[data-nav-card=\"' + k + '\"] > .outline-card-body'); return b ? Math.round(b.getBoundingClientRect().height) : -1; })";
     // Every pane open, so the only thing a pull can act on is the one we shut.
     harness::eval(&tab, "(function(){ ['turns','tasks','agents','session'].forEach(function (k) { var c = document.querySelector('[data-nav-card=\"' + k + '\"]'); if (c && !c.classList.contains('open')) c.querySelector('[data-nav-card-toggle]').click(); }); return 'ok'; })()");
@@ -17008,7 +17008,7 @@ fn the_app_shell_reopens_a_toggled_shut_pane_by_pulling() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_opens_a_pushed_shut_pane_from_its_head() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-open-from-head", 2893);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-open-from-head", 9450);
     let body_of = "(function(k){ var b = document.querySelector('[data-nav-card=\"' + k + '\"] > .outline-card-body'); return b ? Math.round(b.getBoundingClientRect().height) : -1; })";
     harness::eval(&tab, "(function(){ ['turns','tasks','agents','session'].forEach(function (k) { var c = document.querySelector('[data-nav-card=\"' + k + '\"]'); if (c && !c.classList.contains('open')) c.querySelector('[data-nav-card-toggle]').click(); }); return 'ok'; })()");
     harness::until_drawers_settle(&tab);
@@ -17375,7 +17375,7 @@ fn the_app_shell_ranks_progress_above_thinking_and_activity() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_keeps_cost_visible_with_info_behind_a_glyph() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-footer", 2899);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-info-footer", 9451);
     harness::until(
         &tab,
         "!!document.getElementById('outlineFooter') && !!document.getElementById('infoPopover')",
@@ -18113,7 +18113,7 @@ fn the_outline_panes_menu_closes_on_escape_from_a_hover_or_a_focus_inside_it() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_outline_caption_and_its_menu_lay_out() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = shell_with_a_session("appshell-caption-layout", 2901);
+    let (_monitor, _browser, tab) = shell_with_a_session("appshell-caption-layout", 9452);
     harness::until(
         &tab,
         "!!document.getElementById('navigatorPanesTrigger')",
@@ -18966,7 +18966,7 @@ fn top_level_card_chips(tab: &headless_chrome::Tab, title: &str) -> String {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
     let _serial = serial();
-    let (m, _b, tab, sids) = top_level_world(3162, "top-level-desktop", None);
+    let (m, _b, tab, sids) = top_level_world(9432, "top-level-desktop", None);
     harness::until(
         &tab,
         "document.querySelectorAll('#navigatorWork .work-task').length === 4",
@@ -19123,7 +19123,7 @@ fn the_tasks_pane_narrows_to_top_level_tasks_from_the_outline_menu() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_hides_follow_ups_from_its_tasks_sheet() {
     let _serial = serial();
-    let (m, _b, tab, _sids) = top_level_world(3163, "top-level-phone", Some((440, 956)));
+    let (m, _b, tab, _sids) = top_level_world(9433, "top-level-phone", Some((440, 956)));
     phone_tap(&tab, "#phonePane-tasks");
     let sheet = "!document.getElementById('phonePaneMenu').hidden";
     let rows = "document.querySelectorAll('#phonePaneMenu .work-task').length";
@@ -19405,7 +19405,7 @@ fn a_saved_page_has_the_monitors_home_screen_icon_on_v1() {
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn the_app_shell_has_the_monitors_favicon_on_v1() {
-    app_shell_favicon(Kind::V1, 2990, "v1");
+    app_shell_favicon(Kind::V1, 9459, "v1");
 }
 
 // ── #202: the blocked count and the three buckets ────────────────────────────────────────
@@ -20523,7 +20523,7 @@ fn refusal_pairing_actions_are_readable_and_tappable() {
     let _serial = serial();
     let base = harness::base("refusal-pairing-actions");
     let stores = harness::Stores::new(&base);
-    let monitor = Monitor::spawn(Kind::V1, 2987, &base, Some(&stores), true);
+    let monitor = Monitor::spawn(Kind::V1, 9457, &base, Some(&stores), true);
     let port = monitor.port;
     let (_browser, tab) = harness::chrome_tab();
     for (layout, width, height, mobile) in [
@@ -20843,7 +20843,7 @@ const DRAWER_STATE: &str = "(function(){ var s = document.querySelector('#app > 
 #[ignore]
 fn a_session_list_refresh_that_changes_nothing_keeps_its_rows() {
     let _serial = serial();
-    let (_m, _b, tab) = phone_world(2820, "list-keeps-rows", 390, 844);
+    let (_m, _b, tab) = phone_world(9401, "list-keeps-rows", 390, 844);
     let row = format!(".tree-row.session[data-session=\"{PHONE_OTHER}\"]");
     let mark = "#sidebarMiniAgents [data-mini-agent]";
     let refreshes = "performance.getEntriesByType('resource').filter(function (e) { return /\\/api\\/sessions(\\?|$)/.test(e.name); }).length";
@@ -21853,7 +21853,7 @@ fn a_phone_pinches_an_image_to_zoom() {
 #[ignore]
 fn a_phone_double_taps_an_image_back_to_fit() {
     let _serial = serial();
-    let (_m, _b, tab, stage, (cx, cy), fit) = pinched_image_in_the_pane(2806, "phone-double-tap");
+    let (_m, _b, tab, stage, (cx, cy), fit) = pinched_image_in_the_pane(9442, "phone-double-tap");
     tab.call_method(
         headless_chrome::protocol::cdp::Input::SynthesizeTapGesture {
             x: cx,
@@ -23408,7 +23408,7 @@ fn app_shell_the_control_to_the_top_waits_for_the_head_and_lands_on_the_first_re
         TAIL_SID,
         &harness::long_session(60, harness::Shape::default()),
     );
-    let m = harness::Monitor::spawn(harness::Kind::V1, 3971, &base, Some(&stores), true);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 9463, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     m.pair(&tab);
     harness::hold_the_head(&tab);
@@ -25144,7 +25144,7 @@ fn a_phone_fling_over_under_estimated_answers_does_not_jitter() {
         t += &harness::assistant_at(&answer, &harness::rfc3339_secs_ago(ago - 30));
     }
     stores.claude_session(SID, &t);
-    let m = harness::Monitor::spawn(harness::Kind::V1, 2962, &base, Some(&stores), true);
+    let m = harness::Monitor::spawn(harness::Kind::V1, 9454, &base, Some(&stores), true);
     let (_browser, tab) = harness::chrome_tab();
     harness::phone(&tab, 440, 956);
     m.pair(&tab);
@@ -28257,7 +28257,7 @@ fn a_phone_dock_keeps_one_row_with_a_query_and_a_chip() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_empty_search_box_shows_its_whole_placeholder() {
     let _serial = serial();
-    let (_m, _b, tab) = phone_world(3145, "phone-search-empty", 402, 874);
+    let (_m, _b, tab) = phone_world(9462, "phone-search-empty", 402, 874);
     let (gx, gy) = phone_point(&tab, "(function(){ var r = document.querySelector('.header-searchbox').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
     phone_tap_at(&tab, gx, gy);
     harness::until(
@@ -35419,7 +35419,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
         &harness::long_session(3, harness::Shape::default()),
     );
     // An unpaired monitor.
-    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 3160, &base, Some(&stores), false);
+    let unpaired = harness::Monitor::spawn(harness::Kind::V1, 9430, &base, Some(&stores), false);
     let (_browser, tab) = harness::chrome_tab();
     harness::resize(&tab, 1280.0, 900.0);
     unpaired.pair(&tab);
@@ -35456,7 +35456,7 @@ fn the_write_switch_says_why_it_is_off_for_this_reader() {
     // a tailnet name reaches too (`phone.test`, mapped to the loopback by the remote browser).
     let paired = harness::Monitor::spawn_remote_with(
         harness::Kind::V1,
-        3161,
+        9431,
         &base,
         Some(&stores),
         &[("AGENT_MONITOR_TOKEN_ONLY", "0")],
@@ -39161,8 +39161,11 @@ fn a_phone_s_open_scope_menu_takes_a_tap_over_the_second_row() {
 /// transcript only on a step, and an output, a code block and a card head's command do not wrap, so
 /// their blocks stayed at the line's start. Now each hit the search marks is brought into sight
 /// sideways as it is marked, with no Enter and no step: wholly inside every element that clips it.
-/// A card head's command, cut by an ellipsis, is clipped instead while it is scrolled: Chrome and
-/// WebKit paint no glyph past an ellipsis however far its box scrolls. Typing never moves the
+/// A card head's command, cut by an ellipsis, is clipped instead whenever it holds a hit, scrolled
+/// or not (`.renderer-target:has(mark.search-mark)`): Chrome and WebKit paint no glyph past an
+/// ellipsis however far its box scrolls, and a rule of the stylesheet, unlike a class the search
+/// writes, keeps a redrawn unit equal (#s755). So while a hit is in a command already in view the
+/// reader is not shown that the command is cut there. Typing never moves the
 /// transcript up or down. A block moved for a query it no longer matches goes back to its start;
 /// one the reader scrolls back is left where they put it for the rest of that query, through a
 /// redraw of its unit (a width change, as a phone turned or a pane opened beside the session).
@@ -39174,6 +39177,24 @@ fn sideways_world(
     harness::Monitor,
     harness::Chrome,
     std::sync::Arc<headless_chrome::Tab>,
+) {
+    let (m, browser, tab, _) = sideways_world_at(port, case, phone, true);
+    (m, browser, tab)
+}
+
+/// The same session, and its transcript's path for a case that makes it grow. Unanswered, it ends
+/// in the agent process that holds the two calls, so a call appended to it grows that process's
+/// unit, which is then drawn as a new element (#s1073), as a live turn's is.
+fn sideways_world_at(
+    port: u16,
+    case: &str,
+    phone: bool,
+    answered: bool,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    std::path::PathBuf,
 ) {
     const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
     let base = harness::base(case);
@@ -39209,14 +39230,16 @@ fn sideways_world(
         &harness::now_minus(116),
     );
     t += &harness::tool_result_text("b1056_cmd", "3 shard=17", &harness::now_minus(115));
-    t += &harness::assistant_at(
-        &format!(
-            "Shard 17 timed out:\\n\\n```\\nworker-3 job=ingest shard=17 {} status=numbat\\n```",
-            pad(160)
-        ),
-        &harness::now_minus(110),
-    );
-    stores.claude_session(SID, &t);
+    if answered {
+        t += &harness::assistant_at(
+            &format!(
+                "Shard 17 timed out:\\n\\n```\\nworker-3 job=ingest shard=17 {} status=numbat\\n```",
+                pad(160)
+            ),
+            &harness::now_minus(110),
+        );
+    }
+    let path = stores.claude_session(SID, &t);
     let m = harness::Monitor::spawn(harness::Kind::V1, port, &base, Some(&stores), true);
     let (browser, tab) = harness::chrome_tab();
     if phone {
@@ -39233,11 +39256,11 @@ fn sideways_world(
         Duration::from_secs(30),
         "document.body.innerText.slice(0, 200)",
     );
-    (m, browser, tab)
+    (m, browser, tab, path)
 }
 
-fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, phone: bool) {
-    // Every detail of the last turn open, as a reader who expands them sees it; nothing else moves.
+/// Every detail of the last turn open, as a reader who expands them sees it; nothing else moves.
+fn open_every_fold(tab: &headless_chrome::Tab) {
     harness::eval(
         tab,
         "(function(){ document.querySelectorAll('.process-surface.closed [data-process-toggle]').forEach(function(b){ b.click(); }); document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
@@ -39248,13 +39271,51 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
         "(function(){ document.querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){ h.click(); }); return 1; })()",
     );
     harness::pause("the nested folds to open", Duration::from_millis(400));
-    // Typed, never submitted: the box searches as it is typed.
-    let type_query = |q: &str| {
-        harness::eval(
-            tab,
-            &format!("(function(){{ var i = document.getElementById('transcriptSearchInput'); i.value = {q:?}; i.dispatchEvent(new Event('input', {{bubbles: true}})); return 1; }})()"),
-        );
-    };
+}
+
+/// `q` typed into the search box, never submitted: the box searches as it is typed.
+fn type_search(tab: &headless_chrome::Tab, q: &str) {
+    harness::eval(
+        tab,
+        &format!("(function(){{ var i = document.getElementById('transcriptSearchInput'); i.value = {q:?}; i.dispatchEvent(new Event('input', {{bubbles: true}})); return 1; }})()"),
+    );
+}
+
+/// The sideways offset of the first block of `selector` in the transcript whose text holds `word`,
+/// or -1 while none is drawn.
+fn sideways_left(tab: &headless_chrome::Tab, selector: &str, word: &str) -> i64 {
+    harness::eval(
+        tab,
+        &format!("(function(){{ var e = [...document.querySelectorAll('.transcript ' + {selector:?})].find(function(e){{ return e.textContent.indexOf({word:?}) >= 0; }}); return e ? Math.round(e.scrollLeft) : -1; }})()"),
+    )
+    .as_i64()
+    .unwrap_or(-1)
+}
+
+/// Marks where the viewport's history stands, for `until_remeasured`.
+fn history_mark(tab: &headless_chrome::Tab) {
+    harness::eval(
+        tab,
+        "(function(){ var s = window.__viewportHistory.states; window.__caseMark = s[s.length - 1]; return 1; })()",
+    );
+}
+
+/// Waits for the window to be drawn again after a width change (a `remeasure` in the viewport's
+/// history since `history_mark`), then for it to settle.
+fn until_remeasured(tab: &headless_chrome::Tab, what: &str) {
+    harness::until(
+        tab,
+        "(function(){ var s = window.__viewportHistory.states; return s.slice(s.indexOf(window.__caseMark) + 1).some(function(e){ return e.cause === 'remeasure'; }); })()",
+        what,
+        Duration::from_secs(10),
+        "JSON.stringify(window.__viewportHistory.states.slice(-4).map(function(e){ return e.cause; }))",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+}
+
+fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, phone: bool) {
+    open_every_fold(tab);
+    let type_query = |q: &str| type_search(tab, q);
     // Each displayed mark of `word`, and the first element that clips it sideways, if one does.
     let sight_js = |word: &str| {
         format!("(function(){{ var out = []; document.querySelectorAll('.transcript mark.search-mark').forEach(function(m){{ if (m.textContent.toLowerCase() !== {word:?}) return; var r = m.getBoundingClientRect(); if (!r.width) return; var cut = r.left < -0.5 || r.right > innerWidth + 0.5 ? 'the window' : null; for (var e = m.parentElement; e && e !== document.documentElement && !cut; e = e.parentElement) {{ if (getComputedStyle(e).overflowX === 'visible') continue; var b = e.getBoundingClientRect(), cl = b.left + e.clientLeft, cr = cl + e.clientWidth; var tag = e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]; if (cl > r.left + 0.5 || cr < r.right - 0.5) cut = tag; else if (e.scrollLeft > 0 && getComputedStyle(e).textOverflow === 'ellipsis') cut = 'the ellipsis of ' + tag; }} out.push({{ cut: cut, left: Math.round(r.left), right: Math.round(r.right) }}); }}); return JSON.stringify({{ count: document.getElementById('transcriptSearchCount').textContent, marks: out, w: innerWidth }}); }})()")
@@ -39283,6 +39344,15 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
     // Typed, the query marks and brings its hits into sight sideways; the transcript is not moved
     // up or down (only a step moves it), the marking settled before it is read again.
     let type_and_see = |word: &str, what: &str| {
+        // The premise: a transcript that fits its view cannot move up or down, and would pass.
+        let room = harness::eval(
+            tab,
+            "(function(){ var t = document.querySelector('.transcript'); return t.scrollHeight - t.clientHeight; })()",
+        );
+        assert!(
+            room.as_f64().unwrap_or(0.0) > 1.0,
+            "the transcript is taller than its view, so typing {word:?} could move it (phone {phone}): {room}"
+        );
         let before = offset();
         type_query(word);
         in_sight(word, &format!("{what} (phone {phone})"));
@@ -39385,7 +39455,7 @@ fn sideways_hits_come_into_sight_as_they_are_marked(tab: &headless_chrome::Tab, 
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it() {
     let _serial = serial();
-    let (_m, _b, tab) = sideways_world(3466, "sideways-hits-phone", true);
+    let (_m, _b, tab) = sideways_world(9438, "sideways-hits-phone", true);
     sideways_hits_come_into_sight_as_they_are_marked(&tab, true);
 }
 
@@ -39395,4 +39465,461 @@ fn a_desktop_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it()
     let _serial = serial();
     let (_m, _b, tab) = sideways_world(3467, "sideways-hits-desk", false);
     sideways_hits_come_into_sight_as_they_are_marked(&tab, false);
+}
+
+/// #s1073: the search keeps a block the reader scrolled back where they put it for the rest of the
+/// query, and that held only while the engine redrew its unit as it was (`keepsEqualUnits`). A live
+/// turn that grows draws its unit as a new element (so did a phone turned, walked on the iPhone
+/// Simulator), and the block, drawn anew at its line's start, was moved to its hit again: the
+/// place the reader dragged it to was lost. Here the session ends in the agent process that holds
+/// the output, and a call appended to it grows that unit. A phone turned in Chrome keeps the unit's
+/// element (measured), so no case here turns one: the turn on WebKit is the Simulator walk's.
+fn sideways_place_kept_through_a_new_element(
+    tab: &headless_chrome::Tab,
+    transcript: &std::path::Path,
+    phone: bool,
+) {
+    open_every_fold(tab);
+    let output = || sideways_left(tab, "pre", "quokka");
+    let head = || sideways_left(tab, ".renderer-target", "dingo");
+    // `dingo` is far along the output and the second call's command.
+    type_search(tab, "dingo");
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }), h = [...document.querySelectorAll('.transcript .renderer-target')].find(function(e){ return e.textContent.indexOf('dingo') >= 0; }); return !!p && !!h && p.scrollLeft > 0 && h.scrollLeft > 0; })()",
+        &format!("the output and the command moved to their hits (phone {phone})"),
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.scrollLeft = 20; p.__readerScrolledBack = true; return 1; })()",
+    );
+    harness::pause("the reader's scroll to land", Duration::from_millis(300));
+    assert_eq!(
+        output(),
+        20,
+        "the reader scrolled the output back (phone {phone})"
+    );
+    harness::append(
+        transcript,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1073_more",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1073_more",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !p.__readerScrolledBack && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; })()",
+        &format!("the grown process drawn as a new element (phone {phone})"),
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    assert_eq!(
+        output(),
+        20,
+        "a block the reader scrolled back keeps its place when its unit is drawn as a new element \
+         (phone {phone})"
+    );
+    assert!(
+        head() > 0,
+        "the command, which the reader cannot scroll, is at its hit again in the new element \
+         (phone {phone})"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3468, "sideways-place-phone", true, false);
+    sideways_place_kept_through_a_new_element(&tab, &path, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_desktop_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3469, "sideways-place-desk", false, false);
+    sideways_place_kept_through_a_new_element(&tab, &path, false);
+}
+
+/// #s1073: a block's offset the browser lowered when the window widened is not a place the reader
+/// set. The search scrolls an output to a hit near its line's end; the window widens and the
+/// browser lowers the offset to what the line has left to show. Taken for the reader's place, it
+/// was given to the block drawn anew when the turn grew, and the block was then left scrolled once
+/// the query was cleared, where without a kept place it goes back to its start.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_widening_for_a_place_the_reader_set() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3471, "sideways-clamp-phone", true, false);
+    open_every_fold(&tab);
+    let output = || sideways_left(&tab, "pre", "quokka");
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }); return !!p && p.scrollLeft > 0; })()",
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let before = output();
+    history_mark(&tab);
+    harness::phone(&tab, 430, 844);
+    until_remeasured(&tab, "the wider window to draw the window again");
+    let after = output();
+    assert!(
+        after > 0 && after < before,
+        "the widening lowered the output's offset and left it scrolled: {before} → {after}"
+    );
+    harness::eval(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__beforeGrowth = true; return 1; })()",
+    );
+    harness::append(
+        &path,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1073_clamp",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1073_clamp",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        &tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; })()",
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    type_search(&tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        output(),
+        0,
+        "an output the search moved, lowered by a widening and drawn anew, is back at its start \
+         once the query is cleared"
+    );
+}
+
+/// #s1073: a card head's command cannot be scrolled by the reader, so where the search left it is
+/// all that moves it. Scrolled to its hit at its right end, it is lowered by the browser when the
+/// window widens (a phone turned, a pane closed): its line has less left to show. The search read
+/// that as the reader's move and left it there once the query no longer matched, and the head,
+/// ellipsed again, showed an ellipsis and blank space. A head goes back to its start, also after a
+/// widening, and also when a second query it matches is typed after the widening (the place the
+/// widening left was then taken for where it started).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_puts_a_card_head_back_after_the_window_widened() {
+    let _serial = serial();
+    let (_m, _b, tab) = sideways_world(3470, "sideways-head-back", true);
+    open_every_fold(&tab);
+    let head = || sideways_left(&tab, ".renderer-target", "wombat");
+    // Scrolled to its hit, then the window widened under it: the browser lowers its offset.
+    let scrolled_then_widened = |round: &str| {
+        type_search(&tab, "wombat");
+        harness::until(
+            &tab,
+            "(function(){ var h = [...document.querySelectorAll('.transcript .renderer-target')].find(function(e){ return e.textContent.indexOf('wombat') >= 0; }); return !!h && h.scrollLeft > 0; })()",
+            &format!("the command moved to its hit ({round})"),
+            Duration::from_secs(10),
+            "document.getElementById('transcriptSearchCount').textContent",
+        );
+        harness::pause(
+            "anything the typing set moving to arrive",
+            Duration::from_millis(400),
+        );
+        let before = head();
+        history_mark(&tab);
+        harness::phone(&tab, 430, 844);
+        until_remeasured(&tab, "the wider window to draw the window again");
+        let after = head();
+        assert!(
+            after > 0 && after < before,
+            "the widening lowered the command's offset and left it scrolled ({round}): {before} → \
+             {after}"
+        );
+    };
+    scrolled_then_widened("the query cleared");
+    type_search(&tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        head(),
+        0,
+        "a card head the search scrolled is back at its start once the query is cleared, after \
+         the window widened"
+    );
+
+    history_mark(&tab);
+    harness::phone(&tab, 390, 844);
+    until_remeasured(&tab, "the narrower window to draw the window again");
+    scrolled_then_widened("another query typed");
+    type_search(&tab, "dingo");
+    harness::pause("the second query to mark", Duration::from_millis(600));
+    type_search(&tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        head(),
+        0,
+        "a card head is back at its start after a second query it matches, typed after the window \
+         widened, is cleared"
+    );
+}
+
+/// #s1073 round 2: a place the reader set stays theirs after the window widens. The search scrolls
+/// the output to a hit at its line's end, the reader drags it back to 20, and the window widens:
+/// where the search left it no longer fits the line, while 20 still does. The check for the
+/// browser's lowering asked only whether the search's offset still fit, so every later scroll event
+/// on the block was taken for the browser's: the write that puts a block drawn anew back at the
+/// reader's place lost that place, and so did a drag after the widening. Either way the block was
+/// sent back to its start once the query was cleared, or moved to its hit again when the turn grew.
+fn sideways_place_kept_through_a_widening(
+    tab: &headless_chrome::Tab,
+    transcript: &std::path::Path,
+    drag: Option<i64>,
+) {
+    open_every_fold(tab);
+    let output = || sideways_left(tab, "pre", "quokka");
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(e){ return e.textContent.indexOf('quokka') >= 0; }); return !!p && p.scrollLeft > 0; })()",
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = output();
+    let to_reader = |left: i64| {
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){{ return /quokka/.test(p.textContent); }}); p.scrollLeft = {left}; return 1; }})()"),
+        );
+        harness::pause("the reader's scroll to land", Duration::from_millis(300));
+    };
+    to_reader(20);
+    assert_eq!(output(), 20, "the reader scrolled the output back");
+    history_mark(tab);
+    harness::phone(tab, 430, 844);
+    until_remeasured(tab, "the wider window to draw the window again");
+    let end = harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return p ? p.scrollWidth - p.clientWidth : -1; })()",
+    )
+    .as_i64()
+    .unwrap_or(-1);
+    assert!(
+        searched > end + 1 && end > 30,
+        "the widening leaves where the search left the output past its line's end ({searched} past \
+         {end}), and the reader's place inside it"
+    );
+    assert_eq!(output(), 20, "the widening leaves the reader's place alone");
+    let want = match drag {
+        Some(left) => {
+            to_reader(left);
+            assert_eq!(
+                output(),
+                left,
+                "the reader dragged the output after the widening"
+            );
+            left
+        }
+        None => 20,
+    };
+    harness::eval(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); p.__beforeGrowth = true; return 1; })()",
+    );
+    harness::append(
+        transcript,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1073_widened",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1073_widened",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        tab,
+        "(function(){ var p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; })()",
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    assert_eq!(
+        output(),
+        want,
+        "a block drawn anew after a widening is put back where the reader left it, not moved to its \
+         hit"
+    );
+    type_search(tab, "");
+    harness::pause("the query's marks to go", Duration::from_millis(600));
+    assert_eq!(
+        output(),
+        want,
+        "once the query is cleared, a block the reader moved stays where they left it, after a \
+         widening too"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_the_reader_set_through_a_widening_and_a_new_element() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3472, "sideways-widened-place", true, false);
+    sideways_place_kept_through_a_widening(&tab, &path, None);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place() {
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3473, "sideways-widened-drag", true, false);
+    sideways_place_kept_through_a_widening(&tab, &path, Some(30));
+}
+
+/// #s1059: an agent the monitor reads and finds no session for has no group in the
+/// tree, which a tester read as "not supported" while the help listed it. The list's foot now names
+/// each such agent in one plain line, with nothing to open and no folder named, in Chinese for a
+/// browser whose first language is Chinese and in English otherwise; it stays through the tree's
+/// rewrites. Here Claude Code has a session and Antigravity's brain holds one conversation folder
+/// with no transcript this version reads. Ports 3491–3492.
+fn empty_agents_world(port: u16, case: &str, phone: bool, chinese: bool) {
+    let _serial = serial();
+    let base = base(case);
+    let stores = Stores::new(&base);
+    let first = "cccccccc-0000-4000-8000-000000105901";
+    stores.claude_session(first, &harness::long_session(2, harness::Shape::default()));
+    let brain = stores.root.join("antigravity").join("brain");
+    std::fs::create_dir_all(brain.join("conversation-1")).unwrap();
+    let monitor = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    if chinese {
+        use headless_chrome::protocol::cdp::Page;
+        tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+            source: "Object.defineProperty(navigator, 'languages', { get: function () { return ['zh-CN', 'zh']; } }); Object.defineProperty(navigator, 'language', { get: function () { return 'zh-CN'; } });".to_string(),
+            world_name: None,
+            include_command_line_api: None,
+            run_immediately: None,
+        })
+        .unwrap();
+    }
+    if phone {
+        harness::phone(&tab, 390, 844);
+    }
+    monitor.pair(&tab);
+    let url = format!("http://127.0.0.1:{port}/");
+    harness::show_every_session(&tab, &url);
+    harness::until(
+        &tab,
+        "!!document.getElementById('emptyAgents') && document.getElementById('emptyAgents').textContent.indexOf('Antigravity') >= 0 && document.querySelectorAll('.tree-row.session').length === 1",
+        "the list to show its session and the line on agents with none",
+        Duration::from_secs(30),
+        "document.getElementById('tree') && document.getElementById('tree').innerText.slice(0, 300)",
+    );
+    // On a phone the list is the drawer, shut at first: the reader opens it with its handle.
+    if phone {
+        harness::click_when_settled(&tab, "#drawerHandle", "the drawer's handle");
+        harness::until(
+            &tab,
+            "!document.getElementById('app').classList.contains('mobile-detail')",
+            "the drawer to open",
+            Duration::from_secs(10),
+            "document.getElementById('app').className",
+        );
+    }
+    tab.evaluate(
+        "document.getElementById('emptyAgents').scrollIntoView({ block: 'center' })",
+        false,
+    )
+    .unwrap();
+    let line = "(function(){ var d = document.getElementById('emptyAgents'), r = d.getBoundingClientRect(); var hit = document.elementFromPoint(Math.round(r.left + Math.min(r.width / 2, 60)), Math.round(r.top + r.height / 2)); return { tag: d.tagName, text: d.textContent, children: d.children.length, controls: d.querySelectorAll('details, summary, button, a, input, [tabindex]').length, shown: !!hit && d.contains(hit), inside: r.right <= document.getElementById('tree').getBoundingClientRect().right + 0.5 }; })()";
+    let seen = harness::probe(&tab, line);
+    assert_eq!(seen["shown"], true, "the line is on screen: {seen}");
+    assert_eq!(seen["inside"], true, "it keeps inside the list: {seen}");
+    assert_eq!(
+        (
+            seen["tag"].as_str(),
+            seen["children"].as_i64(),
+            seen["controls"].as_i64()
+        ),
+        (Some("P"), Some(0), Some(0)),
+        "it is one plain line with nothing to open: {seen}"
+    );
+    let text = seen["text"].as_str().unwrap();
+    assert!(
+        text.contains("Antigravity") && !text.contains("Claude"),
+        "it names the agent with no session and not the one with a session: {seen}"
+    );
+    assert!(
+        !text.contains('/') && !text.contains("brain"),
+        "it names no folder: {seen}"
+    );
+    if chinese {
+        assert!(
+            text.starts_with("未找到 ") && text.ends_with(" 的会话"),
+            "the line speaks Chinese: {seen}"
+        );
+    } else {
+        assert!(
+            text.starts_with("No sessions found for "),
+            "the line speaks English: {seen}"
+        );
+    }
+    // A new session rewrites the tree; the line is still there, saying the same.
+    stores.claude_session(
+        "cccccccc-0000-4000-8000-000000105902",
+        &harness::long_session(2, harness::Shape::default()),
+    );
+    harness::until(
+        &tab,
+        "document.querySelectorAll('.tree-row.session').length === 2",
+        "the list to take the new session",
+        Duration::from_secs(30),
+        "document.getElementById('tree').innerText.slice(0, 300)",
+    );
+    let after = harness::probe(&tab, line);
+    assert_eq!(
+        after["text"], seen["text"],
+        "the line stays through the rewrite: {after}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_session_list_says_which_agents_it_read_without_a_session() {
+    empty_agents_world(3491, "empty-agents-desktop", false, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_in_chinese_says_which_agents_have_no_session_in_chinese() {
+    empty_agents_world(3492, "empty-agents-phone-zh", true, true);
 }

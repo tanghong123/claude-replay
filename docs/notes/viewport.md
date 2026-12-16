@@ -252,21 +252,60 @@ decides, unwalked. It all rests on the offset reaching `maxTop` wherever `innerH
 than the box, as iOS's Safari does; a desktop's pinch zoom keeps `innerHeight` the window's, so its
 end stays the box's, and an element frame has no `zoomedIn`. Headless Chrome cannot zoom, so the
 node contract holds it with the walk's numbers and the Simulator walk accepts it.
-**A jump to a record lets go of the end (#s762, #s1054, #s1070).** A commanded move with no pin
-keeps following where it lands within the hold slack of the end (80px, `command()`), and a jump that
-lands a record inside a section opens that record's row (`revealNavigationContext`), so the content
-grows after the landing. With the pin kept the next measure took the view back to the end, and the
-record went up by what had been left below it, under its section's head stuck at the top: measured
-first on an iPhone held sideways for a press on a count of failed calls (#s1054), then in headless
-Chrome for a link to a record, the Tasks pane's jump and the Agents pane's jump (#s1070). So the app
-shell's `jumpToRecord` drops the pin for those, as it does for a search's or a filter's step and the
-move to the top. A turn step keeps it only at the true end (`pin: "acquire"`, #s502). A click on a
-turn and the preview's jump to an artifact still keep it within the slack, and the second move of a
-link to a record nested in another (`landOnHash`'s `revealElement`, no pin of its own) takes it
-again at the true end, where a press on a failure count passes `pin: "drop"`; no case has shown
-those wrong. `app_shell_a_{failed_call,link,task_jump}_landed_near_the_end_stays_below_its_head`,
-`…_an_agent_jump_…` and the phone-sideways failed-call and link cases hold it: a first page measures
-the session, and a second, in a browser of its own, is sized so the landing ends 40px short of the end.
+**A jump to a record lets go of the end (#s762, #s1054, #s1070, #s1075).** A commanded move with no
+pin keeps following where it lands within the hold slack of the end (80px, `command()`), and a jump
+that lands a record inside a section opens that record's row (`revealNavigationContext`), so the
+content grows after the landing. With the pin kept the next measure took the view back to the end,
+and the record went up by what had been left below it, under its section's head stuck at the top:
+measured first on an iPhone held sideways for a press on a count of failed calls (#s1054), then in
+headless Chrome for a link to a record, the Tasks pane's jump and the Agents pane's jump (#s1070).
+So the app shell's `jumpToRecord` drops the pin for those, as it does for a search's or a filter's
+step and the move to the top. A turn step keeps it only at the true end (`pin: "acquire"`, #s502).
+At the true end of a live session the same jumps were carried off the top by the next turn: with no
+pin a move there acquires the pin. #s1075 closed the ones that still did. The preview pane's jump to
+an artifact drops the pin. A link to a record nested in another drops it on both moves: the second,
+`landOnHash`'s `revealElement` of the row, passes `pin: "drop"`, as a press on a failure count
+does. The classic page's deep link passes `"drop"` too. A click on a turn (the Turns pane, the turn
+bar, the classic sidebar and bar) passes `"acquire"`, as a step does: within the slack short of the
+end it lets go, and a click that lands the last turn at the true end goes on following. The classic
+page had a second fault under its link: `goToId` opened the row's chain on the records alone, and
+the next turn's re-emission shut the activity over the landed row. It now keeps that chain in
+`userFolds`, as the app shell keeps it in its folds, and the view's saved folds carry it. A
+filter's landing goes through `goToId` too, so setting the filter snapshots `userFolds` with the
+folds and clearing it puts both back, as the app shell's clear puts back its whole folds map: what
+the filter opened is shut again, after a reload as well (a reload while filtered saves the
+overrides the filter found). An app shell that opens at a link while following places the tail and
+lands the link in the same task, before the browser reports that write, and the link's jump and its
+reveal find the view already there and write nothing (#s1081). The jump's intent stamp forgot the
+tail's write, so that write's late scroll event, at the true end inside the stamp's window, was read
+as the reader's and took the pin back. A command the page stamps now keeps the engine's latest
+instant write where no scroll event has reported it, the command wrote nothing and the offset is
+still there (`keepUnheardWrite`, the trace's `kept`): that event is the engine's own. The reader's
+own input still makes the next event theirs, a write already heard is forgotten as before, and a
+command that writes keeps only its own write. A smooth write counts as heard once its arrival's event
+came, and nothing is kept while the box has been hidden, since the transaction that brings it back
+forgets the writes. `app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays`
+holds it, the browser's scroll events of the transcript held from the load until the link has landed
+and the order read in the trace; its classic twin is coverage, since
+the classic page opens a link not following and places nothing before it lands it.
+`app_shell_a_reader_back_at_the_end_after_a_link_opened_following_follows`,
+`app_shell_the_reader_s_input_after_a_link_opened_following_owns_the_tail_s_late_event` and
+`app_shell_a_scroll_after_a_link_followed_at_the_end_is_the_reader_s` hold what must not change, and
+the node contract drives each order on the engine itself. An iPhone walk once saw an artifact jump
+near the end of a live session land at the true end with following on (1 pass in 10, under load). A
+tap's own input forgets the write before its command runs, so this covers that only where the tail
+was written between the tap and the jump; it is not verified.
+`app_shell_a_{failed_call,link,task_jump}_landed_near_the_end_stays_below_its_head`,
+`…_an_agent_jump_…` and the phone-sideways failed-call and link cases hold it near the end: a first
+page measures the session, and a second, in a browser of its own, is sized so the landing ends 40px
+short of the end. At the true end:
+`app_shell_{a_task,an_agent,an_artifact}_jump_landed_at_the_end_of_a_live_session_stays`,
+`{classic_page,app_shell}_a_link_landed_at_the_end_of_a_live_session_stays`,
+`app_shell_a_link_followed_at_the_end_of_a_live_session_stays` and
+`{classic_page,app_shell}_a_turn_click_at_the_end_of_a_live_session_lets_go_within_the_slack`.
+The task and agent cases at the true end, and the artifact case near it, pass on the code before
+#s1075 and are coverage. `classic_page_tool_filter_hides_and_lands` reloads after clearing its
+filter and holds the Read's activity row shut.
 **The engine's design as a framework** — the model, its fourteen numbered invariants with what
 holds each today (construction, a timer, or only a case), the seams a page implements, and the
 #196 refactors — is `design/virtual-window-framework.md` (#195); the history that led to it is

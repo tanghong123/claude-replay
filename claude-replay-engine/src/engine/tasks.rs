@@ -109,6 +109,12 @@ pub struct TaskLogEntry {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TaskList {
     pub items: Vec<TaskItem>,
+    /// How many descriptions cut at 8 KB the fold took from `taskq` records (#s1079): each such
+    /// record makes the panel side want the journals' whole text, and when this grows a journal
+    /// read it keeps no longer stands (`taskq_journal::session_records`). The op-log's alone: the
+    /// panel side reads it from the fold, never from a merged list. Not drawn.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub cut_heard: u32,
     /// The `taskq` calls whose results came back without a record for every mutation they
     /// ran, in the order their results came (#s1053): piped or redirected away, run in the
     /// background, or cut short in a chain. The queue's journal still holds those records, and
@@ -140,6 +146,11 @@ pub struct LostCall {
     /// How many of its creates and id-less mutations did not come back.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub anon: u32,
+    /// How many of those are creates (#s1076): a call run in the background takes a create's
+    /// record made after its result only for these, and only within five minutes of it
+    /// (`taskq::BACKGROUND_WRITE_SECS`).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub creates: u32,
     /// When it was called, and when its result came: the times of their transcript lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub called: Option<EpochSeconds>,
@@ -254,11 +265,14 @@ pub enum TaskOp {
     /// [`taskq_create_ops`](crate::engine::taskq::taskq_create_ops); `at` is the call line's
     /// time, which the accumulator stamps ([`TaskOp::at`], #s1051), or the command's start where
     /// the adapter knows it. `background`: the command line sends its `taskq` call to the
-    /// background with a trailing `&` (#s1051 round 4).
+    /// background, in a job the shell ends with a lone `&` (#s1051 round 4, #s1076). `creates`:
+    /// how many of the `anon` are creates (#s1076).
     TaskqExpect {
         tool_use_id: String,
         #[serde(default, skip_serializing_if = "is_zero_u32")]
         anon: u32,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        creates: u32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,10 +283,13 @@ pub enum TaskOp {
     /// The tasks the records in a call's RESULT name, by number (#s1053), except records no
     /// counted verb prints, such as a `log` or an `evidence` (#s1064), from
     /// [`taskq_ops`](crate::engine::taskq::taskq_ops). Set against the call's
-    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none.
+    /// [`TaskqExpect`](Self::TaskqExpect); a result with no records emits none. `created`: how
+    /// many of them are creates' records (#s1076).
     TaskqHeard {
         tool_use_id: String,
         tasks: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        created: u32,
     },
     /// The call's result came back short of what it expected (#s1053): its records were piped
     /// or redirected away, it ran in the background, or a chain stopped. Recorded by
@@ -298,6 +315,11 @@ pub enum TaskOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<EpochSeconds>,
     },
+    /// The client moved the call's command to the background (#s1076), so the records its
+    /// `taskq` calls print come after its result. The adapter says so where its client writes it
+    /// beside the result's text (Claude Code's `backgroundTaskId`, the Qoder CLI's result of
+    /// `kind` "backgrounded"), ahead of the result; a call that expects nothing ignores it.
+    TaskqMoved { tool_use_id: String },
 }
 
 impl TaskOp {
@@ -310,12 +332,14 @@ impl TaskOp {
             TaskOp::TaskqExpect {
                 tool_use_id,
                 anon,
+                creates,
                 tasks,
                 at: None,
                 background,
             } => Some(TaskOp::TaskqExpect {
                 tool_use_id: tool_use_id.clone(),
                 anon: *anon,
+                creates: *creates,
                 tasks: tasks.clone(),
                 at: ts,
                 background: *background,
@@ -361,6 +385,9 @@ struct Expecting {
     tool_use_id: String,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     anon: u32,
+    /// How many of the `anon` are creates (#s1076).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    creates: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tasks: Vec<String>,
     /// When it was called (#s1051).
@@ -378,6 +405,12 @@ struct Expecting {
 pub fn cut_head(text: &str) -> Option<&str> {
     text.strip_suffix('…')
         .filter(|head| matches!(head.chars().count(), 119 | 8191))
+}
+
+/// Whether `text` is a description a `taskq` record cut at 8 KB ([`cut_head`]), which the
+/// journal's copy may hold whole (#s1058).
+pub fn cut_brief(text: &str) -> bool {
+    cut_head(text).is_some_and(|head| head.chars().count() == 8191)
 }
 
 /// Whether `new` is a copy of `old` that a `taskq` record cut (#s1053): a cut copy never
@@ -515,6 +548,11 @@ impl TaskFold {
                 if let Some(s) = status {
                     item.status = TaskStatus::parse(s);
                 }
+                // Each cut copy heard counts, whether or not the row takes it (#s1079): a copy
+                // the same as the row's may stand for a different whole text.
+                if description.as_deref().is_some_and(cut_brief) {
+                    self.list.cut_heard += 1;
+                }
                 // A `taskq` record's cut copy never replaces the whole text (#s1053).
                 if let Some(s) = subject.as_ref().filter(|s| !cut_of(s, &item.subject)) {
                     item.subject = s.clone();
@@ -590,6 +628,7 @@ impl TaskFold {
             TaskOp::TaskqExpect {
                 tool_use_id,
                 anon,
+                creates,
                 tasks,
                 at,
                 background,
@@ -599,6 +638,7 @@ impl TaskFold {
                     self.expecting.push(Expecting {
                         tool_use_id: tool_use_id.clone(),
                         anon: *anon,
+                        creates: *creates,
                         tasks: tasks.clone(),
                         called: *at,
                         background: *background,
@@ -608,7 +648,11 @@ impl TaskFold {
             // A record for a task the call named answers for it; any other record (a create's,
             // an id-less claim's) answers for one of its anonymous ones. An echo of another
             // call's record can stand in for a lost one only where the call left room for it.
-            TaskOp::TaskqHeard { tool_use_id, tasks } => {
+            TaskOp::TaskqHeard {
+                tool_use_id,
+                tasks,
+                created,
+            } => {
                 let Some(pos) = self
                     .expecting
                     .iter()
@@ -624,8 +668,18 @@ impl TaskFold {
                         e.anon -= 1;
                     }
                 }
+                e.creates = e.creates.saturating_sub(*created).min(e.anon);
                 if e.anon == 0 && e.tasks.is_empty() {
                     self.expecting.remove(pos);
+                }
+            }
+            TaskOp::TaskqMoved { tool_use_id } => {
+                if let Some(e) = self
+                    .expecting
+                    .iter_mut()
+                    .find(|e| &e.tool_use_id == tool_use_id)
+                {
+                    e.background = true;
                 }
             }
             // The call keeps what it still expected and when it ran, so the panel side can place
@@ -645,6 +699,7 @@ impl TaskFold {
                         id: tool_use_id.clone(),
                         tasks: e.tasks,
                         anon: e.anon,
+                        creates: e.creates,
                         called: e.called,
                         returned: *at,
                         background: e.background || *background,
@@ -695,7 +750,8 @@ impl TaskFold {
             self.apply(&TaskOp::TaskqUnheard {
                 tool_use_id: tool_use_id.to_string(),
                 at,
-                // Claude Code's result for a Bash call run with `run_in_background`.
+                // Claude Code's result for a Bash call run with `run_in_background`; the
+                // adapter says so of a move the text does not name (`TaskqMoved`, #s1076).
                 background: text.contains("Command running in background with ID:"),
             });
         }
@@ -1304,6 +1360,7 @@ mod tests {
         f.apply(&TaskOp::TaskqExpect {
             tool_use_id: "c1".into(),
             anon: 0,
+            creates: 0,
             tasks: vec!["5".into()],
             at: Some(10.0),
             background: false,
@@ -1313,6 +1370,7 @@ mod tests {
             id: "c1".into(),
             tasks: vec!["5".into()],
             anon: 0,
+            creates: 0,
             called: Some(10.0),
             returned: Some(12.5),
             background: false,

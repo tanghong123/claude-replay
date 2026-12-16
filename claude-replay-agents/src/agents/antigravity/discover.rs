@@ -6,7 +6,8 @@ use claude_replay_engine::seam::{
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -82,6 +83,10 @@ struct ParentCache {
     /// consumed by the paired `store_subagent_transcripts_across` pass so both halves of a scan
     /// always share one partition — even on a cold-start lock followed by an immediate unlock.
     last_scan: HashMap<PathBuf, HashMap<String, String>>,
+    /// The same, for the rooted pair (`store_transcripts_in`, then `store_subagent_transcripts_in`).
+    /// Kept apart from `last_scan` so a rooted pair over a home the default pair also reads never
+    /// takes or overwrites the default pair's map between its halves (#s1085).
+    last_rooted_scan: HashMap<PathBuf, HashMap<String, String>>,
     /// The catalog error last logged per canonical home. A broken catalog is read on every scan,
     /// twice, so it is said once, and again only when its error changes or after it has read
     /// cleanly (#s909).
@@ -105,6 +110,25 @@ impl ParentCache {
         }
         true
     }
+
+    /// The record a paired scan keeps for its second half.
+    fn scans(&mut self, pair: ScanPair) -> &mut HashMap<PathBuf, HashMap<String, String>> {
+        match pair {
+            ScanPair::Default => &mut self.last_scan,
+            ScanPair::Rooted => &mut self.last_rooted_scan,
+        }
+    }
+}
+
+/// Which paired scan a parent-map read belongs to: the default pair over this machine's homes
+/// (`store_transcripts_across`, then `store_subagent_transcripts_across`) or the rooted pair over
+/// a root a caller names (`store_transcripts_in`, then `store_subagent_transcripts_in`). Each pair
+/// records its first half's read and takes it back in its second, so both halves partition with
+/// one map; the two pairs never share a record (#s1085).
+#[derive(Clone, Copy)]
+enum ScanPair {
+    Default,
+    Rooted,
 }
 
 static PARENT_CACHE: OnceLock<Mutex<ParentCache>> = OnceLock::new();
@@ -228,9 +252,9 @@ fn canonical_home_key(root: &Path) -> PathBuf {
 }
 
 /// Read `<root>/conversation_summaries.db`, reusing the last-good snapshot only on
-/// `SQLITE_BUSY` / `SQLITE_LOCKED`. When `record_scan` is true, also stores the exact map used
-/// so the paired `store_subagent_transcripts_across` call partitions with the identical map.
-fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, String> {
+/// `SQLITE_BUSY` / `SQLITE_LOCKED`. When `record` names a pair, also stores the exact map used
+/// in that pair's record, so the pair's sub-agent half partitions with the identical map.
+fn parent_map_with_mode(root: &Path, record: Option<ScanPair>) -> HashMap<String, String> {
     let key = canonical_home_key(root);
     let cache = PARENT_CACHE.get_or_init(|| Mutex::new(ParentCache::default()));
     match try_parent_map(root) {
@@ -238,8 +262,8 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
             if let Ok(mut guard) = cache.lock() {
                 guard.logged.remove(&key);
                 guard.last_good.insert(key.clone(), fresh.clone());
-                if record_scan {
-                    guard.last_scan.insert(key, fresh.clone());
+                if let Some(pair) = record {
+                    guard.scans(pair).insert(key, fresh.clone());
                 }
             }
             fresh
@@ -249,8 +273,8 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
                 return HashMap::new();
             };
             let used = guard.last_good.get(&key).cloned().unwrap_or_default();
-            if record_scan {
-                guard.last_scan.insert(key, used.clone());
+            if let Some(pair) = record {
+                guard.scans(pair).insert(key, used.clone());
             }
             used
         }
@@ -261,8 +285,8 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
             }
             if let Some(guard) = guard.as_mut() {
                 guard.last_good.remove(&key);
-                if record_scan {
-                    guard.last_scan.insert(key, HashMap::new());
+                if let Some(pair) = record {
+                    guard.scans(pair).insert(key, HashMap::new());
                 }
             }
             HashMap::new()
@@ -270,31 +294,32 @@ fn parent_map_with_mode(root: &Path, record_scan: bool) -> HashMap<String, Strin
     }
 }
 
+#[cfg(test)]
 fn parent_map(root: &Path) -> HashMap<String, String> {
-    parent_map_with_mode(root, false)
+    parent_map_with_mode(root, None)
 }
 
 fn merged_parent_map_live(homes: &[PathBuf]) -> HashMap<String, String> {
     let mut parents = HashMap::new();
     for home in homes {
-        for (child, parent) in parent_map_with_mode(home, false) {
+        for (child, parent) in parent_map_with_mode(home, None) {
             parents.entry(child).or_insert(parent);
         }
     }
     parents
 }
 
-fn merged_parent_map_for_scan(homes: &[PathBuf]) -> HashMap<String, String> {
+fn merged_parent_map_for_scan(homes: &[PathBuf], pair: ScanPair) -> HashMap<String, String> {
     let mut parents = HashMap::new();
     for home in homes {
-        for (child, parent) in parent_map_with_mode(home, true) {
+        for (child, parent) in parent_map_with_mode(home, Some(pair)) {
             parents.entry(child).or_insert(parent);
         }
     }
     parents
 }
 
-fn merged_parent_map_reusing_scan(homes: &[PathBuf]) -> HashMap<String, String> {
+fn merged_parent_map_reusing_scan(homes: &[PathBuf], pair: ScanPair) -> HashMap<String, String> {
     let cache = PARENT_CACHE.get_or_init(|| Mutex::new(ParentCache::default()));
     let mut parents = HashMap::new();
     for home in homes {
@@ -302,8 +327,8 @@ fn merged_parent_map_reusing_scan(homes: &[PathBuf]) -> HashMap<String, String> 
         let reused = cache
             .lock()
             .ok()
-            .and_then(|mut guard| guard.last_scan.remove(&key));
-        let map = reused.unwrap_or_else(|| parent_map_with_mode(home, false));
+            .and_then(|mut guard| guard.scans(pair).remove(&key));
+        let map = reused.unwrap_or_else(|| parent_map_with_mode(home, None));
         for (child, parent) in map {
             parents.entry(child).or_insert(parent);
         }
@@ -395,11 +420,189 @@ fn partition_transcripts(
     (roots, subs)
 }
 
-/// Root transcripts in one `brain/` directory (excluding sub-agents whose parent chain reaches
-/// an existing root in that directory).
+/// Maximum directory depth below an explicit container root to search for `<home>/brain` slots.
+const MAX_CONTAINER_DEPTH: usize = 3;
+
+/// Directory names skipped while walking a container root for Antigravity homes.
+const SKIPPED_CONTAINER_DIRS: &[&str] = &[".system_generated", ".git", "node_modules"];
+
+/// Whether `dir` directly holds at least one `<uuid>/.system_generated/logs/transcript*.jsonl`.
+fn has_direct_transcripts(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let logs = entry.path().join(".system_generated/logs");
+        ["transcript_full.jsonl", "transcript.jsonl"]
+            .into_iter()
+            .map(|name| logs.join(name))
+            .any(|path| trajectory_id(&path).is_some() && path.is_file())
+    })
+}
+
+/// Expand an explicit root path into `(homes, brains)` lists for rooted discovery.
+///
+/// Supports three layouts:
+/// 1. Single `brain/` directory: `root` is named `brain` or directly contains
+///    `<uuid>/.system_generated/logs/transcript*.jsonl` (home is `root.parent()`).
+/// 2. Single `<home>` directory: `root/brain` is a directory, not a link. Its slots are not
+///    searched for further homes. A home whose `brain` is a link is not this layout: the
+///    container walk runs under it instead.
+/// 3. Container directory: bounded breadth-first walk up to [`MAX_CONTAINER_DEPTH`] levels
+///    below `root` (skipping symlinks and noise directories, and stopping descent at each
+///    discovered `<home>`), collecting every `<home>` whose `<home>/brain` is a directory,
+///    sorted deterministically by path. The walk is bounded in depth, not width: a root as wide
+///    as `$HOME` has every folder down to two levels below it read, and a `brain` looked for in
+///    each folder one level further.
+///
+/// A link to a home or to a `brain` is followed only when it is `root` itself (#s1085): a
+/// linked `brain` is skipped in layout 2 as in layout 3, so a home lists the same whether it is
+/// the root or sits inside one, and naming the linked `brain` itself as the root (layout 1) reads
+/// it. A brain's own contents are read through links, as the default scan reads them. The default
+/// scan does follow a home's linked `brain`; a rooted call skips it so that a link from one slot
+/// to another's brain cannot list that brain twice.
+fn expand_root(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    // Case 1: Single `brain/` directory (backward-compatible).
+    if root.file_name() == Some(OsStr::new("brain")) || has_direct_transcripts(root) {
+        let homes = root
+            .parent()
+            .map(|p| vec![p.to_path_buf()])
+            .unwrap_or_default();
+        return (homes, vec![root.to_path_buf()]);
+    }
+
+    // Case 2: Single `<home>` directory containing `brain/`.
+    let direct_brain = root.join("brain");
+    if is_real_dir(&direct_brain) {
+        return (vec![root.to_path_buf()], vec![direct_brain]);
+    }
+
+    // Case 3: Parent container directory — bounded BFS up to MAX_CONTAINER_DEPTH. A folder is
+    // queued only below the limit, so every folder read is at most MAX_CONTAINER_DEPTH - 1 deep
+    // and its homes at most MAX_CONTAINER_DEPTH.
+    let mut found_homes: Vec<PathBuf> = Vec::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0));
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            if SKIPPED_CONTAINER_DIRS
+                .iter()
+                .any(|&skip| name == OsStr::new(skip))
+            {
+                continue;
+            }
+            let child = entry.path();
+            if is_real_dir(&child.join("brain")) {
+                found_homes.push(child);
+                continue;
+            }
+            let next_depth = depth + 1;
+            if next_depth < MAX_CONTAINER_DEPTH {
+                queue.push_back((child, next_depth));
+            }
+        }
+    }
+
+    // No duplicates to drop: links are never descended, so each home is reached once.
+    found_homes.sort();
+    let brains = found_homes.iter().map(|h| h.join("brain")).collect();
+    (found_homes, brains)
+}
+
+/// Whether `path` is a directory and not a link to one.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// All `(id, path)` pairs across `brains`, preserving every physical copy of the same
+/// conversation UUID across distinct brain directories. Sorted deterministically by path and
+/// deduplicated only by exact identical path.
+fn collect_all_transcripts(brains: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut all: Vec<(String, PathBuf)> = Vec::new();
+    for brain in brains {
+        for path in all_transcripts_in(brain) {
+            let Some(id) = trajectory_id(&path).map(str::to_string) else {
+                continue;
+            };
+            all.push((id, path));
+        }
+    }
+    all.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    all.dedup_by(|a, b| a.1 == b.1);
+    all
+}
+
+/// Exact partition of every physical transcript under `brains` into `(roots, subagents)` using
+/// `parents`, preserving sibling copies of the same conversation ID across distinct roots.
+fn partition_all_transcripts(
+    brains: &[PathBuf],
+    parents: &HashMap<String, String>,
+) -> (Vec<PathBuf>, Vec<(PathBuf, String, String)>) {
+    let all = collect_all_transcripts(brains);
+    let seen: HashSet<String> = all.iter().map(|(id, _)| id.clone()).collect();
+    let mut roots = Vec::new();
+    let mut subs = Vec::new();
+    for (id, path) in all {
+        if let Some(parent) = resolved_parent(&id, parents, &seen).map(str::to_string) {
+            subs.push((path, id, parent));
+        } else {
+            roots.push(path);
+        }
+    }
+    (roots, subs)
+}
+
+/// Root transcripts under an explicit `root` — a single `brain/` directory, a single
+/// `<home>/` directory containing `brain/`, or a container directory holding nested
+/// `<home>/brain` slots (bounded to depth 3; `expand_root` has the layouts and the link policy).
+///
+/// Preserves every physical root copy of the same conversation ID across distinct slots
+/// inside `root` in deterministic path order, deduplicating exact identical paths only: one id
+/// can be listed once per slot, where [`store_transcripts`] keeps the newest copy. A caller that
+/// counts sessions dedupes by id.
+///
+/// The parent catalogs of every home found are merged, as the default scan merges its homes, so a
+/// sub-agent whose parent edge is in another slot's catalog is still a sub-agent. A container's
+/// answer can therefore differ from its slots' answers asked one at a time.
+///
+/// It records its catalog reads for [`store_subagent_transcripts_in`] on the same root, apart
+/// from the default pair's record (#s1085).
 pub fn store_transcripts_in(root: &Path) -> Vec<PathBuf> {
-    let parents = root.parent().map(parent_map).unwrap_or_default();
-    partition_transcripts(&[root.to_path_buf()], &parents).0
+    let (homes, brains) = expand_root(root);
+    if brains.is_empty() {
+        return Vec::new();
+    }
+    let parents = merged_parent_map_for_scan(&homes, ScanPair::Rooted);
+    partition_all_transcripts(&brains, &parents).0
+}
+
+/// Sub-agent transcripts under an explicit `root`: `(path, own_id, parent_id)`, the exact
+/// complement of [`store_transcripts_in`] on the same root (it takes that call's recorded catalog
+/// reads), preserving every physical sub-agent copy across distinct slots inside `root` in
+/// deterministic path order. One id can be listed once per slot, as there.
+///
+/// The record is kept per home, not per root, as the default pair's is: the two calls are each
+/// other's exact complement when they run back to back on one root, with no other rooted call on
+/// an overlapping home between them (another thread's included). Out of that order a home whose
+/// record is missing is read live.
+pub fn store_subagent_transcripts_in(root: &Path) -> Vec<(PathBuf, String, String)> {
+    let (homes, brains) = expand_root(root);
+    if brains.is_empty() {
+        return Vec::new();
+    }
+    let parents = merged_parent_map_reusing_scan(&homes, ScanPair::Rooted);
+    partition_all_transcripts(&brains, &parents).1
 }
 
 /// Every root transcript across all default Antigravity roots (CLI and IDE/App), deduplicated
@@ -410,7 +613,7 @@ pub fn store_transcripts() -> Vec<PathBuf> {
 
 fn store_transcripts_across(homes: &[PathBuf]) -> Vec<PathBuf> {
     let brains: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
-    let parents = merged_parent_map_for_scan(homes);
+    let parents = merged_parent_map_for_scan(homes, ScanPair::Default);
     partition_transcripts(&brains, &parents).0
 }
 
@@ -422,7 +625,7 @@ pub fn store_subagent_transcripts() -> Vec<(PathBuf, String, String)> {
 
 fn store_subagent_transcripts_across(homes: &[PathBuf]) -> Vec<(PathBuf, String, String)> {
     let brains: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
-    let parents = merged_parent_map_reusing_scan(homes);
+    let parents = merged_parent_map_reusing_scan(homes, ScanPair::Default);
     partition_transcripts(&brains, &parents).1
 }
 
@@ -1240,6 +1443,312 @@ mod tests {
             store_subagent_transcripts_across(&homes),
             vec![(child_path, child_id.to_string(), root_id.to_string())]
         );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_synthetic_log(brain: &Path, id: &str) -> PathBuf {
+        let dir = brain.join(id).join(".system_generated/logs");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript_full.jsonl");
+        fs::write(&path, r#"{"type":"USER_INPUT","content":"hello"}"#).unwrap();
+        path
+    }
+
+    fn write_parent_catalog(home: &Path, edges: &[(&str, &str)]) {
+        let db = Connection::open(home.join("conversation_summaries.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+        for &(id, parent) in edges {
+            db.execute(
+                "INSERT OR REPLACE INTO conversation_summaries VALUES (?1, 'Synthetic', '[]', ?2)",
+                [id, parent],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn rooted_discovery_supports_single_brain_and_single_home() {
+        let root =
+            std::env::temp_dir().join(format!("cr-agy-rooted-single-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let home = root.join("single-home");
+        let brain = home.join("brain");
+        let root_id = "11111111-1111-1111-aaaa-111111111111";
+        let child_id = "22222222-2222-2222-aaaa-222222222222";
+        let root_path = write_synthetic_log(&brain, root_id);
+        let child_path = write_synthetic_log(&brain, child_id);
+        write_parent_catalog(&home, &[(root_id, ""), (child_id, root_id)]);
+
+        // Case 1a: Explicit `brain/` directory (backward-compatible).
+        assert_eq!(store_transcripts_in(&brain), vec![root_path.clone()]);
+        assert_eq!(
+            store_subagent_transcripts_in(&brain),
+            vec![(
+                child_path.clone(),
+                child_id.to_string(),
+                root_id.to_string()
+            )]
+        );
+
+        // Case 1b: Custom-named directory directly containing `<uuid>/.system_generated/logs/...`.
+        let custom_parent = root.join("custom-home");
+        let custom_brain = custom_parent.join("logs-store");
+        let custom_root = write_synthetic_log(&custom_brain, root_id);
+        let custom_child = write_synthetic_log(&custom_brain, child_id);
+        write_parent_catalog(&custom_parent, &[(root_id, ""), (child_id, root_id)]);
+        assert_eq!(store_transcripts_in(&custom_brain), vec![custom_root]);
+        assert_eq!(
+            store_subagent_transcripts_in(&custom_brain),
+            vec![(custom_child, child_id.to_string(), root_id.to_string())]
+        );
+
+        // Case 2: Explicit `<home>/` directory containing `brain/`.
+        assert_eq!(store_transcripts_in(&home), vec![root_path]);
+        assert_eq!(
+            store_subagent_transcripts_in(&home),
+            vec![(child_path, child_id.to_string(), root_id.to_string())]
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rooted_discovery_expands_nested_containers_with_depth_and_symlink_bounds() {
+        let root = std::env::temp_dir().join(format!("cr-agy-container-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let id_d1 = "11111111-1111-1111-bbbb-111111111111";
+        let id_d2 = "22222222-2222-2222-bbbb-222222222222";
+        let id_d3 = "33333333-3333-3333-bbbb-333333333333";
+        let id_d4 = "44444444-4444-4444-bbbb-444444444444";
+        let id_git = "55555555-5555-5555-bbbb-555555555555";
+        let id_nm = "66666666-6666-6666-bbbb-666666666666";
+        let id_sys = "77777777-7777-7777-bbbb-777777777777";
+
+        // Depth 1: `<root>/<slot>/brain`
+        let p_d1 = write_synthetic_log(&root.join("slot-a").join("brain"), id_d1);
+        // Depth 2: `<root>/<group>/<slot>/brain`
+        let p_d2 = write_synthetic_log(&root.join("group").join("slot-b").join("brain"), id_d2);
+        // Depth 3: `<root>/<a>/<b>/<c>/brain` (maximum included depth)
+        let p_d3 = write_synthetic_log(&root.join("a").join("b").join("c").join("brain"), id_d3);
+        // Depth 4: `<root>/<a>/<b>/<c2>/<d>/brain` (beyond max_depth = 3 -> ignored)
+        let _p_d4 = write_synthetic_log(
+            &root.join("a").join("b").join("c2").join("d").join("brain"),
+            id_d4,
+        );
+        // Skipped noise directories -> ignored
+        let _p_git = write_synthetic_log(&root.join(".git").join("slot").join("brain"), id_git);
+        let _p_nm =
+            write_synthetic_log(&root.join("node_modules").join("slot").join("brain"), id_nm);
+        let _p_sys = write_synthetic_log(
+            &root.join(".system_generated").join("slot").join("brain"),
+            id_sys,
+        );
+
+        // Symlink cycles and symlinked slots/brains must not loop or be traversed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&root, root.join("loop-to-root")).unwrap();
+            symlink(root.join("a"), root.join("a").join("loop-to-a")).unwrap();
+            let sym_home = root.join("sym-brain-home");
+            fs::create_dir_all(&sym_home).unwrap();
+            symlink(root.join("slot-a").join("brain"), sym_home.join("brain")).unwrap();
+        }
+
+        let found = store_transcripts_in(&root);
+        let mut expected = vec![p_d1, p_d2, p_d3];
+        expected.sort();
+        assert_eq!(found, expected);
+        assert!(store_subagent_transcripts_in(&root).is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rooted_container_preserves_all_physical_copies_and_splits_subagents() {
+        use std::time::Duration;
+
+        let root = std::env::temp_dir().join(format!("cr-agy-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let slot_a = root.join("slot-a");
+        let slot_b = root.join("slot-b");
+        let shared_root_id = "aaaaaaaa-1111-2222-3333-aaaaaaaaaaaa";
+        let shared_child_id = "bbbbbbbb-1111-2222-3333-bbbbbbbbbbbb";
+        let only_b_child_id = "cccccccc-1111-2222-3333-cccccccccccc";
+
+        let root_a = write_synthetic_log(&slot_a.join("brain"), shared_root_id);
+        let root_b = write_synthetic_log(&slot_b.join("brain"), shared_root_id);
+        let child_a = write_synthetic_log(&slot_a.join("brain"), shared_child_id);
+        let child_b = write_synthetic_log(&slot_b.join("brain"), shared_child_id);
+        let only_b_child = write_synthetic_log(&slot_b.join("brain"), only_b_child_id);
+
+        // Give slot_b a strictly newer mtime so default `store_transcripts_across` would pick
+        // only slot_b, proving default deduplication and rooted copy-preservation stay distinct.
+        let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let later = earlier + Duration::from_secs(60);
+        for p in [&root_a, &child_a] {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(earlier)
+                .unwrap();
+        }
+        for p in [&root_b, &child_b] {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(later)
+                .unwrap();
+        }
+
+        write_parent_catalog(
+            &slot_a,
+            &[(shared_root_id, ""), (shared_child_id, shared_root_id)],
+        );
+        write_parent_catalog(
+            &slot_b,
+            &[(shared_root_id, ""), (only_b_child_id, shared_root_id)],
+        );
+
+        // Rooted container discovery returns BOTH physical root copies and ALL physical sub-agent
+        // copies in deterministic sorted path order.
+        let mut want_roots = vec![root_a.clone(), root_b.clone()];
+        want_roots.sort();
+        assert_eq!(store_transcripts_in(&root), want_roots);
+
+        let mut want_subs = vec![
+            (
+                child_a,
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                child_b.clone(),
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                only_b_child.clone(),
+                only_b_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+        ];
+        want_subs.sort();
+        assert_eq!(store_subagent_transcripts_in(&root), want_subs);
+
+        // Default multi-home scan (`store_transcripts_across` / `store_subagent_transcripts_across`)
+        // remains untouched: newer mtime wins, returning one physical copy per conversation ID.
+        let homes = vec![slot_a, slot_b];
+        assert_eq!(store_transcripts_across(&homes), vec![root_b]);
+        let mut default_subs = store_subagent_transcripts_across(&homes);
+        default_subs.sort();
+        let mut want_default_subs = vec![
+            (
+                child_b,
+                shared_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+            (
+                only_b_child,
+                only_b_child_id.to_string(),
+                shared_root_id.to_string(),
+            ),
+        ];
+        want_default_subs.sort();
+        assert_eq!(default_subs, want_default_subs);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// #s1085: a rooted pair run between the default pair's halves, on a home the default pair
+    /// reads, leaves the default pair's record alone, and each pair partitions with its own first
+    /// half's read even when the catalog changes in between.
+    #[test]
+    fn a_rooted_pair_keeps_its_own_catalog_record_apart_from_the_default_pair() {
+        let root = std::env::temp_dir().join(format!("cr-agy-pairs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let brain = home.join("brain");
+        let parent_id = "aaaaaaaa-0000-4000-8000-000000001085";
+        let child_id = "bbbbbbbb-0000-4000-8000-000000001085";
+        let parent_path = write_synthetic_log(&brain, parent_id);
+        let child_path = write_synthetic_log(&brain, child_id);
+        let child_as_sub = vec![(
+            child_path.clone(),
+            child_id.to_string(),
+            parent_id.to_string(),
+        )];
+        let mut both = vec![parent_path.clone(), child_path.clone()];
+        both.sort();
+        let homes = vec![home.clone()];
+
+        // The default pair's first half reads the child as a sub-agent.
+        write_parent_catalog(&home, &[(parent_id, ""), (child_id, parent_id)]);
+        assert_eq!(store_transcripts_across(&homes), vec![parent_path.clone()]);
+
+        // The catalog drops the edge, and a whole rooted pair runs on the same home: it reads the
+        // child as a root, in both of its halves.
+        write_parent_catalog(&home, &[(child_id, "")]);
+        assert_eq!(store_transcripts_in(&home), both);
+        assert!(store_subagent_transcripts_in(&home).is_empty());
+
+        // The default pair's second half still partitions with its first half's read: the child
+        // is listed once, as a sub-agent, not lost from both lists.
+        assert_eq!(store_subagent_transcripts_across(&homes), child_as_sub);
+
+        // The same holds the other way round for a rooted pair the catalog changes under: its
+        // first half read no edge, so its second half lists no sub-agent although the edge is back.
+        assert_eq!(store_transcripts_in(&home), both);
+        write_parent_catalog(&home, &[(child_id, parent_id)]);
+        assert!(store_subagent_transcripts_in(&home).is_empty());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// #s1085: a `brain` that is a link is skipped whether its home is the root or sits inside a
+    /// container root, and read only when the link itself is the root.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_brain_is_read_only_when_it_is_the_root_itself() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("cr-agy-linked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let real_brain = root.join("elsewhere").join("brain");
+        let id = "cccccccc-0000-4000-8000-000000001085";
+        write_synthetic_log(&real_brain, id);
+
+        let container = root.join("container");
+        let home = container.join("linked-home");
+        fs::create_dir_all(&home).unwrap();
+        symlink(&real_brain, home.join("brain")).unwrap();
+
+        assert!(
+            store_transcripts_in(&home).is_empty(),
+            "the home as the root"
+        );
+        assert!(
+            store_transcripts_in(&container).is_empty(),
+            "the home inside a container root"
+        );
+        let through_link = store_transcripts_in(&home.join("brain"));
+        assert_eq!(through_link.len(), 1, "the linked brain itself as the root");
+        assert!(through_link[0].starts_with(home.join("brain")));
 
         fs::remove_dir_all(root).unwrap();
     }

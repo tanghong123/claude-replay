@@ -1595,6 +1595,38 @@ class VirtualWindow {
     this.clampedFrom = from != null && Math.abs(from - top) > 1 ? { top: from, at: now } : null;
   }
 
+  /** The engine's latest instant write while no scroll event has reported it, with the writes before
+   *  it and a clamp's offset that go with it, for `keepUnheardWrite` (#s1081). Null for a write
+   *  already heard, which no event is coming for (a smooth one's arrival included), and for a smooth
+   *  one still travelling, which the stamp stops. Null too while the box has been hidden: the first
+   *  transaction with it back forgets the writes, the move the hide took being over (`transact`), and
+   *  clears `wasHidden` before the command's `after` could tell, so it is read here, before the
+   *  transaction. A command queued behind that return reads it too and keeps nothing, as before
+   *  #s1081. */
+  unheardWrite() {
+    if (typeof this.wrote !== "number" || this.latestHeard || this.wasHidden) return null;
+    return { wrote: this.wrote, writes: this.recentWrites.slice(), clampedFrom: this.clampedFrom };
+  }
+
+  /** A command the page stamped (`intent`) forgot the engine's writes, as the reader's input does;
+   *  where it then wrote nothing and the offset is still at the write no event had reported, that
+   *  write is kept, so its event is heard as the engine's own (#s1081). An app shell opened at a link
+   *  while following placed the tail, the link landed in the same task and found the view already
+   *  there, and the tail's event, read as the reader's at the true end inside the stamp's window,
+   *  took the pin the link had dropped: the next turn carried the linked row off the top. Only the
+   *  stamp of a command: the reader's own input still makes the next event theirs, and a command
+   *  that wrote, or an offset since moved, keeps what the stamp forgot. */
+  keepUnheardWrite(kept) {
+    if (this.wrote != null || !this.laidOut() || Math.abs(this.frame.scrollTop() - kept.wrote) > 1) return;
+    this.wrote = kept.wrote;
+    this.recentWrites = kept.writes;
+    this.latestHeard = false;
+    this.clampedFrom = kept.clampedFrom;
+    // `echoOf` knows the writes again, so the echo the stamp kept for after it goes.
+    this.echoAfterInput = null;
+    this.trace("kept", { top: Math.round(kept.wrote) });
+  }
+
   /** Is `top` iOS reporting the offset from before a clamp the engine took as its own (`ownOffset`,
    *  #s1013)? A tap on a block's A− near the end shrank the page, the browser clamped the offset onto
    *  the end, and the engine heard the clamp's event as its own; then Safari sent one more event, 16ms
@@ -1657,6 +1689,8 @@ class VirtualWindow {
     if (Math.abs(top - wrote.to) <= 1) {
       this.wrote = wrote.to;
       this.trace("arrived", { top: Math.round(top) });
+      // This event reported it: none is coming for a stamp to keep (`unheardWrite`, #s1081).
+      this.latestHeard = true;
       if (!this.viewportMounted()) this.updateWindow();
       this.scheduleRemember();
       // The window is where it will stay now (#209): the spies a transaction could not repaint
@@ -3096,6 +3130,11 @@ class VirtualWindow {
   /** The bookkeeping every commanded move shares. */
   command(cause, position, options = {}) {
     if (!this.count || !position) return false;
+    // The page's stamp forgets the engine's writes, as the reader's input does (`markIntent`). A
+    // command that then writes nothing leaves the offset at the latest of them, and where no scroll
+    // event has reported it yet, its event is still coming: it is kept for that (`keepUnheardWrite`,
+    // #s1081).
+    const unheard = options.intent ? this.unheardWrite() : null;
     if (options.intent) this.markIntent();
     // The history (design/viewport-history.md §2.1): the move the page asked for, with its target.
     this.record("actions", { kind: cause, index: position.index == null ? null : position.index, key: position.key == null ? null : position.key, top: position.top == null ? null : Math.round(position.top), offset: position.offset == null ? null : Math.round(position.offset), intent: !!options.intent, smooth: !!options.smooth });
@@ -3115,6 +3154,7 @@ class VirtualWindow {
       // Decided once, at the destination (the offset a smooth write is still travelling to), and
       // announced only if it changed, so a jump to the end does not flip the pill twice.
       after: () => {
+        if (unheard) this.keepUnheardWrite(unheard);
         // A landing a further command refines in the same task (the search walk's, §4.11) does
         // not decide: the pin is what it was, and the refining command decides once.
         if (options.decide === false) { if (this.following !== wasFollowing) this.following = wasFollowing; this.scheduleRemember(); return; }

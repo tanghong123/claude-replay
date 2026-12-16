@@ -315,7 +315,7 @@ pub fn session_task_view_with(
                 project_path(path).as_deref(),
                 &session,
                 path,
-                (oplog.unheard.len(), cut),
+                (oplog.unheard.len(), oplog.cut_heard as usize),
             )
             .into_iter()
             .filter(|r| crate::taskq_journal::within(r, span))
