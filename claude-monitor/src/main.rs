@@ -607,9 +607,12 @@ mod tests {
             .split("\n  --")
             .next()
             .unwrap();
+        // Whole words: "qoder" is inside "qoderwork", so a substring would pass a help that
+        // left qoder out.
+        let words: Vec<&str> = line.split(|c: char| !c.is_ascii_alphanumeric()).collect();
         for adapter in claude_replay_core::adapters() {
             let label = adapter.agent().label();
-            assert!(line.contains(label), "--agents names {label}: {line}");
+            assert!(words.contains(&label), "--agents names {label}: {line}");
             assert_eq!(super::parse_agent_name(label).unwrap(), adapter.agent());
         }
     }
