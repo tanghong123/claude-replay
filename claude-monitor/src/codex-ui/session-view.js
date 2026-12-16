@@ -5959,12 +5959,12 @@ var phoneDock, placeDockJump;
     const glyph = overlayGlyph;
     if (!viewEscape(event) && !(glyph && hovered(...overlayArea()))) return;
     const active = viewRoot.active(), back = !!glyph && inOverlayArea(active);
-    // A ring on the glyph only where the reader was on the keyboard: an overlay a key opened, or a
-    // focus inside that shows one. One a mouse opened gets its focus back unringed, where the browser
-    // honours `focusVisible`.
-    const ring = overlayKeyed || !!active?.matches(":focus-visible");
+    // A ring on the glyph only for an overlay a key opened. One a mouse or a finger opened gets its
+    // focus back unringed, where the browser honours `focusVisible`. Not read from the focus inside:
+    // Chrome rings a mouse-focused row as soon as a key (this Escape) is pressed on it.
+    const keyed = overlayKeyed;
     closePane();
-    if (back) glyph.focus({ preventScroll: true, focusVisible: ring });
+    if (back) glyph.focus({ preventScroll: true, focusVisible: keyed });
   }, { signal });
   // #s431 stage 3 (design/pane-layout.md, "The glyphs in the top bar"): off the phone reader, where the
   // owner's order leaves the outline's glyphs no column of their own, the same three glyphs join the
