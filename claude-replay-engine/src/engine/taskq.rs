@@ -925,10 +925,9 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
 ///
 /// [`cut_head`]: crate::engine::tasks::cut_head
 pub fn cut_briefs(list: &TaskList) -> usize {
-    use crate::engine::tasks::cut_head;
     list.items
         .iter()
-        .filter(|t| cut_head(&t.description).is_some_and(|head| head.chars().count() == 8191))
+        .filter(|t| crate::engine::tasks::cut_brief(&t.description))
         .count()
 }
 
@@ -974,6 +973,9 @@ pub fn whole_text_from_journal(list: &mut TaskList, records: &[Value]) {
 /// for [`placed`] (#s1076 review). taskq writes it once it has written the task, seconds after the
 /// call, longer where a shared queue is slow to commit. Five minutes is a margin chosen, not
 /// measured: room for a slow queue, and a subagent's create half an hour later stays off the call.
+/// A create chained after a long job in the same background command (`(cargo test; taskq create
+/// …) &`) writes its record later than that, and is not placed: a limit chosen over a wider window
+/// (#s1082, `docs/notes/task-panel.md`, Limits).
 const BACKGROUND_WRITE_SECS: f64 = 300.0;
 
 /// Which of `records` (the session's, oldest first) the lost `calls` made (#s1051): by time and
@@ -1030,6 +1032,9 @@ fn placed(records: &[Value], calls: &[LostCall], known: &[String]) -> Vec<bool> 
                 }
                 continue;
             }
+            // A background call's named task has no upper bound in time: `cargo test && taskq
+            // done s5 &` may run for an hour, and only a later record of the same task can be
+            // mistaken for it (#s1082, `docs/notes/task-panel.md`, Limits).
             let pick = match call.called {
                 Some(from) if call.background => mine
                     .iter()
@@ -2702,7 +2707,6 @@ mod tests {
             ("taskq done s5 & wait", true, false),
             ("taskq done s5 # not & here", true, false),
             ("cat > notes <<EOF\ntaskq done s5 &\nEOF", true, false),
-            ("taskq log s5 -m $'it\\'s done' &", false, true),
         ] {
             assert_eq!(
                 ends_in_background(cmd),
@@ -2710,6 +2714,119 @@ mod tests {
                 "{cmd} (its records print after its result: {after})"
             );
         }
+    }
+
+    /// **#s1082: a create run in the foreground beside a background job is read as run in the
+    /// background**, as `docs/notes/task-panel.md` (Limits) says: whether a call ran there is
+    /// one answer for the whole line. taskq refused the create, which made no record; two
+    /// minutes later a subagent, under the same session id, created s12. Beside `taskq done s5
+    /// &` the refused create takes that record and the panel gains s12. Held so a change to it is
+    /// seen, not as the shell's answer, which is that the create ran in the foreground and takes
+    /// nothing, as it does beside `taskq done s5;`.
+    #[test]
+    fn a_foreground_create_beside_a_background_job_is_read_as_run_in_the_background() {
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let rec = |rid: &str, m: u32, s: u32, op: &str, task: &str, to: &str| {
+            serde_json::json!({"rid": rid, "ts": t(m, s), "op": op, "task": task,
+                "subject": format!("task {task}"),
+                "changes": {"status": {"from": null, "to": to}}, "session": {"id": "sess-1"}})
+        };
+        let records = [
+            rec("r1", 1, 0, "done", "s5", "completed"),
+            rec("r2", 3, 0, "create", "s12", "pending"),
+        ];
+        let rows = |line: &str| {
+            let mut fold = crate::engine::tasks::TaskFold::default();
+            for op in taskq_create_ops("c1", line) {
+                let op = op.at(secs(1, 0)).unwrap_or(op);
+                fold.apply(&op);
+            }
+            fold.on_tool_result_at("c1", "", secs(1, 1));
+            let lost = fold.snapshot().unheard.clone();
+            assert_eq!(lost.len(), 1, "{line}: {lost:#?}");
+            let mut list = TaskList {
+                items: vec![TaskItem {
+                    id: "s5".into(),
+                    subject: "task s5".into(),
+                    ..TaskItem::default()
+                }],
+                ..TaskList::default()
+            };
+            recover_from_journal(&mut list, &records, &lost);
+            list.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("taskq done s5 & taskq create --subject x > /dev/null"),
+            ["s5", "s12"],
+            "beside a background job, the refused create takes a later create record"
+        );
+        // The `;` stands apart: the word reader does not split on it, so `s5;` would name no task,
+        // the done's own record would fill the create's slot, and this half would pass however the
+        // line were read.
+        assert_eq!(
+            rows("taskq done s5 ; taskq create --subject x > /dev/null"),
+            ["s5"],
+            "with no background job on the line, it takes nothing"
+        );
+    }
+
+    /// **#s1082: a `$'…'` string holding `\'` hides the `&` after it**, as
+    /// `docs/notes/task-panel.md` (Limits) says: the scan reads `\'` as the string's end, so the
+    /// `'` that does end it opens a string the scan never sees closed. Held so a change to it is
+    /// seen, not as the shell's answer, which is that the create ran in the background and its
+    /// record, written eight seconds after its result, is its own. The call is a create, which
+    /// the panel counts, so the case turns red if the background test goes (a `taskq log`, which
+    /// it never counts, read the same with or without one). A later `\'` outside quotes (the
+    /// `echo`) balances the line for the word reader; with the one `\'` alone the line is not
+    /// read at all.
+    #[test]
+    fn a_dollar_quote_holding_an_escaped_quote_hides_a_background_create_s_ampersand() {
+        let t = |m: u32, s: u32| format!("2026-12-14T10:{m:02}:{s:02}Z");
+        let secs = |m: u32, s: u32| crate::engine::time::epoch_secs(&t(m, s));
+        let line = "taskq create --subject $'it\\'s done' > /dev/null & echo it\\'s sent";
+        let expect: Vec<(u32, bool)> = taskq_create_ops("c1", line)
+            .into_iter()
+            .filter_map(|op| match op {
+                TaskOp::TaskqExpect {
+                    creates,
+                    background,
+                    ..
+                } => Some((creates, background)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            expect,
+            [(1, false)],
+            "one create, read as run in the foreground"
+        );
+        let mut fold = crate::engine::tasks::TaskFold::default();
+        for op in taskq_create_ops("c1", line) {
+            let op = op.at(secs(1, 0)).unwrap_or(op);
+            fold.apply(&op);
+        }
+        fold.on_tool_result_at("c1", "", secs(1, 1));
+        let lost = fold.snapshot().unheard.clone();
+        assert_eq!(lost.len(), 1, "{lost:#?}");
+        let records = [
+            serde_json::json!({"rid": "r1", "ts": t(1, 9), "op": "create",
+            "task": "s9", "subject": "it's done",
+            "changes": {"status": {"from": null, "to": "pending"}},
+            "session": {"id": "sess-1"}}),
+        ];
+        let mut list = TaskList::default();
+        recover_from_journal(&mut list, &records, &lost);
+        assert_eq!(
+            list.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            Vec::<&str>::new(),
+            "read as a refused create in the foreground, it takes no record made after its result"
+        );
+        assert!(
+            taskq_create_ops("c1", "taskq create --subject $'it\\'s done' > /dev/null &")
+                .is_empty(),
+            "with the one `\\'` alone, the line is not read"
+        );
     }
 
     /// A lost call that left room for one record of a task it did not name (a create, an id-less
