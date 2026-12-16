@@ -5780,6 +5780,8 @@ var phoneDock, placeDockJump;
   // tap on the glyph it is open for folds it (a press on it stamps the tap its click comes from). A
   // keyboard's press (Enter or Space: a click no press came with) takes the focus into the list.
   const OVERLAY_OPEN_MS = 140, OVERLAY_GRACE_MS = 280;
+  // Keys held for a shortcut, which alone move nothing (Escape, below).
+  const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
   const openOverlay = glyph => {
     clearTimeout(overlayOpenTimer);
     clearTimeout(overlayCloseTimer);
@@ -5935,7 +5937,9 @@ var phoneDock, placeDockJump;
     if (!fromStrip || !overlayGlyph) return;
     const glyph = event.target.closest?.("[data-nav-card-open]");
     if (stripGlyphs.includes(glyph)) glyphTap = { glyph, at: event.timeStamp };
-    else closePane();
+    // A click WebKit put on a row of the overlay, 8px from the strip, is a tap on that row: it acts
+    // there, and the overlay stays for it, as for any pick.
+    else if (!inOverlayArea(event.target)) closePane();
   }, { capture: true, signal });
   // A press the browser took over (a scroll) gets no click.
   addEventListener("pointercancel", () => { pillPress = false; stripPress = null; glyphTap = null; }, { capture: true, signal });
@@ -5955,13 +5959,20 @@ var phoneDock, placeDockJump;
   // whatever the last press was (WCAG 1.4.13, as Info's peek, #s557), and a focus inside it goes back
   // to its glyph rather than staying on a row the close hides.
   addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !openPane) return;
+    // Any other key pressed with the focus in the overlay or on its glyphs (Tab, an arrow) makes the
+    // reader one on the keyboard there, however the overlay opened.
+    if (event.key !== "Escape") {
+      if (overlayGlyph && !MODIFIER_KEYS.has(event.key) && inOverlayArea(viewRoot.active())) overlayKeyed = true;
+      return;
+    }
+    if (!openPane) return;
     const glyph = overlayGlyph;
     if (!viewEscape(event) && !(glyph && hovered(...overlayArea()))) return;
     const active = viewRoot.active(), back = !!glyph && inOverlayArea(active);
-    // A ring on the glyph only for an overlay a key opened. One a mouse or a finger opened gets its
-    // focus back unringed, where the browser honours `focusVisible`. Not read from the focus inside:
-    // Chrome rings a mouse-focused row as soon as a key (this Escape) is pressed on it.
+    // A ring on the glyph only for a reader on the keyboard: an overlay a key opened or a key moved
+    // through. One only a mouse or a finger used gets its focus back unringed, where the browser
+    // honours `focusVisible`. Not read from the focus inside: Chrome rings a mouse-focused row as soon
+    // as a key (this Escape) is pressed on it.
     const keyed = overlayKeyed;
     closePane();
     if (back) glyph.focus({ preventScroll: true, focusVisible: keyed });
