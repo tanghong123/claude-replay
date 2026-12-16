@@ -39212,10 +39212,14 @@ fn sideways_world_at(
             let tail = match i {
                 3 => "status=quokka after 3 attempts",
                 1 => "status=ok after a dingo retry",
+                0 => "status=ok koala",
                 _ => "status=ok",
             };
+            // #s1083: `koala` far along the first line and at the start of the third, so the
+            // output's first hit is out of sight at its line's start while another is in it.
+            let head = if i == 2 { "koala " } else { "" };
             format!(
-                "2026-12-10T10:00:0{i}Z worker-3 job=ingest shard=17 {} {tail}\\n",
+                "{head}2026-12-10T10:00:0{i}Z worker-3 job=ingest shard=17 {} {tail}\\n",
                 pad(150)
             )
         })
@@ -39945,7 +39949,6 @@ fn sideways_settle_of_a_turn(
          {} of {sideways_end} (upright {upright_end}); {turned}",
         output()
     );
-    eprintln!("#s1083 the turn sideways: {turned}");
 
     // The browser's scroll as the turn settles: neither the old place nor the line's end, and no
     // input of the reader's before it. `settle` writes it and waits for its scroll event.
@@ -40066,4 +40069,100 @@ fn a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set() {
     let _serial = serial();
     let (_m, _b, tab, path) = sideways_world_at(3475, "sideways-settle-side", true, false);
     sideways_settle_of_a_turn(&tab, &path, false);
+}
+
+/// #s1083: a step's sideways move is a place the reader set. With only the reader's input taken for
+/// a place, the move a step makes (`revealSideways`, after Enter in the search box, no input on the
+/// block) was the page's: the block drawn anew when its unit grew was looked at afresh, found a hit
+/// in sight at its line's start and stayed there, the current hit far along an earlier line out of
+/// sight. `koala` is far along the output's first line and at the start of its third.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew() {
+    const OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3476, "sideways-step-place", true, false);
+    open_every_fold(&tab);
+    let output = || sideways_left(&tab, "pre", "quokka");
+    // The current mark in the output: whether it is whole inside the block's box.
+    let current = || -> serde_json::Value {
+        serde_json::from_str(
+            harness::eval(
+                &tab,
+                &format!("(function(){{ var p = {OUTPUT}, m = p && p.querySelector('mark.search-mark.current'); if (!m) return JSON.stringify({{ current: false, marks: p ? p.querySelectorAll('mark.search-mark').length : 0 }}); var b = p.getBoundingClientRect(), l = b.left + p.clientLeft, r = l + p.clientWidth, h = m.getBoundingClientRect(); return JSON.stringify({{ current: true, first: p.querySelector('mark.search-mark') === m, mark: [Math.round(h.left), Math.round(h.right)], box: [Math.round(l), Math.round(r)], whole: h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 }}); }})()"),
+            )
+            .as_str()
+            .unwrap_or("{}"),
+        )
+        .unwrap_or_default()
+    };
+    type_search(&tab, "koala");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; return !!p && p.querySelectorAll('mark.search-mark').length === 2; }})()"),
+        "the output's two hits marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    assert_eq!(
+        output(),
+        0,
+        "typed, the output stays at its line's start: one of its hits is in sight there"
+    );
+    harness::eval(
+        &tab,
+        "(function(){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()",
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}, m = p && p.querySelector('mark.search-mark.current'); return !!m && p.scrollLeft > 0; }})()"),
+        "the step to bring the output's first hit, far along its line, into sight",
+        Duration::from_secs(10),
+        &format!("JSON.stringify({{ left: {OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
+    );
+    harness::pause("the step's move to land", Duration::from_millis(400));
+    let stepped = output();
+    let seen = current();
+    assert!(
+        seen["first"] == true && seen["whole"] == true,
+        "the step's current hit is the output's first, far along its line, and in sight: {seen}"
+    );
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; p.__beforeGrowth = true; return 1; }})()"),
+    );
+    harness::append(
+        &path,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1083_step",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1083_step",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; }})()"),
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    let seen = current();
+    assert_eq!(
+        output(),
+        stepped,
+        "a block drawn anew is put back where the step moved the one it replaces: {seen}"
+    );
+    assert_eq!(
+        seen["whole"], true,
+        "the current hit is whole in the block drawn anew: {seen}"
+    );
 }
