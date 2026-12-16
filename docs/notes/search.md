@@ -169,10 +169,14 @@ must come within 400ms of the input, and each next one within 400ms of the one b
 after the finger lifts stays theirs. A change of the window's width ends it. Any other scroll keeps
 the block's owner. A block with no place of the reader's stays the search's, now where the scroll
 left it, so a query it no longer matches sends it back to its start. A place the reader set stays
-as they set it. Those other scrolls are the page's own writes (the search's, a step's
-`revealSideways`, the write that puts a block drawn anew back at the reader's place) and the
-browser's. When the window widens, the browser lowers an offset that no longer fits the line to the
-line's end, and that is the browser's even during the reader's input. On the iPhone, WebKit
+as they set it. Those other scrolls are the page's own writes (the search's, the write that puts a
+block drawn anew back at the reader's place) and the browser's. A step's sideways move
+(`revealSideways`) counts as the reader's input on its block, since the reader asked for it: a
+block drawn anew is put back there, where another hit in sight at its line's start would otherwise
+keep it, the current hit out of sight
+(`a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew`). When the window
+widens, the browser lowers an offset that no longer fits the line to the line's end, and that is
+the browser's even during the reader's input. On the iPhone, WebKit
 scrolled a block twice as the phone turned sideways: to the narrower line's end, then 8px short of
 it. That second scroll was taken for the reader's place, and the block drawn anew when the phone
 turned back was put there, its hit cut at the box's edge. Chrome makes one of its own on the turn
