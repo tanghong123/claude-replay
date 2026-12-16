@@ -40116,7 +40116,7 @@ fn a_phone_search_keeps_a_block_at_its_line_s_end_through_a_turn_s_settle_scroll
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set() {
     let _serial = serial();
-    let (_m, _b, tab, path) = sideways_world_at(3475, "sideways-settle-side", true, false);
+    let (_m, _b, tab, path) = sideways_world_at(3493, "sideways-settle-side", true, false);
     sideways_settle_of_a_turn(&tab, &path, false);
 }
 
@@ -40130,7 +40130,7 @@ fn a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set() {
 fn a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll() {
     const OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
     let _serial = serial();
-    let (_m, _b, tab, path) = sideways_world_at(3477, "sideways-settle-place", true, false);
+    let (_m, _b, tab, path) = sideways_world_at(3495, "sideways-settle-place", true, false);
     open_every_fold(&tab);
     let output = || sideways_left(&tab, "pre", "quokka");
     type_search(&tab, "quokka");
@@ -40223,7 +40223,7 @@ fn a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll() 
 fn a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew() {
     const OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
     let _serial = serial();
-    let (_m, _b, tab, path) = sideways_world_at(3476, "sideways-step-place", true, false);
+    let (_m, _b, tab, path) = sideways_world_at(3494, "sideways-step-place", true, false);
     open_every_fold(&tab);
     let output = || sideways_left(&tab, "pre", "quokka");
     // The current mark in the output: whether it is whole inside the block's box.
