@@ -39218,6 +39218,24 @@ fn sideways_world_with(
     std::sync::Arc<headless_chrome::Tab>,
     std::path::PathBuf,
 ) {
+    sideways_world_tail(port, case, phone, answered, after, 0)
+}
+
+/// [`sideways_world_with`], with `tail` more characters after `quokka`'s line's last word, so the
+/// hit lies further from its line's end (#s1083 review).
+fn sideways_world_tail(
+    port: u16,
+    case: &str,
+    phone: bool,
+    answered: bool,
+    after: usize,
+    tail: usize,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    std::path::PathBuf,
+) {
     const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
     let base = harness::base(case);
     let stores = harness::Stores::new(&base);
@@ -39227,10 +39245,11 @@ fn sideways_world_with(
     let log: String = (0..6)
         .map(|i| {
             let tail = match i {
-                3 => "status=quokka after 3 attempts",
-                1 => "status=ok after a dingo retry",
-                0 => "status=ok koala",
-                _ => "status=ok",
+                3 if tail > 0 => format!("status=quokka after 3 attempts {}", "y".repeat(tail - 1)),
+                3 => "status=quokka after 3 attempts".to_string(),
+                1 => "status=ok after a dingo retry".to_string(),
+                0 => "status=ok koala".to_string(),
+                _ => "status=ok".to_string(),
             };
             // #s1083: `koala` far along the first line and at the start of the third, so the
             // output's first hit is out of sight at its line's start while another is in it.
@@ -40668,4 +40687,250 @@ fn a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3483, "sideways-turn-kept-end", true, true, 8);
     sideways_turn_keeps_a_reader_place(&tab, true);
+}
+
+/// A phone's turn, as the cases below take one: the phase it starts in the recorder, then the
+/// width, height and angle it turns to. Returns where the output holding `quokka` is once the
+/// window is drawn again and anything the turn set moving has arrived.
+fn turn_phone(
+    tab: &headless_chrome::Tab,
+    phase: &str,
+    (w, h, angle): (u32, u32, u32),
+) -> serde_json::Value {
+    harness::eval(tab, &format!("window.__sw.phase = {phase:?}; 1"));
+    history_mark(tab);
+    harness::phone_turned(tab, w, h, Some(angle));
+    until_remeasured(
+        tab,
+        &format!("the phone's turn ({phase}) to draw the window again"),
+    );
+    harness::pause(
+        "anything the turn set moving to arrive",
+        Duration::from_millis(500),
+    );
+    sideways_snapshot(tab)
+}
+
+/// The characters added after `quokka`'s line's last word for the step cases below (about 135px).
+const STEP_TAIL: usize = 19;
+
+const TURNED_SIDEWAYS: (u32, u32, u32) = (844, 390, 90);
+const TURNED_UPRIGHT: (u32, u32, u32) = (390, 844, 0);
+
+/// #s1083 review: a step's move that the line's end stopped short is a place where the step wanted
+/// the block, not the line's end. Held sideways, the search leaves the output at `quokka`; the
+/// reader scrolls it back to its start, and Enter steps to the hit again. The hit lies less than the
+/// box's width from the line's end, so the step's move stops at the end, the hit whole. Recorded as
+/// a place at the line's end, the turn upright took the block to the new, longer line's end, past
+/// the hit, cut on the left (the reviewer's run: 1409 sideways, 1559 upright, the hit at 25..68
+/// against the box at 93..341). Recorded as the offset the end allowed, it would be cut on the
+/// right instead. Recorded as where the step wanted it, it is whole at every width: there upright,
+/// and at the line's end sideways again. Not `kept`, the turn upright draws the output anew (its
+/// group stuck at the top, 40px down). `kept` puts the group 300px down, where turns keep the
+/// element; the first turn after the step still drew it anew there (measured in Chrome), so the
+/// case turns it upright, sideways and upright again, and the last two turns keep it. The case
+/// proves which path each took. The line's tail is longer than the other cases' by
+/// [`STEP_TAIL`] characters, so the hit's left lies about 300px before the line's end: past the end
+/// sideways once the step's 48px lead is taken (the move stops there), short of it upright (a block
+/// at the end cuts the hit). Measured in Chrome without it, the hit lay 165px before the end, whole
+/// at the line's end at either width.
+fn sideways_step_at_the_line_s_end_through_turns(tab: &headless_chrome::Tab, kept: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    harness::eval(tab, "window.__sw.phase = 'the reader and the step'; 1");
+    reader_scrolls_output(tab, 0);
+    harness::eval(
+        tab,
+        "(function(){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()",
+    );
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, m = p && p.querySelector('mark.search-mark.current'); return !!m && p.scrollLeft > 0; }})()"),
+        "the step to bring the output's hit into sight",
+        Duration::from_secs(10),
+        &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
+    );
+    harness::pause("the step's move to land", Duration::from_millis(400));
+    let stepped = sideways_snapshot(tab);
+    harness::eval(tab, "window.__sw.phase = 'brought up or down'; 1");
+    put_output_at(tab, if kept { 300 } else { 40 });
+    let placed = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let again = if kept {
+        turn_phone(tab, "upright again", TURNED_UPRIGHT)
+    } else {
+        serde_json::Value::Null
+    };
+    let log = sideways_log(tab);
+    let record = format!(
+        "stepped {stepped}\nbrought up or down {placed}\nupright {up}\nsideways again {back}\nupright again {again}\nevents {log}"
+    );
+    eprintln!("#s1083 a step stopped at the line's end, kept {kept}:\n{record}");
+
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    // The premise: the line's end stopped the step, the hit whole there, and the hit lies short of
+    // the upright line's end, so a block taken to that end cuts it.
+    assert!(
+        (n(&stepped, "left") - n(&stepped, "end")).abs() <= 1 && stepped["whole"] == true,
+        "the step's move stopped at the line's end, the hit whole:\n{record}"
+    );
+    let hit = n(&stepped, "left") + at(&stepped, "mark", 0) - at(&stepped, "box", 0);
+    assert!(
+        hit < n(&up, "end"),
+        "the hit, {hit}px along its line, lies short of the upright line's end:\n{record}"
+    );
+    let node = |s: &serde_json::Value| n(s, "node");
+    if kept {
+        assert!(
+            node(&up) > 0 && node(&up) == node(&back) && node(&back) == node(&again),
+            "the output's element is the same object through the turn sideways again and the turn \
+             upright again:\n{record}"
+        );
+        assert_eq!(
+            again["whole"], true,
+            "turned upright again, the block kept, the output shows the step's hit whole, where the \
+             step wanted it:\n{record}"
+        );
+    } else {
+        assert!(
+            node(&placed) > 0 && node(&up) != node(&placed),
+            "the output is drawn as a new element as the phone turns upright:\n{record}"
+        );
+    }
+    assert_eq!(
+        placed["whole"], true,
+        "brought up or down, the output still shows the step's hit whole:\n{record}"
+    );
+    assert_eq!(
+        up["whole"], true,
+        "turned upright, the output shows the step's hit whole, where the step wanted it:\n{record}"
+    );
+    assert_eq!(
+        back["whole"], true,
+        "turned sideways again, the output shows the step's hit whole, at the line's end:\n{record}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_a_turn_that_draws_its_block_anew() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3484, "sideways-step-end-anew", true, true, 8, STEP_TAIL);
+    sideways_step_at_the_line_s_end_through_turns(&tab, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_turns_that_keep_its_block() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3485, "sideways-step-end-kept", true, true, 8, STEP_TAIL);
+    sideways_step_at_the_line_s_end_through_turns(&tab, true);
+}
+
+/// #s1083 review: the reader's own scroll that lands at the line's end is a place at the line's end,
+/// also where the place they had set lies past it. Upright, the reader puts the output 60px short of
+/// its line's end; held sideways, that is past the shorter line's end, and the block sits at the
+/// end. The reader then drags it to the end, a scroll that arrives at the end (here one away and
+/// back within a frame, the one scroll event at the end; on the iPhone a drag at the end bounces
+/// past it and back). Read as the browser lowering a place past the end, it left the place at its
+/// old offset, not at the end, so the turn upright put the block short of the new line's end, the
+/// line's last characters out of sight. The output's group is 300px down, so the turns keep its
+/// element.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3486, "sideways-drag-to-end", true, true, 8);
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    type_search(&tab, "koala");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.querySelectorAll('mark.search-mark').length === 2; }})()"),
+        "the output's two hits marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(&tab, 300);
+    let first = sideways_snapshot(&tab);
+    assert!(
+        first["left"] == 0 && first["end"].as_i64().unwrap_or(-1) > 300,
+        "the search left the output at its start, a hit in sight there: {first}"
+    );
+    let place = first["end"].as_i64().unwrap_or(-1) - 60;
+    reader_scrolls_output(&tab, place);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let side = turn_phone(&tab, "sideways", TURNED_SIDEWAYS);
+    let side_end = side["end"].as_i64().unwrap_or(-1);
+    // The reader's drag to the line's end, delivered as one scroll event at the end: their touch on
+    // the output, away from the end and back before the frame.
+    harness::eval(&tab, "window.__sw.phase = 'the drag to the end'; 1");
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth; window.__dragScrolls = []; p.addEventListener('scroll', function(){{ window.__dragScrolls.push(Math.round(p.scrollLeft)); }}); var t = new Touch({{ identifier: 8, target: p, clientX: x, clientY: y }}), m = new Touch({{ identifier: 8, target: p, clientX: x - 12, clientY: y }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchmove', {{ touches: [m], targetTouches: [m], changedTouches: [m], bubbles: true }})); p.scrollLeft = end - 100; p.scrollLeft = end; p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [m], bubbles: true }})); return 1; }})()"),
+    );
+    harness::until(
+        &tab,
+        "window.__dragScrolls.length > 0",
+        "the drag's scroll to be delivered",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__dragScrolls)",
+    );
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let dragged = sideways_snapshot(&tab);
+    let scrolls = harness::eval(&tab, "JSON.stringify(window.__dragScrolls)");
+    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
+    let log = sideways_log(&tab);
+    let record = format!(
+        "set at {first}\nsideways {side}\ndragged {dragged} (scroll events {scrolls})\nupright {up}\nevents {log}"
+    );
+    eprintln!("#s1083 a drag to the line's end past a shorter line:\n{record}");
+
+    let node = |s: &serde_json::Value| s["node"].as_i64().unwrap_or(-1);
+    assert!(
+        node(&first) > 0 && node(&first) == node(&side) && node(&side) == node(&up),
+        "the output's element is the same object through both turns:\n{record}"
+    );
+    assert!(
+        side_end > 0 && side_end < place - 1 && side["left"] == side_end,
+        "held sideways, the reader's place lies past the shorter line's end, and the output sits at \
+         that end:\n{record}"
+    );
+    assert_eq!(
+        scrolls.as_str().unwrap_or(""),
+        format!("[{side_end}]"),
+        "the drag reached the output as one scroll event, at the line's end:\n{record}"
+    );
+    assert_eq!(
+        up["left"], up["end"],
+        "turned upright, a place the reader dragged to the line's end is at the new line's end, its \
+         last characters in sight:\n{record}"
+    );
 }
