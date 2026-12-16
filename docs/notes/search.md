@@ -167,14 +167,31 @@ again (#s1073). A scroll is the reader's place only when it follows their own in
 (#s1083): a finger's move, a wheel, or a mouse's or pen's press on it (held until it lets go), or a
 sideways key. The first scroll must come within 400ms of the input, and each next one within 400ms
 of the one before, so a glide after the finger lifts stays theirs. A change of the window's width
-ends it. Any other scroll keeps the block's owner. A block with no place of the reader's stays the
+ends it, and so does a change of the block's own width, which can come before the window's `resize`.
+Any other scroll keeps the block's owner. A block with no place of the reader's stays the
 search's, now where the scroll left it, so a query it no longer matches sends it back to its start.
 A place the reader set stays as they set it. Those other scrolls are the page's own writes (the
 search's, the write that puts a block drawn anew back at the reader's place) and the browser's. A
-step's sideways move (`revealSideways`) counts as the reader's input on its block, since the reader
-asked for it: a block drawn anew is put back there, where another hit in sight at its line's start
-would otherwise keep it, the current hit out of sight
-(`a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew`). When the window
+step's sideways move (`revealSideways`) is written as a place of the reader's (`stepPlace`), since
+the reader asked for it: a block drawn anew is put back there, where another hit in sight at its
+line's start would otherwise keep it, the current hit out of sight
+(`a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew`). It is written as a
+place rather than let in as input, because a step held for its records lands when they arrive
+(`landHeldJump`), not when the reader acts, and an input window opened then would let the browser's
+next scroll of that block pass for the reader's.
+
+**After any change of a block's width, each block holding a hit goes where its owner wants it**
+(#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
+alone if one is in sight, else brought to its current hit or its first. A block the reader moved goes
+back to the offset they set. A place they set at the line's end goes to the new line's end. Each
+block the search looks at is watched by a `ResizeObserver` from its first look, and each remembers
+the width it was placed at; when the observer reads a different width, `placeAfterWidth` places it
+again, after layout and before the frame is painted. A block drawn anew is placed at its first look,
+by the same rules. A scroll that arrives while a block's width is not the one it was placed at sets
+and moves nothing: it is the browser lowering the offset as the width moves, often to a width from
+mid-turn (Chrome 954 where the line's end settles at 1258; Safari 1931, which is 2581 less 650). The
+observer's own writes are no input of the reader's either, so a place is never overwritten by the
+offset a narrower line allowed. When the window
 widens, the browser lowers an offset that no longer fits the line to the line's end, and that is
 the browser's even during the reader's input. On the iPhone, WebKit scrolled a block twice as the
 phone turned sideways: to the narrower line's end, then 8px short of it. That second scroll was
@@ -192,18 +209,25 @@ draws it anew. A turn redraws every mounted unit and keeps one whose markup is u
 and `updateStickyHeaders` marks a process group across the transcript's top `data-prod-sticky`,
 which a unit drawn afresh lacks: so a unit whose group was stuck at the top as the turn began is
 drawn anew, any other kept (in Chrome, measured: the output 120px down, drawn anew; 300px down,
-kept). Kept, Chrome lowers the offset to 954 sideways, short of the line's end at 1258, makes no
-scroll when the phone turns back, and nothing brings the hit back into the box; drawn anew, the new
-block is brought to its hit, or put back at a place the reader set.
-`a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_known_red_s1083`,
+kept). Kept, Chrome lowers the offset to 954 sideways, short of the line's end at 1258, and makes no
+scroll at all when the phone turns back; the block's observer then brings the hit back into the box
+(1258 sideways, 1408 upright). Before the observer nothing did, and the hit stayed cut. Drawn anew,
+the new block is brought to its hit, or put back at a place the reader set.
+`a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block`,
 `…_after_a_turn_that_draws_its_block_anew` and `…_that_keeps_its_block_then_draws_it_anew` hold the
 paths, the element's identity asserted and every scroll event and page write recorded. The kept one
-is red on v1.665.0, main and #s1083's fix alike, so that path predates #s1073. The mixed one (kept
-sideways, the group then brought across the top, drawn anew upright) is red on main only: main took
-the 954 for the reader's place and put the new block there. The reader's moves
-in these cases carry input: a real wheel in the first two, and elsewhere `reader_scrolls_output`, a
-touch or wheel event on the block before the write. A bare write from the page stands for the
-browser's scroll, not the reader's. What a block holds is its tag, its text's length and its first
+was red on v1.665.0, on main and on #s1083's input gate alone, so that path predates #s1073. The
+mixed one (kept sideways, the group then brought across the top, drawn anew upright) was red on main
+only: main took the 954 for the reader's place and put the new block there. A place the reader set
+holds through turns that keep the block, by the same observer:
+`a_phone_search_keeps_a_place_short_of_the_line_s_end_through_a_turn_that_keeps_its_block` (set at
+1348 upright, at the line's end 1258 sideways, 1348 again upright; the gate alone left it at 954) and
+`a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block` (set at the
+line's end 1258 sideways, at the new end 1408 upright, at 1258 sideways again; the gate alone left it
+at 1258 upright, the last characters out of sight). The reader's moves in these cases carry input:
+a real wheel in the three path cases and the two of `sideways_settle_of_a_turn`, and elsewhere
+`reader_scrolls_output`, a touch or wheel event on the block before the write. A bare write from
+the page stands for the browser's scroll, not the reader's. What a block holds is its tag, its text's length and its first
 and last 96 characters: two blocks alike in those share one place (two log lines that differ only
 in their middle do), and a block whose own text grows (a running output) loses it. A unit mounted
 again after it left the window rests on the same mechanism, with no case of its own; Chrome keeps a
