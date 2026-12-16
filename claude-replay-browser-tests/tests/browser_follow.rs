@@ -39201,6 +39201,23 @@ fn sideways_world_at(
     std::sync::Arc<headless_chrome::Tab>,
     std::path::PathBuf,
 ) {
+    sideways_world_with(port, case, phone, answered, 0)
+}
+
+/// [`sideways_world_at`], with `after` turns of plain prose after the answer, so the output can be
+/// brought anywhere in the view, up or down (#s1083).
+fn sideways_world_with(
+    port: u16,
+    case: &str,
+    phone: bool,
+    answered: bool,
+    after: usize,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    std::path::PathBuf,
+) {
     const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
     let base = harness::base(case);
     let stores = harness::Stores::new(&base);
@@ -39246,6 +39263,19 @@ fn sideways_world_at(
                 pad(160)
             ),
             &harness::now_minus(110),
+        );
+    }
+    for i in 0..after {
+        t += &harness::user_at(
+            &format!("and after that, step {i}?"),
+            &harness::now_minus(100 - 2 * i as u64),
+        );
+        t += &harness::assistant_at(
+            &format!(
+                "Step {i} went as planned. {}",
+                "The run carried on. ".repeat(12)
+            ),
+            &harness::now_minus(99 - 2 * i as u64),
         );
     }
     let path = stores.claude_session(SID, &t);
@@ -40258,4 +40288,203 @@ fn a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew()
         seen["whole"], true,
         "the current hit is whole in the block drawn anew: {seen}"
     );
+}
+
+/// The output holding `quokka`, in the transcript.
+const QUOKKA_OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
+
+/// #s1083: records, from the page, what happens to the output holding `quokka` across a phone's
+/// turn, changing nothing the page does: every scroll event on it (caught on the transcript in its
+/// capture phase, so a new element's are caught too), every write to its `scrollLeft` with the
+/// writer's frames, and every window `resize`, each stamped with the element's serial, the phase
+/// the case is in, the block's and the window's width and the time. `__sw.ser` gives an element its
+/// serial, so an element kept through a turn keeps its number and one drawn anew gets a new one.
+const SIDEWAYS_RECORDER: &str = "(function(){ if (window.__sw) return 1; var sw = window.__sw = { log: [], serial: 0, phase: 'before', t0: performance.now() }; var ser = sw.ser = function(e){ return e.__swId || (e.__swId = ++sw.serial); }; var isA = function(p){ return !!p && p.tagName === 'PRE' && /quokka/.test(p.textContent); }; var now = function(){ return Math.round(performance.now() - sw.t0); }; document.querySelector('.transcript').addEventListener('scroll', function(e){ var p = e.target; if (!isA(p)) return; sw.log.push({ ev: 'scroll', phase: sw.phase, node: ser(p), left: Math.round(p.scrollLeft), cw: p.clientWidth, sw: p.scrollWidth, iw: innerWidth, t: now() }); }, { capture: true, passive: true }); addEventListener('resize', function(){ sw.log.push({ ev: 'resize', phase: sw.phase, iw: innerWidth, t: now() }); }); var d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft'); Object.defineProperty(Element.prototype, 'scrollLeft', { configurable: true, enumerable: d.enumerable, get: d.get, set: function(v){ if (isA(this)) { var st = String(new Error().stack || '').split('\\n').slice(2, 4).map(function(s){ return s.trim(); }).join(' < '); sw.log.push({ ev: 'write', phase: sw.phase, node: ser(this), from: Math.round(d.get.call(this)), to: Math.round(v), by: st, t: now() }); } d.set.call(this, v); } }); return 1; })()";
+
+/// Where the output holding `quokka` is now: its element's and its unit's serials, its offset, its
+/// line's end, its top in the transcript, and its hit's box against the block's.
+const SIDEWAYS_SNAPSHOT: &str = "(function(){ var sw = window.__sw, p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); if (!p) return JSON.stringify({ none: true }); var u = p.closest('[data-unit-index]'), m = p.querySelector('mark.search-mark'), b = p.getBoundingClientRect(), l = b.left + p.clientLeft, r = l + p.clientWidth, h = m ? m.getBoundingClientRect() : null, t = document.querySelector('.transcript').getBoundingClientRect(); return JSON.stringify({ node: sw.ser(p), unit: u ? sw.ser(u) : null, left: Math.round(p.scrollLeft), end: p.scrollWidth - p.clientWidth, cw: p.clientWidth, iw: innerWidth, top: Math.round(b.top - t.top), view: Math.round(t.height), mark: h && [Math.round(h.left), Math.round(h.right)], box: [Math.round(l), Math.round(r)], whole: !!h && h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 }); })()";
+
+fn sideways_snapshot(tab: &headless_chrome::Tab) -> serde_json::Value {
+    serde_json::from_str(
+        harness::eval(tab, SIDEWAYS_SNAPSHOT)
+            .as_str()
+            .unwrap_or("{}"),
+    )
+    .unwrap_or_default()
+}
+
+fn sideways_log(tab: &headless_chrome::Tab) -> serde_json::Value {
+    serde_json::from_str(
+        harness::eval(tab, "JSON.stringify(window.__sw.log)")
+            .as_str()
+            .unwrap_or("[]"),
+    )
+    .unwrap_or_default()
+}
+
+/// The transcript brought up or down (its own offset, never the output's) so the output's top sits
+/// `y` px below the transcript's top.
+fn put_output_at(tab: &headless_chrome::Tab, y: i64) {
+    harness::eval(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, s = document.querySelector('.transcript'); s.scrollTop += p.getBoundingClientRect().top - s.getBoundingClientRect().top - {y}; return 1; }})()"),
+    );
+    harness::pause(
+        "the transcript to come to rest over the output",
+        Duration::from_millis(600),
+    );
+}
+
+/// #s1083: walk36's premise in Chrome, on either of the two paths a phone's turn can take. The
+/// search leaves the output at its hit, which is also its line's end; the reader drags it back
+/// along its line and to the end again (a real wheel); the phone turns sideways and back, with no
+/// sideways input. Turned sideways, the line has less left to show and the browser lowers the
+/// offset (Chrome to 954 where the line's end settles at 1258, the element kept, as #s1086 saw).
+/// What happens next depends on whether the engine keeps the block's element through each turn or
+/// draws it anew, and walk38 on the iPhone found Safari takes both: a block it kept stayed where the
+/// turn left it, with no scroll event when the phone turned back, and its hit out of the box; a
+/// block drawn anew was brought to its hit. In Chrome the path follows where the output sits in the
+/// view (measured: its unit spanning the transcript's top, 120px down, is drawn anew at each turn;
+/// lower, 300px down, it is kept through both). `kept` asks for one or the other, and the case
+/// proves it took it: the element is the same object before and after each turn, or a new one each
+/// time. Every scroll event on the output and every write the page makes to its offset are recorded
+/// and printed. Either way the reader must see the hit whole inside the box once the phone is
+/// upright again.
+fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, if kept { 300 } else { 120 });
+    let first = sideways_snapshot(tab);
+    assert!(
+        first["whole"] == true
+            && (first["left"].as_i64().unwrap_or(-1) - first["end"].as_i64().unwrap_or(-9)).abs()
+                <= 1,
+        "the search left the output at its hit, which is its line's end, the hit whole: {first}"
+    );
+
+    // The reader's own wheel on the output: back along its line, then to its end again.
+    let at: serde_json::Value = serde_json::from_str(
+        harness::eval(
+            tab,
+            &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), t = document.querySelector('.transcript').getBoundingClientRect(); var top = Math.max(r.top, t.top), bottom = Math.min(r.bottom, t.bottom), x = r.left + r.width / 2, y = (top + bottom) / 2; return JSON.stringify({{ x: x, y: y, shown: bottom - top, under: p.contains(document.elementFromPoint(x, y)) }}); }})()"),
+        )
+        .as_str()
+        .unwrap_or("{}"),
+    )
+    .unwrap_or_default();
+    assert!(
+        at["shown"].as_f64().unwrap_or(0.0) > 10.0 && at["under"] == true,
+        "the output is on screen, under the point the wheel turns at: {at}"
+    );
+    let (x, y) = (
+        at["x"].as_f64().unwrap_or(0.0),
+        at["y"].as_f64().unwrap_or(0.0),
+    );
+    wheel_xy_at(tab, x, y, -600.0, 0.0);
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return p.scrollLeft < p.scrollWidth - p.clientWidth - 100; }})()"),
+        "the reader's wheel to scroll the output back",
+        Duration::from_secs(5),
+        &format!("{QUOKKA_OUTPUT}.scrollLeft"),
+    );
+    harness::pause("the wheel to come to rest", Duration::from_millis(400));
+    wheel_xy_at(tab, x, y, 4000.0, 0.0);
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return Math.abs(p.scrollLeft - (p.scrollWidth - p.clientWidth)) <= 1; }})()"),
+        "the reader's wheel to scroll the output to its line's end again",
+        Duration::from_secs(5),
+        &format!("{QUOKKA_OUTPUT}.scrollLeft"),
+    );
+    harness::pause("the wheel to come to rest", Duration::from_millis(600));
+    let before = sideways_snapshot(tab);
+
+    harness::eval(tab, "window.__sw.phase = 'sideways'; 1");
+    history_mark(tab);
+    harness::phone_turned(tab, 844, 390, Some(90));
+    until_remeasured(tab, "the phone turned sideways to draw the window again");
+    let side = sideways_snapshot(tab);
+    harness::eval(tab, "window.__sw.phase = 'upright'; 1");
+    history_mark(tab);
+    harness::phone_turned(tab, 390, 844, Some(0));
+    until_remeasured(tab, "the phone turned upright to draw the window again");
+    harness::pause(
+        "anything the turn set moving to arrive",
+        Duration::from_millis(500),
+    );
+    let up = sideways_snapshot(tab);
+    let log = sideways_log(tab);
+    let record = format!("before the turn {before}\nsideways {side}\nupright {up}\nevents {log}");
+    eprintln!("#s1083 sideways turn, kept {kept}:\n{record}");
+
+    // The premise, proved: the path the case asks for is the one taken.
+    let node = |s: &serde_json::Value| s["node"].as_i64().unwrap_or(-1);
+    if kept {
+        assert!(
+            node(&before) > 0 && node(&before) == node(&side) && node(&side) == node(&up),
+            "the output's element is the same object through both turns:\n{record}"
+        );
+        // Turned back, the browser made no scroll of its own on the kept block: every upright
+        // scroll event follows a write of the page's to it. So nothing reports where the turn
+        // left it.
+        let mut wrote = false;
+        let browsers: Vec<&serde_json::Value> = log
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["phase"] == "upright")
+            .filter(|e| {
+                if e["ev"] == "write" {
+                    wrote = true;
+                }
+                e["ev"] == "scroll" && !wrote
+            })
+            .collect();
+        assert!(
+            browsers.is_empty(),
+            "no scroll event of the browser's on the kept block when the phone turned upright: \
+             {browsers:?}\n{record}"
+        );
+    } else {
+        assert!(
+            node(&before) > 0 && node(&side) != node(&before) && node(&up) != node(&side),
+            "the output is drawn as a new element at each turn:\n{record}"
+        );
+    }
+    assert_eq!(
+        up["whole"], true,
+        "turned sideways and back, the output shows its hit whole inside its box, as the reader \
+         left it at its line's end (element kept: {kept}):\n{record}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_known_red_s1083()
+{
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3478, "sideways-turn-kept", true, true, 8);
+    sideways_turn_path(&tab, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_draws_its_block_anew() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3479, "sideways-turn-anew", true, true, 8);
+    sideways_turn_path(&tab, false);
 }
