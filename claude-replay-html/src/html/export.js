@@ -68,6 +68,10 @@
   var consumed = 0; // JSONL lines already rendered
   var filter = null; // active tool-use filter (tool display name), or null
   var savedFolds = null; // fold open/closed snapshot to restore when filtering ends
+  // …and the reader's fold overrides (`userFolds`) as they were, put back with it (#s1075): the
+  // filter's landing (`goToId`) keeps the chain it opens there, which a reload or a live update
+  // would otherwise open again after the filter is gone. null while no filter is set.
+  var savedUserFolds = null;
 
   function $(id) { return document.getElementById(id); }
   function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
@@ -2122,6 +2126,7 @@
       // Snapshot every fold's open state (records, nested included) so Clear restores it.
       savedFolds = {};
       eachFoldRec(function (b) { if (b.id) savedFolds[b.id] = b.open ? "1" : "0"; });
+      savedUserFolds = Object.assign({}, userFolds);
     }
     filter = sel;
     if (!sel) {
@@ -2141,6 +2146,9 @@
           if (b.id && savedFolds[b.id] !== undefined) b.open = savedFolds[b.id] === "1" ? 1 : 0;
         });
       }
+      // The overrides go back with the folds, as the app shell's clear puts back its whole folds
+      // map (#s1075): a fold the filter's landing opened stays shut after a reload.
+      if (savedUserFolds) { userFolds = savedUserFolds; savedUserFolds = null; }
       vw.rebuildPrefix();
       refreshWindow();
       if (anchorId != null && idIndex[anchorId] != null) {
@@ -2474,7 +2482,8 @@
         y: Math.round(window.scrollY), // coarse fallback, for when the anchor is gone
         // #173 `codeOne` is deliberately NOT here: a pane's size/wrap override is ephemeral,
         // so a reload starts from the persisted baseline again, on both pages alike.
-        folds: userFolds, raws: rawOne, caps: Array.from(capOpen), seen: records.length
+        // A reload ends a filter, so while one is set the overrides saved are those it found.
+        folds: savedUserFolds || userFolds, raws: rawOne, caps: Array.from(capOpen), seen: records.length
       }));
     } catch (e) { /* private mode or quota: the view just starts fresh */ }
   }
@@ -3173,7 +3182,12 @@
     // after a 9800px script scroll, in the same task and the next frame, and 0 only after 100ms; a
     // turn chosen in the side list from the session's end asked for −1877, clamped to the top.
     band = band || visibleBand();
-    withChain(records[ti], id, function (n) { if (isFoldRec(n)) n.open = 1; });
+    withChain(records[ti], id, function (n) { if (isFoldRec(n)) { n.open = 1; if (n.id) userFolds[n.id] = 1; } });
+    // The chain it opens is kept as the reader's own (`userFolds`, #61), as the app shell keeps what
+    // a jump opens in its view's folds (`revealNavigationContext`) (#s1075). On the record alone it
+    // lasted only until a live update re-emitted the turn with its authored state: a link to a Read
+    // inside an activity at the end of a live session landed open, and the next turn shut the
+    // activity over it, the row gone from under the landing.
     // One transaction (framework §4.10): the record at GOTO_Y with its opened chain re-rendered
     // (`dirtyFrom`), the window around it, the landing held through the measure that replaces
     // the estimates above it and through whatever settles after — until the reader moves. The
@@ -4308,9 +4322,14 @@
   }
   // A click on a turn in the sidebar or on the bar: the jump any click makes, and then the turn is
   // the one the bar names and a step counts from, as a step's own landing is (#s487). A compaction
-  // in the sidebar is no turn, so its click only ends the memory.
+  // in the sidebar is no turn, so its click only ends the memory (here: `goToId` keeps it for an
+  // "acquire" move, which a step's own landing sets again). Following is decided as a step decides
+  // it (#s1075, #s502): kept only where the click lands at the end. Within the hold slack short of
+  // it the pin let the next turn of a live session take the reader back to the end; a click that
+  // lands the last turn at the end is the reader going to the latest turn, and goes on following.
   function goToTurn(id) {
-    goToId(id);
+    stepLanded = null;
+    goToId(id, "acquire");
     holdTurn(id);
   }
   // The turn `id` opens, now where the move put its header, becomes the bar's (`landedTurn`). A
@@ -4473,8 +4492,10 @@
   if (location.hash) {
     var hid = location.hash.slice(1);
     // A deep link lands mid-history and stays there, so the offer has to be painted for it —
-    // no scroll follows to trigger the handler above.
-    setTimeout(function () { goToId(hid); paintBadge(); }, 150);
+    // no scroll follows to trigger the handler above. It never takes the follow pin, the true end
+    // included (#s1075, as the app shell's `landOnHash`): a link to a record the session ends right
+    // after acquired it there, and the next turn of a live session carried the record off the top.
+    setTimeout(function () { goToId(hid, "drop"); paintBadge(); }, 150);
   } else {
     // A live page OWNS its landing position (the tail) — stop the browser's async
     // scroll restoration from yanking the view to a stale offset seconds later (#89).

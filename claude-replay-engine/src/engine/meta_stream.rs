@@ -635,11 +635,37 @@ pub const COMPACT_AFTER: usize = 256;
 /// op log carries what each call expected and heard (`TaskqExpect`, `TaskqHeard`,
 /// `TaskqUnheard`), so the task list names the calls whose records were lost. A v135 fold shows
 /// `$D` in such a brief, drops a text-only update, and names no lost call.
+///
 /// v137: #s1064 — only a record a counted `taskq` verb prints (`create`, `update`, `claim`,
 /// `unwait`, `wait`, `done`, `run`, `release`, `retire`, `cancel`) answers for a call. A v136
 /// fold lets an `evidence`, a `pass`, an `adopt` or an `archive` for the same task clear a
 /// mutation whose record was lost.
-pub const FOLD_VERSION: u16 = 137;
+///
+/// v138: #s1051 — a `taskq` call for help (`-h`, `--help`) names no task and expects no record;
+/// and a call whose records were lost keeps what it still expected and the times of its call
+/// and its result (`TaskList::unheard` holds `LostCall`s, stamped from `TaskqExpect::at` and
+/// `TaskqUnheard::at`), which place each journal record in the call that made it. A v137 fold
+/// stands up a row named `-h` for `taskq claim -h`, in progress, and names the call lost, and
+/// its lost calls carry their ids alone.
+///
+/// v139: #s1051 round 4 — a lost call carries whether it ran in the background
+/// (`LostCall::background`, from `TaskqExpect::background` and `TaskqUnheard::background`), and
+/// a Codex command item's call starts its duration before its line. A v138 fold, which only the
+/// branch's own builds wrote, marks no call background and starts a Codex item's call at its
+/// line, so its lost calls place fewer journal records.
+///
+/// v140: #s1076 — a lost `taskq` call runs in the background when its job ends with a lone `&`
+/// (`& disown` after it, a group or a loop sent there whole), or when the adapter says the
+/// client moved it there (`TaskqMoved`: Claude Code's `backgroundTaskId`, the Qoder CLI's `kind`
+/// "backgrounded"); and a lost call keeps how many of its creates went unheard (`creates`). A
+/// v139 fold read only the line's last `&` and Claude Code's text, so it marks some calls
+/// background that are not (`taskq done s5 & sleep 1`, a foreground `taskq` before a job sent
+/// there) and misses others (`… & disown`, a moved command), and keeps no count of creates.
+///
+/// v141: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
+/// (`TaskList::cut_heard`), which a kept journal read is set against. A v140 fold counts none, so
+/// its kept read stands until it expires.
+pub const FOLD_VERSION: u16 = 141;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
