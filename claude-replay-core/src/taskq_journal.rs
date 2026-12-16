@@ -325,9 +325,10 @@ fn kept_listings() -> &'static Mutex<KeptListing> {
 /// is kept for [`KEEP`], one read per queue. A read that fails, prints nothing or prints what is
 /// not a listing (a repository whose shared queue this machine never accepted, a `taskq` given
 /// up on after five seconds) gives what the last one found, or nothing, and is not tried again
-/// until [`KEEP`] has passed. So does one that lists no task at all: the probe reads what a
-/// `taskq` printed whatever its exit, and a failed one that printed `[]` would otherwise put an
-/// empty listing in place of a good one, while a queue with no task gives no row a status anyway.
+/// until [`KEEP`] has passed. So does one that gives no shared task this reads (none at all, or
+/// none with an `s` id and string fields): the probe reads what a `taskq` printed whatever its
+/// exit, and a failed one that printed `[]` would otherwise put an empty listing in place of a
+/// good one, while a listing with no such task gives no row a status anyway.
 /// Only line 1 is the listing, as taskq's help says of `--json`.
 ///
 /// What was kept for a queue no transcript has asked about in ten [`KEEP`]s is let go at the
@@ -362,12 +363,10 @@ fn shared_tasks_kept(
         &[],
         LIMIT,
     );
-    let listed = text
+    let items = text
         .and_then(|t| serde_json::from_str::<Vec<Listed>>(t.lines().next()?).ok())
-        .filter(|listed| !listed.is_empty());
-    let tasks = match listed {
-        Some(listed) => Arc::new(crate::engine::tasks::TaskList {
-            items: listed
+        .map(|listed| {
+            listed
                 .into_iter()
                 .filter_map(|t| {
                     let text = |v: &Value| v.as_str().map(str::to_string);
@@ -380,7 +379,12 @@ fn shared_tasks_kept(
                         ..Default::default()
                     })
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+        })
+        .filter(|items| !items.is_empty());
+    let tasks = match items {
+        Some(items) => Arc::new(crate::engine::tasks::TaskList {
+            items,
             ..Default::default()
         }),
         None => last.map(|(_, tasks)| tasks).unwrap_or_default(),
@@ -1437,7 +1441,18 @@ mod tests {
             later,
             "a listing of no task gives the last"
         );
-        assert_eq!(reads(), 4);
+        std::fs::write(
+            &listing,
+            "[{\"id\": \"u3\", \"subject\": \"Mine\", \"status\": \"pending\"}, \
+             {\"id\": \"s6\", \"subject\": null, \"status\": \"completed\"}]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            ids(Duration::ZERO, &repo),
+            later,
+            "nor does one whose every task is dropped"
+        );
+        assert_eq!(reads(), 5);
         // What was kept for a queue no transcript has asked about for ten keep times is let go.
         if let Some(old) = Instant::now().checked_sub(KEEP * 11) {
             let stale = format!("stale\u{0}{}", base.display());
@@ -1507,7 +1522,11 @@ mod tests {
                 "changes": {"status": {"to": to}}, "session": {"id": sid}});
             [
                 l.call(Some(call), id, cmd, false),
-                l.result(Some(back), id, &format!("Task #{task}\n##taskq/v1 {record}")),
+                l.result(
+                    Some(back),
+                    id,
+                    &format!("Task #{task}\n##taskq/v1 {record}"),
+                ),
             ]
         };
         let mut lines = vec![l.user("2026-12-14T09:58:00Z", "run the daily ones")];

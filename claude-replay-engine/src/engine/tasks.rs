@@ -1726,7 +1726,11 @@ mod tests {
                 "a queue's copy a whole second older",
             ),
         ] {
-            assert_eq!(status(heard, updated), want, "{why}: heard {heard}, queue {updated}");
+            assert_eq!(
+                status(heard, updated),
+                want,
+                "{why}: heard {heard}, queue {updated}"
+            );
         }
     }
 }
