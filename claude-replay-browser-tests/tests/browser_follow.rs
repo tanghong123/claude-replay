@@ -40844,6 +40844,153 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_turns_that_keep_i
     sideways_step_at_the_line_s_end_through_turns(&tab, true);
 }
 
+/// #s1083 review: a step that comes while the reader's own input on its block is still open is the
+/// step's move, not the reader's. Held sideways, the search for `koala` leaves the output at its
+/// start, where the third line's hit is in sight; the current hit is the first line's, far along it.
+/// The reader's touch scrolls the output to 100, and Enter steps to that hit some 60ms after the
+/// scroll event, well inside the 400ms in which a scroll of that block still follows the reader's
+/// input. The hit lies less than the box's width from the line's end, so the line's end stops the
+/// step's move: the browser lowers the write, and the scroll event arrives at the line's end. Taken
+/// as the reader's own scroll there, it was a place at the line's end, and the turn upright took the
+/// block to the new, longer line's end, past the hit, cut on the left. The step ends the reader's
+/// input on its block (`stepPlace`), so the place stays where the step wanted the block, the hit whole
+/// upright. The other step cases cannot tell: there the step drew the block anew, so the reader's
+/// touch was on another element. A step's jump draws its unit again, and keeps the element only
+/// where the unit's markup is unchanged: so every fold in the output's group is opened first (the
+/// jump opens the grep's fold, which `open_every_fold` leaves closed: measured, the unit was drawn
+/// anew for that alone), and the group starts below the transcript's top, not stuck there. The case
+/// proves the element is kept, and that the step's scroll event came inside the reader's window.
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_scrolls_its_block()
+{
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_tail(
+        3487,
+        "sideways-step-in-reader-input",
+        true,
+        true,
+        8,
+        STEP_TAIL,
+    );
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(&tab, "koala");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.querySelectorAll('mark.search-mark').length === 2; }})()"),
+        "the output's two hits marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    // Every fold in the output's group open, as the step's jump opens them, so the jump draws the
+    // unit into the markup it has.
+    harness::eval(
+        &tab,
+        &format!("(function(){{ {QUOKKA_OUTPUT}.closest('[data-process-surface]').querySelectorAll('.renderer.closed > button.renderer-head').forEach(function(h){{ h.click(); }}); return 1; }})()"),
+    );
+    harness::pause("the folds to open", Duration::from_millis(600));
+    let closed = harness::eval(
+        &tab,
+        &format!("{QUOKKA_OUTPUT}.closest('[data-process-surface]').querySelectorAll('.renderer.closed').length"),
+    );
+    // The output's group brought a little below the transcript's top, so it is not stuck there.
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, g = p.closest('[data-process-surface]'), s = document.querySelector('.transcript'); s.scrollTop += g.getBoundingClientRect().top - s.getBoundingClientRect().top - 12; return 1; }})()"),
+    );
+    harness::pause(
+        "the transcript to come to rest over the output",
+        Duration::from_millis(600),
+    );
+    let searched = sideways_snapshot(&tab);
+    let current = harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, c = p.querySelector('mark.search-mark.current'); return c ? [...p.querySelectorAll('mark.search-mark')].indexOf(c) : -1; }})()"),
+    );
+    // The reader's touch scrolls the output to 100; 60ms after its scroll event, Enter.
+    harness::eval(&tab, "window.__sw.phase = 'the reader and the step'; 1");
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20); window.__stepAt = null; p.addEventListener('scroll', function(){{ var t = window.__sw.ser(p); setTimeout(function(){{ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true, cancelable: true }})); window.__stepAt = t; }}, 60); }}, {{ once: true }}); var t = new Touch({{ identifier: 9, target: p, clientX: x, clientY: y }}), m = new Touch({{ identifier: 9, target: p, clientX: x + 12, clientY: y }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); p.dispatchEvent(new TouchEvent('touchmove', {{ touches: [m], targetTouches: [m], changedTouches: [m], bubbles: true }})); p.scrollLeft = 100; p.dispatchEvent(new TouchEvent('touchend', {{ touches: [], targetTouches: [], changedTouches: [m], bubbles: true }})); return 1; }})()"),
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, m = p && p.querySelector('mark.search-mark.current'); return window.__stepAt !== null && !!m && p.scrollLeft > 0; }})()"),
+        "the step to bring the output's hit into sight",
+        Duration::from_secs(10),
+        &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, stepAt: window.__stepAt, count: document.getElementById('transcriptSearchCount').textContent }})"),
+    );
+    harness::pause("the step's move to land", Duration::from_millis(400));
+    let stepped = sideways_snapshot(&tab);
+    let log = sideways_log(&tab);
+    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
+    let record = format!(
+        "folds closed {closed}, current hit {current}\nsearched {searched}\nstepped {stepped}\nupright {up}\nevents {}",
+        sideways_log(&tab)
+    );
+    eprintln!("#s1083 a step stopped at the line's end right after the reader's scroll:\n{record}");
+
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    // The premise: the search left the output at its start, its current hit the first line's, out of
+    // sight; the reader's scroll and the step's came to one element, its group not stuck; the step's
+    // scroll event came inside the reader's window and at the line's end, which stopped the move.
+    assert!(
+        closed == 0 && searched["sticky"] == false,
+        "every fold in the output's group is open, and the group is not stuck at the top:\n{record}"
+    );
+    assert!(
+        searched["left"] == 0 && current == 0 && searched["whole"] == false,
+        "the search left the output at its start, its current hit the first line's, out of \
+         sight:\n{record}"
+    );
+    let scrolls: Vec<&serde_json::Value> = log
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter(|e| e["phase"] == "the reader and the step" && e["ev"] == "scroll")
+                .collect()
+        })
+        .unwrap_or_default();
+    let node = n(&searched, "node");
+    assert!(
+        scrolls.len() >= 2
+            && n(scrolls[0], "left") == 100
+            && scrolls.iter().all(|e| n(e, "node") == node)
+            && n(&stepped, "node") == node,
+        "the reader's scroll and the step's came to the element the search left, and the step kept \
+         it:\n{record}"
+    );
+    let last = scrolls[scrolls.len() - 1];
+    assert!(
+        n(last, "t") - n(scrolls[0], "t") < 400,
+        "the step's scroll event came within 400ms of the reader's:\n{record}"
+    );
+    assert!(
+        (n(&stepped, "left") - n(&stepped, "end")).abs() <= 1
+            && (n(last, "left") - n(&stepped, "end")).abs() <= 1
+            && stepped["whole"] == true,
+        "the step's move stopped at the line's end, the hit whole:\n{record}"
+    );
+    let hit = n(&stepped, "left") + at(&stepped, "mark", 0) - at(&stepped, "box", 0);
+    assert!(
+        hit < n(&up, "end"),
+        "the hit, {hit}px along its line, lies short of the upright line's end:\n{record}"
+    );
+    assert_eq!(
+        up["whole"], true,
+        "turned upright, the output shows the step's hit whole, where the step wanted it, not at the \
+         new line's end:\n{record}"
+    );
+}
+
 /// #s1083 review: the reader's own scroll that lands at the line's end is a place at the line's end,
 /// also where the place they had set lies past it. Upright, the reader puts the output 60px short of
 /// its line's end; held sideways, that is past the shorter line's end, and the block sits at the

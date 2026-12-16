@@ -184,7 +184,12 @@ the turn upright took the block to the longer line's end and cut the hit (#s1083
 width the block goes to `min(place, end)`, so the hit is whole at both
 (`a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_a_turn_that_draws_its_block_anew`,
 `…_after_turns_that_keep_its_block`). The step also ends the reader's input on the block, so its own
-scroll is not taken for theirs.
+scroll is not taken for theirs: a step 60ms after the reader's touch scrolled the same kept block,
+stopped at the line's end, was taken for their scroll to the end, and the turn upright cut the hit
+(`a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_scrolls_its_block`).
+A step's jump draws its unit again and keeps the element only where the markup is unchanged: that
+case opens every fold in the group first (the jump opens the grep's, which `open_every_fold` leaves
+closed) and keeps the group off the transcript's top.
 
 **After any change of a block's width, each block holding a hit goes where its owner wants it**
 (#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
