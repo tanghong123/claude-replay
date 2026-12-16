@@ -282,7 +282,9 @@ as the reader's and took the pin back. A command the page stamps now keeps the e
 instant write where no scroll event has reported it, the command wrote nothing and the offset is
 still there (`keepUnheardWrite`, the trace's `kept`): that event is the engine's own. The reader's
 own input still makes the next event theirs, a write already heard is forgotten as before, and a
-command that writes keeps only its own write. `app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays`
+command that writes keeps only its own write. A smooth write counts as heard once its arrival's event
+came, and nothing is kept while the box has been hidden, since the transaction that brings it back
+forgets the writes. `app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays`
 holds it, the browser's scroll events of the transcript held from the load until the link has landed
 and the order read in the trace; its classic twin is coverage, since
 the classic page opens a link not following and places nothing before it lands it.
