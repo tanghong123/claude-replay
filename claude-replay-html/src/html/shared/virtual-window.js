@@ -3092,7 +3092,8 @@ class VirtualWindow {
       this.following = verdict === "follow";
       this.followChanged();
     }
-    if (user) this.scheduleRemember();
+    // A glide's move is saved as the finger's is (#s1089): the pin it took is remembered for a reload.
+    if (user || glided) this.scheduleRemember();
     else if (verdict === "heal") this.convergeBottom();
     // This scroll moved the reader, and that is all it does to `P` (framework I1): the position
     // keeps the offset it was read at, so what they scrolled since is known to the pixel without a

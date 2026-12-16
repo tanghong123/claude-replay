@@ -4665,15 +4665,19 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       unheard: null, latestHeard: false, userIntentMs: 300, pendingScroll: true,
       lastInputStamp: performance.now() - 1000, lastUserInput: performance.now() - 1000,
       wrote: null, recentWrites: [], topSeen: before, glides: true, touchGlide: true,
-      trace: () => {}, followChanged: () => {}, scheduleRemember: () => {}, afterScroll: () => {},
+      trace: () => {}, followChanged: () => {}, afterScroll: () => {},
       viewportMounted: () => true,
     }, fields);
     vw.healed = 0;
+    vw.saved = 0;
     vw.convergeBottom = () => { vw.healed++; };
+    vw.scheduleRemember = () => { vw.saved++; };
     vw.onScroll({ timeStamp: performance.now() });
     return vw;
   };
   assert.equal(make(3576, end).following, true, "a glide that carries a reader not following onto the true end takes the pin, its input long past (#s1089)");
+  assert.equal(make(3576, end).saved, 1, "…and the place is saved, as a finger's move is (#s1089)");
+  assert.equal(make(3576, end, { touchGlide: false }).saved, 0, "…where a move with no glide and no input saves nothing, as before");
   assert.equal(make(3800, end + 40).following, true, "…and so does one that overshoots past the end, as iOS's momentum does");
   assert.equal(make(3576, end - 1).following, true, "…within the acquire slack of it");
   assert.equal(make(3576, end - 40).following, false, "a glide that stops 40px short of the end, within the hold, takes nothing (#s1089)");
