@@ -18334,6 +18334,27 @@ fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_fol
         "!s.open && s.folded",
         "a press outside to fold it",
     );
+
+    // Opened by a mouse, a turn clicked in it, the pointer still there: Escape gives the focus back
+    // to the glyph without a focus ring, since the reader was never on the keyboard there.
+    let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
+    tab.click_point(point_of(&tab, turns))
+        .expect("a real click on Turns");
+    until_column_overlay(&tab, "turns", "s.open && s.pane === 'Turns'", "Turns open");
+    let (_, row) = overlay_turn_row(&tab);
+    tab.click_point(row).expect("a real click on a turn");
+    std::thread::sleep(Duration::from_millis(300));
+    tab.press_key("Escape").expect("Escape");
+    until_column_overlay(&tab, "", "!s.open", "Escape to fold the overlay");
+    let ring = harness::probe(
+        &tab,
+        &format!("(function(){{ var g = document.querySelector({turns:?}); return {{ focus: document.activeElement === g, ring: g.matches(':focus-visible') }}; }})()"),
+    );
+    assert_eq!(
+        ring,
+        serde_json::json!({ "focus": true, "ring": false }),
+        "Escape after a mouse opened it gives the focus back to Turns without a ring"
+    );
 }
 
 /// A finger's tap at `(x, y)` as WebKit gives one on an iPad: the touch (pointer events of type
@@ -18430,9 +18451,11 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     // began (`navRelease`), so the turn must reach the page inside that, however slow the box: its
     // reply (the one carrying the new prompt, seen at `fetch`) is held at the page's door until the
     // finger is down, and let in then. However long the server takes to answer with it, the case
-    // waits rather than fails.
+    // waits rather than fails. The page has applied it once it asks for the next pull: `poll` sets
+    // its next pull only after the reply it read is applied (record-store.js, its `finally`), and
+    // with the reply let in at once that comes about a second into the press's five.
     let (turn, row) = overlay_turn_row(&tab);
-    harness::eval(&tab, "(function(){ window.__held = []; var real = window.fetch; window.fetch = function () { return real.apply(this, arguments).then(function (r) { return r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') < 0 || window.__let) return r; return new Promise(function (go) { window.__held.push({ r: r, go: go }); }); }); }); }; window.__letIn = function () { window.__let = true; window.__held.forEach(function (h) { h.go(h.r); }); return window.__held.length; }; return 1; })()");
+    harness::eval(&tab, "(function(){ window.__held = []; window.__pullsAfter = 0; var real = window.fetch; window.fetch = function (what) { if (window.__let && /\\/pull\\?.*000000001091/.test(String(what && what.url || what))) window.__pullsAfter++; return real.apply(this, arguments).then(function (r) { return r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') < 0 || window.__let) return r; return new Promise(function (go) { window.__held.push({ r: r, go: go }); }); }); }); }; window.__letIn = function () { window.__let = true; window.__held.forEach(function (h) { h.go(h.r); }); return window.__held.length; }; return 1; })()");
     append(&src, &user("asked under the finger", 50));
     harness::until(
         &tab,
@@ -18443,15 +18466,13 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     );
     let grow = || {
         harness::eval(&tab, "window.__letIn()");
-        // Read by the page: its body taken, and a frame or two for what it starts.
         harness::until(
             &tab,
-            "window.__held.some(function (h) { return h.r.bodyUsed; })",
-            "the page to read the new turn's reply while the finger is down",
+            "window.__pullsAfter > 0",
+            "the page to apply the new turn (its next pull asked) while the finger is down",
             Duration::from_secs(4),
-            "window.__held.map(function (h) { return h.r.bodyUsed; }).join()",
+            "JSON.stringify({ pulls: window.__pullsAfter, read: window.__held.map(function (h) { return h.r.bodyUsed; }) })",
         );
-        harness::eval(&tab, "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () { done(1); }, 200); }); }); })");
     };
     let tap = column_overlay_tap(&tab, row.x, row.y, &grow);
     assert_eq!(
