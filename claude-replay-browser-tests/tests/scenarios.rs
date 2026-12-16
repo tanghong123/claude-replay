@@ -1730,18 +1730,19 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
         var end = function () {{ return s.scrollHeight - s.clientHeight; }};
         var write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); }};
         var g = window.__s1089 = {{}};
-        g.flick = function () {{
+        g.flick = function (short, ms, caught) {{
             if (!aim()) return missed();
             send('touchstart', touch(y)); send('touchmove', touch(y - 30)); write(s.scrollTop + 30);
             g.moved = performance.now(); send('touchend', touch(y - 30));
             g.lifted = Math.round(end() - s.scrollTop);
-            return 'ok';
+            return g.glide(short, ms, caught);
         }};
         g.glide = function (short, ms, caught) {{
-            g.done = false; g.arrived = null; g.caught = null;
-            var from = s.scrollTop, t0 = performance.now();
+            g.done = false; g.arrived = null; g.caught = null; g.pause = 0;
+            var from = s.scrollTop, t0 = performance.now(), last = g.moved;
             var step = function () {{
-                var f = Math.min(1, (performance.now() - t0) / ms), to = end() - short;
+                var now = performance.now(); g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
+                var f = Math.min(1, (now - t0) / ms), to = end() - short;
                 var at = f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
                 if (caught != null && end() - at <= caught) {{
                     if (aim()) {{ send('touchstart', touch(y)); send('touchend', touch(y)); }}
@@ -1803,20 +1804,21 @@ fn fling_from_up_the_page(tab: &headless_chrome::Tab, surface: Surface, what: &s
 /// A flick and its momentum (`install_fling`), then a wait for the view to be still.
 fn fling(tab: &headless_chrome::Tab, surface: Surface, short: i64, caught: Option<i64>) -> i64 {
     install_fling(tab, surface);
-    let flicked = eval(tab, "window.__s1089.flick()");
+    let caught = match caught {
+        Some(c) => c.to_string(),
+        None => "null".to_string(),
+    };
+    // The momentum starts in the flick's own call: a round trip between the lift and its first step
+    // on a slow runner would end the glide before it began.
+    let flicked = eval(
+        tab,
+        &format!("window.__s1089.flick({short}, 700, {caught})"),
+    );
     assert_eq!(flicked.as_str(), Some("ok"), "{surface:?}: the flick");
     let lifted = eval(tab, "window.__s1089.lifted").as_i64().unwrap_or(-1);
     assert!(
         lifted >= 300,
         "{surface:?}: the finger lifts well short of the end ({lifted}px above it)"
-    );
-    let caught = match caught {
-        Some(c) => c.to_string(),
-        None => "null".to_string(),
-    };
-    eval(
-        tab,
-        &format!("window.__s1089.glide({short}, 700, {caught})"),
     );
     until(
         tab,
@@ -1824,6 +1826,13 @@ fn fling(tab: &headless_chrome::Tab, surface: Surface, short: i64, caught: Optio
         "the momentum to come to rest",
         Duration::from_secs(10),
         "JSON.stringify(window.__s1089)",
+    );
+    // The momentum is one glide only while no pause between its steps reaches `GLIDE_STILL_MS`
+    // (200ms): a longer one, on a slow runner, ends the glide, and the case tests something else.
+    let pause = eval(tab, "window.__s1089.pause").as_i64().unwrap_or(-1);
+    assert!(
+        (0..150).contains(&pause),
+        "{surface:?}: the momentum's steps came without a pause that ends a glide (the longest {pause}ms)"
     );
     // The glide ends once the view is still (`GLIDE_STILL_MS`, two reads `GLIDE_STILL_READ_MS` apart).
     std::thread::sleep(Duration::from_millis(600));
@@ -1857,9 +1866,10 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
     let lifted = fling(tab, surface, 0, None);
     let arrived = eval(tab, "window.__s1089.arrived").as_i64().unwrap_or(-1);
     let rows = fling_rows_since(tab, from);
+    // The arrival: the first row within the acquire slack of the end (the rows after it are the
+    // events at the end that follow it).
     let arrival = rows
         .iter()
-        .rev()
         .find(|r| r[2].as_i64().is_some_and(|reach| reach <= 2))
         .cloned();
     let lag = arrival.as_ref().and_then(|r| r[3].as_i64()).unwrap_or(-1);
@@ -1877,8 +1887,13 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
         gap_of(tab, surface),
         scroll_trace(tab, 12)
     );
+    eprintln!(
+        "{surface:?} #s1089: lifted {lifted}px above the end, arrived {arrived}ms after the last \
+         move; the arrival's row [user, verdict, reach, lag, glide] {arrival:?}"
+    );
     grow_by_a_turn(tab, surface, fx, 1);
     let gap = gap_of(tab, surface);
+    eprintln!("{surface:?} #s1089: after the next turn, {gap}px above the end");
     assert!(
         gap <= 2 && is_following(tab, surface),
         "{surface:?}: the next turn of the session is followed (now {gap}px above the end, following {}): {}",
