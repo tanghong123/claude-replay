@@ -40496,6 +40496,16 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, path: TurnPath) {
         );
     }
     assert_eq!(
+        side["whole"], true,
+        "held sideways, the output shows its hit whole inside its box ({path:?}):\n{record}"
+    );
+    if path == TurnPath::KeptThenAnew {
+        assert_eq!(
+            moved["whole"], true,
+            "held sideways and brought up or down, the output still shows its hit whole:\n{record}"
+        );
+    }
+    assert_eq!(
         up["whole"], true,
         "turned sideways and back, the output shows its hit whole inside its box, as the reader \
          left it at its line's end ({path:?}):\n{record}"
