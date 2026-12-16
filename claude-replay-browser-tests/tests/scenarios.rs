@@ -1703,6 +1703,290 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
     scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────
+
+/// A finger on the transcript and the momentum after its lift (`window.__s1089`), as iOS runs a
+/// fling: `flick` lands a finger mid-screen, moves it 30px up (the view 30px down) and lifts it, the
+/// last input there is. `glide(short, ms, caught)` is the momentum: no input, the offset written and
+/// its scroll event sent every 16ms on a timer (a headless tab delivers scroll events lazily, #204),
+/// easing out over `ms` to `short` px above the end. With `caught`, a new finger lands once the view
+/// is within that many px of the end, and the momentum stops there. `push` is a finger of its own
+/// moving the view to the end. Each touch lands on what is under the finger then.
+fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
+    let classic = matches!(surface, Surface::Classic);
+    let s = surface.scroller();
+    let ok = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var classic = {classic}, s = {s}, ev = classic ? window : s;
+        var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+        var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+        var on = classic ? document.getElementById('stream') : s, target = null;
+        var aim = function () {{ target = document.elementFromPoint(x, y); return !!target && on.contains(target); }};
+        var missed = function () {{ return 'the finger is not on the transcript: ' + (target ? target.tagName + '.' + target.className : null); }};
+        var touch = function (cy) {{ return new Touch({{ identifier: 9, target: target, clientX: x, clientY: cy }}); }};
+        var send = function (type, t) {{ var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); }};
+        var end = function () {{ return s.scrollHeight - s.clientHeight; }};
+        var write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); }};
+        var g = window.__s1089 = {{}};
+        g.flick = function () {{
+            if (!aim()) return missed();
+            send('touchstart', touch(y)); send('touchmove', touch(y - 30)); write(s.scrollTop + 30);
+            g.moved = performance.now(); send('touchend', touch(y - 30));
+            g.lifted = Math.round(end() - s.scrollTop);
+            return 'ok';
+        }};
+        g.glide = function (short, ms, caught) {{
+            g.done = false; g.arrived = null; g.caught = null;
+            var from = s.scrollTop, t0 = performance.now();
+            var step = function () {{
+                var f = Math.min(1, (performance.now() - t0) / ms), to = end() - short;
+                var at = f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
+                if (caught != null && end() - at <= caught) {{
+                    if (aim()) {{ send('touchstart', touch(y)); send('touchend', touch(y)); }}
+                    g.caught = Math.round(end() - s.scrollTop); g.done = true; return;
+                }}
+                write(at);
+                if (f >= 1) {{ g.arrived = Math.round(performance.now() - g.moved); g.done = true; return; }}
+                setTimeout(step, 16);
+            }};
+            setTimeout(step, 16);
+            return 'ok';
+        }};
+        g.push = function () {{
+            if (!aim()) return missed();
+            send('touchstart', touch(y)); send('touchmove', touch(y - 200)); write(end()); send('touchend', touch(y - 200));
+            return 'ok';
+        }};
+        return 'ok';
+    }})()"#
+        ),
+    );
+    assert_eq!(ok.as_str(), Some("ok"), "{surface:?}: the fling installed");
+}
+
+/// The view's gap to the end.
+fn gap_of(tab: &headless_chrome::Tab, surface: Surface) -> i64 {
+    eval(
+        tab,
+        &format!(
+            "(function(){{ var s = {}; return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); }})()",
+            surface.scroller()
+        ),
+    )
+    .as_i64()
+    .unwrap_or(-1)
+}
+
+/// The viewport trace's last eight `scroll` rows after `from` (a `seq`), each
+/// `[user, verdict, reach, lag, glide]`: the momentum's arrival and what came just before it.
+fn fling_rows_since(tab: &headless_chrome::Tab, from: i64) -> Vec<serde_json::Value> {
+    let js = format!("JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from} && e.event === 'scroll'; }}).slice(-8).map(function (e) {{ return [e.user, e.verdict, e.reach, e.lag, e.glide == null ? null : e.glide]; }}))");
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default()
+}
+
+/// The reader, not following, well up from the end: by their own scroll up, past its intent window.
+fn fling_from_up_the_page(tab: &headless_chrome::Tab, surface: Surface, what: &str) {
+    scroll_by(tab, surface, -1000);
+    settle();
+    std::thread::sleep(Duration::from_millis(500));
+    settle();
+    let gap = gap_of(tab, surface);
+    assert!(
+        !is_following(tab, surface) && gap >= 600,
+        "{surface:?}, {what}: setup, the reader's scroll up lets go of the end (following {}, {gap}px above it)",
+        is_following(tab, surface)
+    );
+}
+
+/// A flick and its momentum (`install_fling`), then a wait for the view to be still.
+fn fling(tab: &headless_chrome::Tab, surface: Surface, short: i64, caught: Option<i64>) -> i64 {
+    install_fling(tab, surface);
+    let flicked = eval(tab, "window.__s1089.flick()");
+    assert_eq!(flicked.as_str(), Some("ok"), "{surface:?}: the flick");
+    let lifted = eval(tab, "window.__s1089.lifted").as_i64().unwrap_or(-1);
+    assert!(
+        lifted >= 300,
+        "{surface:?}: the finger lifts well short of the end ({lifted}px above it)"
+    );
+    let caught = match caught {
+        Some(c) => c.to_string(),
+        None => "null".to_string(),
+    };
+    eval(
+        tab,
+        &format!("window.__s1089.glide({short}, 700, {caught})"),
+    );
+    until(
+        tab,
+        "window.__s1089.done",
+        "the momentum to come to rest",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__s1089)",
+    );
+    // The glide ends once the view is still (`GLIDE_STILL_MS`, two reads `GLIDE_STILL_READ_MS` apart).
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    lifted
+}
+
+/// #s1089, an iPhone walk (the Home Screen app, upright and sideways, 3 of 3): a reader who has
+/// scrolled up flings back down, the finger lifts short of the end, and the momentum carries the view
+/// to the end (gap 314 to 0). The page stayed not following, so the next turn of the live session left
+/// it 3,493px above the end; a finger that pushed to the end took the pin every time. A glide the
+/// reader started that lands at the true end is the reader's move there, and takes the pin as the
+/// finger does (the decision on #s1089). The momentum reaches the end more than the 300ms intent
+/// window after the finger's last move, which the trace's `lag` holds; then the session grows by a
+/// turn, and the view follows it.
+fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: the open follows the end"
+    );
+    fling_from_up_the_page(tab, surface, "the fling to the end");
+    let from = trace_seq(tab);
+    let lifted = fling(tab, surface, 0, None);
+    let arrived = eval(tab, "window.__s1089.arrived").as_i64().unwrap_or(-1);
+    let rows = fling_rows_since(tab, from);
+    let arrival = rows
+        .iter()
+        .rev()
+        .find(|r| r[2].as_i64().is_some_and(|reach| reach <= 2))
+        .cloned();
+    let lag = arrival.as_ref().and_then(|r| r[3].as_i64()).unwrap_or(-1);
+    assert!(
+        arrived >= 300 && lag >= 300,
+        "{surface:?}: the momentum reaches the end after the intent window ({arrived}ms after the \
+         finger's last move, its scroll row {lag}ms after the input; rows [user, verdict, reach, lag, \
+         glide] {rows:?})"
+    );
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: a fling whose momentum reaches the end takes the pin (lifted {lifted}px above \
+         the end, arrived {arrived}ms after the last move, now {}px above it; the arrival's row \
+         {arrival:?}; rows [user, verdict, reach, lag, glide] {rows:?}): {}",
+        gap_of(tab, surface),
+        scroll_trace(tab, 12)
+    );
+    grow_by_a_turn(tab, surface, fx, 1);
+    let gap = gap_of(tab, surface);
+    assert!(
+        gap <= 2 && is_following(tab, surface),
+        "{surface:?}: the next turn of the session is followed (now {gap}px above the end, following {}): {}",
+        is_following(tab, surface),
+        scroll_trace(tab, 12)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_whose_momentum_reaches_the_end_follows_known_red_s1089() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-end-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_whose_momentum_reaches_the_end_follows_known_red_s1089() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-end-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9513, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::AppShell, &fx);
+}
+
+/// #s1089's counter-cases: momentum that stops short of the end takes no pin, within the hold slack
+/// (40px) or well beyond it (400px), and the next turn leaves the view where it stopped. A fling the
+/// reader catches with a new finger 300px short of the end stops there, not following, as before; the
+/// same reader's finger pushing on to the end then takes the pin, as it always did.
+fn scenario_a_fling_that_stops_short_of_the_end_does_not_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    for (k, short) in [(1u64, 40i64), (2, 400)] {
+        let what = format!("momentum stopping {short}px short");
+        fling_from_up_the_page(tab, surface, &what);
+        let from = trace_seq(tab);
+        fling(tab, surface, short, None);
+        let rows = fling_rows_since(tab, from);
+        let stopped = gap_of(tab, surface);
+        assert!(
+            !is_following(tab, surface) && (stopped - short).abs() <= 2,
+            "{surface:?}: {what} takes no pin (now {stopped}px above the end, following {}; rows \
+             [user, verdict, reach, lag, glide] {rows:?}): {}",
+            is_following(tab, surface),
+            scroll_trace(tab, 12)
+        );
+        grow_by_a_turn(tab, surface, fx, k);
+        let gap = gap_of(tab, surface);
+        assert!(
+            !is_following(tab, surface) && gap > stopped + 100,
+            "{surface:?}: {what}, the next turn leaves the view where it stopped (was {stopped}px \
+             above the end, now {gap}px; following {})",
+            is_following(tab, surface)
+        );
+    }
+    fling_from_up_the_page(tab, surface, "momentum caught by a new finger");
+    let from = trace_seq(tab);
+    fling(tab, surface, 0, Some(300));
+    let caught = eval(tab, "window.__s1089.caught").as_i64().unwrap_or(-1);
+    let rows = fling_rows_since(tab, from);
+    assert!(
+        caught > 100 && !is_following(tab, surface) && (gap_of(tab, surface) - caught).abs() <= 2,
+        "{surface:?}: momentum caught by a new finger stops where it was caught, not following \
+         (caught {caught}px above the end, now {}px; following {}; rows [user, verdict, reach, lag, \
+         glide] {rows:?}): {}",
+        gap_of(tab, surface),
+        is_following(tab, surface),
+        scroll_trace(tab, 12)
+    );
+    let pushed = eval(tab, "window.__s1089.push()");
+    assert_eq!(pushed.as_str(), Some("ok"), "{surface:?}: the push");
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: that finger pushing on to the end takes the pin, as it always did (now {}px \
+         above the end): {}",
+        gap_of(tab, surface),
+        scroll_trace(tab, 12)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_that_stops_short_of_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-short-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_that_stops_short_of_the_end_does_not_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_that_stops_short_of_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-short-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9514, "trace=viewport");
+    scenario_a_fling_that_stops_short_of_the_end_does_not_follow(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────
 
 /// Forty turns, a hit seven exchanges from the end and the last one in the session's last answer.
