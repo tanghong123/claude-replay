@@ -7783,10 +7783,12 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // reveal below the section's head, which would take it back at the true end. Kept within 80px of
   // the end, the next measure took the view back to the end, the call under its section's head.
   assert.match(landing, /revealElement\(row, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "failure"\) \?\? viewport\.landing, pin: "drop" \}\);/, "the reveal below the section's head drops the follow pin too");
-  // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space.
+  // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space, and
+  // no other listener on the document hears the key (#s1067: the Turns pane's `readerMoves` took
+  // Space for a scroll and stopped following).
   assert.match(badge, /<span class="failcount" role="button" tabindex="0" data-fail-jump=/, "the run's count takes focus");
   assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");
-  assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys");
+  assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopImmediatePropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys and the document's other listeners");
   console.log("#s1054 failed call count cases passed");
 }
 

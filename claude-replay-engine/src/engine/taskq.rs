@@ -401,6 +401,12 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
                     add_blocks: Vec::new(),
                     add_blocked_by: Vec::new(),
                 });
+                // The status is the command's, so the transcript heard of the task at the call
+                // (#s1068): stamped with the call line's time (`TaskOp::at`).
+                out.push(TaskOp::TaskqSeen {
+                    task_id: queue_id(&call.task),
+                    at: None,
+                });
             }
             // An `update --description` carries the WHOLE new text; the record it prints cuts
             // it at 8192 characters with an ellipsis (taskq rev 5; 120 characters before), so the command
@@ -422,6 +428,7 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
                 {
                     continue; // nothing this command says that the panel renders
                 }
+                let moves = status.is_some();
                 out.push(TaskOp::Update {
                     task_id: queue_id(&call.task),
                     // `--status` is read here too. It used to be left to the record, on the
@@ -434,6 +441,12 @@ pub fn taskq_create_ops(call_id: &str, cmd: &str) -> Vec<TaskOp> {
                     add_blocks: Vec::new(),
                     add_blocked_by: Vec::new(),
                 });
+                if moves {
+                    out.push(TaskOp::TaskqSeen {
+                        task_id: queue_id(&call.task),
+                        at: None,
+                    });
+                }
             }
             _ => {}
         }
@@ -683,6 +696,14 @@ fn record_ops(
     if task.is_empty() {
         return None; // nothing to address
     }
+    // When the transcript heard of the task (#s1068): the record's own time, which the queue's
+    // `updated_at` for the same change carries too. Any record counts, a `log` too.
+    if let Some(at) = crate::engine::time::epoch_secs(str_of("ts")) {
+        out.push(TaskOp::TaskqSeen {
+            task_id: queue_id(task),
+            at: Some(at),
+        });
+    }
     // `changes.<field>.to` — where a record states the value a mutation moved a field TO.
     let to = |field: &str| {
         rec.pointer(&format!("/changes/{field}/to"))
@@ -881,6 +902,10 @@ pub fn recover_from_journal(list: &mut TaskList, records: &[Value], lost: &[Lost
                 }
             }
         }
+    }
+    // A placed record is one the transcript would have heard, at its own time (#s1068).
+    for (task, &at) in &fold.snapshot().heard {
+        crate::engine::tasks::heard_at(&mut list.heard, task, at);
     }
     let mut added = false;
     for found in &fold.snapshot().items {
@@ -1207,7 +1232,14 @@ mod tests {
     /// (#s1053), which `the_fold_names_the_taskq_calls_whose_records_were_lost` holds.
     fn panel(ops: Vec<TaskOp>) -> Vec<TaskOp> {
         ops.into_iter()
-            .filter(|op| !matches!(op, TaskOp::TaskqExpect { .. } | TaskOp::TaskqHeard { .. }))
+            .filter(|op| {
+                !matches!(
+                    op,
+                    TaskOp::TaskqExpect { .. }
+                        | TaskOp::TaskqHeard { .. }
+                        | TaskOp::TaskqSeen { .. }
+                )
+            })
             .collect()
     }
 

@@ -32222,6 +32222,65 @@ fn failed_calls_fixture(name: &str) -> Fixture {
     }
 }
 
+/// Which call each landing in [`failed_calls_fixture`]'s last section is: the command its row
+/// shows, in the run's order.
+const FAILED_CALL_COMMANDS: [&str; 3] = [
+    "cat north/counts.txt",
+    "wc -l south/nests.csv",
+    "rm -rf south/tmp",
+];
+
+/// The calls the last section's count of failed calls names, in its order (#s1054).
+fn failed_call_ids(tab: &headless_chrome::Tab) -> Vec<String> {
+    let ids = eval(
+        tab,
+        "(function(){ var s = [...document.querySelectorAll('[data-process-surface]')].pop(); var c = s ? s.querySelector('.process-fail') : null; return c ? c.dataset.failJump : ''; })()",
+    );
+    let ids: Vec<String> = ids
+        .as_str()
+        .unwrap_or("")
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    assert!(
+        ids.len() == 3 && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2],
+        "the section's count names three calls to land: {ids:?}"
+    );
+    ids
+}
+
+/// A landing (#s1054) is the call the press meant, open, flashed and in the top 60% of the view;
+/// or lower where the session ends too soon after it to bring it up there (the declined call is
+/// the turn's last, and a phone's view is short), as the deep link's case allows (#s988).
+fn failed_call_landed(tab: &headless_chrome::Tab, ids: &[String], id: &str, what: &str) {
+    let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
+    let at = ids
+        .iter()
+        .position(|i| i == id)
+        .expect("a landed id is one the count names");
+    let cmd = serde_json::to_string(FAILED_CALL_COMMANDS[at]).unwrap();
+    until(
+        tab,
+        &format!(
+            "(function(){{ var e = document.querySelector({sel}); if (!e || !e.textContent.includes({cmd})) return false; \
+               var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
+               var body = e.querySelector(':scope > .renderer-body'), t = document.querySelector('.transcript'); \
+               var end = t.scrollTop >= t.scrollHeight - t.clientHeight - 2; \
+               return e.dataset.state === 'failed' && !e.classList.contains('closed') && !!body && body.getBoundingClientRect().height > 0 \
+                 && r.top >= sc.top - 1 && (r.top <= sc.top + sc.height * 0.6 || (end && r.top < sc.top + sc.height * 0.8)) \
+                 && !!e.closest('.renderer-turn') && e.closest('.renderer-turn').classList.contains('source-flash'); }})()"
+        ),
+        what,
+        Duration::from_secs(10),
+        &format!(
+            "(function(){{ var e = document.querySelector({sel}); if (!e) return 'not drawn'; var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
+               var t = document.querySelector('.transcript'); \
+               return JSON.stringify({{ command: e.textContent.includes({cmd}), end: t.scrollTop >= t.scrollHeight - t.clientHeight - 2, state: e.dataset.state, closed: e.classList.contains('closed'), top: Math.round(r.top - sc.top), height: Math.round(sc.height), flash: !!e.closest('.source-flash') }}); }})()"
+        ),
+    );
+}
+
 /// A press where the reader's pointer would land (#s1054): a finger on a phone, the mouse at a desk,
 /// and only on a control nothing covers there (the last one `selector` matches). `above` presses
 /// 10px above the control's drawn top, inside the 44px a finger gets on a phone. Every flash goes
@@ -32361,43 +32420,7 @@ fn scenario_shell_failed_calls_show_on_their_folds(tab: &headless_chrome::Tab, p
         ids.len() == 3 && ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2],
         "the count names three calls to land: {before}"
     );
-    // Which call each landing is: the command its row shows, in the run's order.
-    const COMMANDS: [&str; 3] = [
-        "cat north/counts.txt",
-        "wc -l south/nests.csv",
-        "rm -rf south/tmp",
-    ];
-
-    // A landing is the call the press meant, open, flashed and in the top 60% of the view; or
-    // lower where the session ends too soon after it to bring it up there (the declined call is the
-    // turn's last, and a phone's view is short), as the deep link's case allows (#s988).
-    let landed = |id: &str, what: &str| {
-        let sel = serde_json::to_string(&format!("[data-record-id=\"{id}\"]")).unwrap();
-        let at = ids
-            .iter()
-            .position(|i| i == id)
-            .expect("a landed id is one the count names");
-        let cmd = serde_json::to_string(COMMANDS[at]).unwrap();
-        until(
-            tab,
-            &format!(
-                "(function(){{ var e = document.querySelector({sel}); if (!e || !e.textContent.includes({cmd})) return false; \
-                   var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
-                   var body = e.querySelector(':scope > .renderer-body'), t = document.querySelector('.transcript'); \
-                   var end = t.scrollTop >= t.scrollHeight - t.clientHeight - 2; \
-                   return e.dataset.state === 'failed' && !e.classList.contains('closed') && !!body && body.getBoundingClientRect().height > 0 \
-                     && r.top >= sc.top - 1 && (r.top <= sc.top + sc.height * 0.6 || (end && r.top < sc.top + sc.height * 0.8)) \
-                     && !!e.closest('.renderer-turn') && e.closest('.renderer-turn').classList.contains('source-flash'); }})()"
-            ),
-            what,
-            Duration::from_secs(10),
-            &format!(
-                "(function(){{ var e = document.querySelector({sel}); if (!e) return 'not drawn'; var sc = document.querySelector('.transcript').getBoundingClientRect(), r = e.getBoundingClientRect(); \
-                   var t = document.querySelector('.transcript'); \
-                   return JSON.stringify({{ command: e.textContent.includes({cmd}), end: t.scrollTop >= t.scrollHeight - t.clientHeight - 2, state: e.dataset.state, closed: e.classList.contains('closed'), top: Math.round(r.top - sc.top), height: Math.round(sc.height), flash: !!e.closest('.source-flash') }}); }})()"
-            ),
-        );
-    };
+    let landed = |id: &str, what: &str| failed_call_landed(tab, &ids, id, what);
     let press = |selector: &str, what: &str, above: bool| {
         press_as_the_reader(tab, phone, selector, what, above);
     };
@@ -32559,6 +32582,234 @@ fn app_shell_a_phone_shows_failed_calls_on_their_folds_and_lands_them() {
     let page = open_page_as(Surface::AppShell, &fx, 3462, "", Some((390, 844)), false);
     watch_for_settle(&page.tab);
     scenario_shell_failed_calls_show_on_their_folds(&page.tab, true);
+}
+
+/// Every flash goes, so a landing is told by its own; then the last control `selector` matches
+/// takes focus, and `key` is pressed on it.
+fn focus_and_press(tab: &headless_chrome::Tab, selector: &str, key: &str, what: &str) {
+    let sel = serde_json::to_string(selector).unwrap();
+    let focused = eval(
+        tab,
+        &format!(
+            "document.querySelectorAll('.source-flash').forEach(function(e){{ e.classList.remove('source-flash'); }}); \
+             var m = [...document.querySelectorAll({sel})].pop(); if (m) m.focus(); !!m && document.activeElement === m"
+        ),
+    );
+    assert_eq!(focused.as_bool(), Some(true), "{what} takes focus");
+    tab.press_key(key).expect("a key press");
+}
+
+/// #s1067 (from #s1054's review): a turn's mark of failed calls in the Turns pane, focused, takes
+/// Space as it takes Enter: each lands the next failed call, and the pane goes on following the
+/// session. Space is one of the keys that scroll a list, and the pane's listener for the reader's
+/// own moves heard it after the mark had taken it as a press, so Space turned the following off.
+fn scenario_shell_space_on_a_turn_s_failure_mark_keeps_the_pane_following(
+    tab: &headless_chrome::Tab,
+) {
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let ids = failed_call_ids(tab);
+    let follow = || {
+        eval(
+            tab,
+            "document.getElementById('navigatorTurns').dataset.follow",
+        )
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+    };
+    assert_eq!(follow(), "locked", "the Turns pane follows the session");
+    for (key, at, name) in [("Enter", 0, "Enter"), (" ", 1, "Space")] {
+        focus_and_press(tab, "#navigatorTurns .outline-fail", key, "the turn's mark");
+        failed_call_landed(
+            tab,
+            &ids,
+            &ids[at],
+            &format!("{name} on the turn's mark to land the next failed call"),
+        );
+        settle();
+        assert_eq!(
+            follow(),
+            "locked",
+            "{name} on the turn's mark leaves the Turns pane following the session"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_space_on_a_turn_s_failure_mark_keeps_the_turns_pane_following() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-failed-calls-space-app");
+    let page = open(Surface::AppShell, &fx, 3475);
+    scenario_shell_space_on_a_turn_s_failure_mark_keeps_the_pane_following(&page.tab);
+}
+
+/// #s1067 (from #s1054's review): the count of failed calls on a run's head, a span with a
+/// button's role inside the head (itself a button), takes Enter and Space as a button does: each
+/// lands the next failed call, and neither folds the run it sits in.
+fn scenario_shell_enter_and_space_on_a_run_s_failure_count_land_its_calls(
+    tab: &headless_chrome::Tab,
+) {
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let ids = failed_call_ids(tab);
+    for (key, at, name) in [("Enter", 0, "Enter"), (" ", 1, "Space")] {
+        focus_and_press(
+            tab,
+            "[data-process-surface] .renderer-change > .failcount",
+            key,
+            "the run's count",
+        );
+        failed_call_landed(
+            tab,
+            &ids,
+            &ids[at],
+            &format!("{name} on the run's count to land the next failed call"),
+        );
+        settle();
+        let open = eval(
+            tab,
+            "(function(){ var c = [...document.querySelectorAll('[data-process-surface] .renderer-change > .failcount')].pop(); var run = c ? c.closest('.renderer') : null; return !!run && !run.classList.contains('closed'); })()",
+        );
+        assert_eq!(
+            open.as_bool(),
+            Some(true),
+            "{name} on the run's count leaves the run open"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_enter_and_space_on_a_run_s_failure_count_land_its_calls() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-failed-calls-keys-app");
+    let page = open(Surface::AppShell, &fx, 3476);
+    scenario_shell_enter_and_space_on_a_run_s_failure_count_land_its_calls(&page.tab);
+}
+
+/// #s1067 (from #s1054's review): at a desk an open section's head sticks below the turn bar (the
+/// bar's 31px band, then the head's own height), while the transcript declares only the bar as
+/// `scroll-padding-top` (52px). Tab onto a control just below a stuck head found it in sight by
+/// that padding and left it under the head. The case lands the run open, finds the control Tab
+/// reaches from the head of one of its calls (the browser's to say), puts that control a little
+/// under the stuck head, focuses the call's head again without a scroll, and presses Tab: the
+/// control is drawn wholly below the head, inside the transcript.
+fn scenario_shell_tab_brings_a_control_out_from_under_a_stuck_group_head(
+    tab: &headless_chrome::Tab,
+) {
+    jump_to_end(tab, Surface::AppShell);
+    await_tail(tab, Surface::AppShell, "a fresh open to land at the tail");
+    settle();
+    let ids = failed_call_ids(tab);
+    // The run opens with its first failed call, and the second shows its whole output: the call
+    // the case puts under the head then has the room below it to scroll up there.
+    for at in 0..2 {
+        focus_and_press(
+            tab,
+            "[data-process-surface] .renderer-change > .failcount",
+            "Enter",
+            "the run's count",
+        );
+        failed_call_landed(tab, &ids, &ids[at], "the run's count to land a failed call");
+        settle();
+    }
+    // The head of the innermost row whose own head names `cmd`, in the last section.
+    let row_head = |cmd: &str| {
+        format!(
+            "[...[...document.querySelectorAll('[data-process-surface]')].pop().querySelectorAll('.renderer[data-record-id]')].filter(function(r){{ var h = r.querySelector(':scope > .renderer-head'); return !!h && h.textContent.includes({}); }}).map(function(r){{ return r.querySelector(':scope > .renderer-head'); }}).pop()",
+            serde_json::to_string(cmd).unwrap()
+        )
+    };
+    // The control Tab reaches from it is the browser's to say: a first Tab marks it.
+    let before = row_head("ls south");
+    let focus_before = format!(
+        "(function(){{ var p = {before}; if (!p) return false; p.focus({{ preventScroll: true }}); return document.activeElement === p; }})()"
+    );
+    assert_eq!(
+        eval(tab, &focus_before).as_bool(),
+        Some(true),
+        "the call's head takes focus"
+    );
+    tab.press_key("Tab").expect("Tab");
+    // Kept by what a redraw keeps: the record it is drawn in, and which of the like controls there.
+    let marked = eval(
+        tab,
+        "(function(){ var a = document.activeElement, s = [...document.querySelectorAll('[data-process-surface]')].pop(); \
+           var row = a ? a.closest('[data-record-id]') : null; \
+           if (!a || !row || !s.contains(a) || a.closest('.process-surface-headbar')) return a ? a.tagName + '.' + a.className : 'none'; \
+           var sel = a.tagName.toLowerCase() + [...a.classList].map(function(c){ return '.' + CSS.escape(c); }).join(''); \
+           window.__caseNext = { rid: row.dataset.recordId, sel: sel, nth: [...row.querySelectorAll(sel)].indexOf(a) }; return 'marked'; })()",
+    );
+    assert_eq!(
+        marked.as_str(),
+        Some("marked"),
+        "Tab from the call's head reaches a control inside the section, below its head"
+    );
+    let read = "(function(){ var k = window.__caseNext, row = k ? document.querySelector('[data-record-id=\"' + CSS.escape(k.rid) + '\"]') : null; \
+           var t = row ? row.querySelectorAll(k.sel)[k.nth] : null; if (!t) return JSON.stringify({ none: true }); \
+           var s = [...document.querySelectorAll('[data-process-surface]')].pop(), h = s.querySelector('.process-surface-headbar').getBoundingClientRect(); \
+           var sc = document.querySelector('.transcript').getBoundingClientRect(), r = t.getBoundingClientRect(); \
+           var band = parseFloat(getComputedStyle(document.querySelector('.transcript')).getPropertyValue('--turn-band')) || 0; \
+           return JSON.stringify({ top: r.top - sc.top, bottom: r.bottom - sc.top, height: sc.height, headTop: h.top - sc.top, headBottom: h.bottom - sc.top, band: band, \
+             tag: t.tagName + '.' + t.className, active: document.activeElement === t, activeIs: document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className : null }); })()";
+    let take = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, read).as_str().unwrap_or("null")).unwrap_or_default()
+    };
+    let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    // Twice: the first scroll brings the control near the top, which sticks the head; the second
+    // puts it 14px under the head's bottom where it sticks, and never inside the padding.
+    for _ in 0..2 {
+        let at = take();
+        assert!(
+            at["none"].is_null(),
+            "the control Tab reached is drawn: {at}"
+        );
+        let want = (n(&at["headBottom"]) - 14.0).max(56.0);
+        eval(
+            tab,
+            &format!(
+                "document.querySelector('.transcript').scrollTop += {}; 1",
+                n(&at["top"]) - want
+            ),
+        );
+        settle();
+    }
+    let placed = take();
+    assert!(
+        (n(&placed["headTop"]) - n(&placed["band"])).abs() < 1.0
+            && n(&placed["top"]) > 52.0
+            && n(&placed["top"]) < n(&placed["headBottom"]) - 1.0,
+        "set up: the section's head sticks below the turn bar, and the control sits under it, \
+         below the transcript's 52px padding: {placed}"
+    );
+    assert_eq!(
+        eval(tab, &focus_before).as_bool(),
+        Some(true),
+        "the call's head takes focus again, without a scroll"
+    );
+    tab.press_key("Tab").expect("Tab");
+    until(
+        tab,
+        &format!(
+            "(function(){{ var v = JSON.parse({read}); return v.active && v.top >= v.headBottom - 0.5 && v.bottom <= v.height + 0.5; }})()"
+        ),
+        "Tab to bring the control it reaches out from under the stuck head",
+        Duration::from_secs(5),
+        read,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_tab_brings_a_control_out_from_under_a_stuck_group_head() {
+    let _serial = serial();
+    let fx = failed_calls_fixture("scenario-failed-calls-tab-app");
+    let page = open(Surface::AppShell, &fx, 3477);
+    scenario_shell_tab_brings_a_control_out_from_under_a_stuck_group_head(&page.tab);
 }
 
 /// A short session whose one turn makes three edits, each in a section of its own (a line of the
