@@ -2141,8 +2141,7 @@ fn scenario_a_search_step_that_writes_nothing_at_a_live_end(
 
 #[test]
 #[ignore = "needs a local Chrome"]
-fn classic_page_a_search_step_to_a_hit_in_view_stays_through_the_tail_s_late_event_known_red_s1087()
-{
+fn classic_page_a_search_step_to_a_hit_in_view_stays_through_the_tail_s_late_event() {
     let _serial = serial();
     let fx = live_search_fixture("scenario-search-step-unheard-classic");
     let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
@@ -2155,8 +2154,7 @@ fn classic_page_a_search_step_to_a_hit_in_view_stays_through_the_tail_s_late_eve
 
 #[test]
 #[ignore = "needs a local Chrome"]
-fn classic_page_a_search_step_to_a_hit_under_the_keyboard_stays_through_the_tail_s_late_event_known_red_s1087(
-) {
+fn classic_page_a_search_step_to_a_hit_under_the_keyboard_stays_through_the_tail_s_late_event() {
     let _serial = serial();
     let fx = live_search_fixture("scenario-search-step-unheard-keyboard-classic");
     let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");

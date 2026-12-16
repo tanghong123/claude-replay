@@ -3973,6 +3973,13 @@
     // the follow classifier reads the jump's scroll as the user moving. Without this,
     // a step from a PINNED live view is displacement, healed by an instant snap back
     // to the tail — a search that "finds 14 hits you can never see".
+    // The stamp forgets the engine's writes, as the reader's input does, and a step can then write
+    // nothing: a hit already in comfortable view runs no command, and one revealed where the page's
+    // end holds the view still (under a phone's keyboard, #s767) writes nothing either. The engine's
+    // latest write that no scroll event has reported yet is read first and kept after the landing,
+    // as `command()` keeps it for a stamp it is given (#s1081): its late event, at the true end and
+    // made before this stamp, was read as the reader's and took back the pin the step drops (#s1087).
+    var unheard = vw.unheardWrite();
     vw.markIntent();
     // Continuing the SEQUENCE only makes sense while the reader is still at the current
     // hit. If they moved — scrolled away, clicked a turn, jumped through the sidebar — the
@@ -4083,6 +4090,8 @@
       goTo(el, true, !!had, "drop", band); // mark-less hit record: land on it, never skip it
     }
     if (m) keyboardDownIfHidden(m, band); // #s996, #s1001: the landing has been written
+    // Kept only where the step wrote nothing and the offset is still at that write (#s1087, above).
+    if (unheard) vw.keepUnheardWrite(unheard);
     // Settle the pin SYNCHRONOUSLY, position deciding — the async classifiers race:
     // the jump's own materialization changes heights, and the engine's height observers
     // consult only `following`, not intent. If one wins the race against the scroll event,
