@@ -752,6 +752,14 @@ pub trait TranscriptAdapter: Sync {
     /// this crate deliberately leaves open ([`Agent`] is an interned id, not
     /// an enum).
     ///
+    /// What a root may be is the adapter's to say, and so is how its answer may differ from the
+    /// default store's. Antigravity takes a `brain` folder, a home holding one, or a folder
+    /// holding several homes up to three levels down. It differs in two ways: a root can hold
+    /// several copies of one session, and it lists each copy it finds, one id once per home,
+    /// where the default store keeps the newest (a caller that counts sessions dedupes by id);
+    /// and it follows a link to a home or a `brain` only when that link is the root itself,
+    /// where the default store reads a home's linked `brain`.
+    ///
     /// `None` means this adapter has no rooted enumeration, which a caller can report as "that
     /// agent does not support extra roots". It deliberately does NOT fall back to the default
     /// store: answering with the process's own transcripts would look like success while quietly
@@ -774,6 +782,24 @@ pub trait TranscriptAdapter: Sync {
     /// those burned.
     fn store_subagent_transcripts(&self) -> Vec<(std::path::PathBuf, String, String)> {
         Vec::new()
+    }
+
+    /// The same sub-agent enumeration as
+    /// [`store_subagent_transcripts`](Self::store_subagent_transcripts), rooted at an explicit
+    /// store directory instead of this process's own — the sub-agent complement of
+    /// [`store_transcripts_in`](Self::store_transcripts_in). It takes the same roots, and like it
+    /// may list one id once per copy found; call it right after `store_transcripts_in` on the
+    /// same root, with no other rooted call on that store between them, and the two partition
+    /// every transcript there exactly once between them.
+    ///
+    /// `None` means this adapter has no rooted sub-agent enumeration. As with
+    /// [`store_transcripts_in`](Self::store_transcripts_in), this never falls back to the
+    /// process's default store.
+    fn store_subagent_transcripts_in(
+        &self,
+        _root: &std::path::Path,
+    ) -> Option<Vec<(std::path::PathBuf, String, String)>> {
+        None
     }
 
     /// Whether this agent's sessions are ANCHORED to a workspace — a repo or working
