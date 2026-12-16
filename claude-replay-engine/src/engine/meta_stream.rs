@@ -665,7 +665,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v141: #s1079 — the fold counts the descriptions cut at 8 KB that it took from `taskq` records
 /// (`TaskList::cut_heard`), which a kept journal read is set against. A v140 fold counts none, so
 /// its kept read stands until it expires.
-pub const FOLD_VERSION: u16 = 141;
+///
+/// v142: #s1068 — the fold keeps when the transcript last heard of each `taskq` task
+/// (`TaskList::heard`, from `TaskOp::TaskqSeen`: a heard record's own time, or a state verb's
+/// call line), which a shared queue's row sets against the queue's `updated_at` before it takes
+/// the queue's status. A v141 fold keeps no such time, so its shared rows never take one.
+pub const FOLD_VERSION: u16 = 142;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

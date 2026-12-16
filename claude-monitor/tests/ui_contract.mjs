@@ -30,7 +30,7 @@ import { agentRecordTargets, currentTurnIndex, failedCalls, failureTally, peerHu
 import { Viewport, revealNavigationContext } from "../../claude-monitor/src/codex-ui/viewport.js";
 import { PREVIEW_CSP, sandboxDocument } from "../../claude-monitor/src/codex-ui/sandbox.js";
 import { families, familyKey, groupSessions, groupVisible, hideAction, ignoreQuery, rowVisible, visibleTree } from "../../claude-replay-html/src/html/shared/session-visibility.js";
-import { SCANNING_TEXT, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, scanCountText, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, CALM_SECS, DATE_GROUPS, arrangeSessions, dateGroup, familyHolds, flatFamilies, isDefaultView, nestSideSessions, paneLookup, rowLookup, sectionView, viewSection } from "../src/codex-ui/session-list.js";
 import { BLOCKED_SUMMARY, BUCKETS, FILTER_BUCKETS, FILTER_LABELS, RECENT_SECS, REASONS, REASON_BUCKETS, denoteState, displayState, needsPerson, sessionBucket, sessionFilterBuckets } from "../../claude-replay-html/src/html/shared/state-labels.js";
 import { composeBlock, composeCapability, consentQuery, grantOutcome, runRevoke, runSend, sendOutcome, sendQuery } from "../../claude-replay-html/src/html/shared/control-protocol.js";
 import { cursorText, freshCursor, parseRecords, pullQuery, recordsQuery, reducePull } from "../../claude-replay-html/src/html/shared/record-stream.js";
@@ -3980,6 +3980,91 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       vw.onScroll({ timeStamp: performance.now() + 200 });
       assert.equal(vw.following, false, "an event stamped past ECHO_MS of the latest write is the reader's (#s524)");
     }
+    // #s1081: a command the page stamps (`intent`) that writes nothing keeps the write no event has
+    // reported, so that event is the engine's own. An app shell opened following at a link placed the
+    // tail (3890) and landed the link in the same task, already there; the tail's event, read as the
+    // reader's at the true end, took back the pin the link had dropped. Each order on the engine itself,
+    // for both pages.
+    {
+      const pos = { source: "anchor", key: "u9", index: 9, top: 83, commanded: true };
+      const command = (top, gap, fields) => following(top, gap, Object.assign({
+        count: 12, pendingTail: false, record: () => {}, endTop: () => 3890,
+        transact(cause, options) { options.after({}); return true; },
+      }, fields));
+      const tail = () => ({ wrote: 3890, recentWrites: [{ top: 3890, at: performance.now() - 5 }], topSeen: 0 });
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.following, false, "setup: the link's jump drops the pin (#s1075)");
+        assert.equal(vw.wrote, 3890, "a stamped command that wrote nothing keeps the tail write no event reported (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, false, "…so that write's event at the true end is the engine's own and takes no pin (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        vw.markIntent(performance.now());
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "the reader's input after it makes the next event theirs, at the true end taking the pin (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), { latestHeard: true }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a write whose event was heard is forgotten as before: no event is coming (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's, as before (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          transact(cause, options) { top.at = 3700; gap.at = 190; this.wrote = 3700; this.recentWrites = [{ top: 3700, at: performance.now() }]; this.latestHeard = false; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.deepEqual([vw.wrote, vw.recentWrites.map(write => write.top)], [3700, [3700]], "a command that wrote keeps only its own write: the stamp forgot the tail's (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          transact(cause, options) { top.at = 3850; gap.at = 40; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "an offset no longer at the tail write keeps nothing (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { pin: "drop" });
+        assert.equal(vw.wrote, 3890, "a command with no stamp forgets nothing, as before (#s1081)");
+      }
+      {
+        // A smooth reveal arrives at the end after an instant write no event reported: the arrival's
+        // event reported the offset, so a stamped command there keeps nothing.
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, { wrote: { from: 3700, to: 3890, last: 3800 }, recentWrites: [], latestHeard: false, topSeen: 3800, following: false });
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.wrote, 3890, "setup: the smooth write arrived (#s1081)");
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a smooth write whose arrival was heard is forgotten: no event is coming (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's (#s1081)");
+      }
+      {
+        // The box came back from hidden and the command's transaction is the first since: it forgets
+        // the writes (`transact`, the hide's move is over) and clears the flag before `after` runs.
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          wasHidden: true,
+          transact(cause, options) { this.forgetWrites(); this.unheard = null; this.wasHidden = false; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a stamped command whose transaction is the box's return keeps no write from before the hide (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's (#s1081)");
+      }
+    }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new
     // one: moves up, but not the reader's, so the view keeps following as main's hold did (the
@@ -5442,7 +5527,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.forgetWrites\(\);\n\s*\/\/[^\n]*\n\s*this\.releaseHold\(\);\n\s*const at = event/, "…released by the reader's own scroll");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*this\.releaseHold\(\);\n\s*\}/, "…and by any input");
   // Intent is the page's, never invented; the follow decision once, at the destination.
-  assert.match(engine, /command\(cause, position, options = \{\}\) \{\n\s*if \(!this\.count \|\| !position\) return false;\n\s*if \(options\.intent\) this\.markIntent\(\);/, "a commanded move stamps intent only when the page says so (v1.254.0)");
+  assert.match(engine, /command\(cause, position, options = \{\}\) \{\n\s*if \(!this\.count \|\| !position\) return false;\n(?:\s*\/\/.*\n)*\s*const unheard = options\.intent \? this\.unheardWrite\(\) : null;\n\s*if \(options\.intent\) this\.markIntent\(\);/, "a commanded move stamps intent only when the page says so (v1.254.0), keeping a write no event reported for a command that writes nothing (#s1081)");
   assert.match(engine, /const following = options\.pin === "drop" \? false : wasFollowing && options\.pin !== "acquire" \? gap <= this\.slacks\.hold : gap <= this\.slacks\.acquire;\n\s*if \(following !== this\.following\) this\.following = following;\n\s*if \(following !== wasFollowing\) this\.followChanged\(\);/, "…keeps the pin within the hold slack, acquires it at the true end, drops it wherever a search step lands (#s762), and announces a change once");
   assert.match(engine, /holdThrough\(mutate\) \{\n\s*return this\.transact\("hold", \{ mutate, measure: true \}\);/, "a fold hold is a transaction on the reader's own position — not on the head (a head above the viewport holds nothing, #176) and not a landing");
   assert.match(engine, /scrollTo\(y, options = \{\}\) \{\n\s*if \(!this\.count\) return false;\n\s*return this\.command\("move", this\.modelAt\(Math\.max\(0, y\)\), options\);/, "an offset move is a model position — never held");
@@ -7707,9 +7792,39 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   // reveal below the section's head, which would take it back at the true end. Kept within 80px of
   // the end, the next measure took the view back to the end, the call under its section's head.
   assert.match(landing, /revealElement\(row, \{ top: viewport\.groupLanding\(unitAt\(index\), index, "failure"\) \?\? viewport\.landing, pin: "drop" \}\);/, "the reveal below the section's head drops the follow pin too");
-  // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space.
+  // (5) A count drawn as a span inside a button is in the Tab order and takes Enter and Space, and
+  // no other listener on the document hears the key (#s1067: the Turns pane's `readerMoves` took
+  // Space for a scroll and stopped following).
   assert.match(badge, /<span class="failcount" role="button" tabindex="0" data-fail-jump=/, "the run's count takes focus");
   assert.match(view, /<span class="outline-fail" role="button" tabindex="0" data-fail-jump=/, "the turn's mark takes focus");
-  assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys");
+  assert.match(view, /const count = event\.target\?\.closest\?\.\('\[data-fail-jump\]\[role="button"\]'\);\n\s*if \(!count \|\| \(event\.key !== "Enter" && event\.key !== " "\) \|\| event\.isComposing\) return;\n\s*event\.preventDefault\(\);\n\s*event\.stopImmediatePropagation\(\);\n\s*count\.click\(\);\n\}, \{ capture: true, signal \}\);/, "Enter or Space presses it, before the page's keys and the document's other listeners");
   console.log("#s1054 failed call count cases passed");
+}
+
+// #s1059: the line at the session list's foot naming the agents the monitor read and found no
+// session for. An agent with no session has no head in the tree, which read as "not supported" to a
+// tester whose help listed it, so the list names each such agent, in Chinese for a browser whose
+// first language is Chinese and in English otherwise. It names no folder.
+{
+  assert.equal(noteLanguage(["zh-CN", "en"]), "zh");
+  assert.equal(noteLanguage(["zh"]), "zh");
+  assert.equal(noteLanguage(["zh-Hant-TW"]), "zh");
+  assert.equal(noteLanguage(["en-US", "zh-CN"]), "en", "only the first language decides");
+  assert.equal(noteLanguage([]), "en");
+  assert.equal(noteLanguage(["zhx"]), "en");
+  const names = { antigravity: "Antigravity", codex: "Codex", qoder: "Qoder" };
+  const nameOf = id => names[id];
+  const ids = ["antigravity", "codex", "qoder"];
+  assert.equal(emptyAgentsLine(undefined), "", "no line while every agent read has a session");
+  assert.equal(emptyAgentsLine([]), "");
+  assert.equal(emptyAgentsLine(ids, "en", nameOf), "No sessions found for Antigravity, Codex and Qoder");
+  assert.equal(emptyAgentsLine(ids.slice(0, 1), "en", nameOf), "No sessions found for Antigravity");
+  assert.equal(emptyAgentsLine(ids.slice(0, 2), "en", nameOf), "No sessions found for Antigravity and Codex");
+  assert.equal(emptyAgentsLine(ids, "zh", nameOf), "未找到 Antigravity、Codex、Qoder 的会话");
+  assert.equal(emptyAgentsLine(ids.slice(0, 1), "zh", nameOf), "未找到 Antigravity 的会话");
+  // An unknown language speaks English, an id with no name stands for itself, and anything that is
+  // not an id is passed over.
+  assert.equal(emptyAgentsLine(["qoder"], "fr"), "No sessions found for qoder");
+  assert.equal(emptyAgentsLine([{ agent: "codex" }, "", null, "qoder"], "en", nameOf), "No sessions found for Qoder");
+  console.log("#s1059 empty agents line cases passed");
 }

@@ -149,3 +149,24 @@ turn that finishes in the pane herdr has focused reads `idle` at once, whether o
 looking, so `idle` there is not seen until the focus moves away (`HerdrPane::focused`).
 Measured on denali on 2026-12-12: 8 panes read `done` and 4 `idle` after a completion. herdr's own
 TUI keeps its Done badge per client, so its badge and the CLI's answer can differ.
+
+**An agent read with no session is named at the list's foot** (#s1059): an agent with nothing
+listed has no group in the tree, which reads the same as an agent the monitor does not read, and a
+tester whose help listed Antigravity took its absence as "not supported". Each scan records the
+agents whose stores listed nothing (`State::empty_agents` in `index.rs`; a folder that is there but
+holds nothing this version reads counts as none, and a host that chose its stores names only the
+agents it chose), `/api/sessions` carries their ids as `emptyAgents` when there are any, and the
+tree ends with one plain line, "No sessions found for Antigravity" (`emptyAgentsLine` in
+`session-list.js`). It names no folder and opens nothing, and it says only that this scan found
+none: sessions the agent does keep may be in another folder (the README's table names each agent's
+setting) or in a form this version does not read. The kit's merged source (`merged-source.js`),
+which shows several machines in one list, rebuilds the reply without `emptyAgents`, so a list of
+several machines draws no such line rather than one that would have to say which machine read
+nothing. Only that line follows the browser's
+language: Chinese ("未找到 Antigravity 的会话") when its first language is Chinese
+(`noteLanguage`), English otherwise; the rest of the page is English. It stays through the tree's
+rewrites (`the_session_list_says_which_agents_it_read_without_a_session` and
+`a_phone_in_chinese_says_which_agents_have_no_session_in_chinese` in `browser_follow.rs`, ports
+3491–3492; `the_index_names_each_agent_it_read_without_a_session` in `index.rs`). `agent-replay
+--agent` and `agent-monitor --agents` name all six agents, held to the adapter registry by
+`tests/agent_help.rs` and `the_help_names_every_agent_the_monitor_reads`.

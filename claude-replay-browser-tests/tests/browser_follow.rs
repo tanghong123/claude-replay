@@ -41082,3 +41082,122 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place
          last characters in sight:\n{record}"
     );
 }
+
+/// #s1059: an agent the monitor reads and finds no session for has no group in the
+/// tree, which a tester read as "not supported" while the help listed it. The list's foot now names
+/// each such agent in one plain line, with nothing to open and no folder named, in Chinese for a
+/// browser whose first language is Chinese and in English otherwise; it stays through the tree's
+/// rewrites. Here Claude Code has a session and Antigravity's brain holds one conversation folder
+/// with no transcript this version reads. Ports 3491–3492.
+fn empty_agents_world(port: u16, case: &str, phone: bool, chinese: bool) {
+    let _serial = serial();
+    let base = base(case);
+    let stores = Stores::new(&base);
+    let first = "cccccccc-0000-4000-8000-000000105901";
+    stores.claude_session(first, &harness::long_session(2, harness::Shape::default()));
+    let brain = stores.root.join("antigravity").join("brain");
+    std::fs::create_dir_all(brain.join("conversation-1")).unwrap();
+    let monitor = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (_browser, tab) = harness::chrome_tab();
+    if chinese {
+        use headless_chrome::protocol::cdp::Page;
+        tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+            source: "Object.defineProperty(navigator, 'languages', { get: function () { return ['zh-CN', 'zh']; } }); Object.defineProperty(navigator, 'language', { get: function () { return 'zh-CN'; } });".to_string(),
+            world_name: None,
+            include_command_line_api: None,
+            run_immediately: None,
+        })
+        .unwrap();
+    }
+    if phone {
+        harness::phone(&tab, 390, 844);
+    }
+    monitor.pair(&tab);
+    let url = format!("http://127.0.0.1:{port}/");
+    harness::show_every_session(&tab, &url);
+    harness::until(
+        &tab,
+        "!!document.getElementById('emptyAgents') && document.getElementById('emptyAgents').textContent.indexOf('Antigravity') >= 0 && document.querySelectorAll('.tree-row.session').length === 1",
+        "the list to show its session and the line on agents with none",
+        Duration::from_secs(30),
+        "document.getElementById('tree') && document.getElementById('tree').innerText.slice(0, 300)",
+    );
+    // On a phone the list is the drawer, shut at first: the reader opens it with its handle.
+    if phone {
+        harness::click_when_settled(&tab, "#drawerHandle", "the drawer's handle");
+        harness::until(
+            &tab,
+            "!document.getElementById('app').classList.contains('mobile-detail')",
+            "the drawer to open",
+            Duration::from_secs(10),
+            "document.getElementById('app').className",
+        );
+    }
+    tab.evaluate(
+        "document.getElementById('emptyAgents').scrollIntoView({ block: 'center' })",
+        false,
+    )
+    .unwrap();
+    let line = "(function(){ var d = document.getElementById('emptyAgents'), r = d.getBoundingClientRect(); var hit = document.elementFromPoint(Math.round(r.left + Math.min(r.width / 2, 60)), Math.round(r.top + r.height / 2)); return { tag: d.tagName, text: d.textContent, children: d.children.length, controls: d.querySelectorAll('details, summary, button, a, input, [tabindex]').length, shown: !!hit && d.contains(hit), inside: r.right <= document.getElementById('tree').getBoundingClientRect().right + 0.5 }; })()";
+    let seen = harness::probe(&tab, line);
+    assert_eq!(seen["shown"], true, "the line is on screen: {seen}");
+    assert_eq!(seen["inside"], true, "it keeps inside the list: {seen}");
+    assert_eq!(
+        (
+            seen["tag"].as_str(),
+            seen["children"].as_i64(),
+            seen["controls"].as_i64()
+        ),
+        (Some("P"), Some(0), Some(0)),
+        "it is one plain line with nothing to open: {seen}"
+    );
+    let text = seen["text"].as_str().unwrap();
+    assert!(
+        text.contains("Antigravity") && !text.contains("Claude"),
+        "it names the agent with no session and not the one with a session: {seen}"
+    );
+    assert!(
+        !text.contains('/') && !text.contains("brain"),
+        "it names no folder: {seen}"
+    );
+    if chinese {
+        assert!(
+            text.starts_with("未找到 ") && text.ends_with(" 的会话"),
+            "the line speaks Chinese: {seen}"
+        );
+    } else {
+        assert!(
+            text.starts_with("No sessions found for "),
+            "the line speaks English: {seen}"
+        );
+    }
+    // A new session rewrites the tree; the line is still there, saying the same.
+    stores.claude_session(
+        "cccccccc-0000-4000-8000-000000105902",
+        &harness::long_session(2, harness::Shape::default()),
+    );
+    harness::until(
+        &tab,
+        "document.querySelectorAll('.tree-row.session').length === 2",
+        "the list to take the new session",
+        Duration::from_secs(30),
+        "document.getElementById('tree').innerText.slice(0, 300)",
+    );
+    let after = harness::probe(&tab, line);
+    assert_eq!(
+        after["text"], seen["text"],
+        "the line stays through the rewrite: {after}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn the_session_list_says_which_agents_it_read_without_a_session() {
+    empty_agents_world(3491, "empty-agents-desktop", false, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_in_chinese_says_which_agents_have_no_session_in_chinese() {
+    empty_agents_world(3492, "empty-agents-phone-zh", true, true);
+}

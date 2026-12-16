@@ -265,14 +265,20 @@ pub fn session_tasks(agent: Agent, path: &Path) -> Option<crate::engine::tasks::
 ///    whole text from them
 ///    ([`taskq::whole_text_from_journal`](crate::engine::taskq::whole_text_from_journal),
 ///    #s1058).
-/// 3. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
-///    `taskq` queue fills empty text only, and only where the subject agrees. It never adds a
-///    row: that queue belongs to the repository, not to this session.
+/// 3. [`tasks::status_from_shared`](crate::engine::tasks::status_from_shared) (#s1068) — a
+///    SHARED queue's row takes the status the queue's listing holds
+///    ([`taskq_journal::shared_tasks`](crate::taskq_journal::shared_tasks)), where the queue
+///    changed the task at or after the transcript last heard of it and the subjects agree. It
+///    never adds a row.
+/// 4. [`tasks::enrich_from_queue`](crate::engine::tasks::enrich_from_queue) — the REPO-scoped
+///    `taskq` queue fills empty text, and gives the status and the task's life, only where the
+///    subject agrees. It never adds a row: that queue belongs to the repository, not to this
+///    session.
 ///
-/// Steps 2 and 3 cost nothing when there is nothing to find: no journal is read unless a call
-/// lost its records or a row holds a description cut at 8 KB, and the queue is not even looked
-/// for unless some
-/// task is missing text a queue could supply, which is the usual case for a session that never
+/// Steps 2 to 4 cost nothing when there is nothing to find: no journal is read unless a call
+/// lost its records or a row holds a description cut at 8 KB, no listing unless a row is a
+/// shared queue's, and the repository's queue is not even looked for unless some task is
+/// missing text a queue could supply, which is the usual case for a session that never
 /// touched `taskq`.
 ///
 /// The repository is located from [`project_path`], so a moved or renamed checkout still
@@ -318,6 +324,14 @@ pub fn session_task_view_with(
                 crate::engine::taskq::recover_from_journal(&mut tasks, &records, &oplog.unheard);
             }
             crate::engine::taskq::whole_text_from_journal(&mut tasks, &records);
+        }
+    }
+    let shared = |t: &crate::engine::tasks::TaskItem| crate::engine::tasks::is_shared_id(&t.id);
+    if let Some(taskq) = taskq.filter(|_| tasks.items.iter().any(shared)) {
+        if let Some(queue) =
+            crate::taskq_journal::shared_tasks(taskq, project_path(path).as_deref())
+        {
+            crate::engine::tasks::status_from_shared(&mut tasks, &queue);
         }
     }
     let wants_text = tasks

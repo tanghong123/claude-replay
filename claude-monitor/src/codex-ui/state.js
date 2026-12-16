@@ -19,7 +19,7 @@ export const indexState = {
   // #s541: a merged source's machines, as its last answer said each answered (`{ machine, label,
   // state, since, error }`); empty for one monitor.
   machines: [],
-  collapsed: new Set(json("am-demo-collapsed", [])), ignoredCount: 0, showHidden: false,
+  collapsed: new Set(json("am-demo-collapsed", [])), ignoredCount: 0, emptyAgents: [], showHidden: false,
   // The session filter (#202): which of the three buckets — recent (active in the last 6 hours) /
   // blocked / idle — the tree shows. The owner's default is Active recently and Blocked (a new
   // key, so the earlier release's remembered set does not override it); remembered like the

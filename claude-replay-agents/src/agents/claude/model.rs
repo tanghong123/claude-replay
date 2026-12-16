@@ -21532,14 +21532,15 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Six, in this order: the command's draft, and what the call expects to hear back
+        // Seven, in this order: the command's draft, and what the call expects to hear back
         // (#s1053); the HUMAN output line, which stands the task up even when the record was
-        // piped away; the record doing the same from the other side; the resolve that lands the
-        // draft over both; and what the result held, which answers the expectation.
+        // piped away; when the record says the task was heard of (#s1068); the record doing the
+        // same as the human line from the other side; the resolve that lands the draft over
+        // both; and what the result held, which answers the expectation.
         assert_eq!(
             ops.len(),
-            6,
-            "draft + expect + human line + record stub + resolve + heard: {ops:#?}"
+            7,
+            "draft + expect + human line + seen + record stub + resolve + heard: {ops:#?}"
         );
         assert!(
             matches!(ops[0], TaskOp::Create { subject, .. } if subject == "Scaffold"),
@@ -21552,7 +21553,7 @@ mod tests {
             "{:#?}",
             ops[1]
         );
-        for k in [2, 3] {
+        for k in [2, 4] {
             assert!(
                 matches!(ops[k], TaskOp::Update { task_id, subject: Some(s), .. }
                     if task_id == "q1" && s == "Scaffold"),
@@ -21561,15 +21562,21 @@ mod tests {
             );
         }
         assert!(
-            matches!(ops[4], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
+            matches!(ops[3], TaskOp::TaskqSeen { task_id, at: Some(at) }
+                if task_id == "q1" && *at == 1_788_045_603.0),
             "{:#?}",
-            ops[4]
+            ops[3]
         );
         assert!(
-            matches!(ops[5], TaskOp::TaskqHeard { tool_use_id, tasks, .. }
-                if tool_use_id == "b1" && tasks == &["1"]),
+            matches!(ops[5], TaskOp::Resolve { id: Some(id), .. } if id == "q1"),
             "{:#?}",
             ops[5]
+        );
+        assert!(
+            matches!(ops[6], TaskOp::TaskqHeard { tool_use_id, tasks, .. }
+                if tool_use_id == "b1" && tasks == &["1"]),
+            "{:#?}",
+            ops[6]
         );
     }
 
