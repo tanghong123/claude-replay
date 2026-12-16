@@ -18243,7 +18243,8 @@ fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_fol
     // An Escape the page leaves unprevented repeats in this Chrome (#270): a listener ahead of every
     // page listener prevents each one, since the task card's own Escape stops the key before a
     // listener after the page's would hear it (none of the view's Escapes reads `defaultPrevented`).
-    harness::eval(&tab, "(function(){ window.__keys = 0; addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; window.__keys++; e.preventDefault(); }, true); return 'ok'; })()");
+    // ArrowDown too, for the same reason, where a key moves through the list.
+    harness::eval(&tab, "(function(){ window.__keys = 0; addEventListener('keydown', function (e) { if (e.key === 'ArrowDown') { e.preventDefault(); return; } if (e.key !== 'Escape') return; window.__keys++; e.preventDefault(); }, true); return 'ok'; })()");
     let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
     let away = transcript_point(&tab);
     tab.move_mouse_to_point(away)
@@ -18355,6 +18356,33 @@ fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_fol
         serde_json::json!({ "focus": true, "ring": false }),
         "Escape after a mouse opened it gives the focus back to Turns without a ring"
     );
+
+    // Opened by a mouse again, a turn clicked, then a key moving through its rows: the reader is on
+    // the keyboard now, and Escape gives the focus back with a ring.
+    tab.click_point(point_of(&tab, turns))
+        .expect("a real click on Turns");
+    until_column_overlay(
+        &tab,
+        "turns",
+        "s.open && s.pane === 'Turns'",
+        "Turns open again",
+    );
+    let (_, row) = overlay_turn_row(&tab);
+    tab.click_point(row).expect("a real click on a turn");
+    std::thread::sleep(Duration::from_millis(300));
+    tab.press_key("ArrowDown").expect("ArrowDown");
+    std::thread::sleep(Duration::from_millis(100));
+    tab.press_key("Escape").expect("Escape");
+    until_column_overlay(&tab, "", "!s.open", "Escape to fold the overlay again");
+    let ring = harness::probe(
+        &tab,
+        &format!("(function(){{ var g = document.querySelector({turns:?}); return {{ focus: document.activeElement === g, ring: g.matches(':focus-visible') }}; }})()"),
+    );
+    assert_eq!(
+        ring,
+        serde_json::json!({ "focus": true, "ring": true }),
+        "Escape after a key moved through the overlay gives the focus back to Turns with a ring"
+    );
 }
 
 /// A finger's tap at `(x, y)` as WebKit gives one on an iPad: the touch (pointer events of type
@@ -18455,7 +18483,9 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     // its next pull only after the reply it read is applied (record-store.js, its `finally`), and
     // with the reply let in at once that comes about a second into the press's five.
     let (turn, row) = overlay_turn_row(&tab);
-    harness::eval(&tab, "(function(){ window.__held = []; window.__pullsAfter = 0; var real = window.fetch; window.fetch = function (what) { if (window.__let && /\\/pull\\?.*000000001091/.test(String(what && what.url || what))) window.__pullsAfter++; return real.apply(this, arguments).then(function (r) { return r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') < 0 || window.__let) return r; return new Promise(function (go) { window.__held.push({ r: r, go: go }); }); }); }); }; window.__letIn = function () { window.__let = true; window.__held.forEach(function (h) { h.go(h.r); }); return window.__held.length; }; return 1; })()");
+    // Only the poll's own replies (this session's `/pull?` and `/records?`) are held, so no other
+    // reply carrying the prompt can stand in for the turn's.
+    harness::eval(&tab, "(function(){ window.__held = []; window.__pullsAfter = 0; var real = window.fetch; window.fetch = function (what) { var url = String(what && what.url || what), poll = /\\/(pull|records)\\?.*000000001091/.test(url); if (window.__let && /\\/pull\\?.*000000001091/.test(url)) window.__pullsAfter++; return real.apply(this, arguments).then(function (r) { if (!poll || window.__let) return r; return r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') < 0 || window.__let) return r; return new Promise(function (go) { window.__held.push({ r: r, go: go }); }); }); }); }; window.__letIn = function () { window.__let = true; window.__held.forEach(function (h) { h.go(h.r); }); return window.__held.length; }; return 1; })()");
     append(&src, &user("asked under the finger", 50));
     harness::until(
         &tab,
@@ -18674,8 +18704,9 @@ fn a_change_of_arrangement_leaves_no_task_card_of_the_column_overlay() {
 /// With the overlay open by a tap, such a tap whose click lands on the open glyph folds it, as a tap
 /// on the glyph does; one whose click lands on the other glyph swaps the overlay to that pane, as a
 /// tap there does (and as the pill's does); one whose click stays on the strip folds it, as a tap
-/// outside does. Chrome sends a tap's press and click to the same element, so the case sends them
-/// where WebKit does, as #s750's case.
+/// outside does; one whose click lands on a row of the overlay acts on that row and keeps it open,
+/// as a tap on the row does. Chrome sends a tap's press and click to the same element, so the case
+/// sends them where WebKit does, as #s750's case.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_tap_beside_a_column_glyph_folds_or_swaps_its_overlay_as_on_the_glyph() {
@@ -18728,6 +18759,30 @@ fn a_tap_beside_a_column_glyph_folds_or_swaps_its_overlay_as_on_the_glyph() {
     assert!(
         shut["open"] == false && shut["expanded"]["tasks"] == "false",
         "a tap on the strip whose click stays there folds the overlay: {shut}"
+    );
+
+    // A tap on the strip whose click WebKit puts on a row of the overlay, 8px away: a tap on that
+    // row, which acts there, and the overlay stays.
+    open_turns("a tap on Turns to open it a third time");
+    let (turn, row) = overlay_turn_row(&tab);
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var rail = document.getElementById('outlineRail'), to = document.elementFromPoint({}, {}); var o = {{ bubbles: true, cancelable: true, composed: true, clientX: {bx}, clientY: {by}, pointerId: 9, pointerType: 'touch', isPrimary: true }}; rail.dispatchEvent(new PointerEvent('pointerdown', o)); rail.dispatchEvent(new PointerEvent('pointerup', o)); to.dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, composed: true, detail: 1, clientX: {bx}, clientY: {by} }})); return 'ok'; }})()", row.x, row.y),
+    );
+    harness::until(
+        &tab,
+        &format!(
+            "(function(){{ var s = document.querySelector('.transcript'), top = s.getBoundingClientRect().top; var els = document.querySelectorAll('.virtual-window [data-turn]'); for (var e of els) {{ if (e.getBoundingClientRect().top >= top - 24) return Number(e.dataset.turn) === {turn}; }} return false; }})()"
+        ),
+        &format!("the row's click to take the transcript to turn {turn}"),
+        Duration::from_secs(5),
+        "document.querySelector('.transcript').scrollTop",
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let kept = column_overlay(&tab, "turns");
+    assert!(
+        kept["open"] == true && kept["pane"] == "Turns",
+        "a tap on the strip whose click lands on a row of the overlay acts there and keeps it open: {kept}"
     );
 }
 
