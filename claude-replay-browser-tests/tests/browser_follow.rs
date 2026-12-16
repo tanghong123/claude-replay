@@ -18425,30 +18425,35 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
         "the tap's click to open Turns beside the strip",
     );
 
-    // While the finger is on a turn, the session grows by a turn and the page hears it (its reply
-    // carrying the new prompt, seen at `fetch`): the Turns list would gain a row, and it must wait for
-    // the click.
+    // While the finger is on a turn, the session grows by a turn and the page hears it: the Turns list
+    // would gain a row, and it must wait for the click. The press gives up on its own 5 s after it
+    // began (`navRelease`), so the turn must reach the page inside that, however slow the box: its
+    // reply (the one carrying the new prompt, seen at `fetch`) is held at the page's door until the
+    // finger is down, and let in then. However long the server takes to answer with it, the case
+    // waits rather than fails.
     let (turn, row) = overlay_turn_row(&tab);
-    harness::eval(&tab, "(function(){ window.__grown = 0; var real = window.fetch; window.fetch = function () { return real.apply(this, arguments).then(function (r) { r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') >= 0) window.__grown++; }); return r; }); }; return 1; })()");
-    let pressed = std::cell::Cell::new(None);
+    harness::eval(&tab, "(function(){ window.__held = []; var real = window.fetch; window.fetch = function () { return real.apply(this, arguments).then(function (r) { return r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') < 0 || window.__let) return r; return new Promise(function (go) { window.__held.push({ r: r, go: go }); }); }); }); }; window.__letIn = function () { window.__let = true; window.__held.forEach(function (h) { h.go(h.r); }); return window.__held.length; }; return 1; })()");
+    append(&src, &user("asked under the finger", 50));
+    harness::until(
+        &tab,
+        "window.__held.length > 0",
+        "the new turn's reply at the page's door",
+        Duration::from_secs(60),
+        "window.__held.length",
+    );
     let grow = || {
-        pressed.set(Some(Instant::now()));
-        append(&src, &user("asked under the finger", 50));
+        harness::eval(&tab, "window.__letIn()");
+        // Read by the page: its body taken, and a frame or two for what it starts.
         harness::until(
             &tab,
-            "window.__grown > 0",
-            "the new turn at the page while the finger is down",
-            Duration::from_secs(10),
-            "window.__grown",
+            "window.__held.some(function (h) { return h.r.bodyUsed; })",
+            "the page to read the new turn's reply while the finger is down",
+            Duration::from_secs(4),
+            "window.__held.map(function (h) { return h.r.bodyUsed; }).join()",
         );
+        harness::eval(&tab, "new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () { done(1); }, 200); }); }); })");
     };
     let tap = column_overlay_tap(&tab, row.x, row.y, &grow);
-    // The press gives up on its own 5 s after it began (`navRelease`), 300ms before the session grew.
-    let held = pressed.get().map(|at| at.elapsed());
-    assert!(
-        held.is_some_and(|d| d < Duration::from_millis(4300)),
-        "the new turn came too late for the press to still hold the panes (a slow box): {held:?}"
-    );
     assert_eq!(
         tap["writes"], 0,
         "nothing in the overlay or the strip is written under the finger, the session growing: {tap}"
@@ -18495,6 +18500,207 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     let away = transcript_point(&tab);
     column_overlay_tap(&tab, away.x, away.y, &|| {});
     until_column_overlay(&tab, "", "!s.open && s.folded", "a tap outside to fold it");
+}
+
+/// The column's shell on a touch screen (an iPad held sideways, at a desktop's width), the outline
+/// still in its glyphs' column.
+fn column_overlay_touch_shell(
+    name: &str,
+    port: u16,
+) -> (
+    Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+) {
+    let (monitor, browser, tab, _src) = column_overlay_shell(name, port);
+    harness::touch_screen(&tab, true);
+    harness::until(
+        &tab,
+        &format!("matchMedia('(hover: none)').matches && document.getElementById('sessionView').classList.contains('pl-outline-glyphs') && {VIEW_CAUGHT_UP}"),
+        "a touch screen, the outline still in its glyphs' column",
+        Duration::from_secs(10),
+        "document.getElementById('sessionView').className",
+    );
+    (monitor, browser, tab)
+}
+
+/// The overlay and a task's card: whether each is shown.
+const OVERLAY_AND_CARD: &str = "({ overlay: !document.getElementById('phonePaneMenu').hidden, card: !document.getElementById('taskPopover').hidden })";
+
+/// Opens Tasks in the column's overlay with a real click, then a task's card from its first row.
+fn open_a_card_from_the_column_overlay(tab: &headless_chrome::Tab) {
+    let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
+    tab.move_mouse_to_point(transcript_point(tab))
+        .expect("the pointer on the transcript");
+    tab.click_point(point_of(tab, tasks))
+        .expect("a real click on Tasks");
+    until_column_overlay(tab, "tasks", "s.open && s.pane === 'Tasks'", "Tasks open");
+    tab.click_point(point_of(tab, "#phonePaneMenu [data-task-open]"))
+        .expect("a real click on a task");
+    harness::until(
+        tab,
+        &format!("(function(){{ var s = {OVERLAY_AND_CARD}; return s.overlay && s.card; }})()"),
+        "the task's card open over the overlay",
+        Duration::from_secs(5),
+        &format!("JSON.stringify({OVERLAY_AND_CARD})"),
+    );
+}
+
+/// #s1091, the card is part of the overlay's area and closes with it. On a touch screen a tap
+/// outside, with a task's card open over the overlay, folds both in ONE tap: off the phone no dim
+/// catches it, so a first tap that closed only the card landed on the transcript and left the
+/// overlay for a second.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_tap_outside_the_column_overlay_folds_it_and_its_task_card_in_one_tap() {
+    let _serial = serial();
+    let (_monitor, _browser, tab) = column_overlay_touch_shell("column-overlay-card-tap", 9477);
+    let tasks = point_of(&tab, "#outlineRail [data-nav-card-open=\"tasks\"]");
+    column_overlay_tap(&tab, tasks.x, tasks.y, &|| {});
+    until_column_overlay(
+        &tab,
+        "tasks",
+        "s.open && s.pane === 'Tasks'",
+        "a tap on Tasks to open it",
+    );
+    let task = point_of(&tab, "#phonePaneMenu [data-task-open]");
+    column_overlay_tap(&tab, task.x, task.y, &|| {});
+    harness::until(
+        &tab,
+        &format!("(function(){{ var s = {OVERLAY_AND_CARD}; return s.overlay && s.card; }})()"),
+        "a tap on a task to open its card over the overlay",
+        Duration::from_secs(5),
+        &format!("JSON.stringify({OVERLAY_AND_CARD})"),
+    );
+    // The case's premise: the point tapped is the transcript's, clear of the card and the overlay.
+    let away = transcript_point(&tab);
+    let clear = harness::eval(
+        &tab,
+        &format!("(function(){{ var e = document.elementFromPoint({}, {}); return !!e && !!e.closest('#transcript') && !document.getElementById('taskPopover').contains(e); }})()", away.x, away.y),
+    );
+    assert_eq!(clear, true, "the tap outside lands on the transcript");
+    column_overlay_tap(&tab, away.x, away.y, &|| {});
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        harness::probe(&tab, OVERLAY_AND_CARD),
+        serde_json::json!({ "overlay": false, "card": false }),
+        "one tap outside folds the overlay and its task's card together"
+    );
+}
+
+/// #s1091, the card closes with the overlay however it closes: the pointer resting on another
+/// glyph swaps the overlay to that pane at once, and the card of a task in the list that went
+/// goes with it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_hover_swap_in_the_column_overlay_leaves_no_task_card() {
+    let _serial = serial();
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-card-swap", 9478);
+    open_a_card_from_the_column_overlay(&tab);
+    tab.move_mouse_to_point(point_of(
+        &tab,
+        "#outlineRail [data-nav-card-open=\"turns\"]",
+    ))
+    .expect("the pointer onto Turns");
+    until_column_overlay(
+        &tab,
+        "turns",
+        "s.open && s.pane === 'Turns'",
+        "the pointer on Turns to swap the overlay to it",
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        harness::probe(&tab, OVERLAY_AND_CARD),
+        serde_json::json!({ "overlay": true, "card": false }),
+        "the swap to Turns leaves no task's card over it"
+    );
+}
+
+/// #s1091, the card closes with the overlay however it closes: a window too narrow for the column
+/// closes the overlay (`a_change_of_arrangement_closes_the_column_overlay`), and a task's card it
+/// opened with it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_change_of_arrangement_leaves_no_task_card_of_the_column_overlay() {
+    let _serial = serial();
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-card-arrange", 9479);
+    open_a_card_from_the_column_overlay(&tab);
+    harness::resize(&tab, 520.0, 900.0);
+    harness::until(
+        &tab,
+        &format!("innerWidth === 520 && document.getElementById('sessionView').classList.contains('pl-outline-bar') && {VIEW_CAUGHT_UP}"),
+        "the glyphs in the top bar",
+        Duration::from_secs(10),
+        "document.getElementById('sessionView').className",
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        harness::probe(&tab, OVERLAY_AND_CARD),
+        serde_json::json!({ "overlay": false, "card": false }),
+        "the bar's arrangement closes the overlay and its task's card"
+    );
+}
+
+/// #s1091, #s750's pill again: a finger a pixel or two off a glyph presses the STRIP (its padding,
+/// or the gap between two glyphs), and WebKit then moves the tap's click onto the nearest glyph.
+/// With the overlay open by a tap, such a tap whose click lands on the open glyph folds it, as a tap
+/// on the glyph does; one whose click lands on the other glyph swaps the overlay to that pane, as a
+/// tap there does (and as the pill's does); one whose click stays on the strip folds it, as a tap
+/// outside does. Chrome sends a tap's press and click to the same element, so the case sends them
+/// where WebKit does, as #s750's case.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_tap_beside_a_column_glyph_folds_or_swaps_its_overlay_as_on_the_glyph() {
+    let _serial = serial();
+    let (_monitor, _browser, tab) = column_overlay_touch_shell("column-overlay-beside", 9480);
+    let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
+    // A point of the strip's own box beside Turns: the gap below it, or its padding to the left.
+    let beside = harness::probe(
+        &tab,
+        "(function(){ var rail = document.getElementById('outlineRail'), g = rail.querySelector('[data-nav-card-open=\"turns\"]').getBoundingClientRect(), r = rail.getBoundingClientRect(); var tries = [[g.left + g.width / 2, g.bottom + 1], [g.left + g.width / 2, g.bottom + 0.5], [r.left + 1.5, g.top + g.height / 2], [g.left + g.width / 2, g.top - 1]]; for (var i = 0; i < tries.length; i++) { if (document.elementFromPoint(tries[i][0], tries[i][1]) === rail) return tries[i]; } return null; })()",
+    );
+    assert!(
+        beside.is_array(),
+        "a point of the strip's own box beside Turns: {beside}"
+    );
+    let (bx, by) = (beside[0].as_f64().unwrap(), beside[1].as_f64().unwrap());
+    // The finger's press on the strip there, its click moved onto `click`.
+    let tap_beside = |click: &str| {
+        harness::eval(
+            &tab,
+            &format!("(function(){{ var rail = document.getElementById('outlineRail'), to = document.querySelector({click:?}); var o = {{ bubbles: true, cancelable: true, composed: true, clientX: {bx}, clientY: {by}, pointerId: 9, pointerType: 'touch', isPrimary: true }}; rail.dispatchEvent(new PointerEvent('pointerdown', o)); rail.dispatchEvent(new PointerEvent('pointerup', o)); to.dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, composed: true, detail: 1, clientX: {bx}, clientY: {by} }})); return 'ok'; }})()"),
+        );
+        std::thread::sleep(Duration::from_millis(400));
+        column_overlay(&tab, "")
+    };
+    let open_turns = |what: &str| {
+        let glyph = point_of(&tab, turns);
+        column_overlay_tap(&tab, glyph.x, glyph.y, &|| {});
+        until_column_overlay(&tab, "turns", "s.open && s.pane === 'Turns'", what);
+    };
+
+    open_turns("a tap on Turns to open it");
+    let folded = tap_beside(turns);
+    assert!(
+        folded["open"] == false && folded["expanded"]["turns"] == "false",
+        "a tap beside Turns whose click lands on it folds its overlay, and it stays folded: {folded}"
+    );
+
+    open_turns("a tap on Turns to open it again");
+    let swapped = tap_beside("#outlineRail [data-nav-card-open=\"tasks\"]");
+    assert!(
+        swapped["open"] == true
+            && swapped["pane"] == "Tasks"
+            && swapped["expanded"]["tasks"] == "true"
+            && swapped["expanded"]["turns"] == "false",
+        "a tap beside Turns whose click lands on Tasks swaps the overlay to Tasks: {swapped}"
+    );
+
+    let shut = tap_beside("#outlineRail");
+    assert!(
+        shut["open"] == false && shut["expanded"]["tasks"] == "false",
+        "a tap on the strip whose click stays there folds the overlay: {shut}"
+    );
 }
 
 /// #s1091 (d): the glyph no longer opens the outline; the overlay's head does, where the window
