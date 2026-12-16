@@ -33041,8 +33041,13 @@ enum LinkOpen {
     LoadFollowing,
     /// [`LinkOpen::LoadFollowing`], then the reader scrolls up and back to the true end (#s1081).
     LoadFollowingBack,
+    /// [`LinkOpen::LoadFollowing`] with the browser's scroll events held from the load, and the
+    /// reader's input after the landing, before the tail's event is let through (#s1081).
+    LoadFollowingThenInput,
     /// The link taken in the open app shell, from a reader it follows (#s1075).
     Followed,
+    /// [`LinkOpen::Followed`], and a scroll event inside the link's input window (#s1081).
+    FollowedThenScroll,
 }
 
 /// The engine's moves and scroll verdicts in its trace, one row each: what, the offset it read or
@@ -33106,10 +33111,15 @@ fn engine_following(tab: &headless_chrome::Tab) -> bool {
 /// own, so no event is held: the trace is read to confirm it, a tail write that no scroll event
 /// reported before the jump, and a link that wrote nothing. The classic page opens a link not
 /// following and places nothing before it lands it, 150ms on, so there the case is coverage.
+/// The engine now keeps a write no event has reported when a command it stamped wrote nothing
+/// (`keepUnheardWrite`), so that event is its own. The cases around it hold what must not change.
 /// `LoadFollowingBack` is that open, then the reader scrolling up and back to the true end before
-/// the turn: their own move there still takes the pin, and the turn is followed. `Followed`, the
-/// link taken in the open page, is the mirror order: the tail's event was heard long before the
-/// jump, so the engine waits on no event of its own and the jump keeps what it did.
+/// the turn: their own move there still takes the pin, and the turn is followed.
+/// `LoadFollowingThenInput` holds the browser's scroll events from the load, and the reader's input
+/// comes after the landing, before the tail's event: that event is theirs, and takes the pin.
+/// `Followed`, the link taken in the open page, is the mirror order: the tail's event was heard
+/// long before the jump, so the engine waits on no event of its own, and `FollowedThenScroll`
+/// shows a scroll event inside the link's input window still read as the reader's.
 fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -33129,8 +33139,12 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     // following as it unloads, the link's chain opened by the copy's clicks. `LoadFollowing` jumps
     // to the end before it unloads, as the classic page's sizing does, so the app shell opens
     // following (#s1081).
-    let load = how != LinkOpen::Followed;
-    let following = matches!(how, LinkOpen::LoadFollowing | LinkOpen::LoadFollowingBack);
+    let followed = matches!(how, LinkOpen::Followed | LinkOpen::FollowedThenScroll);
+    let load = !followed;
+    let following = matches!(
+        how,
+        LinkOpen::LoadFollowing | LinkOpen::LoadFollowingBack | LinkOpen::LoadFollowingThenInput
+    );
     let head = last_read_row_head(surface);
     let mut sizing = Vec::new();
     for _ in 0..4 {
@@ -33180,6 +33194,18 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
             // The page that opens at the link keeps its trace, which says in what order it went.
             eval(tab, "localStorage.setItem('viewportTrace', '1'); 1");
         }
+        if how == LinkOpen::LoadFollowingThenInput {
+            // The browser's scroll events of the transcript are kept from the page from its first
+            // line, until the case lets them through (`__letScrollsThrough`), each as it was made.
+            use headless_chrome::protocol::cdp::Page;
+            tab.call_method(Page::AddScriptToEvaluateOnNewDocument {
+                source: "window.__heldScrolls = []; window.__holdScrolls = true; addEventListener('scroll', function (e) { if (window.__holdScrolls && e.isTrusted && e.target && e.target.classList && e.target.classList.contains('transcript')) { e.stopImmediatePropagation(); window.__heldScrolls.push(e); } }, true); window.__letScrollsThrough = function () { window.__holdScrolls = false; var s = document.querySelector('.transcript'), held = window.__heldScrolls; window.__heldScrolls = []; held.forEach(function (e) { s.dispatchEvent(e); }); return held.length; };".to_string(),
+                world_name: None,
+                include_command_line_api: None,
+                run_immediately: None,
+            })
+            .expect("the scroll holder is installed");
+        }
         tab.navigate_to("about:blank").unwrap();
         tab.wait_until_navigated().unwrap();
         tab.navigate_to(&link).unwrap();
@@ -33194,6 +33220,14 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
             at_tail(tab, surface),
             "the premise: the reader is at the end, the page following it, right before the link"
         );
+        if how == LinkOpen::FollowedThenScroll {
+            // A scroll event 20ms after the link landed, well inside its input window: its own
+            // listener goes after the page's, which lands the link.
+            eval(
+                tab,
+                "addEventListener('hashchange', function () { setTimeout(function () { document.querySelector('.transcript').dispatchEvent(new Event('scroll')); }, 20); }, { once: true }); 1",
+            );
+        }
         eval(
             tab,
             &format!(
@@ -33214,7 +33248,7 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
     harness::pause("the landing to settle", Duration::from_millis(800));
     settle();
     let at = probe(tab, head);
-    let traced = following || how == LinkOpen::Followed;
+    let traced = following || followed;
     let (order, landed_trace) = if traced {
         (link_landing_in_trace(tab), follow_trace(tab))
     } else {
@@ -33227,31 +33261,75 @@ fn scenario_a_link_landed_at_the_end_of_a_live_session_stays(
         at["seen"] == true && at["gap"].as_i64().is_some_and(|g| g <= 2),
         "the premise: the row lands in sight at the session's true end ({surface:?}, {how:?}): {at}"
     );
+    let held = how == LinkOpen::LoadFollowingThenInput;
     if following && surface == Surface::AppShell {
         // The race, in the page's own order: the tail written as the page opened following, no scroll
-        // event reporting it before the jump, and nothing written by the link's moves.
+        // event reporting it before the jump, and nothing written by the link's moves; the next event
+        // is at the tail (none yet, where the case holds them).
         assert!(
             order["jump"] == true
                 && order["tail"].is_number()
                 && order["heard"] == false
                 && order["wrote"] == false
-                && order["top"]
-                    .as_f64()
-                    .zip(order["tail"].as_f64())
-                    .is_some_and(|(top, tail)| (top - tail).abs() <= 1.0),
+                && if held {
+                    order["event"].is_null()
+                } else {
+                    order["top"]
+                        .as_f64()
+                        .zip(order["tail"].as_f64())
+                        .is_some_and(|(top, tail)| (top - tail).abs() <= 1.0)
+                },
             "the premise: the page opened following placed the tail, landed the link before the \
              write's scroll event came, the link wrote nothing, and the next event is at the tail \
              ({how:?}): {order}\n{landed_trace}"
         );
     }
-    if how == LinkOpen::Followed {
+    if followed {
         assert!(
-            order["jump"] == true && order["heard"] == true,
+            order["jump"] == true && order["heard"] == true && order["wrote"] == false,
             "the premise of the mirror order: the tail's scroll event was heard before the link's \
-             jump: {order}\n{landed_trace}"
+             jump, and the link wrote nothing: {order}\n{landed_trace}"
         );
     }
+    // A scroll event that is no write of the engine's, inside the link's input window, is the
+    // reader's, as it always was: at the true end it takes the pin. Where the case holds the
+    // browser's events, the reader's input comes first, and the tail's event after it is theirs.
+    if held || how == LinkOpen::FollowedThenScroll {
+        if held {
+            eval(
+                tab,
+                &format!(
+                    "{}.dispatchEvent(new WheelEvent('wheel', {{ deltaY: 0, bubbles: true }})); 1",
+                    surface.scroller()
+                ),
+            );
+            let let_through = eval(tab, "window.__letScrollsThrough()")
+                .as_i64()
+                .unwrap_or(0);
+            assert!(
+                let_through >= 1,
+                "the premise: the tail's scroll event was held ({let_through})"
+            );
+            settle();
+        }
+        let then = link_landing_in_trace(tab);
+        assert!(
+            then["event"] == "scroll"
+                && then["user"] == true
+                && then["verdict"] == "follow"
+                && engine_following(tab),
+            "the event after the reader's input, or inside the link's window in the mirror order, \
+             is the reader's and takes the pin at the true end ({how:?}): {then}\n{}",
+            follow_trace(tab)
+        );
+        return;
+    }
     if how == LinkOpen::LoadFollowingBack {
+        assert!(
+            !engine_following(tab),
+            "the premise: the page lets go of the end at the link's landing, before the reader \
+             moves: {order}\n{landed_trace}"
+        );
         // The reader's own move: up from the end, then back to it. Their scroll at the true end takes
         // the pin, and the turn below is followed.
         scroll_by(tab, surface, -300);
@@ -33309,7 +33387,7 @@ fn classic_page_a_link_opened_following_at_the_end_of_a_live_session_stays() {
 
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
-fn app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays_known_red_s1081() {
+fn app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays() {
     let _serial = serial();
     let fx = link_at_the_end_fixture("scenario-link-following-live-end-app");
     let page = open(Surface::AppShell, &fx, 9509);
@@ -33332,6 +33410,34 @@ fn app_shell_a_reader_back_at_the_end_after_a_link_opened_following_follows() {
         Surface::AppShell,
         &fx,
         LinkOpen::LoadFollowingBack,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_the_reader_s_input_after_a_link_opened_following_owns_the_tail_s_late_event() {
+    let _serial = serial();
+    let fx = link_at_the_end_fixture("scenario-link-following-input-app");
+    let page = open(Surface::AppShell, &fx, 9511);
+    scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        LinkOpen::LoadFollowingThenInput,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_scroll_after_a_link_followed_at_the_end_is_the_reader_s() {
+    let _serial = serial();
+    let fx = link_at_the_end_fixture("scenario-link-followed-scroll-app");
+    let page = open_with(Surface::AppShell, &fx, 9512, "trace=viewport");
+    scenario_a_link_landed_at_the_end_of_a_live_session_stays(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        LinkOpen::FollowedThenScroll,
     );
 }
 

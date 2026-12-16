@@ -3970,6 +3970,66 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       vw.onScroll({ timeStamp: performance.now() + 200 });
       assert.equal(vw.following, false, "an event stamped past ECHO_MS of the latest write is the reader's (#s524)");
     }
+    // #s1081: a command the page stamps (`intent`) that writes nothing keeps the write no event has
+    // reported, so that event is the engine's own. An app shell opened following at a link placed the
+    // tail (3890) and landed the link in the same task, already there; the tail's event, read as the
+    // reader's at the true end, took back the pin the link had dropped. Each order on the engine itself,
+    // for both pages.
+    {
+      const pos = { source: "anchor", key: "u9", index: 9, top: 83, commanded: true };
+      const command = (top, gap, fields) => following(top, gap, Object.assign({
+        count: 12, pendingTail: false, record: () => {}, endTop: () => 3890,
+        transact(cause, options) { options.after({}); return true; },
+      }, fields));
+      const tail = () => ({ wrote: 3890, recentWrites: [{ top: 3890, at: performance.now() - 5 }], topSeen: 0 });
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.following, false, "setup: the link's jump drops the pin (#s1075)");
+        assert.equal(vw.wrote, 3890, "a stamped command that wrote nothing keeps the tail write no event reported (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, false, "…so that write's event at the true end is the engine's own and takes no pin (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        vw.markIntent(performance.now());
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "the reader's input after it makes the next event theirs, at the true end taking the pin (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), { latestHeard: true }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "a write whose event was heard is forgotten as before: no event is coming (#s1081)");
+        vw.onScroll({ timeStamp: performance.now() });
+        assert.equal(vw.following, true, "…and a scroll event inside the stamp's window is the reader's, as before (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          transact(cause, options) { top.at = 3700; gap.at = 190; this.wrote = 3700; this.recentWrites = [{ top: 3700, at: performance.now() }]; this.latestHeard = false; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.deepEqual([vw.wrote, vw.recentWrites.map(write => write.top)], [3700, [3700]], "a command that wrote keeps only its own write: the stamp forgot the tail's (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, Object.assign(tail(), {
+          transact(cause, options) { top.at = 3850; gap.at = 40; options.after({}); return true; },
+        }));
+        vw.command("jump", pos, { intent: true, pin: "drop" });
+        assert.equal(vw.wrote, null, "an offset no longer at the tail write keeps nothing (#s1081)");
+      }
+      {
+        const top = { at: 3890 }, gap = { at: 0 };
+        const vw = command(top, gap, tail());
+        vw.command("jump", pos, { pin: "drop" });
+        assert.equal(vw.wrote, 3890, "a command with no stamp forgets nothing, as before (#s1081)");
+      }
+    }
     // A touch pulls the view past the live end, a turn of 40px lands under the finger (its placement
     // waits for the touch), and the rubber band springs back to the old end, now 40px above the new
     // one: moves up, but not the reader's, so the view keeps following as main's hold did (the
@@ -5432,7 +5492,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.forgetWrites\(\);\n\s*\/\/[^\n]*\n\s*this\.releaseHold\(\);\n\s*const at = event/, "…released by the reader's own scroll");
   assert.match(engine, /this\.forgetWrites\(\);\n\s*this\.releaseHold\(\);\n\s*\}/, "…and by any input");
   // Intent is the page's, never invented; the follow decision once, at the destination.
-  assert.match(engine, /command\(cause, position, options = \{\}\) \{\n\s*if \(!this\.count \|\| !position\) return false;\n\s*if \(options\.intent\) this\.markIntent\(\);/, "a commanded move stamps intent only when the page says so (v1.254.0)");
+  assert.match(engine, /command\(cause, position, options = \{\}\) \{\n\s*if \(!this\.count \|\| !position\) return false;\n(?:\s*\/\/.*\n)*\s*const unheard = options\.intent \? this\.unheardWrite\(\) : null;\n\s*if \(options\.intent\) this\.markIntent\(\);/, "a commanded move stamps intent only when the page says so (v1.254.0), keeping a write no event reported for a command that writes nothing (#s1081)");
   assert.match(engine, /const following = options\.pin === "drop" \? false : wasFollowing && options\.pin !== "acquire" \? gap <= this\.slacks\.hold : gap <= this\.slacks\.acquire;\n\s*if \(following !== this\.following\) this\.following = following;\n\s*if \(following !== wasFollowing\) this\.followChanged\(\);/, "…keeps the pin within the hold slack, acquires it at the true end, drops it wherever a search step lands (#s762), and announces a change once");
   assert.match(engine, /holdThrough\(mutate\) \{\n\s*return this\.transact\("hold", \{ mutate, measure: true \}\);/, "a fold hold is a transaction on the reader's own position — not on the head (a head above the viewport holds nothing, #176) and not a landing");
   assert.match(engine, /scrollTo\(y, options = \{\}\) \{\n\s*if \(!this\.count\) return false;\n\s*return this\.command\("move", this\.modelAt\(Math\.max\(0, y\)\), options\);/, "an offset move is a model position — never held");
