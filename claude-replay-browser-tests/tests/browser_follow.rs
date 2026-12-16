@@ -18239,9 +18239,10 @@ fn a_hover_on_a_column_glyph_opens_its_pane_beside_the_strip_until_the_pointer_l
 fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_folds_it() {
     let _serial = serial();
     let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-click", 9472);
-    // An Escape the page leaves unprevented repeats in this Chrome (#270): a listener after every
-    // page listener prevents each one.
-    harness::eval(&tab, "(function(){ window.__keys = 0; addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; window.__keys++; if (!e.defaultPrevented) e.preventDefault(); }); return 'ok'; })()");
+    // An Escape the page leaves unprevented repeats in this Chrome (#270): a listener ahead of every
+    // page listener prevents each one, since the task card's own Escape stops the key before a
+    // listener after the page's would hear it (none of the view's Escapes reads `defaultPrevented`).
+    harness::eval(&tab, "(function(){ window.__keys = 0; addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; window.__keys++; e.preventDefault(); }, true); return 'ok'; })()");
     let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
     let away = transcript_point(&tab);
     tab.move_mouse_to_point(away)
