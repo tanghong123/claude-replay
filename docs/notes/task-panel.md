@@ -126,11 +126,16 @@ the box's journals lack.
   four journals), so what the panel shows today is unchanged.
 - **Cost.** Only a transcript with an unheard call, or a row holding a description cut at 8 KB,
   reads anything: once per queue per load, as the design set. A journal is read again for a
-  transcript only once it has lost another call or holds another such row (the two counted apart),
-  or after ten minutes (`KEEP`), kept by the journal and the transcript's path, so a subagent's
-  losses read
-  for themselves: the shared journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s),
-  and the monitor builds the view on every pull. A read takes no lock on the queue and never
+  transcript only once it has lost another call or heard another record cutting a description at
+  8 KB (the two counted apart; `TaskList::cut_heard`, #s1079), or after ten minutes (`KEEP`), kept
+  by the journal and the transcript's path, so a subagent's losses read for themselves: the shared
+  journals here were 15 MB (a quarter second a read) and 79 MB (1.4 s), and the monitor builds the
+  view on every pull. The cut records are counted, not the rows holding a cut: counting rows kept
+  a stale read for up to ten minutes when a description was replaced by one that differs only past
+  the cut (the same cut copy, so the old whole text showed) or when the cut moved to another row
+  (as many rows cut, so the new one stayed cut). A row whose whole text no journal holds (one
+  written before taskq 0.83.2, an echoed record) stays cut, and reads the journals again every ten
+  minutes while it is viewed, as a lost call does. A read takes no lock on the queue and never
   fetches. A `taskq` that takes over five seconds is given up on through `probe::run_bounded_env`,
   and every later read while it still runs gets no answer at once, so a hung queue holds a view up
   once. A read that fails or prints nothing keeps what the last one found, and one that printed
@@ -141,14 +146,31 @@ the box's journals lack.
   read. On another machine (the fleet) a shared queue's records are there if that machine accepted
   the queue, as fresh as its last fetch, and a repository's own queue's are not. A create run in
   the background that taskq refused takes the next new task's create record within five minutes
-  of its result (a subagent's create), since a create names no task to follow, and one whose
-  record came later than that is not placed. Reading a command line for a job sent to the
-  background is a scan, not a shell: an `&` inside a group or loop that is not itself sent there
-  (`( taskq done s5 & )`, `{ taskq done s5 & }`) is missed, as before #s1076; `taskq done s5 &
-  wait`, an `&` in a comment and a heredoc's line are taken for one; a `$'…'` string holding `\'`
-  hides the `&` after it; and it holds for the whole line, so a refused create in the foreground
-  beside a background job is read as run in the background (the cases:
-  `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`). A cut text whose
+  of its result (a subagent's create), since a create names no task to follow. One whose record
+  came later than that is not placed, a create chained after a long job in the same background
+  command included (`(cargo test; taskq create …) &`). That is a choice (#s1082): a create's
+  record names no task of the call's, so a wider window would take more subagents' creates for
+  the call, and such a chain is rare (judged, not measured); the session may still hear the
+  record when it reads the job's output (the case:
+  `a_background_create_takes_no_create_record_written_long_after_its_result`). A task a
+  background call named takes the first record of that task from the call's start on, however
+  much later. That is a choice too (#s1082): `cargo test && taskq done s5 &` may run for an
+  hour, and the record names the task, so what can be mistaken for the call's is only a later
+  record of the same task under this session's id (a subagent's or a script's, after taskq
+  refused the call), and the row then moves only to the session's last word on that task (the
+  case: `a_record_made_after_a_lost_call_returned_is_its_own_only_when_it_ran_in_the_background`,
+  a record twenty minutes on). Reading a command line for a job sent to the background is a
+  scan, not a shell: an `&` inside a group or loop that is not itself sent there (`( taskq done
+  s5 & )`, `{ taskq done s5 & }`) is missed, as before #s1076; `taskq done s5 & wait`, an `&` in
+  a comment and a heredoc's line are taken for one; and it holds for the whole line, so a
+  refused create in the foreground beside a background job is read as run in the background,
+  and takes a new task's create record made after its result (the cases:
+  `a_taskq_call_runs_in_the_background_only_in_a_job_the_shell_sends_there`, and for the whole
+  line `a_foreground_create_beside_a_background_job_is_read_as_run_in_the_background`). A
+  `$'…'` string holding `\'` hides the `&` after it, so a create sent to the background there is
+  read as refused and takes no record (the case:
+  `a_dollar_quote_holding_an_escaped_quote_hides_a_background_create_s_ampersand`); where that
+  `\'` is the line's only one, the line is not read at all. A cut text whose
   whole copy is in no journal this machine reads (a journal written before taskq 0.83.2, a queue
   in another repository) stays cut.
 - **Hermetic.** `CLAUDE_REPLAY_TASKQ` names the `taskq` to run; `none` reads no journal, the file
