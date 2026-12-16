@@ -40071,6 +40071,99 @@ fn a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set() {
     sideways_settle_of_a_turn(&tab, &path, false);
 }
 
+/// #s1083: a place the reader set before a turn survives the turn's settle scroll. The reader puts
+/// the output mid-line with their own input (a place, since the search left it at the line's end);
+/// the phone turns sideways, where that place still fits the line, and the browser's settle moves
+/// the block 8px from it with no input. Taken for the reader's, the settle would replace their place,
+/// and the block drawn anew when the phone turned back would be put where the settle left it.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll() {
+    const OUTPUT: &str = "[...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); })";
+    let _serial = serial();
+    let (_m, _b, tab, path) = sideways_world_at(3477, "sideways-settle-place", true, false);
+    open_every_fold(&tab);
+    let output = || sideways_left(&tab, "pre", "quokka");
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = output();
+    let place = 400;
+    assert!(
+        searched > place + 100,
+        "the search left the output past the reader's place-to-be: {searched}"
+    );
+    reader_scrolls_output(&tab, place);
+    assert_eq!(output(), place, "the reader put the output mid-line");
+
+    history_mark(&tab);
+    harness::phone_turned(&tab, 844, 390, Some(90));
+    until_remeasured(&tab, "the phone turned sideways to draw the window again");
+    assert_eq!(
+        output(),
+        place,
+        "turned sideways, the reader's place still fits the line and is left alone"
+    );
+    // The browser's settle: 8px from the reader's place, with no input of theirs.
+    let settle = place - 8;
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; window.__settled = null; p.addEventListener('scroll', function(){{ window.__settled = Math.round(p.scrollLeft); }}, {{ once: true }}); p.scrollLeft = {settle}; return 1; }})()"),
+    );
+    harness::until(
+        &tab,
+        &format!("window.__settled === {settle}"),
+        "the browser's settle scroll to be delivered",
+        Duration::from_secs(5),
+        "window.__settled",
+    );
+    harness::pause("the settle's scroll to be read", Duration::from_millis(300));
+    assert_eq!(output(), settle, "the settle moved the output");
+
+    history_mark(&tab);
+    harness::phone_turned(&tab, 390, 844, Some(0));
+    until_remeasured(&tab, "the phone turned upright to draw the window again");
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; p.__beforeGrowth = true; return 1; }})()"),
+    );
+    harness::append(
+        &path,
+        &(harness::bash_call_at(
+            "./bin/ingest --resume",
+            "b1083_place",
+            &harness::now_minus(100),
+        ) + &harness::tool_result_text(
+            "b1083_place",
+            "resumed shard=17",
+            &harness::now_minus(99),
+        )),
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {OUTPUT}; return !!p && !p.__beforeGrowth && document.querySelector('.transcript').textContent.indexOf('--resume') >= 0; }})()"),
+        "the grown process drawn as a new element",
+        Duration::from_secs(20),
+        "document.querySelector('.transcript').textContent.slice(-200)",
+    );
+    harness::pause("the redraw to settle", Duration::from_millis(500));
+    assert_eq!(
+        output(),
+        place,
+        "a block drawn anew after a turn and its settle scroll is put back at the place the reader \
+         set, not where the settle left the block it replaces ({settle})"
+    );
+}
+
 /// #s1083: a step's sideways move is a place the reader set. With only the reader's input taken for
 /// a place, the move a step makes (`revealSideways`, after Enter in the search box, no input on the
 /// block) was the page's: the block drawn anew when its unit grew was looked at afresh, found a hit
