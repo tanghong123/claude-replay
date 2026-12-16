@@ -3162,6 +3162,167 @@ function revealHitsSideways() {
     sidewaysShown.set(block, { key, left: block.scrollLeft, from });
   }
 }
+// ── #s1083 trace: an instrument for an investigation branch, never for landing ──────────────────
+// Off unless the page's address carries `sidewaysTrace=1` (events) or `sidewaysTrace=2` (events and a
+// per-frame sample of each block holding a hit for 1.5 s after each width change), or localStorage
+// "sidewaysTrace" holds "1" or "2" when the page loads. A walker reads `window.__sidewaysTrace` (an
+// array of entries, oldest first) by JS eval, or `window.__sidewaysTraceDump()` for it as JSON;
+// `window.__sidewaysTraceClear()` empties it, `window.__sidewaysTraceMark(label)` adds a marker
+// entry. Times (`t`) are ms since the page loaded this module. Blocks are numbered the first time
+// the trace sees them, so a block kept through a turn keeps its number and one drawn anew gets a new
+// one (`kept` in a width entry, and `replaces` naming the earlier block with the same text).
+const SIDEWAYS_TRACE = (() => {
+  let level = new URLSearchParams(location.search).get("sidewaysTrace");
+  if (!level) { try { level = localStorage.getItem("sidewaysTrace"); } catch { level = null; } }
+  return level === "2" ? 2 : level === "1" ? 1 : 0;
+})();
+if (SIDEWAYS_TRACE) {
+  const trace = [];
+  window.__sidewaysTrace = trace;
+  const t0 = performance.now();
+  const now = () => Math.round((performance.now() - t0) * 10) / 10;
+  const push = entry => { if (trace.length < 20000) trace.push(entry); };
+  window.__sidewaysTraceInfo = { level: SIDEWAYS_TRACE, build: "s1083-trace", loadedAt: Math.round(t0) };
+  window.__sidewaysTraceDump = () => JSON.stringify(trace);
+  window.__sidewaysTraceClear = () => { trace.length = 0; return 0; };
+  window.__sidewaysTraceMark = label => { push({ t: now(), ev: "mark", label: String(label) }); return trace.length; };
+  const ids = new WeakMap();
+  let nextId = 0;
+  const idOf = block => { let r = ids.get(block); if (!r) { r = { id: ++nextId, seenAt: now() }; ids.set(block, r); } return r.id; };
+  const holdsShort = block => { const text = block.textContent; return `${block.tagName}:${text.length}:${text.slice(0, 32)}`; };
+  // The block a hit sits in, found without reading layout: an output's or a code block's `pre`, or a
+  // card head's command.
+  const blockOfMark = mark => mark.closest("pre, .renderer-target");
+  const isTraced = el => el instanceof Element && el !== transcript && (el.tagName === "PRE" || el.classList.contains("renderer-target")) && transcript.contains(el);
+  const hitBlocks = () => {
+    const blocks = new Set();
+    for (const mark of transcript.querySelectorAll("mark.search-mark")) { const b = blockOfMark(mark); if (b) blocks.add(b); }
+    return [...blocks];
+  };
+  const r1 = v => Math.round(v * 10) / 10;
+  const stateOf = block => {
+    const out = { id: idOf(block), left: r1(block.scrollLeft), end: block.scrollWidth - block.clientWidth, cw: block.clientWidth, sw: block.scrollWidth, iw: innerWidth };
+    const was = typeof sidewaysShown !== "undefined" ? sidewaysShown.get(block) : undefined;
+    out.searched = was ? { left: r1(was.left), from: r1(was.from), current: typeof sidewaysKey === "undefined" || was.key === sidewaysKey } : null;
+    const places = typeof readerPlaces !== "undefined" ? readerPlaces : null;
+    out.place = places && places.size && typeof holdsOf === "function" ? (places.get(holdsOf(block))?.left ?? null) : null;
+    const mark = block.querySelector("mark.search-mark.current") || block.querySelector("mark.search-mark");
+    if (mark) {
+      const b = block.getBoundingClientRect(), l = b.left + block.clientLeft, r = l + block.clientWidth, h = mark.getBoundingClientRect();
+      out.hit = { left: r1(h.left), right: r1(h.right), boxLeft: r1(l), boxRight: r1(r), whole: h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 };
+    }
+    return out;
+  };
+  // The #s1083 gate's state for `block`, on a head that has the gate: the reader's last input (its
+  // age, whether a key, whether on this block), a press held on it, the age of the reader's last
+  // scroll of it, and which of the gate's three clauses would open the window now.
+  const gateOf = block => {
+    if (typeof readerInput === "undefined") return null;
+    const at = performance.now(), input = readerInput, last = readerScrolledAt.get(block);
+    const chain = last !== undefined && at - last < READER_SCROLL_GAP;
+    const held = !!readerHeld && block.contains(readerHeld);
+    const fresh = !!input && at - input.at < READER_SCROLL_GAP && (input.key || block.contains(input.target));
+    return {
+      input: input ? { age: Math.round(at - input.at), key: input.key, onBlock: block.contains(input.target), targetId: input.target && ids.get(input.target)?.id || null } : null,
+      held, chainAge: last === undefined ? null : Math.round(at - last),
+      opener: chain ? "chain" : held ? "held" : fresh ? (input.key ? "key" : "input") : null,
+    };
+  };
+  // Blocks seen at the last quiet look, by number, and what each held: a width change's blocks are
+  // `kept` when the trace knew them before it.
+  let known = new Map();
+  const look = () => { const next = new Map(); for (const b of hitBlocks()) next.set(idOf(b), holdsShort(b)); known = next; };
+  const lookAgain = () => { look(); setTimeout(lookAgain, 250); };
+  setTimeout(lookAgain, 250);
+  // Every write to a traced block's offset, with the writer's frames.
+  const leftOf = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft");
+  Object.defineProperty(Element.prototype, "scrollLeft", {
+    configurable: true, enumerable: leftOf.enumerable, get: leftOf.get,
+    set(value) {
+      if (isTraced(this)) {
+        const frames = String(new Error().stack || "").split("\n").map(s => s.trim()).filter(Boolean);
+        const by = frames.slice(1, 5).map(s => s.replace(/\(?(?:https?:)?\/\/[^/\s]+\/(?:monitor-ui\/)?/, "")).join(" < ");
+        push({ t: now(), ev: "write", id: idOf(this), from: r1(leftOf.get.call(this)), to: r1(value), by });
+      }
+      leftOf.set.call(this, value);
+    },
+  });
+  // A scroll of a traced block: the state before the page's own listener runs (window, capture,
+  // first) and after it (the transcript, capture, registered after the page's), and the verdict
+  // read from what changed.
+  const before = new WeakMap();
+  addEventListener("scroll", event => {
+    if (!isTraced(event.target)) return;
+    before.set(event.target, { state: stateOf(event.target), gate: gateOf(event.target) });
+  }, { capture: true, passive: true, signal });
+  transcript.addEventListener("scroll", event => {
+    const block = event.target, was = before.get(block);
+    if (!was) return;
+    before.delete(block);
+    const after = stateOf(block), b = was.state;
+    let verdict = "nothing the page keeps changed";
+    if (!b.searched) verdict = "not looked at for this query";
+    else if (!b.searched.current) verdict = "looked at for another query";
+    else if (b.place !== after.place) verdict = after.place == null ? "reader place cleared" : `reader place set to ${after.place}`;
+    else if ((b.searched?.left ?? null) !== (after.searched?.left ?? null)) verdict = `the search's left moved to ${after.searched?.left}`;
+    push({ t: now(), ev: "scroll", eventT: r1(event.timeStamp - t0), id: after.id, left: after.left, end: after.end, cw: after.cw, iw: innerWidth, gate: was.gate, verdict, searched: after.searched, place: after.place, hit: after.hit });
+  }, { capture: true, passive: true, signal });
+  // The reader's input, as the page hears it (touch and wheel at most every 50 ms each).
+  const lastInput = {};
+  for (const type of ["touchstart", "touchmove", "touchend", "touchcancel", "wheel", "pointerdown", "pointerup", "keydown"]) {
+    addEventListener(type, event => {
+      const at = performance.now();
+      if ((type === "touchmove" || type === "wheel") && at - (lastInput[type] || 0) < 50) return;
+      lastInput[type] = at;
+      const block = event.target instanceof Element ? event.target.closest("pre, .renderer-target") : null;
+      push({ t: now(), ev: "input", type, key: type === "keydown" ? event.key : undefined, onBlock: block && transcript.contains(block) ? idOf(block) : null });
+    }, { capture: true, passive: true, signal });
+  }
+  // Width changes, however they are heard: the window's resize (after the page's own listeners, so a
+  // head with the gate shows it reset), the visual viewport's, an orientation change, and the
+  // transcript's own box. Each hit block's state when the change is heard, two frames on, and 300 and
+  // 1000 ms on; at level 2 every frame for 1.5 s as well.
+  let lastWidth = innerWidth, lastBox = transcript.clientWidth, sampling = 0, lastHeard = -Infinity;
+  const blocksNow = () => hitBlocks().map(b => {
+    const s = stateOf(b), kept = known.has(s.id);
+    if (!kept) { const holds = holdsShort(b); for (const [id, h] of known) if (h === holds) { s.replaces = id; break; } }
+    return Object.assign(s, { kept });
+  });
+  // A width change heard both ways within 150 ms is looked at once, at the first hearing.
+  const widthChanged = how => {
+    if (performance.now() - lastHeard < 150) return;
+    lastHeard = performance.now();
+    push({ t: now(), ev: "width", how, stage: "heard", iw: innerWidth, box: transcript.clientWidth, gateReset: typeof readerInput === "undefined" ? null : readerInput === null, blocks: blocksNow() });
+    requestAnimationFrame(() => requestAnimationFrame(() => push({ t: now(), ev: "width", how, stage: "two frames on", iw: innerWidth, blocks: blocksNow() })));
+    setTimeout(() => push({ t: now(), ev: "width", how, stage: "300 ms on", iw: innerWidth, blocks: blocksNow() }), 300);
+    setTimeout(() => { push({ t: now(), ev: "width", how, stage: "1000 ms on", iw: innerWidth, blocks: blocksNow() }); look(); }, 1000);
+    if (SIDEWAYS_TRACE === 2) {
+      const until = performance.now() + 1500, run = ++sampling;
+      const frame = () => {
+        if (run !== sampling || performance.now() > until) return;
+        push({ t: now(), ev: "frame", iw: innerWidth, blocks: hitBlocks().map(b => [idOf(b), r1(b.scrollLeft), b.clientWidth, b.scrollWidth]) });
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }
+  };
+  addEventListener("resize", () => {
+    const changed = innerWidth !== lastWidth;
+    push({ t: now(), ev: "resize", iw: innerWidth, ih: innerHeight, changed });
+    if (changed) { lastWidth = innerWidth; widthChanged("window resize"); }
+  }, { signal });
+  window.visualViewport?.addEventListener("resize", () => push({ t: now(), ev: "visual viewport resize", w: r1(visualViewport.width), h: r1(visualViewport.height), iw: innerWidth }), { signal });
+  addEventListener("orientationchange", () => push({ t: now(), ev: "orientationchange", iw: innerWidth, angle: screen.orientation?.angle ?? null }), { signal });
+  new ResizeObserver(() => {
+    const box = transcript.clientWidth;
+    if (box === lastBox) return;
+    lastBox = box;
+    // `windowResizeHeard`: whether the window's resize for this width had come before the box's.
+    push({ t: now(), ev: "transcript box", box, iw: innerWidth, windowResizeHeard: innerWidth === lastWidth });
+    widthChanged(innerWidth === lastWidth ? "transcript box" : "transcript box, before the window's resize");
+  }).observe(transcript);
+  push({ t: now(), ev: "trace on", level: SIDEWAYS_TRACE, iw: innerWidth, ih: innerHeight });
+}
 function markSearch() {
   if (recordState.search) { markRoots(viewport.window); revealHitsSideways(); return; }
   // The query gone: only the roots holding marks are written.
