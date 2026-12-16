@@ -229,7 +229,7 @@ window had closed its scroll events were no one's: the arrival's `scroll` row re
 verdict `none`, reach 0, `lag` over 900ms. The touch glide was still on at the arrival; only the
 scroll handler did not count it. Now, for a reader not following, a move down made while the touch
 glide lasts is judged as the reader's (`glided`, the row's `glide`): at the true end it takes the pin,
-anywhere short of it nothing. Only a move down counts. A clamp as the page gets shorter pulls the
+anywhere short of it nothing, and the place is saved as a finger's move saves it. Only a move down counts. A clamp as the page gets shorter pulls the
 offset up onto the end, and while a glide lasts the transaction counts a move across a relayout as
 the reader's, so it does not take that clamp as its own (#s1004). A pinch still takes nothing, and a
 follower's glide is judged as before. `…_a_fling_whose_momentum_reaches_the_end_follows` (both pages)
