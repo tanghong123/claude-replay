@@ -166,6 +166,31 @@ export function machineShortLabel(label, labels = []) {
 }
 
 const clockTime = iso => { const at = iso ? new Date(iso) : null; return at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""; };
+/**
+ * Which language the list's line on agents with no session speaks (#s1059): Chinese for a browser
+ * whose first language is Chinese, else English. Only that line follows the browser; the rest of the
+ * page is English.
+ */
+export function noteLanguage(languages = []) {
+  return /^zh\b/i.test(String(languages[0] || "")) ? "zh" : "en";
+}
+
+const NO_SESSION_WORDS = Object.freeze({
+  en: names => `No sessions found for ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}`,
+  zh: names => `未找到 ${names.join("、")} 的会话`
+});
+
+/**
+ * The line the list ends with (#s1059), naming each agent this monitor read and found no session
+ * for, from the index's `emptyAgents` (agent ids), in `lang`; "" when every agent it read has a
+ * session. `nameOf` names an agent by its id. An agent with nothing listed has no head of its own,
+ * which otherwise reads the same as an agent the monitor does not read.
+ */
+export function emptyAgentsLine(ids, lang = "en", nameOf = id => id) {
+  const names = (Array.isArray(ids) ? ids : []).filter(id => typeof id === "string" && id).map(nameOf);
+  return names.length ? (NO_SESSION_WORDS[lang] || NO_SESSION_WORDS.en)(names) : "";
+}
+
 /** How a machine of a merged source answers, in words, or "" while it answers (#s541, #s561): the
  *  list puts it beside the machine's head and on its greyed rows, and ⌘K on that machine's rows
  *  (#s603). `entry` is one of the merged source's `machines`. */
