@@ -2993,10 +2993,13 @@ function revealSideways(mark) {
     if (!/(auto|scroll)/.test(getComputedStyle(block).overflowX)) continue;
     const b = block.getBoundingClientRect(), m = mark.getBoundingClientRect();
     if (m.left >= b.left && m.right <= b.right) return;
-    // A step is the reader's own act (#s1083): its move is a place they set, kept for a block drawn
-    // anew, where another hit in sight would leave the current one out of it.
-    readerInput = { at: performance.now(), target: block, key: false };
     block.scrollLeft += m.left - b.left - Math.min(48, b.width / 4);
+    // A step is the reader's own act (#s1083): its move is a place they set, kept for a block drawn
+    // anew, where another hit in sight would leave the current one out of it, and through a change of
+    // width. It is written as their place here, not let in as their input: a held step lands when its
+    // records arrive (`landHeldJump`), and an input window opened then would let the browser's next
+    // scroll of the block (a turn's lowering) pass for the reader's.
+    stepPlace(block);
     return;
   }
 }
@@ -3020,11 +3023,17 @@ function revealSideways(mark) {
  *  live turn that grows, a phone turned (#s1073). Where the reader put a block is kept for the rest
  *  of the query by what the block holds (`readerPlaces`), so the new one is put back there rather
  *  than moved to its hit again. It is read from the block's own scroll events, since the element the
- *  reader scrolled is gone by the time a render's pass runs. */
-const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before }
+ *  reader scrolled is gone by the time a render's pass runs.
+ *
+ *  #s1083: after any change of a block's width, the block is put where its owner wants it, whether
+ *  the engine kept its element or drew it anew: the search's block shows a hit, a block the reader
+ *  moved goes back to the offset they set, and a place they set at the line's end goes to the new
+ *  line's end. A block drawn anew is placed at the first look below; a kept one when its observer
+ *  reads its new width (`placeAfterWidth`). No scroll while the width moves sets or moves a place. */
+const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before, width: its clientWidth when placed }
 const sidewaysMoved = new Set();
 const markBlock = new WeakMap(); // mark → the block that scrolls it sideways
-const readerPlaces = new Map(); // what a block holds → { left: where the reader put it, searched: where the search left it, from }
+const readerPlaces = new Map(); // what a block holds → { left: where the reader put it, end: whether that was the line's end, searched: where the search left it, from }
 let sidewaysKey = "";
 const blockHolds = new WeakMap();
 /** What `block` holds, as `readerPlaces` knows it across the elements a unit is drawn into: its
@@ -3047,7 +3056,7 @@ function holdsOf(block) {
 // was taken for a place the reader set: the block drawn anew when the phone turned back was put
 // there, its hit cut. The page's own writes (the search's, the put-back of a block drawn anew) and
 // the browser's (a widening's lowering, a turn's settle) are no input of the reader's; a step's
-// sideways move is (`revealSideways`), as the reader asked for it.
+// sideways move is a place of theirs (`stepPlace`), as the reader asked for it.
 const READER_SCROLL_GAP = 400;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 let readerInput = null; // { at, target, key: whether a key, which names no block } the reader's last
@@ -3080,6 +3089,80 @@ addEventListener("resize", () => {
   readerInput = null; readerHeld = null; readerScrolledAt = new WeakMap();
 }, { signal });
 for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, noteReaderInput, { capture: true, passive: true, signal });
+/** A change of `block`'s own width ends the reader's input on it too: its box can change width
+ *  before the window's `resize` arrives, and the browser's lowering of its offset with it. */
+function endReaderInput(block) {
+  readerScrolledAt.delete(block);
+  if (readerInput && (readerInput.key || block.contains(readerInput.target))) readerInput = null;
+  if (readerHeld && block.contains(readerHeld)) readerHeld = null;
+}
+/** Where a step left `block` (`revealSideways`): a place the reader set, as their own scroll would
+ *  set it. */
+function stepPlace(block) {
+  const was = sidewaysShown.get(block);
+  if (!was || !sidewaysKey || was.key !== sidewaysKey || block.classList.contains("renderer-target")) return;
+  const left = block.scrollLeft, end = block.scrollWidth - block.clientWidth;
+  readerPlaces.set(holdsOf(block), { left, end: left >= end - 1, searched: was.left, from: was.from });
+}
+/** #s1083: the blocks of `blocks` whose width is not the one they were placed at, put where their
+ *  owner wants them for the new width. A place the reader set goes back to its offset, or to the new
+ *  line's end where they set it at the end; the search's block, unless a hit of it is in sight
+ *  already, is brought to its current hit or its first, as at its first look. Every block is measured
+ *  before any is written, and an offset already right is not written. What was a place stays as it
+ *  was: a write here, and the browser's lowering, are no input of the reader's. */
+function placeAfterWidth(blocks) {
+  const moves = [];
+  for (const block of blocks) {
+    const was = sidewaysShown.get(block);
+    if (!was || !sidewaysKey || was.key !== sidewaysKey || !block.isConnected) continue;
+    const width = block.clientWidth;
+    if (width === was.width) continue;
+    was.width = width;
+    endReaderInput(block);
+    const end = block.scrollWidth - width, head = block.classList.contains("renderer-target");
+    const place = !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
+    if (place) { moves.push({ block, to: place.end ? end : Math.min(place.left, end), reader: true }); continue; }
+    const marks = [...block.querySelectorAll("mark.search-mark")];
+    const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
+    const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
+    const mark = marks.length && !inSight ? marks.find(m => m.classList.contains("current")) || marks[0] : null;
+    moves.push({ block, to: mark ? block.scrollLeft + mark.getBoundingClientRect().left - left - Math.min(48, width / 4) : null, reader: false });
+  }
+  for (const { block, to, reader } of moves) {
+    if (to != null && Math.abs(block.scrollLeft - to) >= 1) {
+      block.scrollLeft = to;
+      if (!reader) sidewaysMoved.add(block);
+    }
+    // The search's block is where the search left it now, so a query it no longer matches sends it
+    // back to its start.
+    if (!reader) sidewaysShown.get(block).left = block.scrollLeft;
+  }
+}
+// Each block the search looked at is watched for its own width, which a turn of the phone, the window
+// or a pane beside the session changes, whether the engine keeps the block's element or not. The
+// observer reports after layout and before paint, so a kept block is placed before the frame that
+// would show it cut; it writes only scroll offsets, which change no box it watches.
+const sidewaysWatched = new Set();
+const sidewaysWatch = new ResizeObserver(entries => {
+  const blocks = [];
+  for (const { target } of entries) {
+    if (target.isConnected && sidewaysShown.get(target)?.key === sidewaysKey && sidewaysKey) blocks.push(target);
+    else { sidewaysWatch.unobserve(target); sidewaysWatched.delete(target); }
+  }
+  placeAfterWidth(blocks);
+});
+function watchSideways(block) {
+  if (sidewaysWatched.has(block)) return;
+  sidewaysWatched.add(block);
+  sidewaysWatch.observe(block);
+}
+function unwatchSideways(all) {
+  for (const block of sidewaysWatched) {
+    if (!all && block.isConnected) continue;
+    sidewaysWatch.unobserve(block);
+    sidewaysWatched.delete(block);
+  }
+}
 // A scroll inside the transcript, of a block the search looked at for this query: the reader's place
 // where it follows their input and is not where the search left it. Any other scroll keeps the
 // block's owner: one with no place of the reader's stays the search's, now where the scroll left it,
@@ -3087,11 +3170,15 @@ for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, noteRe
 // they set it. The browser lowers an offset that no longer fits the line when the window widens, to
 // what the line has left to show: a block left past its line's end and now sitting at that end. That
 // is the browser's even where it follows the reader's input. A card head's offset is never the
-// reader's.
+// reader's. Nor is any scroll while the block's width is not the one it was placed at: the browser's
+// lowering as the width moves, which can come before the window's `resize` and runs to a width from
+// mid-turn (Chrome 954 where the line's end settles at 1258, Safari 1931 for 2581 less 650). It sets
+// and moves nothing; the block's observer then puts it where its owner wants it (`placeAfterWidth`).
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
-  const end = block.scrollWidth - block.clientWidth;
+  const width = block.clientWidth, end = block.scrollWidth - width;
+  if (width !== was.width) { endReaderInput(block); return; }
   const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
   if (((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) || !readerScrolled(block)) {
     if (!place) was.left = block.scrollLeft;
@@ -3099,7 +3186,7 @@ transcript.addEventListener("scroll", event => {
   }
   if (block.classList.contains("renderer-target")) return;
   if (Math.abs(block.scrollLeft - was.left) < 2) { if (readerPlaces.size) readerPlaces.delete(holdsOf(block)); }
-  else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, searched: was.left, from: was.from });
+  else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, end: block.scrollLeft >= end - 1, searched: was.left, from: was.from });
 }, { capture: true, passive: true, signal });
 /** The block that scrolls `mark` sideways, or null while none does: a block that fits its line, or
  *  has no size yet, is looked for again at the next render, so one a narrower width makes overflow
@@ -3118,6 +3205,7 @@ function sidewaysBlockOf(mark) {
 }
 function revealHitsSideways() {
   const key = recordState.search ? `${recordState.search}\u0000${!!recordState.searchWhole}\u0000${recordState.searchMask || 0}\u0000${queryTools().map(t => `${t.prefix ? "^" : "="}${t.name}`).join("\u0001")}` : "";
+  unwatchSideways(key !== sidewaysKey);
   if (key !== sidewaysKey) { readerPlaces.clear(); sidewaysKey = key; }
   for (const block of sidewaysMoved) {
     const was = sidewaysShown.get(block);
@@ -3131,7 +3219,9 @@ function revealHitsSideways() {
   const blocks = new Map();
   for (const mark of viewport.window.querySelectorAll("mark.search-mark")) {
     const block = sidewaysBlockOf(mark);
-    if (!block || sidewaysShown.get(block)?.key === key) continue;
+    if (!block) continue;
+    // Looked at already: watched again if it left the window and came back.
+    if (sidewaysShown.get(block)?.key === key) { watchSideways(block); continue; }
     if (!blocks.has(block)) blocks.set(block, []);
     blocks.get(block).push(mark);
   }
@@ -3139,27 +3229,30 @@ function revealHitsSideways() {
   const moves = [];
   for (const [block, marks] of blocks) {
     const prior = sidewaysShown.get(block), head = block.classList.contains("renderer-target");
-    // Drawn anew where the reader had put the block it replaces: back there, not to its hit.
+    // Drawn anew where the reader had put the block it replaces: back there, not to its hit, and to
+    // the new line's end where they had put it at the end.
     const place = !prior && !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : null;
-    if (place) { moves.push({ block, from: place.from, to: place.left, searched: place.searched }); continue; }
-    const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + block.clientWidth;
+    const width = block.clientWidth;
+    if (place) { moves.push({ block, from: place.from, to: place.end ? block.scrollWidth - width : place.left, searched: place.searched, width }); continue; }
+    const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const from = prior && (head || Math.abs(block.scrollLeft - prior.left) < 2) ? prior.from : block.scrollLeft;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
     const mark = inSight ? null : marks.find(m => m.classList.contains("current")) || marks[0];
-    moves.push({ block, from, by: mark ? mark.getBoundingClientRect().left - left - Math.min(48, block.clientWidth / 4) : null });
+    moves.push({ block, from, by: mark ? mark.getBoundingClientRect().left - left - Math.min(48, width / 4) : null, width });
   }
-  for (const { block, from, by, to, searched } of moves) {
+  for (const { block, from, by, to, searched, width } of moves) {
+    watchSideways(block);
     if (to != null) {
       if (Math.abs(block.scrollLeft - to) >= 1) block.scrollLeft = to;
       sidewaysMoved.add(block);
-      sidewaysShown.set(block, { key, left: searched, from });
+      sidewaysShown.set(block, { key, left: searched, from, width });
       continue;
     }
     if (by != null) {
       block.scrollLeft += by;
       sidewaysMoved.add(block);
     }
-    sidewaysShown.set(block, { key, left: block.scrollLeft, from });
+    sidewaysShown.set(block, { key, left: block.scrollLeft, from, width });
   }
 }
 function markSearch() {
