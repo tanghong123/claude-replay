@@ -163,18 +163,32 @@ A unit the engine draws as a new element (a live turn that grows, a phone turned
 again) draws its blocks anew at their lines' start, so where the reader put a block is kept for the
 rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
 the block's own scroll events, and the new block is put back there rather than moved to its hit
-again (#s1073). When the window widens, the browser lowers an offset that no longer fits the line to
-the line's end; a block left past its end and now sitting at it keeps its owner: where the search
-left it stays the search's, not a place the reader set, and a place the reader set stays theirs.
-Any other scroll is the reader's, also once where the search left the block no longer fits: a drag
-after the widening, or the write that puts a block drawn anew back at the reader's place (a check
-that asked only whether the search's offset still fitted lost both). A step's own sideways move
-(`revealSideways`) is read the same way, so the block stays where the step put it for the rest of
-the query. What a block holds is its tag, its text's length and its first and last 96 characters:
-two blocks alike in those share one place (two log lines that differ only in their middle do), and
-a block whose own text grows (a running output) loses it. A unit mounted again after it left the window rests on the same mechanism, with no case of
-its own; Chrome keeps a unit's element when a phone turns (measured), so the turn on WebKit, where
-the review saw the place lost, is the Simulator walk's. A card head's command is always put back
+again (#s1073). A scroll is the reader's place only when it follows their own input on that block
+(#s1083): a finger's move, a wheel or a mouse's press on it, or a sideways key. The first scroll
+must come within 400ms of the input, and each next one within 400ms of the one before, so a glide
+after the finger lifts stays theirs. A change of the window's width ends it. Any other scroll keeps
+the block's owner. A block with no place of the reader's stays the search's, now where the scroll
+left it, so a query it no longer matches sends it back to its start. A place the reader set stays
+as they set it. Those other scrolls are the page's own writes (the search's, a step's
+`revealSideways`, the write that puts a block drawn anew back at the reader's place) and the
+browser's. When the window widens, the browser lowers an offset that no longer fits the line to the
+line's end, and that is the browser's even during the reader's input. On the iPhone, WebKit
+scrolled a block twice as the phone turned sideways: to the narrower line's end, then 8px short of
+it. That second scroll was taken for the reader's place, and the block drawn anew when the phone
+turned back was put there, its hit cut at the box's edge. Chrome makes one of its own on the turn
+(measured: one scroll to 954 where the line's end settles at 1258, the element kept), and
+`a_phone_search_keeps_a_block_at_its_line_s_end_through_a_turn_s_settle_scroll` then makes WebKit's
+from the page, turns back and grows the unit;
+`a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set` grows it while sideways and then
+clears the query. The reader's moves in these cases carry input: a real wheel there, and in the
+#s1073 cases `reader_scrolls_output`, a touch or wheel event on the block before the write. A bare
+write from the page stands for the browser's scroll, not the reader's. What a block holds is its
+tag, its text's length and its first and last 96 characters: two blocks alike in those share one
+place (two log lines that differ only in their middle do), and a block whose own text grows (a
+running output) loses it. A unit mounted again after it left the window rests on the same
+mechanism, with no case of its own; Chrome keeps a unit's element when a phone turns (measured), so
+the turn on WebKit, where the review saw the place lost, is the Simulator walk's. A card head's
+command is always put back
 once a query no longer matches it, since the reader cannot scroll it: an offset the search did not
 leave there is the browser's, which lowers it when the window widens, and it was read as the
 reader's, leaving an ellipsis before blank space.
