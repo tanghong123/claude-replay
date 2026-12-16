@@ -51,8 +51,8 @@ monitor) and `--agent` (agent-replay) take the names in the second column.
 An agent the monitor reads and finds no session for has no group in the tree. The foot of
 the session list then names it in one line ("No sessions found for Antigravity"), in Chinese
 when the browser's first language is Chinese and in English otherwise. If that agent does keep
-sessions on this machine, they are in another folder: the setting in the table points the
-monitor there.
+sessions on this machine, they are in another folder (the setting in the table points the
+monitor there), or in a form this version does not read.
 
 ## Why it exists
 

@@ -157,7 +157,12 @@ agents whose stores listed nothing (`State::empty_agents` in `index.rs`; a folde
 holds nothing this version reads counts as none, and a host that chose its stores names only the
 agents it chose), `/api/sessions` carries their ids as `emptyAgents` when there are any, and the
 tree ends with one plain line, "No sessions found for Antigravity" (`emptyAgentsLine` in
-`session-list.js`). It names no folder and opens nothing. Only that line follows the browser's
+`session-list.js`). It names no folder and opens nothing, and it says only that this scan found
+none: sessions the agent does keep may be in another folder (the README's table names each agent's
+setting) or in a form this version does not read. The kit's merged source (`merged-source.js`),
+which shows several machines in one list, rebuilds the reply without `emptyAgents`, so a list of
+several machines draws no such line rather than one that would have to say which machine read
+nothing. Only that line follows the browser's
 language: Chinese ("未找到 Antigravity 的会话") when its first language is Chinese
 (`noteLanguage`), English otherwise; the rest of the page is English. It stays through the tree's
 rewrites (`the_session_list_says_which_agents_it_read_without_a_session` and
