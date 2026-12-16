@@ -1730,6 +1730,16 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-jumps{display:none}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 6px 6px}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .navigator-list{overflow:visible}
+/* #s1091 (Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
+   turns, tasks, or agents to show as an overlay when we hover over or click individual glyphs"): in the
+   glyphs' own column the same panel opens beside the strip, level with its glyph (`placeOverlay` writes
+   its left, top and height), with no dim. Its head offers "Open in the outline" where the window holds
+   the outline, and the strip's glyph it is open for is tinted. */
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu.column-overlay:not([hidden]){right:auto}
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:not([hidden]){display:grid;place-items:center;flex:none;width:32px;height:32px;margin-left:auto;border-radius:8px;background:transparent;color:var(--sub);cursor:pointer}
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline .icon{width:16px;height:16px}
+@media(hover:hover){#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:hover{background:var(--hover)}}
+#sessionView .session-navigator>.outline-rail>button[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
 /* #s582 (Hong, 2026-11-18, in place of #s520's design for this bar): the bar the glyphs join is the
    session's column, 480–547px (the order puts them there only while they have no column of their
    own), and it reads, left to right, the outline's three glyphs, the search box, Aa, Info and the
