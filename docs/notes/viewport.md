@@ -283,11 +283,11 @@ instant write where no scroll event has reported it, the command wrote nothing a
 still there (`keepUnheardWrite`, the trace's `kept`): that event is the engine's own. The reader's
 own input still makes the next event theirs, a write already heard is forgotten as before, and a
 command that writes keeps only its own write. `app_shell_a_link_opened_following_at_the_end_of_a_live_session_stays`
-holds it and reads in the trace that the page ran in that order; its classic twin is coverage, since
+holds it, the browser's scroll events of the transcript held from the load until the link has landed
+and the order read in the trace; its classic twin is coverage, since
 the classic page opens a link not following and places nothing before it lands it.
 `app_shell_a_reader_back_at_the_end_after_a_link_opened_following_follows`,
-`app_shell_the_reader_s_input_after_a_link_opened_following_owns_the_tail_s_late_event` (the
-browser's scroll events held from the load) and
+`app_shell_the_reader_s_input_after_a_link_opened_following_owns_the_tail_s_late_event` and
 `app_shell_a_scroll_after_a_link_followed_at_the_end_is_the_reader_s` hold what must not change, and
 the node contract drives each order on the engine itself. An iPhone walk once saw an artifact jump
 near the end of a live session land at the true end with following on (1 pass in 10, under load). A
