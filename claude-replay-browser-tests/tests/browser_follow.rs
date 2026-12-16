@@ -18034,7 +18034,7 @@ fn overlay_turn_row(
 
 /// An app-shell session of 24 turns and three tasks in a 1400px window, the outline folded to its
 /// glyphs' column by the reader's own control: there the window holds the outline, so its
-/// "Open in the outline" is offered.
+/// "Open in the outline" is offered. Also returns the session's file, for a case that grows it.
 fn column_overlay_shell(
     name: &str,
     port: u16,
@@ -18042,11 +18042,12 @@ fn column_overlay_shell(
     Monitor,
     harness::Chrome,
     std::sync::Arc<headless_chrome::Tab>,
+    std::path::PathBuf,
 ) {
     let base = base(name);
     let stores = Stores::new(&base);
     let sid = "cccccccc-0000-4000-8000-000000001091".to_string();
-    stores.claude_session(&sid, &harness::long_session(24, harness::Shape::default()));
+    let src = stores.claude_session(&sid, &harness::long_session(24, harness::Shape::default()));
     stores.claude_tasks(
         &sid,
         &[
@@ -18078,7 +18079,7 @@ fn column_overlay_shell(
         Duration::from_secs(10),
         "document.getElementById('sessionView').className",
     );
-    (monitor, browser, tab)
+    (monitor, browser, tab, src)
 }
 
 /// #s1091 (a), Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should
@@ -18093,7 +18094,7 @@ fn column_overlay_shell(
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_hover_on_a_column_glyph_opens_its_pane_beside_the_strip_until_the_pointer_leaves() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-hover", 9471);
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-hover", 9471);
     let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
     let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
     let away = transcript_point(&tab);
@@ -18238,7 +18239,7 @@ fn a_hover_on_a_column_glyph_opens_its_pane_beside_the_strip_until_the_pointer_l
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_folds_it() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-click", 9472);
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-click", 9472);
     // An Escape the page leaves unprevented repeats in this Chrome (#270): a listener ahead of every
     // page listener prevents each one, since the task card's own Escape stops the key before a
     // listener after the page's would hear it (none of the view's Escapes reads `defaultPrevented`).
@@ -18339,10 +18340,15 @@ fn a_click_on_a_column_glyph_keeps_its_overlay_and_a_press_outside_or_escape_fol
 /// "touch"), then the click at the element under it, with no mouse between. Chrome's own click after
 /// the touch is held back (its `touchend`'s default prevented, as #s756's case does), and the click
 /// is dispatched where the finger was, 50ms after the lift. The finger rests 300ms, past a hover's
-/// 140ms. Returns what was read while it was down (`open`: the overlay shown) and how many writes
-/// the overlay and the strip took from the press to the click (`writes`): none may be made under a
-/// finger, or WebKit spends the tap as a hover (#s753).
-fn column_overlay_tap(tab: &headless_chrome::Tab, x: f64, y: f64) -> serde_json::Value {
+/// 140ms; then `during` runs, the finger still down. Returns what was read while it was down
+/// (`open`: the overlay shown) and how many writes the overlay and the strip took from the press to
+/// the click (`writes`): none may be made under a finger, or WebKit spends the tap as a hover (#s753).
+fn column_overlay_tap(
+    tab: &headless_chrome::Tab,
+    x: f64,
+    y: f64,
+    during: &dyn Fn(),
+) -> serde_json::Value {
     use headless_chrome::protocol::cdp::Input::{
         DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
     };
@@ -18371,6 +18377,7 @@ fn column_overlay_tap(tab: &headless_chrome::Tab, x: f64, y: f64) -> serde_json:
     };
     send(Touch::TouchStart, vec![finger]);
     std::thread::sleep(Duration::from_millis(300));
+    during();
     let down = harness::probe(
         tab,
         "({ open: !document.getElementById('phonePaneMenu').hidden })",
@@ -18394,7 +18401,7 @@ fn column_overlay_tap(tab: &headless_chrome::Tab, x: f64, y: f64) -> serde_json:
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_folds_it() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-touch", 9473);
+    let (_monitor, _browser, tab, src) = column_overlay_shell("column-overlay-touch", 9473);
     harness::touch_screen(&tab, true);
     harness::until(
         &tab,
@@ -18406,7 +18413,7 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
     let glyph = point_of(&tab, turns);
 
-    let tap = column_overlay_tap(&tab, glyph.x, glyph.y);
+    let tap = column_overlay_tap(&tab, glyph.x, glyph.y, &|| {});
     assert_eq!(
         tap["open"], false,
         "the finger landing on Turns shows nothing: {tap}"
@@ -18418,11 +18425,40 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
         "the tap's click to open Turns beside the strip",
     );
 
+    // While the finger is on a turn, the session grows by a turn and the page hears it (its reply
+    // carrying the new prompt, seen at `fetch`): the Turns list would gain a row, and it must wait for
+    // the click.
     let (turn, row) = overlay_turn_row(&tab);
-    let tap = column_overlay_tap(&tab, row.x, row.y);
+    harness::eval(&tab, "(function(){ window.__grown = 0; var real = window.fetch; window.fetch = function () { return real.apply(this, arguments).then(function (r) { r.clone().text().then(function (b) { if (b.indexOf('asked under the finger') >= 0) window.__grown++; }); return r; }); }; return 1; })()");
+    let pressed = std::cell::Cell::new(None);
+    let grow = || {
+        pressed.set(Some(Instant::now()));
+        append(&src, &user("asked under the finger", 50));
+        harness::until(
+            &tab,
+            "window.__grown > 0",
+            "the new turn at the page while the finger is down",
+            Duration::from_secs(10),
+            "window.__grown",
+        );
+    };
+    let tap = column_overlay_tap(&tab, row.x, row.y, &grow);
+    // The press gives up on its own 5 s after it began (`navRelease`), 300ms before the session grew.
+    let held = pressed.get().map(|at| at.elapsed());
+    assert!(
+        held.is_some_and(|d| d < Duration::from_millis(4300)),
+        "the new turn came too late for the press to still hold the panes (a slow box): {held:?}"
+    );
     assert_eq!(
         tap["writes"], 0,
-        "nothing in the overlay or the strip is written under the finger: {tap}"
+        "nothing in the overlay or the strip is written under the finger, the session growing: {tap}"
+    );
+    harness::until(
+        &tab,
+        "document.querySelectorAll('#phonePaneMenu .outline-turn-row[data-turn-number]').length >= 25",
+        "the new turn's row written once the tap's click came",
+        Duration::from_secs(5),
+        "document.querySelectorAll('#phonePaneMenu .outline-turn-row').length",
     );
     harness::until(
         &tab,
@@ -18441,7 +18477,7 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
     );
 
     let glyph = point_of(&tab, turns);
-    column_overlay_tap(&tab, glyph.x, glyph.y);
+    column_overlay_tap(&tab, glyph.x, glyph.y, &|| {});
     until_column_overlay(
         &tab,
         "",
@@ -18449,7 +18485,7 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
         "a second tap on Turns to fold it",
     );
 
-    column_overlay_tap(&tab, glyph.x, glyph.y);
+    column_overlay_tap(&tab, glyph.x, glyph.y, &|| {});
     until_column_overlay(
         &tab,
         "turns",
@@ -18457,7 +18493,7 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
         "Turns open again",
     );
     let away = transcript_point(&tab);
-    column_overlay_tap(&tab, away.x, away.y);
+    column_overlay_tap(&tab, away.x, away.y, &|| {});
     until_column_overlay(&tab, "", "!s.open && s.folded", "a tap outside to fold it");
 }
 
@@ -18469,7 +18505,7 @@ fn a_tap_on_a_column_glyph_opens_its_overlay_and_a_tap_on_it_again_or_outside_fo
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn open_in_the_outline_expands_the_outline_at_the_overlay_s_pane() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-expand", 9474);
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-expand", 9474);
     let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
     let button = "#phonePaneMenu .phone-pane-outline";
     let away = transcript_point(&tab);
@@ -18559,7 +18595,7 @@ fn open_in_the_outline_expands_the_outline_at_the_overlay_s_pane() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_change_of_arrangement_closes_the_column_overlay() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-arrange", 9475);
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-arrange", 9475);
     let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
     let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
     tab.move_mouse_to_point(transcript_point(&tab))
@@ -18635,7 +18671,7 @@ fn a_change_of_arrangement_closes_the_column_overlay() {
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn enter_on_a_column_glyph_opens_its_overlay_and_escape_gives_the_focus_back() {
     let _serial = serial();
-    let (_monitor, _browser, tab) = column_overlay_shell("column-overlay-keys", 9476);
+    let (_monitor, _browser, tab, _src) = column_overlay_shell("column-overlay-keys", 9476);
     harness::eval(&tab, "(function(){ var b = document.createElement('button'); b.id = 'caseAway'; b.type = 'button'; b.textContent = 'away'; b.style.cssText = 'position:fixed;left:0;bottom:0;z-index:9999'; document.body.appendChild(b); window.__focusNext = null; document.addEventListener('keydown', function (e) { if (e.key !== 'F8') return; e.preventDefault(); e.stopImmediatePropagation(); var n = document.querySelector(window.__focusNext); if (n) n.focus(); }, true); addEventListener('keydown', function (e) { if (e.key !== 'Enter' && e.key !== 'Escape') return; if (e.defaultPrevented) return; e.preventDefault(); if (e.key === 'Enter' && document.activeElement) document.activeElement.click(); }); return 'ok'; })()");
     let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
     let key_focus = |sel: &str| {
