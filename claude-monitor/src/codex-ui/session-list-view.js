@@ -11,7 +11,7 @@ import { SessionIndexStore } from "./session-index-store.js";
 import { SESSION_LIST_MARKUP } from "./session-list-markup.js";
 import { indexState, selectedRow } from "./state.js";
 import { families, hideAction, ignoreQuery, visibleTree } from "./shared/session-visibility.js";
-import { SCANNING_TEXT, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
+import { SCANNING_TEXT, emptyAgentsLine, noteLanguage, watchScan, needsYou, waitBegan, waitSeen, waitsOnPerson, arrangedRows, ARRANGE_SOURCES, arrangeSessions, familyHolds, flatFamilies, isDefaultView, machineFamilies, machineNote, machineSections, machineShortLabel, nestSideSessions, oneHeadPerProject, paneLookup, rowLookup, sectionView, viewSection } from "./session-list.js";
 import { displayState, denoteState, sessionBucket, sessionFilterBuckets, FILTER_BUCKETS, FILTER_LABELS, BLOCKED_SUMMARY } from "./shared/state-labels.js";
 import { agentName, escapeText } from "./view-model.js";
 import { page } from "./view-root.js";
@@ -542,6 +542,14 @@ function machineTag(key) {
  *  by its state (prefixed names: a host's page may style `.stale` or `.failed` for itself). Drawn
  *  grouped by machine (`grouped`), each machine's own head says it instead. */
 const HEAD_STATE = Object.freeze({ stale: " tree-machine-head-stale", failed: " tree-machine-head-failed" });
+/** The line at the tree's foot naming each agent this monitor read and found no session for
+ *  (#s1059), in the browser's language when that is Chinese, else English. Nothing when every agent
+ *  it read has a session. */
+function emptyAgentsHtml() {
+  const line = emptyAgentsLine(indexState.emptyAgents, noteLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]), agentName);
+  return line ? `<p class="tree-empty-agents" id="emptyAgents">${escapeText(line)}</p>` : "";
+}
+
 function machineHeadsHtml(grouped) {
   if (grouped) return "";
   const heads = indexState.machines.filter(entry => entry.state !== "live");
@@ -820,7 +828,7 @@ function renderTree() {
   // usually reads the same; rewriting it anyway replaced every row under the reader, and a press
   // that straddled the write, down on a row and up on its replacement, made no click at all: the
   // session tapped just then was not chosen.
-  const treeHtml = machineHeadsHtml(grouped) + (html || `<div class="no-results">${filtered ? "No sessions in this filter — Everything, in the filter, shows them all" : "No sessions"}</div>`);
+  const treeHtml = machineHeadsHtml(grouped) + (html || `<div class="no-results">${filtered ? "No sessions in this filter — Everything, in the filter, shows them all" : "No sessions"}</div>`) + emptyAgentsHtml();
   // A rewrite drops the focus to <body>, where the next key is no longer the list's: a session row the
   // keyboard focused, a step's or Tab's, keeps it, across the host's select, the index's next read and a
   // fold (stage 4). A row a press focused does not: carried, it would keep every key of the page's in

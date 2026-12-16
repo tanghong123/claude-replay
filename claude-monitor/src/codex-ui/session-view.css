@@ -1668,6 +1668,7 @@
 :where(#sessionView) .transcript{--turn-band:31px}
 :where(#sessionView) .turn-stickybar{height:var(--turn-band)}
 #sessionView .process-surface-headbar{top:var(--turn-band)}
+#sessionView .process-surface :focus-visible:not(.process-surface-headbar *){scroll-margin-top:44px}
 :where(#sessionView) .transcript:focus{outline:0}
 :where(#sessionView) .turn-stickybar{position:sticky;top:0;z-index:26;display:flex;align-items:center;gap:8px;width:calc(100% - 32px);margin:0 16px;padding:7px 12px;border:0;border-radius:0 0 10px 10px;background:color-mix(in srgb,var(--bg) 92%,transparent);-webkit-backdrop-filter:saturate(140%) blur(10px);backdrop-filter:saturate(140%) blur(10px);box-shadow:0 1px 0 var(--line);color:var(--sub);font:12.5px/1.35 var(--sans);text-align:left;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .15s}
 :where(#sessionView) .turn-stickybar.on{opacity:1;pointer-events:auto}

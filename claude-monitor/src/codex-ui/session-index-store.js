@@ -46,6 +46,8 @@ export class SessionIndexStore {
           })
         }));
         indexState.ignoredCount = data.ignoredCount || 0;
+        // #s1059: the agents this monitor read and found no session for (their ids).
+        indexState.emptyAgents = Array.isArray(data.emptyAgents) ? data.emptyAgents : [];
         // #s541: how each machine of a merged source answered (none from one monitor).
         indexState.machines = Array.isArray(data.machines) ? data.machines : [];
         indexState.rows = new Map();

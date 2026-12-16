@@ -21,6 +21,13 @@ space less the match's own height. Every other jump into a group (a task, an age
 Turns tick, a deep link) lands its record below that head too, 12px under it and never above the
 plain landing (#s759, `groupLanding` in `viewport.js`): at a phone's 12px landing the head covered 27
 of a one-line record head's 30px (`a_jump_into_a_process_group_lands_its_record_below_the_group_head`).
+The browser's own scroll for a control Tab reaches knows only the transcript's `scroll-padding-top`
+(52px at a desk, the turn bar alone), so a control inside a section asks for 44px more above it
+(`scroll-margin-top`, `:focus-visible` only, never in the head itself): at a desk the head sticks at
+31px and is 40px tall, and a control Tab reached at 57px stayed under it (#s1067,
+`app_shell_tab_brings_a_control_out_from_under_a_stuck_group_head`). The page's own focus calls
+reach no control inside a section without `preventScroll` (2026-12-15), so the margin moves nothing
+else.
 A step remembers the hit it landed, and the next step goes on from THAT hit when the current one
 is not in sight, while its record still crosses the view, until the reader moves: a scroll within
 the intent window of input that came after the landing, or a new query (#s259). The jump stamps

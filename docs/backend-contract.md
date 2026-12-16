@@ -117,13 +117,18 @@ The session routes answer for the ids this list shows. A reader need not ask for
 a session route asked for an id the server has not seen scans as this route does (at most every
 5 seconds) and then answers. An id the list would never show stays unknown.
 
-Reply: `{groups: Group[], ignoredCount: number}`.
+Reply: `{groups: Group[], ignoredCount: number, emptyAgents?: string[]}`.
+
+`emptyAgents`, present only when there are any, names the agents this scan read and listed no
+session for, by the names `--agents` takes (`antigravity`, `qoder`, …). The page names them in one
+line at the foot of the list (#s1059).
 
 A server answers for its own machine. The kit's merged source (`mergedBackend`), which a host
 gives the list to show several machines' sessions in one, answers this route in the page from each
 machine's reply: it adds `machine` to each group and row, writes each id and key `<machine>/<the
 machine's own>`, and adds `machines`, how each machine answered. No server writes those, and
-nothing here changes for one.
+nothing here changes for one. It leaves out `emptyAgents`, so a list of several machines draws no
+line about agents without a session.
 
 A `Group`:
 
