@@ -3033,23 +3033,61 @@ function holdsOf(block) {
   }
   return holds;
 }
+// #s1083: a scroll is the reader's only when it follows their own input on the block: a finger's
+// move, a wheel or a mouse's press on it, or a sideways key, the first scroll within
+// `READER_SCROLL_GAP` of it and each next one within that of the one before, so a glide after the
+// finger lifts stays theirs. A turn of the phone ends it. On the iPhone, WebKit scrolled a block
+// twice as the phone turned sideways, the second time 8px short of the line's end, and that scroll
+// was taken for a place the reader set: the block drawn anew when the phone turned back was put
+// there, its hit cut. The page's own writes (the search's, a step's, the put-back of a block drawn
+// anew) and the browser's (a widening's lowering, a turn's settle) are no input of the reader's.
+const READER_SCROLL_GAP = 400;
+const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+let readerInput = null; // { at, target, key: whether a key, which names no block } the reader's last
+let readerHeld = null; // what a mouse or pen pressed in the transcript until it lets go: a scrollbar's drag
+let readerScrolledAt = new WeakMap(); // block → when the reader last scrolled it
+/** Called by `readerMoves` for the reader's input, and for a pointer's press and lift, reading no
+ *  layout. */
+function noteReaderInput(event) {
+  const type = event.type, target = event.target;
+  if (type === "pointerup" || type === "pointercancel") { readerHeld = null; return; }
+  if (!sidewaysKey) return;
+  if (!transcript.contains(target) && !(type === "keydown" && target === page.body())) return;
+  if (type === "keydown" && (!SIDEWAYS_KEYS.has(event.key) || editable(target))) return;
+  if (type === "pointerdown") { if (event.pointerType === "touch") return; readerHeld = target; }
+  readerInput = { at: performance.now(), target, key: type === "keydown" };
+}
+function readerScrolled(block) {
+  const now = performance.now(), last = readerScrolledAt.get(block), input = readerInput;
+  const ours = (last !== undefined && now - last < READER_SCROLL_GAP)
+    || (!!readerHeld && block.contains(readerHeld))
+    || (!!input && now - input.at < READER_SCROLL_GAP && (input.key || block.contains(input.target)));
+  if (ours) readerScrolledAt.set(block, now);
+  return ours;
+}
+// A turn, or any change of the window's width, ends it; Safari's bars collapsing change only its height.
+let readerWidth = innerWidth;
+addEventListener("resize", () => {
+  if (innerWidth === readerWidth) return;
+  readerWidth = innerWidth;
+  readerInput = null; readerHeld = null; readerScrolledAt = new WeakMap();
+}, { signal });
+for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, noteReaderInput, { capture: true, passive: true, signal });
 // A scroll inside the transcript, of a block the search looked at for this query: the reader's place
-// where it is not where the search left it. The browser lowers an offset that no longer fits the
-// line when the window widens, to what the line has left to show: a block left past its line's end
-// (by the search, or by the reader where they set a place) and now sitting at that end. That keeps
-// its owner: where the search left it is still the search's, and taken for the reader's, a block
-// drawn anew was given it and left scrolled once the query was cleared; a place the reader set is
-// still theirs. Any other scroll is the reader's, also once the search's offset no longer fits: the
-// write that puts a block drawn anew back at the reader's place, or a drag after the widening, is
-// not the browser's (#s1073 review). A card head's offset is never the reader's.
+// where it follows their input and is not where the search left it. Any other scroll keeps the
+// block's owner: one with no place of the reader's stays the search's, now where the scroll left it,
+// so a query it no longer matches sends it back to its start; a place the reader set stays theirs, as
+// they set it. The browser lowers an offset that no longer fits the line when the window widens, to
+// what the line has left to show: a block left past its line's end and now sitting at that end. That
+// is the browser's even where it follows the reader's input. A card head's offset is never the
+// reader's.
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
   const end = block.scrollWidth - block.clientWidth;
   const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
-  if ((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) {
-    if (place) place.left = block.scrollLeft;
-    else was.left = block.scrollLeft;
+  if (((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) || !readerScrolled(block)) {
+    if (!place) was.left = block.scrollLeft;
     return;
   }
   if (block.classList.contains("renderer-target")) return;
@@ -5134,6 +5172,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const editable = target => !!target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']");
 function readerMoves(event) {
   const target = event.target, type = event.type;
+  noteReaderInput(event);
   // The session first, reading no layout: wheels and touchmoves over the transcript arrive at the
   // engine's own rate, and a glide is no place to make the browser lay out the outline (#372).
   if (transcript.contains(target) || (type === "keydown" && target === page.body())) {

@@ -3247,6 +3247,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.ok(viewSrc.includes("tools = queryTools().map(t => `${t.prefix ? \"^\" : \"=\"}${t.name}`).join(\"\\u0001\");") && viewSrc.includes("const key = `${index}\\u0000${needle}\\u0000${whole}\\u0000${wanted}\\u0000${tools}\\u0000${index === current}`;"), "#s760: the o(…) tools are in a record's key, since they decide which of its texts a scope marks");
   assert.ok(viewSrc.includes("afterRender: () => { applyFilters(); paintCodeBars(); markSearch();") && viewSrc.includes("drawn: root => { paintCodeBars(root); markRoots(root); },"), "#s760: the code bars are painted before the marks, in the window and in a unit just drawn alike");
   assert.match(viewSrc, /mark\.className = "search-mark" \+ \(first \? " current" : ""\);/, "…the current record's first mark stronger");
+  assert.ok(viewSrc.includes("if (((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) || !readerScrolled(block)) {\n    if (!place) was.left = block.scrollLeft;\n    return;\n  }"), "#s1083: a sideways scroll that follows no input of the reader's (a turn's settle, a widening, the page's own write) records no place of the reader's, and leaves a place they set as they set it");
+  assert.ok(viewSrc.includes("function readerMoves(event) {\n  const target = event.target, type = event.type;\n  noteReaderInput(event);") && /\|\| \(!!input && now - input\.at < READER_SCROLL_GAP && \(input\.key \|\| block\.contains\(input\.target\)\)\);/.test(viewSrc), "#s1083: the reader's input counts for a block's scroll only on that block (a key names none), and only shortly before it");
   console.log("#111 search haystack cases passed");
 }
 
