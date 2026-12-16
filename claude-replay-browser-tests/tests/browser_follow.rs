@@ -40303,7 +40303,7 @@ const SIDEWAYS_RECORDER: &str = "(function(){ if (window.__sw) return 1; var sw 
 
 /// Where the output holding `quokka` is now: its element's and its unit's serials, its offset, its
 /// line's end, its top in the transcript, and its hit's box against the block's.
-const SIDEWAYS_SNAPSHOT: &str = "(function(){ var sw = window.__sw, p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); if (!p) return JSON.stringify({ none: true }); var u = p.closest('[data-unit-index]'), m = p.querySelector('mark.search-mark'), b = p.getBoundingClientRect(), l = b.left + p.clientLeft, r = l + p.clientWidth, h = m ? m.getBoundingClientRect() : null, t = document.querySelector('.transcript').getBoundingClientRect(); return JSON.stringify({ node: sw.ser(p), unit: u ? sw.ser(u) : null, left: Math.round(p.scrollLeft), end: p.scrollWidth - p.clientWidth, cw: p.clientWidth, iw: innerWidth, top: Math.round(b.top - t.top), view: Math.round(t.height), mark: h && [Math.round(h.left), Math.round(h.right)], box: [Math.round(l), Math.round(r)], whole: !!h && h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 }); })()";
+const SIDEWAYS_SNAPSHOT: &str = "(function(){ var sw = window.__sw, p = [...document.querySelectorAll('.transcript pre')].find(function(p){ return /quokka/.test(p.textContent); }); if (!p) return JSON.stringify({ none: true }); var u = p.closest('[data-unit-index]'), m = p.querySelector('mark.search-mark'), b = p.getBoundingClientRect(), l = b.left + p.clientLeft, r = l + p.clientWidth, h = m ? m.getBoundingClientRect() : null, t = document.querySelector('.transcript').getBoundingClientRect(); return JSON.stringify({ node: sw.ser(p), unit: u ? sw.ser(u) : null, left: Math.round(p.scrollLeft), end: p.scrollWidth - p.clientWidth, cw: p.clientWidth, iw: innerWidth, top: Math.round(b.top - t.top), sticky: !!p.closest('[data-prod-sticky]'), view: Math.round(t.height), mark: h && [Math.round(h.left), Math.round(h.right)], box: [Math.round(l), Math.round(r)], whole: !!h && h.width > 0 && h.left >= l - 0.5 && h.right <= r + 0.5 }); })()";
 
 fn sideways_snapshot(tab: &headless_chrome::Tab) -> serde_json::Value {
     serde_json::from_str(
@@ -40344,14 +40344,26 @@ fn put_output_at(tab: &headless_chrome::Tab, y: i64) {
 /// What happens next depends on whether the engine keeps the block's element through each turn or
 /// draws it anew, and walk38 on the iPhone found Safari takes both: a block it kept stayed where the
 /// turn left it, with no scroll event when the phone turned back, and its hit out of the box; a
-/// block drawn anew was brought to its hit. In Chrome the path follows where the output sits in the
-/// view (measured: its unit spanning the transcript's top, 120px down, is drawn anew at each turn;
-/// lower, 300px down, it is kept through both). `kept` asks for one or the other, and the case
-/// proves it took it: the element is the same object before and after each turn, or a new one each
-/// time. Every scroll event on the output and every write the page makes to its offset are recorded
-/// and printed. Either way the reader must see the hit whole inside the box once the phone is
-/// upright again.
-fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
+/// block drawn anew was brought to its hit. A turn redraws every mounted unit and keeps one whose
+/// markup is unchanged (`keepsEqualUnits`, #s755), and the page marks a process group that spans the
+/// transcript's top as stuck (`data-prod-sticky`, `updateStickyHeaders`), which a unit drawn afresh
+/// does not carry: so a turn draws the output's unit anew when its group was stuck at the top as the
+/// turn began, and keeps it otherwise. Here the output 120px down puts its group across the top
+/// (drawn anew at each turn); 300px down it is not (kept through both). `path` asks for one, or for
+/// the mixed path walk36's account fits: kept as the phone turns sideways, then the transcript
+/// brought up or down (its own offset, no sideways input) so the group sticks at the top, and drawn
+/// anew as the phone turns back. The case proves it took the path asked for: the element is the same
+/// object before and after a turn, or a new one. Every scroll event on the output and every write
+/// the page makes to its offset are recorded and printed. On every path the reader must see the hit
+/// whole inside the box once the phone is upright again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TurnPath {
+    Kept,
+    Anew,
+    KeptThenAnew,
+}
+
+fn sideways_turn_path(tab: &headless_chrome::Tab, path: TurnPath) {
     open_every_fold(tab);
     harness::eval(tab, SIDEWAYS_RECORDER);
     type_search(tab, "quokka");
@@ -40366,7 +40378,7 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
         "anything the typing set moving to arrive",
         Duration::from_millis(400),
     );
-    put_output_at(tab, if kept { 300 } else { 120 });
+    put_output_at(tab, if path == TurnPath::Anew { 120 } else { 300 });
     let first = sideways_snapshot(tab);
     assert!(
         first["whole"] == true
@@ -40418,6 +40430,13 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
     harness::phone_turned(tab, 844, 390, Some(90));
     until_remeasured(tab, "the phone turned sideways to draw the window again");
     let side = sideways_snapshot(tab);
+    let moved = if path == TurnPath::KeptThenAnew {
+        harness::eval(tab, "window.__sw.phase = 'moved sideways'; 1");
+        put_output_at(tab, 40);
+        sideways_snapshot(tab)
+    } else {
+        serde_json::Value::Null
+    };
     harness::eval(tab, "window.__sw.phase = 'upright'; 1");
     history_mark(tab);
     harness::phone_turned(tab, 390, 844, Some(0));
@@ -40428,12 +40447,23 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
     );
     let up = sideways_snapshot(tab);
     let log = sideways_log(tab);
-    let record = format!("before the turn {before}\nsideways {side}\nupright {up}\nevents {log}");
-    eprintln!("#s1083 sideways turn, kept {kept}:\n{record}");
+    let record = format!(
+        "before the turn {before}\nsideways {side}\nmoved sideways {moved}\nupright {up}\nevents {log}"
+    );
+    eprintln!("#s1083 sideways turn, {path:?}:\n{record}");
 
     // The premise, proved: the path the case asks for is the one taken.
     let node = |s: &serde_json::Value| s["node"].as_i64().unwrap_or(-1);
-    if kept {
+    if path == TurnPath::KeptThenAnew {
+        assert!(
+            node(&before) > 0 && node(&before) == node(&side) && node(&moved) == node(&side),
+            "the output's element is the same object through the turn sideways and the move:\n{record}"
+        );
+        assert!(
+            node(&up) != node(&side),
+            "the output is drawn as a new element as the phone turns back:\n{record}"
+        );
+    } else if path == TurnPath::Kept {
         assert!(
             node(&before) > 0 && node(&before) == node(&side) && node(&side) == node(&up),
             "the output's element is the same object through both turns:\n{record}"
@@ -40468,7 +40498,7 @@ fn sideways_turn_path(tab: &headless_chrome::Tab, kept: bool) {
     assert_eq!(
         up["whole"], true,
         "turned sideways and back, the output shows its hit whole inside its box, as the reader \
-         left it at its line's end (element kept: {kept}):\n{record}"
+         left it at its line's end ({path:?}):\n{record}"
     );
 }
 
@@ -40478,7 +40508,7 @@ fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_bloc
 {
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3478, "sideways-turn-kept", true, true, 8);
-    sideways_turn_path(&tab, true);
+    sideways_turn_path(&tab, TurnPath::Kept);
 }
 
 #[test]
@@ -40486,5 +40516,14 @@ fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_bloc
 fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_draws_its_block_anew() {
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3479, "sideways-turn-anew", true, true, 8);
-    sideways_turn_path(&tab, false);
+    sideways_turn_path(&tab, TurnPath::Anew);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_then_draws_it_anew(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3481, "sideways-turn-mixed", true, true, 8);
+    sideways_turn_path(&tab, TurnPath::KeptThenAnew);
 }

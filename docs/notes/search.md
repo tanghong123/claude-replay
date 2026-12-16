@@ -188,14 +188,19 @@ clears the query. A place the reader set mid-line holds through a turn and its s
 the block drawn anew is put back there
 (`a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll`). A turn takes one of
 two paths, and walk38 found Safari takes both: the engine keeps the block's element through it, or
-draws it anew. Chrome takes the path by where the output sits in the view (its unit across the
-transcript's top, 120px down: drawn anew at each turn; 300px down: kept through both). Kept, Chrome
-lowers the offset to 954 sideways, short of the line's end at 1258, makes no scroll when the phone
-turns back, and nothing brings the hit back into the box; drawn anew, the new block is brought to its
-hit. `a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_known_red_s1083`
-and `…_after_a_turn_that_draws_its_block_anew` hold the two paths, the element's identity asserted,
-every scroll event and page write recorded; the kept one is red on v1.665.0 as well, so that path
-predates #s1073. The reader's moves
+draws it anew. A turn redraws every mounted unit and keeps one whose markup is unchanged (#s755),
+and `updateStickyHeaders` marks a process group across the transcript's top `data-prod-sticky`,
+which a unit drawn afresh lacks: so a unit whose group was stuck at the top as the turn began is
+drawn anew, any other kept (in Chrome, measured: the output 120px down, drawn anew; 300px down,
+kept). Kept, Chrome lowers the offset to 954 sideways, short of the line's end at 1258, makes no
+scroll when the phone turns back, and nothing brings the hit back into the box; drawn anew, the new
+block is brought to its hit, or put back at a place the reader set.
+`a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block_known_red_s1083`,
+`…_after_a_turn_that_draws_its_block_anew` and `…_that_keeps_its_block_then_draws_it_anew` hold the
+paths, the element's identity asserted and every scroll event and page write recorded. The kept one
+is red on v1.665.0, main and #s1083's fix alike, so that path predates #s1073. The mixed one (kept
+sideways, the group then brought across the top, drawn anew upright) is red on main only: main took
+the 954 for the reader's place and put the new block there. The reader's moves
 in these cases carry input: a real wheel in the first two, and elsewhere `reader_scrolls_output`, a
 touch or wheel event on the block before the write. A bare write from the page stands for the
 browser's scroll, not the reader's. What a block holds is its tag, its text's length and its first
