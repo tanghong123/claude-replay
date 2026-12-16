@@ -1654,4 +1654,70 @@ mod tests {
         assert_eq!(t.blocks, vec!["57"]);
         assert_eq!(t.blocked_by, vec!["54"]);
     }
+
+    /// #s1068 round 2: taskq stamps its records and a task's `updated_at` in whole seconds, and
+    /// a state verb's call line carries milliseconds, so a shared row's heard time is set against
+    /// the queue's at taskq's resolution. A recurring task's `done` prints a `run` record that puts
+    /// it back to pending: written in the call line's own second, the queue's copy read as older
+    /// than the call and the row stayed completed; written in the next, the row read pending. It
+    /// reads pending in both now, as a repository queue's row does. A queue's copy from a second
+    /// before what the transcript heard is still older, and is not taken.
+    #[test]
+    fn a_shared_row_sets_the_heard_time_against_the_queue_s_in_whole_seconds() {
+        let at = |s: &str| crate::engine::time::epoch_secs(s).unwrap();
+        let status = |heard: &str, updated: &str| {
+            let item = |status, updated: &str| TaskItem {
+                id: "s12".into(),
+                subject: "Twelve".into(),
+                status,
+                updated: updated.into(),
+                ..Default::default()
+            };
+            let mut list = TaskList {
+                items: vec![item(TaskStatus::Completed, "")],
+                ..Default::default()
+            };
+            list.heard.insert("s12".into(), at(heard));
+            let queue = TaskList {
+                items: vec![item(TaskStatus::Pending, updated)],
+                ..Default::default()
+            };
+            status_from_shared(&mut list, &queue);
+            list.items[0].status
+        };
+        for (heard, updated, want, why) in [
+            (
+                "2026-12-14T10:00:00.300Z",
+                "2026-12-14T10:00:00Z",
+                TaskStatus::Pending,
+                "written in the call line's own second",
+            ),
+            (
+                "2026-12-14T10:00:00.999Z",
+                "2026-12-14T10:00:00Z",
+                TaskStatus::Pending,
+                "at the end of that second",
+            ),
+            (
+                "2026-12-14T10:00:01Z",
+                "2026-12-14T10:00:01Z",
+                TaskStatus::Pending,
+                "in the next second, as its record said",
+            ),
+            (
+                "2026-12-14T10:00:01.300Z",
+                "2026-12-14T10:00:00Z",
+                TaskStatus::Completed,
+                "a queue's copy a second older",
+            ),
+            (
+                "2026-12-14T10:00:01Z",
+                "2026-12-14T10:00:00Z",
+                TaskStatus::Completed,
+                "a queue's copy a whole second older",
+            ),
+        ] {
+            assert_eq!(status(heard, updated), want, "{why}: heard {heard}, queue {updated}");
+        }
+    }
 }

@@ -1410,6 +1410,146 @@ mod tests {
             "and is not tried again until the keep time"
         );
         assert_eq!(reads(), 2);
+        // Round 2: `--json` gives its result on line 1 (taskq's help), so what follows it is no
+        // part of the listing; and a read that lists no task at all (a `taskq` that failed after
+        // printing `[]`) gives the last too, since no row takes a status from it anyway.
+        std::fs::remove_file(&fail).unwrap();
+        std::fs::write(
+            &listing,
+            "[{\"id\": \"s5\", \"subject\": \"Five\", \"status\": \"pending\", \
+             \"updated_at\": \"2026-12-14T10:31:00Z\"}]\nnote: the queue was fetched 3 h ago\n",
+        )
+        .unwrap();
+        let later = ["s5 Pending 2026-12-14T10:31:00Z"];
+        assert_eq!(ids(Duration::ZERO, &repo), later, "line 1 is the listing");
+        std::fs::write(&listing, "[]\n").unwrap();
+        assert_eq!(
+            ids(Duration::ZERO, &repo),
+            later,
+            "a listing of no task gives the last"
+        );
+        assert_eq!(reads(), 4);
+        // What was kept for a queue no transcript has asked about for ten keep times is let go.
+        if let Some(old) = Instant::now().checked_sub(KEEP * 11) {
+            let stale = format!("stale\u{0}{}", base.display());
+            kept_listings()
+                .lock()
+                .unwrap()
+                .insert(stale.clone(), (old, Arc::default()));
+            ids(Duration::ZERO, &repo);
+            assert!(
+                !kept_listings().lock().unwrap().contains_key(&stale),
+                "a listing kept past ten keep times is dropped"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #s1068 round 2: a recurring task's `done` prints a `run` record that puts it back to
+    /// pending, and the queue says pending from that record's second. The row reads pending
+    /// whether taskq wrote the record in the call line's own second or in the next, as a
+    /// repository queue's row does: the heard time and the queue's are set against each other in
+    /// taskq's whole seconds. Before, the call line's milliseconds made a record written in the
+    /// same second read as older than the call, and the row stayed completed.
+    #[test]
+    fn a_recurring_task_s_done_reads_pending_whatever_second_taskq_wrote_it_in() {
+        let sid = format!("sess-recurring-{}", std::process::id());
+        let base = std::env::temp_dir().join(format!("tq-recurring-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let listing = base.join("listing.json");
+        std::fs::write(
+            &listing,
+            serde_json::json!([
+                {"id": "s12", "subject": "Twelve", "status": "pending",
+                 "updated_at": "2026-12-14T10:00:00Z"},
+                {"id": "s13", "subject": "Thirteen", "status": "pending",
+                 "updated_at": "2026-12-14T10:01:01Z"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let taskq = base.join("taskq");
+        std::fs::write(
+            &taskq,
+            format!(
+                "#!/bin/sh\ncase \"$1 $2\" in 'list --shared') cat '{}' ;; esac\n",
+                listing.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&taskq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let l = Lines {
+            sid: &sid,
+            cwd: &repo,
+            side: false,
+        };
+        // A call at `call` whose result came back at `back` with the record taskq wrote at `ts`.
+        let heard = |id: &str, call: &str, back: &str, ts: &str, cmd: &str, op: &str, to: &str| {
+            let task = cmd.split(' ').nth(2).unwrap();
+            let subject = if task == "s12" { "Twelve" } else { "Thirteen" };
+            let record = serde_json::json!({"rid": format!("r-{id}"), "ts": ts, "op": op,
+                "task": task, "subject": subject, "tier": "shared",
+                "changes": {"status": {"to": to}}, "session": {"id": sid}});
+            [
+                l.call(Some(call), id, cmd, false),
+                l.result(Some(back), id, &format!("Task #{task}\n##taskq/v1 {record}")),
+            ]
+        };
+        let mut lines = vec![l.user("2026-12-14T09:58:00Z", "run the daily ones")];
+        for (id, call, back, ts, cmd, op, to) in [
+            (
+                "c12",
+                "2026-12-14T09:59:00.100Z",
+                "2026-12-14T09:59:00.600Z",
+                "2026-12-14T09:59:00Z",
+                "taskq claim s12",
+                "claim",
+                "in_progress",
+            ),
+            (
+                "d12",
+                "2026-12-14T10:00:00.300Z",
+                "2026-12-14T10:00:00.800Z",
+                "2026-12-14T10:00:00Z",
+                "taskq done s12",
+                "run",
+                "pending",
+            ),
+            (
+                "c13",
+                "2026-12-14T10:00:30.100Z",
+                "2026-12-14T10:00:30.600Z",
+                "2026-12-14T10:00:30Z",
+                "taskq claim s13",
+                "claim",
+                "in_progress",
+            ),
+            (
+                "d13",
+                "2026-12-14T10:01:00.300Z",
+                "2026-12-14T10:01:01.200Z",
+                "2026-12-14T10:01:01Z",
+                "taskq done s13",
+                "run",
+                "pending",
+            ),
+        ] {
+            lines.extend(heard(id, call, back, ts, cmd, op, to));
+        }
+        lines.push(l.user("2026-12-14T10:05:00Z", "thanks"));
+        let transcript = base.join(format!("{sid}.jsonl"));
+        std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+        assert_eq!(
+            rows(&transcript, &taskq),
+            ["s12 Twelve Pending", "s13 Thirteen Pending"],
+            "s12's run record was written in its call line's second, s13's in the next"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }
