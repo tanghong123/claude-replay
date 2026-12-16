@@ -221,6 +221,25 @@ event's own stamp is still what is read against the window (#156: a scroll handl
 and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
 so `confirmFollow`) already read the input.
 `a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
+**A fling's momentum onto the end takes the pin (#s1089).** On an iPhone a reader up the page flung
+back down, the finger lifted 314px short of the end, and the momentum carried the view onto it. The
+page stayed not following, so the next turn left the view 3,493px above the end. A finger pushing to
+the end took the pin every time. The momentum runs on with no input behind it, so once the 300ms
+window had closed its scroll events were no one's: the arrival's `scroll` row read `user` false,
+verdict `none`, reach 0, `lag` over 900ms. The touch glide was still on at the arrival; only the
+scroll handler did not count it. Now, for a reader not following, a move down made while the touch
+glide lasts is judged as the reader's (`glided`, the row's `glide`): at the true end it takes the pin,
+anywhere short of it nothing. Only a move down counts. A clamp as the page gets shorter pulls the
+offset up onto the end, and while a glide lasts the transaction counts a move across a relayout as
+the reader's, so it does not take that clamp as its own (#s1004). A pinch still takes nothing, and a
+follower's glide is judged as before. `…_a_fling_whose_momentum_reaches_the_end_follows` (both pages)
+flicks a finger, lifts it about 970px short, and eases the offset onto the end over 700ms on a timer,
+sending each scroll event itself. It asserts the arrival came past the window, then follows the next
+turn. `…_a_fling_that_stops_short_of_the_end_does_not_follow` holds momentum stopping 40px and 400px
+short, and momentum a new finger catches 300px short, which the finger then pushes on to the end. The
+node contract drives each order on the engine. Headless Chrome cannot make iOS's momentum or its
+overshoot past the end, so the walk is the check: the arrival's row should read `glide` true and
+verdict `follow`.
 **Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
 had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
 714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns
