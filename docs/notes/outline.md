@@ -81,6 +81,15 @@ opens it, a second tap on the same glyph or a tap outside folds it, and nothing 
 under the finger (#s753's hold covers the borrowed list wherever it is). A pick keeps it open, unless
 it leaves the session; Enter takes the focus into it, Escape gives it back to the glyph, and a focus
 landing outside folds it. The glyph no longer opens the outline: the overlay's head does ("Open in the
-outline", where `outlineCanOpen`), and so does the strip's expand control. Held by six cases in
-`browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or `open_in_the_outline`
-(ports 9471–9476).
+outline", where `outlineCanOpen`), and so does the strip's expand control.
+
+A task's card opened from the overlay is part of its area and closes with it, however the overlay
+closes (`leaveColumn`): the pointer leaving, a swap to another glyph, Escape, focus leaving, a change
+of arrangement, or one press outside. That press folds both at once, unlike the phone's sheet, where
+the card's dim takes the first tap (#319, #s510): off the phone there is no dim, so a first tap that
+closed only the card landed on the transcript and left the overlay for a second. A finger a pixel or
+two off a glyph presses the strip's own box (its padding, or the 2px gap between glyphs), and WebKit
+then moves the click onto the nearest glyph, as on #s750's pill: so a press there leaves the decision
+to its click, which acts as a tap on the glyph it lands on (the open glyph folds, the other swaps)
+and closes the overlay anywhere else. Held by ten cases in `browser_follow.rs` whose names hold
+`column_glyph`, `column_overlay` or `open_in_the_outline` (ports 9471–9480).
