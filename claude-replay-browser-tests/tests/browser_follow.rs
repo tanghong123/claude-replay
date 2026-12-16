@@ -40848,10 +40848,11 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_turns_that_keep_i
 /// also where the place they had set lies past it. Upright, the reader puts the output 60px short of
 /// its line's end; held sideways, that is past the shorter line's end, and the block sits at the
 /// end. The reader then drags it to the end, a scroll that arrives at the end (here one away and
-/// back within a frame, the one scroll event at the end; on the iPhone a drag at the end bounces
-/// past it and back). Read as the browser lowering a place past the end, it left the place at its
-/// old offset, not at the end, so the turn upright put the block short of the new line's end, the
-/// line's last characters out of sight. The output's group is 300px down, so the turns keep its
+/// back within a frame, the one scroll event at the end; Chrome sends none for a drag that stays at
+/// the end, and whether the iPhone's bounce at the end sends one is unmeasured). Read as the
+/// browser lowering a place past the end, it left the place at its old offset, not at the end, so
+/// the turn upright put the block short of the new line's end, the line's last characters out of
+/// sight. The output's group is 300px down, so the turns keep its
 /// element.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
