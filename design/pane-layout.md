@@ -441,8 +441,9 @@ screen up to 760px):
   edge, 290px wide, one at a time, closed by a click elsewhere or Esc, as an 820px window opens the
   outline today (hd-replay's research
   on #s462: Windows NavigationView's minimal mode, JetBrains' undocked tool windows, VS Code's
-  title-bar toggles). A glyph in the column opens the outline at its pane where the outline fits, as
-  today, and its list as the same panel where the outline does not.
+  title-bar toggles). A glyph in the column opened the outline at its pane where the outline fit, and
+  its list as the same panel where it did not; since #s1091 it opens that panel beside the strip, as
+  the column's overlay, whose head opens the outline where it fits.
   That bar is the session's column alone, 480–547px, and it carries nine controls beside the title,
   ten where the host gives the transcript a tab of its own (#s433's ↗). Laid out at their widest they
   did not fit (#s520): the search box took 180 or 286px by the window's bands, the title shrank to a
