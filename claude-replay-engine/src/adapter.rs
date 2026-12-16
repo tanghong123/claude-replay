@@ -752,6 +752,13 @@ pub trait TranscriptAdapter: Sync {
     /// this crate deliberately leaves open ([`Agent`] is an interned id, not
     /// an enum).
     ///
+    /// What a root may be is the adapter's to say, and its answer may differ from the default
+    /// store's in one way: a root can hold several copies of one session, and a rooted answer
+    /// lists each copy it finds where the default store keeps one. Antigravity takes a `brain`
+    /// folder, a home holding one, or a folder holding several homes up to three levels down
+    /// (links inside it are not followed), and lists one id once per home; a caller that counts
+    /// sessions dedupes by id.
+    ///
     /// `None` means this adapter has no rooted enumeration, which a caller can report as "that
     /// agent does not support extra roots". It deliberately does NOT fall back to the default
     /// store: answering with the process's own transcripts would look like success while quietly
@@ -779,7 +786,9 @@ pub trait TranscriptAdapter: Sync {
     /// The same sub-agent enumeration as
     /// [`store_subagent_transcripts`](Self::store_subagent_transcripts), rooted at an explicit
     /// store directory instead of this process's own — the sub-agent complement of
-    /// [`store_transcripts_in`](Self::store_transcripts_in).
+    /// [`store_transcripts_in`](Self::store_transcripts_in). It takes the same roots, and like it
+    /// may list one id once per copy found; call it after `store_transcripts_in` on the same
+    /// root, and the two partition every transcript there exactly once between them.
     ///
     /// `None` means this adapter has no rooted sub-agent enumeration. As with
     /// [`store_transcripts_in`](Self::store_transcripts_in), this never falls back to the
