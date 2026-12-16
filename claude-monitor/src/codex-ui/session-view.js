@@ -1663,7 +1663,10 @@ function landOnHash() {
     // Where a jump lands a record (#s988): below the turn bar (`landing`), and inside a process below
     // the group's own head (`groupLanding`), which sticks at the top while a record inside it is
     // landed. At a fixed 18px the row's head sat under the turn bar, held there until the reader moved.
-    revealElement(nested, { top: viewport.groupLanding(unitAt(index), index, "hash") ?? viewport.landing });
+    // The pin stays dropped (`jumpToRecord`), as `landOnFailure`'s reveal keeps it (#s1075): with no
+    // pin a reveal at the true end (a row the session ends right after) took it back, and the next
+    // turn of a live session carried the row off the top.
+    revealElement(nested, { top: viewport.groupLanding(unitAt(index), index, "hash") ?? viewport.landing, pin: "drop" });
     nested.closest(".renderer-turn")?.classList.add("source-flash");
   }
   return true;
@@ -3007,12 +3010,58 @@ function revealSideways(mark) {
  *  and shows none of them scrolls to its first (the current one where it holds it), with a little of
  *  what precedes it; the transcript is not moved up or down. A block is looked at once per query, so
  *  one the reader scrolls back stays where they put it, and one moved for a query it no longer
- *  matches goes back where it was, unless the reader has moved it since. Only scroll offsets are
- *  written: a class on a mounted element would make its unit differ from the one a redraw draws, and
- *  the engine would replace it (#s755), the reader's sideways place with it. */
+ *  matches goes back where it was, unless the reader has moved it since. A card head's command is
+ *  always put back (#s1073): the reader cannot scroll it, so an offset it has that the search did not
+ *  leave is the browser's, which lowers it when the window widens, and an ellipsis then sat before
+ *  blank space. Only scroll offsets are written: a class on a mounted element would make its unit
+ *  differ from the one a redraw draws, and the engine would replace it (#s755).
+ *
+ *  A unit the engine does replace, or mounts again, draws its blocks anew at their lines' start: a
+ *  live turn that grows, a phone turned (#s1073). Where the reader put a block is kept for the rest
+ *  of the query by what the block holds (`readerPlaces`), so the new one is put back there rather
+ *  than moved to its hit again. It is read from the block's own scroll events, since the element the
+ *  reader scrolled is gone by the time a render's pass runs. */
 const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before }
 const sidewaysMoved = new Set();
 const markBlock = new WeakMap(); // mark → the block that scrolls it sideways
+const readerPlaces = new Map(); // what a block holds → { left: where the reader put it, searched: where the search left it, from }
+let sidewaysKey = "";
+const blockHolds = new WeakMap();
+/** What `block` holds, as `readerPlaces` knows it across the elements a unit is drawn into: its
+ *  tag, its text's length and its first and last 96 characters, read once per element. Two blocks
+ *  alike in those share a place, as two log lines that differ only in their middle do. */
+function holdsOf(block) {
+  let holds = blockHolds.get(block);
+  if (holds === undefined) {
+    const text = block.textContent;
+    holds = `${block.tagName}\u0000${text.length}\u0000${text.slice(0, 96)}\u0000${text.slice(-96)}`;
+    blockHolds.set(block, holds);
+  }
+  return holds;
+}
+// A scroll inside the transcript, of a block the search looked at for this query: the reader's place
+// where it is not where the search left it. The browser lowers an offset that no longer fits the
+// line when the window widens, to what the line has left to show: a block left past its line's end
+// (by the search, or by the reader where they set a place) and now sitting at that end. That keeps
+// its owner: where the search left it is still the search's, and taken for the reader's, a block
+// drawn anew was given it and left scrolled once the query was cleared; a place the reader set is
+// still theirs. Any other scroll is the reader's, also once the search's offset no longer fits: the
+// write that puts a block drawn anew back at the reader's place, or a drag after the widening, is
+// not the browser's (#s1073 review). A card head's offset is never the reader's.
+transcript.addEventListener("scroll", event => {
+  const block = event.target, was = sidewaysShown.get(block);
+  if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
+  const end = block.scrollWidth - block.clientWidth;
+  const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
+  if ((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) {
+    if (place) place.left = block.scrollLeft;
+    else was.left = block.scrollLeft;
+    return;
+  }
+  if (block.classList.contains("renderer-target")) return;
+  if (Math.abs(block.scrollLeft - was.left) < 2) { if (readerPlaces.size) readerPlaces.delete(holdsOf(block)); }
+  else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, searched: was.left, from: was.from });
+}, { capture: true, passive: true, signal });
 /** The block that scrolls `mark` sideways, or null while none does: a block that fits its line, or
  *  has no size yet, is looked for again at the next render, so one a narrower width makes overflow
  *  is still brought to its hit once for the query. Only a block found is kept. */
@@ -3030,11 +3079,12 @@ function sidewaysBlockOf(mark) {
 }
 function revealHitsSideways() {
   const key = recordState.search ? `${recordState.search}\u0000${!!recordState.searchWhole}\u0000${recordState.searchMask || 0}\u0000${queryTools().map(t => `${t.prefix ? "^" : "="}${t.name}`).join("\u0001")}` : "";
+  if (key !== sidewaysKey) { readerPlaces.clear(); sidewaysKey = key; }
   for (const block of sidewaysMoved) {
     const was = sidewaysShown.get(block);
     if (!block.isConnected || !was) { sidewaysMoved.delete(block); continue; }
     if (was.key === key || (key && block.querySelector("mark.search-mark"))) continue;
-    if (Math.abs(block.scrollLeft - was.left) < 2) block.scrollLeft = was.from;
+    if ((block.classList.contains("renderer-target") || Math.abs(block.scrollLeft - was.left) < 2) && block.scrollLeft !== was.from) block.scrollLeft = was.from;
     sidewaysMoved.delete(block);
     sidewaysShown.delete(block);
   }
@@ -3049,14 +3099,23 @@ function revealHitsSideways() {
   // Every block is measured before any is moved, so no read waits on a write before it.
   const moves = [];
   for (const [block, marks] of blocks) {
+    const prior = sidewaysShown.get(block), head = block.classList.contains("renderer-target");
+    // Drawn anew where the reader had put the block it replaces: back there, not to its hit.
+    const place = !prior && !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : null;
+    if (place) { moves.push({ block, from: place.from, to: place.left, searched: place.searched }); continue; }
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + block.clientWidth;
-    const prior = sidewaysShown.get(block);
-    const from = prior && Math.abs(block.scrollLeft - prior.left) < 2 ? prior.from : block.scrollLeft;
+    const from = prior && (head || Math.abs(block.scrollLeft - prior.left) < 2) ? prior.from : block.scrollLeft;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
     const mark = inSight ? null : marks.find(m => m.classList.contains("current")) || marks[0];
     moves.push({ block, from, by: mark ? mark.getBoundingClientRect().left - left - Math.min(48, block.clientWidth / 4) : null });
   }
-  for (const { block, from, by } of moves) {
+  for (const { block, from, by, to, searched } of moves) {
+    if (to != null) {
+      if (Math.abs(block.scrollLeft - to) >= 1) block.scrollLeft = to;
+      sidewaysMoved.add(block);
+      sidewaysShown.set(block, { key, left: searched, from });
+      continue;
+    }
     if (by != null) {
       block.scrollLeft += by;
       sidewaysMoved.add(block);
@@ -5130,10 +5189,20 @@ function letGoOfTheTurn() {
  *  the top (`goToTop`, #s967), which in a session no taller than the view lands within the end,
  *  and a press on a count of failed calls (#s1054, `landOnFailure`): from a reader at the end, a
  *  call landed within the hold slack of it (80px) kept the pin, and the next measure took the view
- *  back to the end, the call under its section's head stuck at the top. */
+ *  back to the end, the call under its section's head stuck at the top. So do a link to a record
+ *  (`landOnHash`), the Tasks pane's jump and the Agents pane's jump (#s1070): each opens the row it
+ *  lands (`revealNavigationContext`), and each was taken back to the end the same way. So does the
+ *  preview pane's jump to where an artifact was published (#s1075): landed at the true end of a
+ *  live session it kept the pin, and the next turn carried the call off the top. A click on a turn
+ *  (the Turns pane, the turn bar, a held turn jump; `reveal` "turn") keeps the pin only at the true
+ *  end, as a turn step does (`pin: "acquire"`, #s502): within the hold slack short of it the pin
+ *  let the next measure or turn take the reader back to the end, while a click that lands the last
+ *  turn at the end is the reader going to the latest turn, and the page goes on following it. Every
+ *  kind passed here is one or the other. The list is written in the call, not held in a constant of
+ *  the view's: a const below a function the mount may call first is in its temporal dead zone. */
 function jumpToRecord(recordIndex, reveal) {
   stepLanded = null;
-  const landed = viewport.jumpToRecord(recordIndex, reveal, reveal === "search" || reveal === "filter" || reveal === "top" || reveal === "failure" ? "drop" : undefined);
+  const landed = viewport.jumpToRecord(recordIndex, reveal, ["search", "filter", "top", "failure", "hash", "task", "agent", "artifact"].includes(reveal) ? "drop" : reveal === "turn" ? "acquire" : undefined);
   if (landed && reveal === "turn") holdTurn(recordState.units.find(unit => unit.type === "user" && unit.from === recordIndex));
   return landed;
 }

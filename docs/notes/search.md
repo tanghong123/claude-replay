@@ -165,7 +165,27 @@ the box said "1 hit", at 390px every such hit. `revealHitsSideways` (`session-vi
 each block that holds hits and shows none of them to its first (the current one where it holds it),
 its `scrollLeft` alone: typing never moves the transcript up or down. A block is looked at once per
 query, so one the reader scrolls back stays where they put it, through a redraw of its unit too; one
-moved for a query it no longer matches goes back where it was, unless the reader moved it since. A
+moved for a query it no longer matches goes back where it was, unless the reader moved it since.
+A unit the engine draws as a new element (a live turn that grows, a phone turned, a unit mounted
+again) draws its blocks anew at their lines' start, so where the reader put a block is kept for the
+rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
+the block's own scroll events, and the new block is put back there rather than moved to its hit
+again (#s1073). When the window widens, the browser lowers an offset that no longer fits the line to
+the line's end; a block left past its end and now sitting at it keeps its owner: where the search
+left it stays the search's, not a place the reader set, and a place the reader set stays theirs.
+Any other scroll is the reader's, also once where the search left the block no longer fits: a drag
+after the widening, or the write that puts a block drawn anew back at the reader's place (a check
+that asked only whether the search's offset still fitted lost both). A step's own sideways move
+(`revealSideways`) is read the same way, so the block stays where the step put it for the rest of
+the query. What a block holds is its tag, its text's length and its first and last 96 characters:
+two blocks alike in those share one place (two log lines that differ only in their middle do), and
+a block whose own text grows (a running output) loses it. A unit mounted again after it left the window rests on the same mechanism, with no case of
+its own; Chrome keeps a unit's element when a phone turns (measured), so the turn on WebKit, where
+the review saw the place lost, is the Simulator walk's. A card head's command is always put back
+once a query no longer matches it, since the reader cannot scroll it: an offset the search did not
+leave there is the browser's, which lowers it when the window widens, and it was read as the
+reader's, leaving an ellipsis before blank space.
+A
 block that fits its line at the first look, or has no size yet, is looked for again at the next
 render, so a narrower width that makes it overflow still brings its hit into sight once. Only scroll
 offsets are written: a head's command holding a hit is clipped rather than ellipsed by the
@@ -174,4 +194,10 @@ ellipsis however far the box scrolls), because a class written on a mounted head
 differ from the one a redraw draws, the engine replaced it (#s755) and the reader's sideways place
 in it was lost. The cases are `a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it`
 and its desktop twin (`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the
-viewport history.
+viewport history. A new element is a call appended to the session's last agent process
+(`a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew` and its desktop twin), and
+a head widened under the search is `a_phone_search_puts_a_card_head_back_after_the_window_widened`;
+an output widened under it, then drawn anew, is `a_phone_search_takes_no_widening_for_a_place_the_reader_set`.
+A place the reader set before a widening holds through a new element and a cleared query
+(`a_phone_search_keeps_a_place_the_reader_set_through_a_widening_and_a_new_element`), and so does a
+drag after it (`a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place`).

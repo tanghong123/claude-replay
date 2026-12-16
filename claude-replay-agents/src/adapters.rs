@@ -768,6 +768,9 @@ impl TranscriptAdapter for AntigravityAdapter {
     fn store_subagent_transcripts(&self) -> Vec<(PathBuf, String, String)> {
         agents::antigravity::discover::store_subagent_transcripts()
     }
+    fn store_subagent_transcripts_in(&self, root: &Path) -> Option<Vec<(PathBuf, String, String)>> {
+        Some(agents::antigravity::discover::store_subagent_transcripts_in(root))
+    }
     fn project_dir(&self, path: &Path) -> Option<PathBuf> {
         agents::antigravity::discover::project_dir(path)
     }
@@ -1459,11 +1462,12 @@ mod sniff_tests {
     fn a_rooted_call_never_answers_with_the_default_store() {
         let nowhere = std::env::temp_dir().join("crr-rooted-nowhere-does-not-exist");
         let _ = std::fs::remove_dir_all(&nowhere);
-        let all: [&dyn TranscriptAdapter; 4] = [
+        let all: [&dyn TranscriptAdapter; 5] = [
             &ClaudeAdapter,
             &CodexAdapter,
             &QoderAdapter,
             &QoderWorkAdapter,
+            &AntigravityAdapter,
         ];
         for adapter in all {
             if let Some(found) = adapter.store_transcripts_in(&nowhere) {
@@ -1474,6 +1478,69 @@ mod sniff_tests {
                     found.len()
                 );
             }
+            if let Some(found) = adapter.store_subagent_transcripts_in(&nowhere) {
+                assert!(
+                    found.is_empty(),
+                    "{:?} answered a nonexistent sub-agent root with {} path(s) — it read its own store",
+                    adapter.agent(),
+                    found.len()
+                );
+            }
         }
+    }
+
+    #[test]
+    fn antigravity_adapter_exposes_rooted_subagent_discovery() {
+        let base = std::env::temp_dir().join(format!("crr-agy-rooted-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let slot = base.join("slot-1");
+        let root_id = "11111111-aaaa-bbbb-cccc-111111111111";
+        let child_id = "22222222-aaaa-bbbb-cccc-222222222222";
+        for id in [root_id, child_id] {
+            let dir = slot.join("brain").join(id).join(".system_generated/logs");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("transcript_full.jsonl"),
+                r#"{"type":"USER_INPUT","content":"hi"}"#,
+            )
+            .unwrap();
+        }
+        {
+            let db = rusqlite::Connection::open(slot.join("conversation_summaries.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    parent_conversation_id TEXT NOT NULL DEFAULT ''
+                );",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Root', '[]', '')",
+                [root_id],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Child', '[]', ?2)",
+                [child_id, root_id],
+            )
+            .unwrap();
+        }
+
+        let adapter: &dyn TranscriptAdapter = &AntigravityAdapter;
+        let roots = adapter
+            .store_transcripts_in(&base)
+            .expect("Antigravity supports rooted enumeration");
+        let subs = adapter
+            .store_subagent_transcripts_in(&base)
+            .expect("Antigravity supports rooted sub-agent enumeration");
+        assert_eq!(roots.len(), 1);
+        assert!(roots[0].starts_with(&slot));
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].1, child_id);
+        assert_eq!(subs[0].2, root_id);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
