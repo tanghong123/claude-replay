@@ -2993,13 +2993,15 @@ function revealSideways(mark) {
     if (!/(auto|scroll)/.test(getComputedStyle(block).overflowX)) continue;
     const b = block.getBoundingClientRect(), m = mark.getBoundingClientRect();
     if (m.left >= b.left && m.right <= b.right) return;
-    block.scrollLeft += m.left - b.left - Math.min(48, b.width / 4);
+    const want = Math.max(0, block.scrollLeft + m.left - b.left - Math.min(48, b.width / 4));
+    block.scrollLeft = want;
     // A step is the reader's own act (#s1083): its move is a place they set, kept for a block drawn
     // anew, where another hit in sight would leave the current one out of it, and through a change of
     // width. It is written as their place here, not let in as their input: a held step lands when its
     // records arrive (`landHeldJump`), and an input window opened then would let the browser's next
-    // scroll of the block (a turn's lowering) pass for the reader's.
-    stepPlace(block);
+    // scroll of the block (a turn's lowering) pass for the reader's. The place is where the step
+    // wanted the block, which shows its hit at any width, not where the line's end stopped it.
+    stepPlace(block, want);
     return;
   }
 }
@@ -3073,11 +3075,13 @@ function noteReaderInput(event) {
   if (type === "pointerdown") { if (event.pointerType === "touch") return; readerHeld = target; }
   readerInput = { at: performance.now(), target, key: type === "keydown" };
 }
-function readerScrolled(block) {
+/** Whether `block`'s scroll now is the reader's. `keys` false leaves out a sideways key's input,
+ *  which names no block and so would take the page's own write to any block for theirs. */
+function readerScrolled(block, keys = true) {
   const now = performance.now(), last = readerScrolledAt.get(block), input = readerInput;
   const ours = (last !== undefined && now - last < READER_SCROLL_GAP)
     || (!!readerHeld && block.contains(readerHeld))
-    || (!!input && now - input.at < READER_SCROLL_GAP && (input.key || block.contains(input.target)));
+    || (!!input && now - input.at < READER_SCROLL_GAP && ((keys && input.key) || block.contains(input.target)));
   if (ours) readerScrolledAt.set(block, now);
   return ours;
 }
@@ -3096,13 +3100,18 @@ function endReaderInput(block) {
   if (readerInput && (readerInput.key || block.contains(readerInput.target))) readerInput = null;
   if (readerHeld && block.contains(readerHeld)) readerHeld = null;
 }
-/** Where a step left `block` (`revealSideways`): a place the reader set, as their own scroll would
- *  set it. */
-function stepPlace(block) {
+/** Where a step wanted `block` (`revealSideways`), `left`: a place the reader set, as their own
+ *  scroll would set it. It is the offset that shows the step's hit, never a place at the line's end:
+ *  where the line's end stopped the move, the block is put at `min(left, end)` at any width, so at a
+ *  longer line it goes back to the hit rather than past it, and at the end of a shorter one shows it
+ *  still (#s1083 review). The step's own scroll is no input of the reader's, so any input of theirs
+ *  on the block ends here: a scroll of theirs just before would otherwise carry the step's into a
+ *  place at the line's end. */
+function stepPlace(block, left) {
   const was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey || block.classList.contains("renderer-target")) return;
-  const left = block.scrollLeft, end = block.scrollWidth - block.clientWidth;
-  readerPlaces.set(holdsOf(block), { left, end: left >= end - 1, searched: was.left, from: was.from });
+  endReaderInput(block);
+  readerPlaces.set(holdsOf(block), { left, end: false, searched: was.left, from: was.from });
 }
 /** #s1083: the blocks of `blocks` whose width is not the one they were placed at, put where their
  *  owner wants them for the new width. A place the reader set goes back to its offset, or to the new
@@ -3169,8 +3178,10 @@ function unwatchSideways(all) {
 // so a query it no longer matches sends it back to its start; a place the reader set stays theirs, as
 // they set it. The browser lowers an offset that no longer fits the line when the window widens, to
 // what the line has left to show: a block left past its line's end and now sitting at that end. That
-// is the browser's even where it follows the reader's input. A card head's offset is never the
-// reader's. Nor is any scroll while the block's width is not the one it was placed at: the browser's
+// is the browser's, or the page's own write of such a place clamped to the end, unless it follows the
+// reader's own input on that block (a key names none): a reader who drags a block to the line's end
+// where their place lay past it sets a place at the line's end (#s1083 review), which a longer line
+// then takes to its own end. A card head's offset is never the reader's. Nor is any scroll while the block's width is not the one it was placed at: the browser's
 // lowering as the width moves, which can come before the window's `resize` and runs to a width from
 // mid-turn (Chrome 954 where the line's end settles at 1258, Safari 1931 for 2581 less 650). It sets
 // and moves nothing; the block's observer then puts it where its owner wants it (`placeAfterWidth`).
@@ -3180,7 +3191,8 @@ transcript.addEventListener("scroll", event => {
   const width = block.clientWidth, end = block.scrollWidth - width;
   if (width !== was.width) { endReaderInput(block); return; }
   const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
-  if (((place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1) || !readerScrolled(block)) {
+  const lowered = (place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1;
+  if (lowered ? !(place && readerScrolled(block, false)) : !readerScrolled(block)) {
     if (!place) was.left = block.scrollLeft;
     return;
   }
