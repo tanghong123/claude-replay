@@ -224,14 +224,15 @@ so `confirmFollow`) already read the input.
 **A fling's momentum onto the end takes the pin (#s1089).** On an iPhone a reader up the page flung
 back down, the finger lifted 314px short of the end, and the momentum carried the view onto it. The
 page stayed not following, so the next turn left the view 3,493px above the end. A finger pushing to
-the end took the pin every time. The momentum runs on with no input behind it, so once the 300ms
-window had closed its scroll events were no one's: the arrival's `scroll` row read `user` false,
-verdict `none`, reach 0, `lag` over 900ms. The touch glide was still on at the arrival; only the
-scroll handler did not count it. Now, for a reader not following, a move down made while the touch
-glide lasts is judged as the reader's (`glided`, the row's `glide`): at the true end it takes the pin,
-anywhere short of it nothing, and the place is saved as a finger's move saves it. Only a move down counts. A clamp as the page gets shorter pulls the
-offset up onto the end, and while a glide lasts the transaction counts a move across a relayout as
-the reader's, so it does not take that clamp as its own (#s1004). A pinch still takes nothing, and a
+the end took the pin every time. The momentum runs on with no input behind it, so once the intent
+window (the classic page's 300ms, the app shell's 320ms) had closed its scroll events were no
+one's: the arrival's `scroll` row read `user` false, verdict `none`, reach 0, `lag` over 900ms. The
+touch glide was still on at the arrival; only the scroll handler did not count it. Now, for a reader
+not following, a move down made while the touch glide lasts is judged as the reader's (`glided`, the
+row's `glide`): at the true end it takes the pin, anywhere short of it nothing, and the place is
+saved as a finger's move saves it. Only a move down counts. A clamp as the page gets shorter pulls
+the offset up onto the end, and while a glide lasts the transaction counts a move across a relayout
+as the reader's, so it does not take that clamp as its own (#s1004). A pinch still takes nothing, and a
 follower's glide is judged as before. `…_a_fling_whose_momentum_reaches_the_end_follows` (both pages)
 flicks a finger, lifts it about 970px short, and eases the offset onto the end over 700ms on a timer,
 sending each scroll event itself. It asserts the arrival came past the window, then follows the next

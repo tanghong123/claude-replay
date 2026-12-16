@@ -3092,7 +3092,8 @@ class VirtualWindow {
       this.following = verdict === "follow";
       this.followChanged();
     }
-    // A glide's move is saved as the finger's is (#s1089): the pin it took is remembered for a reload.
+    // A glided move (down, by a reader not following) is saved as the finger's is (#s1089): the pin it
+    // took is remembered for a reload. A fling up that outlasts the window still saves nothing (#s667).
     if (user || glided) this.scheduleRemember();
     else if (verdict === "heal") this.convergeBottom();
     // This scroll moved the reader, and that is all it does to `P` (framework I1): the position
