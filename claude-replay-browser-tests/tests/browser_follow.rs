@@ -18572,13 +18572,20 @@ fn a_tap_outside_the_column_overlay_folds_it_and_its_task_card_in_one_tap() {
         Duration::from_secs(5),
         &format!("JSON.stringify({OVERLAY_AND_CARD})"),
     );
-    // The case's premise: the point tapped is the transcript's, clear of the card and the overlay.
-    let away = transcript_point(&tab);
-    let clear = harness::eval(
+    // A point of the transcript clear of the card (which sits over the transcript's middle), the
+    // overlay and the strip.
+    let away = harness::probe(
         &tab,
-        &format!("(function(){{ var e = document.elementFromPoint({}, {}); return !!e && !!e.closest('#transcript') && !document.getElementById('taskPopover').contains(e); }})()", away.x, away.y),
+        "(function(){ var t = document.getElementById('transcript').getBoundingClientRect(); var keep = ['taskPopover', 'phonePaneMenu', 'outlineRail'].map(function (id) { return document.getElementById(id); }); var fx = [0.9, 0.75, 0.6], fy = [0.85, 0.15, 0.5]; for (var i = 0; i < fx.length; i++) for (var j = 0; j < fy.length; j++) { var x = t.left + t.width * fx[i], y = t.top + t.height * fy[j], e = document.elementFromPoint(x, y); if (e && document.getElementById('transcript').contains(e) && keep.every(function (k) { return !k.contains(e); })) return [x, y]; } return null; })()",
     );
-    assert_eq!(clear, true, "the tap outside lands on the transcript");
+    assert!(
+        away.is_array(),
+        "a point of the transcript clear of the overlay and its card: {away}"
+    );
+    let away = headless_chrome::browser::tab::point::Point {
+        x: away[0].as_f64().unwrap(),
+        y: away[1].as_f64().unwrap(),
+    };
     column_overlay_tap(&tab, away.x, away.y, &|| {});
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(
