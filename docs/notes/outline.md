@@ -65,3 +65,22 @@ used to be a dot on the card's head, where it was both unfindable and unclickabl
 is absolutely positioned over a head that outranked it, so it reported a perfect 24×24 rectangle
 and answered no click at all; `.outline-card-action` is `z-index:3` now, which is what makes the
 Tasks centring control work as well. `harness::show_every_pane_row` drives the menu.
+
+**A glyph in the folded outline's column opens its pane as an overlay** (#s1091, Hong: "when the
+outline pane is collapsed to a vertical strip of glyphs, we should allow the turns, tasks, or agents
+to show as an overlay when we hover over or click individual glyphs. The overlay stays open so that a
+user can select individual items, but automatically folds when mouse leaves the area or finger clicks
+outside the overlay area"). It is the top bar's panel (`#phonePaneMenu`, which borrows the pane's own
+list), placed beside the strip level with the glyph (`placeOverlay`), with no dim; only in the glyphs'
+own column (a desktop layout, `pl-outline-glyphs`), so the bar's panel and the phone's sheets keep
+their ways, and any change of arrangement closes it. A mouse opens it by resting on a glyph (140ms,
+at once in place of another pane's) and folds it by leaving the glyphs, the overlay and a task card
+opened from it (a 280ms grace covers the trip between them; Info and the expand control count as
+leaving); a click opens it or keeps it, never closes it. A finger's hover shows nothing (#s545): a tap
+opens it, a second tap on the same glyph or a tap outside folds it, and nothing in it is written
+under the finger (#s753's hold covers the borrowed list wherever it is). A pick keeps it open, unless
+it leaves the session; Enter takes the focus into it, Escape gives it back to the glyph, and a focus
+landing outside folds it. The glyph no longer opens the outline: the overlay's head does ("Open in the
+outline", where `outlineCanOpen`), and so does the strip's expand control. Held by six cases in
+`browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or `open_in_the_outline`
+(ports 9471–9476).

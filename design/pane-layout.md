@@ -367,6 +367,8 @@ rely on it are listed with the stage, each with what it asserted before.
   1271px with it open at the defaults. On a touch screen the one exception is a pane over the phone
   reader (790–992px windows, below): there the rail's expand stays enabled wherever expanding would
   open the list beside the pane, so a reader who folded the list for a wider pane can bring it back.
+- A glyph in the outline's column opens its pane as an overlay beside the strip (#s1091); expanding
+  the outline is the strip's expand control's, or the overlay's "Open in the outline".
 - A collapse the reader makes is remembered (`am-…sidebar`, `am-demo-navigator`, as today), and a
   wider window never undoes it. A fold the width forced is not remembered: it comes back when the
   window has room. Today a list or an outline the reader opened stays open at any width and squeezes
