@@ -3241,19 +3241,24 @@ if (SIDEWAYS_TRACE) {
   // transcript's own box. Each hit block's state when the change is heard, two frames on, and 300 and
   // 1000 ms on; at level 2 every frame for 1.5 s as well.
   let lastWidth = innerWidth, lastBox = transcript.clientWidth, sampling = 0, lastHeard = -Infinity;
-  const blocksNow = () => hitBlocks().map(b => {
-    const s = stateOf(b), kept = known.has(s.id);
-    if (!kept) { const holds = holdsShort(b); for (const [id, h] of known) if (h === holds) { s.replaces = id; break; } }
+  // `kept` is judged against the blocks known just before the change was heard (`was`), at every
+  // stage of it, so a block drawn anew stays `kept: false` after the 250 ms look has numbered it.
+  const blocksNow = was => hitBlocks().map(b => {
+    const s = stateOf(b), kept = was.has(s.id);
+    if (!kept) { const holds = holdsShort(b); for (const [id, h] of was) if (h === holds) { s.replaces = id; break; } }
     return Object.assign(s, { kept });
   });
   // A width change heard both ways within 150 ms is looked at once, at the first hearing.
   const widthChanged = how => {
     if (performance.now() - lastHeard < 150) return;
     lastHeard = performance.now();
-    push({ t: now(), ev: "width", how, stage: "heard", iw: innerWidth, box: transcript.clientWidth, gateReset: typeof readerInput === "undefined" ? null : readerInput === null, blocks: blocksNow() });
-    requestAnimationFrame(() => requestAnimationFrame(() => push({ t: now(), ev: "width", how, stage: "two frames on", iw: innerWidth, blocks: blocksNow() })));
-    setTimeout(() => push({ t: now(), ev: "width", how, stage: "300 ms on", iw: innerWidth, blocks: blocksNow() }), 300);
-    setTimeout(() => { push({ t: now(), ev: "width", how, stage: "1000 ms on", iw: innerWidth, blocks: blocksNow() }); look(); }, 1000);
+    const was = known;
+    // `gateReset` (a head with the gate): whether the gate's window was shut when the change was
+    // heard. It says something only where the reader's input came shortly before.
+    push({ t: now(), ev: "width", how, stage: "heard", iw: innerWidth, box: transcript.clientWidth, gateReset: typeof readerInput === "undefined" ? null : readerInput === null, blocks: blocksNow(was) });
+    requestAnimationFrame(() => requestAnimationFrame(() => push({ t: now(), ev: "width", how, stage: "two frames on", iw: innerWidth, blocks: blocksNow(was) })));
+    setTimeout(() => push({ t: now(), ev: "width", how, stage: "300 ms on", iw: innerWidth, blocks: blocksNow(was) }), 300);
+    setTimeout(() => push({ t: now(), ev: "width", how, stage: "1000 ms on", iw: innerWidth, blocks: blocksNow(was) }), 1000);
     if (SIDEWAYS_TRACE === 2) {
       const until = performance.now() + 1500, run = ++sampling;
       const frame = () => {
