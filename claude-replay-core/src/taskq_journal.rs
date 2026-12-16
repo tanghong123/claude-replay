@@ -325,7 +325,14 @@ fn kept_listings() -> &'static Mutex<KeptListing> {
 /// is kept for [`KEEP`], one read per queue. A read that fails, prints nothing or prints what is
 /// not a listing (a repository whose shared queue this machine never accepted, a `taskq` given
 /// up on after five seconds) gives what the last one found, or nothing, and is not tried again
-/// until [`KEEP`] has passed.
+/// until [`KEEP`] has passed. So does one that lists no task at all: the probe reads what a
+/// `taskq` printed whatever its exit, and a failed one that printed `[]` would otherwise put an
+/// empty listing in place of a good one, while a queue with no task gives no row a status anyway.
+/// Only line 1 is the listing, as taskq's help says of `--json`.
+///
+/// What was kept for a queue no transcript has asked about in ten [`KEEP`]s is let go at the
+/// next read of any queue: a worktree is a repository of its own here, and a monitor that runs
+/// for weeks sees many come and go.
 pub fn shared_tasks(
     taskq: &Path,
     folder: Option<&Path>,
@@ -355,7 +362,9 @@ fn shared_tasks_kept(
         &[],
         LIMIT,
     );
-    let listed = text.and_then(|t| serde_json::from_str::<Vec<Listed>>(&t).ok());
+    let listed = text
+        .and_then(|t| serde_json::from_str::<Vec<Listed>>(t.lines().next()?).ok())
+        .filter(|listed| !listed.is_empty());
     let tasks = match listed {
         Some(listed) => Arc::new(crate::engine::tasks::TaskList {
             items: listed
@@ -376,10 +385,10 @@ fn shared_tasks_kept(
         }),
         None => last.map(|(_, tasks)| tasks).unwrap_or_default(),
     };
-    kept_listings()
-        .lock()
-        .unwrap()
-        .insert(key, (Instant::now(), Arc::clone(&tasks)));
+    let mut kept = kept_listings().lock().unwrap();
+    kept.retain(|_, (at, _)| at.elapsed() < KEEP * 10);
+    kept.insert(key, (Instant::now(), Arc::clone(&tasks)));
+    drop(kept);
     (!tasks.items.is_empty()).then_some(tasks)
 }
 

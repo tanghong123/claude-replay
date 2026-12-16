@@ -996,6 +996,15 @@ pub fn is_shared_id(id: &str) -> bool {
 /// the row's subject agrees with the queue's: a row with no subject (a stub a lost
 /// `cd ../x && taskq done s8 > /dev/null` can leave, from another repository's queue) takes
 /// nothing, where `enrich_from_queue` lets a stub match on its id.
+///
+/// The two times are compared in whole seconds, taskq's own resolution: its records and
+/// `updated_at` carry no fraction, while a state verb's call line carries milliseconds. Compared
+/// exactly, a change taskq wrote in the call line's own second read as older than the call, so a
+/// recurring task's `done` (whose `run` record puts it back to pending) left its row completed or
+/// pending by which side of a second taskq finished on (round 2). Read in taskq's seconds, a
+/// queue's change in the same second as what the transcript heard counts as at or after it, and
+/// so a stale copy changed in that same second would be taken too; taskq's times cannot tell them
+/// apart.
 pub fn status_from_shared(list: &mut TaskList, queue: &TaskList) {
     let TaskList { items, heard, .. } = list;
     for item in items.iter_mut() {
@@ -1012,7 +1021,7 @@ pub fn status_from_shared(list: &mut TaskList, queue: &TaskList) {
         else {
             continue;
         };
-        if crate::engine::time::epoch_secs(&disk.updated).is_some_and(|at| at >= heard) {
+        if crate::engine::time::epoch_secs(&disk.updated).is_some_and(|at| at >= heard.floor()) {
             item.status = disk.status;
         }
     }

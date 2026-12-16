@@ -200,7 +200,12 @@ claim the session released out of sight (a script's `taskq release`) showed in p
   (taskq's clock, which `updated_at` carries for the same change), or the call line of a state
   verb whose command gave the status, where its record was lost; a record the journal fallback
   placed counts at its own time. The queue's status is taken where its `updated_at` is at or after
-  that time, and where the subjects agree. A row with no such time, or no subject (a stub a lost
+  that time, in whole seconds, and where the subjects agree. Whole seconds because taskq's times
+  carry no fraction and a call line carries milliseconds: compared exactly, a recurring task's
+  `done` (a `run` record, back to pending) read completed when taskq wrote it in the call line's
+  own second and pending in the next (round 2); in seconds it reads pending, as a repository row
+  does. The cost is that a stale copy changed in that same second is taken too, which taskq's
+  times cannot tell apart. A row with no such time, or no subject (a stub a lost
   `cd ../x && taskq done s8 > /dev/null` can leave, from another repository's queue), takes
   nothing; `enrich_from_queue` lets a stub match a repository task on its id. Only the status is
   taken, never a row. A cancelled task reads as pending, as its heard record does
@@ -209,15 +214,27 @@ claim the session released out of sight (a script's `taskq release`) showed in p
 - **Cost.** 0.25 s and 11 MB for this repository's 1,076 tasks (taskq 0.83.11, 2026-12-15). What
   a read found is kept for ten minutes (`KEEP`) by the queue (its repository root), so every
   transcript of one queue shares it: at most one read per queue per ten minutes in a process (the
-  monitor, the TUI, `--dump-html`). A read that fails, prints nothing or prints what is not a
-  listing (a repository whose shared queue this machine never accepted) gives what the last one
-  found, or nothing, and waits the same ten minutes. A status changed out of sight shows within
-  those ten minutes; what the transcript hears shows at once.
+  monitor, the TUI, `--dump-html`). A read that fails, prints nothing, prints what is not a
+  listing (a repository whose shared queue this machine never accepted) or lists no task (the
+  probe takes a failed `taskq`'s output too) gives what the last one found, or nothing, and waits
+  the same ten minutes. Only line 1 is read, where taskq's help puts `--json`'s result. A status
+  changed out of sight shows within those ten minutes; what the transcript hears shows at once.
+  A worktree is a repository of its own here, so each reads its own listing; what no transcript
+  asked about in ten `KEEP`s is let go at the next read. Two pulls at the end of a keep time can
+  each read once, and the probe gives up on a `taskq` whose last call hung until it is reaped, a
+  `history` read and a listing alike (`probe::run_bounded_env`): both were judged not worth the
+  machinery in round 2.
 - **Limits.** `taskq list` has no filter by id, so a read is the whole listing; asking taskq for
   one would be a contract change for its owner. A command that taskq refused still gives its
   status (as before) and, at its call's time, outranks an older listing. A task renamed out of
   the transcript's sight no longer agrees with its row, which then takes no status from the
-  queue. Every record moves `updated_at` to its own `ts`, a `log` too (checked on taskq 0.83.11),
-  so a log the transcript heard after a release it did not counts the release. The case:
-  `a_shared_row_takes_the_queue_s_status_where_the_queue_changed_it_after_the_transcript`
-  (`taskq_journal.rs`).
+  queue. Every record moves `updated_at` to its own `ts`, a `log` too (checked on taskq 0.83.11,
+  and again on 0.83.16), so a log the transcript heard after a release it did not counts the
+  release. taskq does not document that: a listing whose `updated_at` is missing or not a string
+  gives that task no entry, and one that stopped moving gives no status, so either way a row falls
+  back to what the transcript heard. A lock such as `#s73` the session claimed and released shows
+  in progress while another agent holds it, as a repository queue's row does. The cases:
+  `a_shared_row_takes_the_queue_s_status_where_the_queue_changed_it_after_the_transcript`,
+  `a_recurring_task_s_done_reads_pending_whatever_second_taskq_wrote_it_in` and
+  `a_shared_listing_is_kept_and_a_failed_read_gives_the_last` (`taskq_journal.rs`), and
+  `a_shared_row_sets_the_heard_time_against_the_queue_s_in_whole_seconds` (`tasks.rs`).
