@@ -494,9 +494,9 @@ fn print_unknown_shapes(args: &Args) -> anyhow::Result<()> {
                 continue;
             }
         };
-        if !session.metrics.cost_partial {
-            continue;
-        }
+        // Every model with tokens is asked, not only those of a session whose cost is a lower
+        // bound (#s1099): a model the agent priced in its own credits leaves no `≥`, yet the
+        // catalog still has no price for it, and that is what this row reports.
         for (model, t) in &session.metrics.per_model {
             let tokens = t.input + t.cache_creation + t.cache_read + t.output;
             let priced = claude_replay_core::metrics::estimate_price(

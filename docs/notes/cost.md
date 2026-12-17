@@ -115,3 +115,37 @@ every line and a session restored from its own records at every resume point, th
 and the Qwenwork adapters), and in the ledger
 `a_session_that_answered_and_reported_nothing_is_a_lower_bound`, which also replaces an entry as
 the 1.616.0 ledger wrote it.
+
+**Tokens a call priced in its own credits leave no lower bound** (#s1099, Hong's choice on #s1098,
+2026-12-17: "Drop the mark where a call's own credits priced it"). Qoder CLI 1.1.102 writes real
+token counts in a compaction's `compactUsage`, beside its credits, and the fold credits them to the
+session's model, `qmodel_latest` or `auto`, which no catalog prices. So a compacted Qoder session
+read `≥$2.55`, though its figure is the credits Qoder deducted and nothing was missing from it. The
+Claude cost fold (`claude/metrics.rs`) now keeps which models took tokens from a usage block that
+carries no `credits` number (`uncredited`, through `credit_to`, whose every caller says whether its
+block did). Where the credits are the session's figure, only those models can set the mark; a
+model that took tokens only from blocks with credits is covered. The rule:
+- a block "carries credits" when it has a `credits` number, at zero or under `billable: false` too:
+  that is the client's own price for the call, and a failed call is billed nothing;
+- with no credits figure (no credits at all, or only zero or unbillable ones), the mark is what it
+  was. Nothing stands for the tokens then, and a session whose every credit was zero would
+  otherwise read as having no usage at all;
+- a block without credits still marks its model, so a session mixing the two keeps its `≥`. An
+  advisor entry in `usage.iterations` never counts as carrying credits, and a stated `cost_usd`
+  (#s662) is not credits: Hong's words name credits;
+- Claude, which writes no `credits`, and Codex, whose fold is its own, are unchanged by
+  construction. QoderWork's answers carry credits on the same path, so a QoderWork session priced
+  by its credits loses the mark too.
+
+The set rides in the accumulator's state as `uncredited`. A cursor without it, or a fold reseeded
+from totals alone, counts every model with tokens as uncredited, which is the mark as it was.
+`FOLD_VERSION` moved to 144 with it, so every metrics cursor, durable entry and ledger entry is
+folded again (the ledger's version holds the fold's; `LEDGER_SHAPE` did not need to move). The
+`--unknown` sweep used to ask only a session whose cost was a lower bound; it now asks every model
+with tokens, so it still reports a model the catalog lacks (`qmodel_38max`) when credits priced
+the call; its rows were unchanged on the real stores. Measured on denali before the change: of 8
+Qoder-family sessions, only f086ce17 changes, from `≥$2.55` to `~$2.55`, its figure the same. The
+cases are `tokens_a_call_priced_in_its_own_credits_leave_no_lower_bound` (the rows that flip, and
+the rows that must not: a block without credits, no credits figure, Claude) and
+`a_resumed_fold_keeps_which_tokens_came_with_credits` (a cursor at every line, and a cursor from
+before the rule).
