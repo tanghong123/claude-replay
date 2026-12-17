@@ -679,7 +679,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// that priced itself in them, is no lower bound (Hong's choice on #s1098). The metrics state
 /// keeps `uncredited_tokens` for it; a v143 cursor, durable entry or ledger entry would keep the
 /// `≥` such a session read, so it is folded again.
-pub const FOLD_VERSION: u16 = 144;
+///
+/// v145: #s1101 — a `call-started` record (Claude Code 2.1.349) is no line time, so a thinking it
+/// lands before is timed from the line before it again. A v144 fold holds those thinking blocks
+/// with no duration (or one timed from the record), and its saved thinking clock may be one, so
+/// it is folded again.
+pub const FOLD_VERSION: u16 = 145;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

@@ -1336,11 +1336,10 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // running, named by its tool, until its result (while it runs it may be the only sign of the
     // call on disk); the activity clock, `first_event_within` and so the growth proof take its
     // timestamp as activity; `continued_in` and `head_entry` pass it by (no user record).
-    // The fold takes its timestamp as any line's (`LineStart`), so as the line before a thinking
-    // record it is the thinking clock's zero, later than the thinking itself: 590 of 1,158
-    // thinking records measured lose their duration that way, and 148 more are timed from it in
-    // the same second. That is the time the page draws, left to the owner (#s1102), never
-    // decided here.
+    // The fold took its timestamp as any line's (`LineStart`), so as the line before a thinking
+    // record it was the thinking clock's zero, later than the thinking itself: 590 of 1,158
+    // thinking records measured lost their duration that way, and 148 more were timed from it in
+    // the same second. It is no line time now (`line_time`, FOLD_VERSION 145).
     // REVISIT: (1) a key beyond these eight, a uuid or parentUuid (it would join the record
     // chain); (2) a call-started for an interactive tool (AskUserQuestion, ExitPlanMode); (3) one
     // that never gets a result (unmeasured: a session killed mid-call and resumed, say): the scan
@@ -6429,6 +6428,23 @@ pub(crate) fn decode_line_known(
     }
 }
 
+/// A record's time as a LINE of the fold (`Message::LineStart`): its `timestamp`, but for a
+/// `call-started` (#s1101), which has none to the fold. That record is written just before the
+/// thinking of the message that makes its call and stamped after the call (590 of 1,158 thinking
+/// records measured on maunakea had a later one before them), so as a line time it was the
+/// thinking clock's zero, later than the thinking, and the thinking lost its duration. It makes
+/// no message of its own, so the previous-line clock is the only use its time had: as a line with
+/// no time, like a request-log blob, the clock runs from the line before it. The call's own time
+/// (`call_duration`) runs from the call's own record to its result and never read this line.
+fn line_time(v: &Value) -> Option<EpochSeconds> {
+    if v.get("type").and_then(Value::as_str) == Some("call-started") {
+        return None;
+    }
+    v.get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(epoch_secs)
+}
+
 /// [`decode_line_known`] for one parsed record: every message the record makes but the person's
 /// `Mentions`, which ends the record and so is added after this returns.
 fn decode_record(
@@ -6455,10 +6471,7 @@ fn decode_record(
             *cwd = c.to_string();
         }
     }
-    let ev_ts = v
-        .get("timestamp")
-        .and_then(|t| t.as_str())
-        .and_then(epoch_secs);
+    let ev_ts = line_time(v);
     msgs.push(Message::LineStart(ev_ts));
     match v.get("type").and_then(|t| t.as_str()) {
         Some("assistant") => {
@@ -8416,10 +8429,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 cwd = c.to_string();
             }
         }
-        let ev_ts = v
-            .get("timestamp")
-            .and_then(|t| t.as_str())
-            .and_then(epoch_secs);
+        // #s1101 mirror: a `call-started` is no line time (`line_time`).
+        let ev_ts = line_time(&v);
         // Stamp the user turns the previous event emitted, then claim this event's ts
         // (the outgoing `pending_ts` is the previous line's — the thinking clock's zero).
         stamp_user_turns(&out, &mut stamped, pending_ts, user_times);

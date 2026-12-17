@@ -98,14 +98,19 @@ the call's input unescaped and a tool whose input quoted a record would otherwis
 end (`turn_ended_reads_a_call_started_line_as_nothing`); the in-flight scan reads it as the call
 running (`session-list.md`); the activity clock, `first_event_within` and so the growth proof take
 its timestamp as activity (`a_started_call_is_activity`); `continued_in` and `head_entry` look only
-for user records and pass it by (read, not tested). The fold takes its timestamp as any line's, so
-as the line before a thinking record it is the thinking clock's zero, later than the thinking: 590
-of 1,158 thinking records measured lose their duration that way, and 148 more are timed from it in
-the same second. (Where several Claude homes link to one store, as on maunakea, count each
-transcript once, by its real path: listed through every home, these counts came out elevenfold.)
-That is time the page draws, left to the
-owner with the time chip (#s1102); nothing here changes it, so `FOLD_VERSION` and `RECORD_SCHEMA`
-stay where they were.
+for user records and pass it by (read, not tested). **It is no line time to the fold**
+(`line_time`, FOLD_VERSION 145): taken as any line's, as the line before a thinking record it was
+the thinking clock's zero, later than the thinking, and 590 of 1,158 thinking records measured lost
+their duration that way, 148 more timed from it in the same second. (Where several Claude homes
+link to one store, as on maunakea, count each transcript once, by its real path: listed through
+every home, these counts came out elevenfold.) The record makes no message, so the previous-line
+clock was the only use its time had in the fold; checked one by one, the others go by a line's own
+time (`call_duration` from the call's record to its result, turn stamps, the task fold's line time,
+an agent's report, a turn's duration) or by every record's (the session span, which stays as it
+was), and the time chip and `--json`'s `ms` stay byte for byte
+(`a_call_started_line_is_no_thinking_clock`, `a_call_started_line_changes_nothing_in_the_stream`).
+RECORD_SCHEMA stays: the renderer did not change, and a durable entry is checked against the fold
+version too, so every cached record is rendered again.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
