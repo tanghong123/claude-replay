@@ -354,6 +354,48 @@ mod tests {
         );
     }
 
+    /// The id and name of each call the scan reads as running.
+    fn running(p: &std::path::Path) -> Vec<(String, String)> {
+        inflight_tools_in_tail(p)
+            .into_iter()
+            .map(|t| (t.id, t.name))
+            .collect()
+    }
+
+    /// #s1101: client 2.1.349 writes `call-started` when a call really starts, past the permission
+    /// gate, and BEFORE the assistant record that carries the call (1,395 of 1,414 measured), so
+    /// while the call runs it can be the only sign of it in the tail. A started call with no result
+    /// is running, and named by its tool; its result closes it; with its own record it is one call.
+    #[test]
+    fn a_started_call_is_inflight_until_its_result() {
+        let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_cs","name":"Bash","input":{"command":"cargo build","description":"Build"},"promptUuid":"u1","lastRowUuid":"u0"}"#;
+        let call = r#"{"type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:00:02.000Z","message":{"content":[{"type":"tool_use","id":"toolu_cs","name":"Bash","input":{"command":"cargo build","description":"Build"}}]}}"#;
+        let result = r#"{"type":"user","sessionId":"s","timestamp":"2026-12-17T01:00:09.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_cs","content":"ok"}]}}"#;
+        let prompt = r#"{"type":"user","sessionId":"s","uuid":"u1","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"build it"}}"#;
+        let p = fixture("call-started");
+        let bash = vec![("toolu_cs".to_string(), "Bash".to_string())];
+        write_tail(&p, &format!("{prompt}\n{started}\n"));
+        assert_eq!(running(&p), bash, "the started call alone");
+        write_tail(&p, &format!("{prompt}\n{started}\n{call}\n"));
+        assert_eq!(running(&p), bash, "with its own record, one call");
+        write_tail(&p, &format!("{prompt}\n{started}\n{call}\n{result}\n"));
+        assert_eq!(running(&p), vec![], "its result closes it");
+    }
+
+    /// #s1101: a started call's `input` is the call's input, a JSON object nested unescaped; a tool
+    /// whose input quotes a call or a result (an MCP tool's may; the measured ones take strings)
+    /// is neither. Only the record's own id and tool are read.
+    #[test]
+    fn a_started_call_s_input_is_never_a_call_or_a_result() {
+        let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_cs2","name":"mcp__notes__post","input":{"quoted":[{"type":"tool_use","id":"toolu_quoted","name":"Quoted"},{"type":"tool_result","tool_use_id":"toolu_cs2"}]},"promptUuid":"u1","lastRowUuid":"u0"}"#;
+        let p = fixture("call-started-input");
+        write_tail(&p, &format!("{started}\n"));
+        assert_eq!(
+            running(&p),
+            vec![("toolu_cs2".to_string(), "mcp__notes__post".to_string())]
+        );
+    }
+
     #[test]
     fn codex_function_call_without_output_is_inflight() {
         let p = fixture("codex-func");

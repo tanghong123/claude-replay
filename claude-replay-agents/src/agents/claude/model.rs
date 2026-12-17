@@ -16185,6 +16185,88 @@ mod tests {
         );
     }
 
+    /// #s1101: client 2.1.349's `call-started`, written when a tool call really starts, in the
+    /// shape measured: exactly these eight keys, type first, the call's id as `toolUseId`, its
+    /// tool and its input; no uuid, parent, version or cwd. Written BEFORE the assistant record
+    /// that carries the call. It is known, and the transcript folds to the same blocks with it as
+    /// without (no thinking here: see `RECORD_TYPES_KNOWN` on what its timestamp does to one), while
+    /// a record type nobody has met beside it is still reported. The ids are made up.
+    #[test]
+    fn a_call_started_record_is_known() {
+        unknown_watch_keys(true);
+        let prompt = r#"{"type":"user","version":"2.1.349","sessionId":"s-s1101","uuid":"u1","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"list the notes"}}"#;
+        let started = r#"{"type":"call-started","sessionId":"s-s1101","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_s1101","name":"Bash","input":{"command":"ls notes","description":"List the notes"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let call = r#"{"type":"assistant","version":"2.1.349","sessionId":"s-s1101","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-17T01:00:02.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_s1101","name":"Bash","input":{"command":"ls notes","description":"List the notes"}}],"stop_reason":"tool_use"}}"#;
+        let result = r#"{"type":"user","version":"2.1.349","sessionId":"s-s1101","uuid":"u2","parentUuid":"a1","timestamp":"2026-12-17T01:00:03.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1101","content":"a.md"}]}}"#;
+        let answer = r#"{"type":"assistant","version":"2.1.349","sessionId":"s-s1101","uuid":"a2","parentUuid":"u2","timestamp":"2026-12-17T01:00:04.000Z","requestId":"r2","message":{"id":"m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"One note: a.md."}],"stop_reason":"end_turn"}}"#;
+        let future = r#"{"type":"a-record-type-nobody-has-met-s1101","sessionId":"s-s1101"}"#;
+        let keys = [
+            "type",
+            "sessionId",
+            "timestamp",
+            "toolUseId",
+            "name",
+            "input",
+            "promptUuid",
+            "lastRowUuid",
+        ];
+        let shape: Value = serde_json::from_str(started).unwrap();
+        let mut measured: Vec<&str> = keys.to_vec();
+        measured.sort_unstable();
+        assert_eq!(
+            shape.as_object().unwrap().keys().collect::<Vec<_>>(),
+            measured,
+            "the eight keys measured"
+        );
+        let at: Vec<usize> = keys
+            .iter()
+            .map(|k| started.find(&format!("\"{k}\":")).unwrap())
+            .collect();
+        assert!(
+            started.starts_with("{\"type\":\"call-started\"") && at.is_sorted(),
+            "type first, the rest in the order measured"
+        );
+        let blocks = parse(&[prompt, started, call, result, answer].join("\n"));
+        assert_eq!(
+            format!("{blocks:?}"),
+            format!("{:?}", parse(&[prompt, call, result, answer].join("\n"))),
+            "the record draws nothing"
+        );
+        let _ = parse(future);
+        let seen: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s1101"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            seen,
+            vec!["a-record-type-nobody-has-met-s1101".to_string()],
+            "call-started is known; a type nobody has met is still reported"
+        );
+    }
+
+    /// #s1101: a `call-started` line says nothing about the turn, and is often a live
+    /// transcript's last line while its call runs. Its `input` is the call's input as a JSON
+    /// object, nested unescaped, so a tool whose input quotes a record (as an MCP tool's may; the
+    /// measured tools, Bash, Edit, Write and TaskStop, take strings) would read by substring as
+    /// the answer that ended the turn, or as a word between a command and its output. Without
+    /// the pass-by both answers below are wrong.
+    #[test]
+    fn turn_ended_reads_a_call_started_line_as_nothing() {
+        let measured = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_1","name":"Write","input":{"file_path":"/tmp/n.md","content":"{\"type\":\"user\"}"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let quoting = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_2","name":"mcp__notes__post","input":{"messages":[{"type":"user","content":"hi"},{"type":"assistant","stop_reason":"end_turn"}]},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        for line in [measured, quoting] {
+            assert_eq!(turn_ended(line), None, "{line}");
+        }
+        let command = r#"{"type":"user","sessionId":"s","uuid":"c1","message":{"role":"user","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>"}}"#;
+        let output = r#"{"type":"user","sessionId":"s","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Compacted</local-command-stdout>"}}"#;
+        assert_eq!(
+            turn_aside(&[command, quoting, output]),
+            vec![true, false, true],
+            "the client's own command is still answered by its output across a call-started line"
+        );
+    }
+
     /// #s652: Claude Code 2.1.329's data-flow ledger (`data-flow-records`, `data-flow-incomplete`,
     /// and `dataFlowOn` on the records read) is known. The transcript folds to the same blocks with
     /// the ledger as without it, and nothing is reported as new while the sweep asks, while a key

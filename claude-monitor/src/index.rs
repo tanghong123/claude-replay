@@ -11680,6 +11680,39 @@ n/Users/x/proj
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #s1101: a `call-started` (client 2.1.349) is a call starting, and while it runs it can be
+    /// the transcript's newest line: its timestamp is activity, at the session's head and at its
+    /// tail, so the clock moves and the session grows when a call starts.
+    #[test]
+    fn a_started_call_is_activity() {
+        let dir = std::env::temp_dir().join(format!("cm-call-started-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("c.jsonl");
+        let prompt = concat!(
+            r#"{"type":"user","sessionId":"c","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"build it"}}"#,
+            "\n",
+        );
+        std::fs::write(&p, prompt).unwrap();
+        let before = last_event_ts(&p, Agent::CLAUDE).expect("the prompt's time");
+        let started = concat!(
+            r#"{"type":"call-started","sessionId":"c","timestamp":"2026-12-17T01:00:07.000Z","toolUseId":"toolu_c","name":"Bash","input":{"command":"cargo build"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            "\n",
+        );
+        std::fs::write(&p, format!("{prompt}{started}")).unwrap();
+        assert_eq!(
+            last_event_ts(&p, Agent::CLAUDE),
+            Some(before + 7),
+            "the call's start moves the clock"
+        );
+        std::fs::write(&p, started).unwrap();
+        assert_eq!(
+            first_event_within(&p, Agent::CLAUDE, 64 * 1024),
+            Some(before + 7),
+            "and dates a head"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn head_one_shot(path: &Path) -> Option<String> {
         match head_entry(path) {
             HeadEntry::OneShot(brief) => Some(brief),

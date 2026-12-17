@@ -1041,6 +1041,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #s1101 end to end: a live session whose tail ends on a `call-started` (client 2.1.349),
+    /// the call's own record not written yet, reads `busy · tool · Bash` however long the call has
+    /// been quiet. Without the scan reading it, a prompt with nothing after it read `stalled` past
+    /// ten quiet minutes, and the call's record alone, with no child, a permission wait.
+    #[test]
+    fn a_started_call_reads_as_that_tool_running() {
+        let root = scratch("call-started");
+        let t = root.join("s1.jsonl");
+        std::fs::write(&t, concat!(
+            r#"{"type":"user","sessionId":"s1","uuid":"u1","message":{"role":"user","content":"build it"},"timestamp":"2026-12-17T01:00:00Z"}"#, "\n",
+            r#"{"type":"call-started","sessionId":"s1","timestamp":"2026-12-17T01:00:05.057Z","toolUseId":"toolu_cs","name":"Bash","input":{"command":"cargo build","description":"Build"},"promptUuid":"u1","lastRowUuid":"u1"}"#, "\n",
+        ))
+        .unwrap();
+        let mut tr = StateTracker::default();
+        let f = facts("s1", &t, Some(4242), 900);
+        tr.tick(&root, std::slice::from_ref(&f));
+        tr.tick(&root, std::slice::from_ref(&f));
+        let cur: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("state/current.json")).unwrap(),
+        )
+        .unwrap();
+        let s = &cur["sessions"][0];
+        assert_eq!(
+            (
+                s["state"].as_str(),
+                s["reason"].as_str(),
+                s["detail"].as_str()
+            ),
+            (Some("busy"), Some("tool"), Some("Bash")),
+            "{cur}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The end-to-end pass on a real (fixture) transcript: a pending AskUserQuestion
     /// with a live process publishes `wait · question` IMMEDIATELY; answering it and
     /// ending the turn publishes `idle · ended-question` after one stable tick; the
