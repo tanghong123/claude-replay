@@ -115,6 +115,17 @@ a cache from before the field), the stamp and route tests refusing either older 
 phone case `a_phone_downloads_what_the_session_handed_over_wherever_it_lives`, which serves a named
 file outside the allowlist and refuses a compaction's re-read.
 
+**The Qoder CLI writes a compaction's re-reads as one record** (#s1097): an attachment of type
+`post_compact_restored_files`, whose `files` list holds each file put back into the context with
+the Read result it was given (client 1.1.102-hotfix.6; one record on denali, 4 whole files, each
+read earlier in the session). Each entry draws as Claude Code's re-read does, a `File` chip with its
+text downloadable from the transcript, and is never `given`: the client chose it, not the person.
+An entry that is not whole (`truncated`, none seen, or a read that is not text) draws as a path to
+reveal, as `compact_file_reference` does, rather than a chip that offers part of a file as the file.
+The case is `agents::claude::model::tests::a_qoder_compactions_restored_files_draw_one_chip_each`,
+and `transcript::tests::a_compactions_restored_files_load_by_their_place_on_the_line` loads each
+chip's text by its place among the line's downloadable chips.
+
 **What leaves the machine can have its secrets masked** (#365, opt-in, `html_export/mask.rs`):
 `<state>/mask-policy.json` beside `render-policy.json` — `{"mode": "remote"}` masks every JSON and
 plain-text response to a client whose `Host` is not the loopback (the phone over the tailnet, the
