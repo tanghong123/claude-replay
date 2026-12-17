@@ -674,7 +674,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// v143: #s1097 — the files the Qoder CLI puts back into the context after a compaction
 /// (`attachment.type` `post_compact_restored_files`) fold to one File attachment each, a path to
 /// reveal where the entry holds no whole text. A v142 fold holds nothing for that record.
-pub const FOLD_VERSION: u16 = 143;
+///
+/// v144: #s1099 — a session whose figure is its credits, and whose every token came from a call
+/// that priced itself in them, is no lower bound (Hong's choice on #s1098). The metrics state
+/// keeps `uncredited_tokens` for it; a v143 cursor, durable entry or ledger entry would keep the
+/// `≥` such a session read, so it is folded again.
+pub const FOLD_VERSION: u16 = 144;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
