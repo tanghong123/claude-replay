@@ -41292,8 +41292,9 @@ fn a_phone_search_takes_a_stroke_carried_past_the_line_s_end_for_a_place_at_the_
 /// there, the lift, and the band's return from 33ms after the lift to 1px past the end, then a last
 /// scroll at the end. Chrome cannot scroll past a line's end, so the offsets past it are given as
 /// `STROKE_NO_MOVES` gives them: the element's `scrollLeft` shadowed by a getter, a `scroll` event
-/// dispatched for each; the last is the real offset, the shadow taken away.
-const STROKE_BOUNCE: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, s = window.__stroke = { done: false, lift: null, end: end, scrolls: [] }, fake = p.scrollLeft; p.addEventListener('scroll', function(){ s.scrolls.push([Math.round(performance.now()), Math.round(p.scrollLeft)]); }); Object.defineProperty(p, 'scrollLeft', { configurable: true, get: function(){ return fake; } }); var emit = function(v){ fake = v; p.dispatchEvent(new Event('scroll')); }; var touch = function(type, dx){ var t = new Touch({ identifier: 13, target: p, clientX: x + dx, clientY: y }), on = type === 'touchend' ? [] : [t]; p.dispatchEvent(new TouchEvent(type, { touches: on, targetTouches: on, changedTouches: [t], bubbles: true })); }; touch('touchstart', 0); var out = []; for (var v = 7; v <= 82; v += 3) out.push(end + v); var back = []; for (var w = 68; w >= 1; w -= 4) back.push(end + w); back.push(end + 1); var i = 0; var swipe = function(){ if (i % 2 === 0) touch('touchmove', -2 * i); emit(out[i]); i++; if (i < out.length) setTimeout(swipe, 16); else setTimeout(function(){ touch('touchend', -2 * i); s.lift = Math.round(performance.now()); var j = 0; var ret = function(){ emit(back[j]); j++; if (j < back.length) setTimeout(ret, 16); else setTimeout(function(){ delete p.scrollLeft; emit(p.scrollLeft); setTimeout(function(){ s.done = true; }, 150); }, 66); }; setTimeout(ret, 33); }, 384); }; setTimeout(swipe, 18); return 1; })()";
+/// dispatched for each; the last is the real offset, the shadow taken away, written to the line's
+/// end where the output sat short of it before the swipe (one frame took it from there past the end).
+const STROKE_BOUNCE: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, s = window.__stroke = { done: false, lift: null, end: end, from: Math.round(p.scrollLeft), scrolls: [] }, fake = p.scrollLeft; p.addEventListener('scroll', function(){ s.scrolls.push([Math.round(performance.now()), Math.round(p.scrollLeft)]); }); Object.defineProperty(p, 'scrollLeft', { configurable: true, get: function(){ return fake; } }); var emit = function(v){ fake = v; p.dispatchEvent(new Event('scroll')); }; var touch = function(type, dx){ var t = new Touch({ identifier: 13, target: p, clientX: x + dx, clientY: y }), on = type === 'touchend' ? [] : [t]; p.dispatchEvent(new TouchEvent(type, { touches: on, targetTouches: on, changedTouches: [t], bubbles: true })); }; touch('touchstart', 0); var out = []; for (var v = 7; v <= 82; v += 3) out.push(end + v); var back = []; for (var w = 68; w >= 1; w -= 4) back.push(end + w); back.push(end + 1); var i = 0; var swipe = function(){ if (i % 2 === 0) touch('touchmove', -2 * i); emit(out[i]); i++; if (i < out.length) setTimeout(swipe, 16); else setTimeout(function(){ touch('touchend', -2 * i); s.lift = Math.round(performance.now()); var j = 0; var ret = function(){ emit(back[j]); j++; if (j < back.length) setTimeout(ret, 16); else setTimeout(function(){ delete p.scrollLeft; if (Math.abs(p.scrollLeft - end) >= 1) p.scrollLeft = end; else emit(p.scrollLeft); setTimeout(function(){ s.done = true; }, 150); }, 66); }; setTimeout(ret, 33); }, 384); }; setTimeout(swipe, 18); return 1; })()";
 
 /// #s1083 walk (e): a step the line's end stopped, then a swipe toward the end that only bounces,
 /// is still the step's place. Held sideways, the search for `koala` leaves the output at its start,
@@ -41428,6 +41429,364 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
         up["whole"], true,
         "turned upright, the output shows the step's hit whole, where the step wanted it, not at the \
          new line's end:\n{record}"
+    );
+}
+
+/// The characters added after `quokka`'s line's last word for the case below, so that held
+/// sideways a step to its hit stops short of the line's end (13px at the suite's font), not at it.
+const STEP_SHORT_TAIL: usize = 28;
+
+/// The bounce of [`STROKE_BOUNCE`] played on the output where it sits held sideways, then the output
+/// brought 40px down and the phone turned upright, as the iPhone walk's (e) did. `before` is the
+/// snapshot the case took before the bounce, its first mark the hit. Holds the premise (the page read
+/// the bounce's offsets past the line's end, out to 82px past it, then one at the end; the output
+/// came back to the end, the hit whole; the hit lies short of the upright line's end, so a block put
+/// at that end cuts it) and asks for the hit whole upright.
+fn bounce_then_upright(tab: &headless_chrome::Tab, what: &str, before: &serde_json::Value) {
+    harness::eval(tab, "window.__sw.phase = 'the bounce'; 1");
+    harness::eval(tab, &STROKE_BOUNCE.replace("OUT", QUOKKA_OUTPUT));
+    harness::until(
+        tab,
+        "!!window.__stroke && window.__stroke.done",
+        "the bounce to land",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__stroke)",
+    );
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let bounced = sideways_snapshot(tab);
+    let played: serde_json::Value = serde_json::from_str(
+        harness::eval(tab, "JSON.stringify(window.__stroke)")
+            .as_str()
+            .unwrap_or("{}"),
+    )
+    .unwrap_or_default();
+    harness::eval(tab, "window.__sw.phase = 'brought up or down'; 1");
+    put_output_at(tab, 40);
+    let placed = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let log = sideways_log(tab);
+    let record = format!(
+        "before {before}\nbounced {bounced}\nstroke {played}\nbrought up or down {placed}\nupright {up}\nevents {log}"
+    );
+    eprintln!("#s1083 {what}:\n{record}");
+
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    let end = played["end"].as_i64().unwrap_or(-1);
+    let scrolls: Vec<i64> = played["scrolls"]
+        .as_array()
+        .map(|l| l.iter().map(|e| e[1].as_i64().unwrap_or(-1)).collect())
+        .unwrap_or_default();
+    assert!(
+        scrolls.len() > 20
+            && scrolls[..scrolls.len() - 1].iter().all(|&v| v > end)
+            && scrolls.iter().max() == Some(&(end + 82))
+            && scrolls.last().is_some_and(|&v| (v - end).abs() <= 1),
+        "the page read the bounce's offsets past the line's end ({end}), out to 82px past it, then one \
+         at the end:\n{record}"
+    );
+    assert!(
+        (n(&bounced, "left") - n(&bounced, "end")).abs() <= 1 && bounced["whole"] == true,
+        "after the bounce the output is at its line's end, the hit whole:\n{record}"
+    );
+    let hit = n(before, "left") + at(before, "mark", 0) - at(before, "box", 0);
+    assert!(
+        hit > 0 && hit < n(&up, "end"),
+        "the hit, {hit}px along its line, lies short of the upright line's end:\n{record}"
+    );
+    assert_eq!(
+        up["whole"], true,
+        "turned upright, the output shows its hit whole, not at the new line's end:\n{record}"
+    );
+}
+
+/// #s1083 review of r5: a step that stops 2px or more short of the line's end, then a swipe whose
+/// first frame the page reads already past the end, is still the step's place. Held sideways, the
+/// search for `quokka` brings the output to its hit, 13px short of its line's end; the reader scrolls
+/// it back to its start; Enter steps to the hit again, a place of the reader's. The reader then swipes
+/// toward the end and bounces. The first offset past an edge after one inside the line, more than
+/// 1px short of it, is the reader carrying the block to the edge in one frame: so the swipe was read,
+/// a place at the line's end, and upright the block went to the longer line's end, the hit out of
+/// the box. The scroll before it was the step's, the page's own write, not the reader's: the swipe
+/// is the rubber band, and the place stays where the step wanted the block.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_tail(
+        3499,
+        "sideways-step-short-bounce",
+        true,
+        true,
+        8,
+        STEP_SHORT_TAIL,
+    );
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = sideways_snapshot(&tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let short = |s: &serde_json::Value| n(s, "end") - n(s, "left");
+    assert!(
+        searched["whole"] == true && (2..=60).contains(&short(&searched)),
+        "the search brought the output to its hit, short of its line's end: {searched}"
+    );
+    reader_scrolls_output(&tab, 0);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the step'; 1");
+    harness::eval(
+        &tab,
+        "(function(){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()",
+    );
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the step to bring the output's hit into sight",
+        Duration::from_secs(10),
+        &format!("JSON.stringify({{ left: {QUOKKA_OUTPUT}.scrollLeft, count: document.getElementById('transcriptSearchCount').textContent }})"),
+    );
+    harness::pause(
+        "the step's move to land, and the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let stepped = sideways_snapshot(&tab);
+    assert!(
+        stepped["whole"] == true
+            && (2..=60).contains(&short(&stepped))
+            && (n(&stepped, "left") - n(&searched, "left")).abs() <= 1,
+        "the step brought the output back to its hit, short of the line's end, which did not stop it: \
+         searched {searched}\nstepped {stepped}"
+    );
+    bounce_then_upright(
+        &tab,
+        "a step's place short of the line's end through a bounce",
+        &stepped,
+    );
+}
+
+/// #s1083 review of r5: what a block's scrolls read under an earlier query is no stroke of the
+/// reader's under this one. Held sideways, the search for `quokka` brings the output to its hit at
+/// its line's end; the reader scrolls it 300px back, a scroll the page reads as theirs; the query is
+/// cleared, and the reader scrolls the output to 3px short of the end while no search looks at it;
+/// the same query again finds its hit in sight and leaves the output where it is. The reader then
+/// swipes toward the end and bounces. The page still held the read from the first query, the
+/// reader's own and inside the line, so it took the swipe's first offset past the end for the
+/// reader carrying the block to the edge: a place at the end, and upright the hit out of the box.
+/// The search's first look of the block forgets what its scrolls read before, so the swipe is the
+/// rubber band and sets nothing: upright the search brings the hit into sight.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3501, "sideways-earlier-read", true, true, 8, STEP_TAIL);
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = sideways_snapshot(&tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let end = n(&searched, "end");
+    assert!(
+        searched["whole"] == true && n(&searched, "left") == end && end > 300,
+        "the search brought the output to its hit, at its line's end: {searched}"
+    );
+    reader_scrolls_output(&tab, end - 300);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the query cleared'; 1");
+    type_search(&tab, "");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !p.querySelector('mark.search-mark'); }})()"),
+        "the output's marks gone",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the clearing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    reader_scrolls_output(&tab, end - 3);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !!p.querySelector('mark.search-mark'); }})()"),
+        "the output's hit marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let again = sideways_snapshot(&tab);
+    assert!(
+        again["whole"] == true && n(&again, "left") == end - 3,
+        "the query again found its hit in sight, 3px short of the line's end, and left the output \
+         there: {again}"
+    );
+    bounce_then_upright(&tab, "a stroke after a read from an earlier query", &again);
+}
+
+/// #s1083 review of r5: a rubber band the page saw under an earlier query is no band under this one.
+/// Held sideways, the search for `quokka` brings the output to its hit at its line's end; a swipe
+/// there goes into the rubber band, and the query is cleared while the band is out, so its return
+/// reaches no search (the output goes back to its start). The reader scrolls the output 14px short
+/// of the end while no search looks at it; the same query again finds its hit in sight. The reader
+/// then drags the output to the line's end: a place at the end, and upright the output is at the
+/// longer line's end, its last characters in sight, as
+/// `a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end` holds.
+/// With the earlier band still held, the drag was read as the band's return to the end and set
+/// nothing. The search's first look of the block forgets the band. The output is brought 300px down
+/// before the drag, where the turn keeps its element.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_for_a_place_at_the_end(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3502, "sideways-earlier-band", true, true, 8, STEP_TAIL);
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let searched = sideways_snapshot(&tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let end = n(&searched, "end");
+    assert!(
+        searched["whole"] == true && n(&searched, "left") == end && end > 300,
+        "the search brought the output to its hit, at its line's end: {searched}"
+    );
+    // The swipe into the band, offsets past the line's end as `STROKE_BOUNCE` gives them; the
+    // shadow is taken away with no scroll for its return.
+    harness::eval(&tab, "window.__sw.phase = 'the band'; 1");
+    harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, fake = p.scrollLeft; window.__band = []; var rec = function(){{ window.__band.push(Math.round(p.scrollLeft)); }}; p.addEventListener('scroll', rec); Object.defineProperty(p, 'scrollLeft', {{ configurable: true, get: function(){{ return fake; }} }}); var emit = function(v){{ fake = v; p.dispatchEvent(new Event('scroll')); }}; var t = new Touch({{ identifier: 14, target: p, clientX: x, clientY: y }}); p.dispatchEvent(new TouchEvent('touchstart', {{ touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true }})); emit(end + 6); setTimeout(function(){{ emit(end + 12); setTimeout(function(){{ delete p.scrollLeft; p.removeEventListener('scroll', rec); window.__band.push('out'); }}, 16); }}, 16); return 1; }})()"),
+    );
+    harness::until(
+        &tab,
+        "!!window.__band && window.__band.indexOf('out') >= 0",
+        "the band to go out",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__band)",
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the query cleared'; 1");
+    type_search(&tab, "");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !p.querySelector('mark.search-mark'); }})()"),
+        "the output's marks gone",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the clearing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    let band = harness::eval(&tab, "JSON.stringify(window.__band)");
+    reader_scrolls_output(&tab, end - 14);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the query again'; 1");
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && !!p.querySelector('mark.search-mark'); }})()"),
+        "the output's hit marked",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(&tab, 300);
+    let again = sideways_snapshot(&tab);
+    harness::eval(&tab, "window.__sw.phase = 'the drag to the end'; 1");
+    reader_scrolls_output(&tab, end);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let dragged = sideways_snapshot(&tab);
+    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
+    let log = sideways_log(&tab);
+    let record = format!(
+        "searched {searched}\nband {band}\nagain {again}\ndragged {dragged}\nupright {up}\nevents {log}"
+    );
+    eprintln!("#s1083 a drag to the line's end after an earlier query's band:\n{record}");
+
+    let band_scrolls = band.as_str().unwrap_or("");
+    assert_eq!(
+        band_scrolls,
+        format!("[{},{},\"out\"]", end + 6, end + 12),
+        "the page read the band's two offsets past the line's end:\n{record}"
+    );
+    assert!(
+        again["whole"] == true && n(&again, "left") == end - 14,
+        "the query again found its hit in sight, 14px short of the line's end, and left the output \
+         there:\n{record}"
+    );
+    assert!(
+        n(&dragged, "left") == end && n(&up, "end") > end,
+        "the reader dragged the output to its line's end, and upright the line's end lies further \
+         along:\n{record}"
+    );
+    assert_eq!(
+        up["left"], up["end"],
+        "turned upright, a place the reader dragged to the line's end is at the new line's end, its \
+         last characters in sight:\n{record}"
     );
 }
 
