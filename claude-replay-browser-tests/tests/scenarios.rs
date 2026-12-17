@@ -1751,9 +1751,10 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
                     var v = native.get.call(s);
                     if (!/transact|updateWindow/.test(new Error().stack || '')) return v;
                     disarm();
-                    var to = Math.floor((seen + v) / 2), shrink = end() - to;
+                    var to = Math.round(v - Math.max(2, (v - seen) / 4)), shrink = end() - to;
+                    var trace = window.__viewportTrace || [];
                     g.spacer.style.height = (parseFloat(g.spacer.style.height) - shrink) + 'px';
-                    g.clamp = {{ seen: Math.round(seen), read: Math.round(v), end: Math.round(end()), after: Math.round(native.get.call(s)) }};
+                    g.clamp = {{ seen: Math.round(seen), read: Math.round(v), end: Math.round(end()), after: Math.round(native.get.call(s)), seq: trace.length ? trace[trace.length - 1].seq : 0 }};
                     return v;
                 }} }});
         }};
@@ -2092,9 +2093,11 @@ fn app_shell_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
 /// In iOS's order a reader not following glides down; the window update after an event reads the
 /// offset already a frame ahead, and inside that transaction the page gets shorter (here a block
 /// below the transcript, as units mounted at the end measuring under their estimates would), so the
-/// browser clamps the offset onto the new end, halfway back to the event before. The transaction
-/// re-reads `P` at the clamp, and the clamp's own event comes after it: down from the event before,
-/// level with `P`. It takes nothing, and the next turn leaves the reader where the clamp put them.
+/// browser clamps the offset onto the new end, a quarter of the way back to the event before. The
+/// transaction's own correction for the clamp (the top pad, while the glide lasts) moves the end up
+/// as much again, and it re-reads `P` there. The clamp's own event comes after it: down from the
+/// event before, level with `P`, up from what the transaction read. It takes nothing, and the next
+/// turn leaves the reader where the clamp put them.
 fn scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -2110,11 +2113,12 @@ fn scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
     let clamp = eval(tab, "JSON.stringify(window.__s1089.clamp)");
     let clamp: serde_json::Value =
         serde_json::from_str(clamp.as_str().unwrap_or("null")).unwrap_or_default();
-    let (seen, read, end, after) = (
+    let (seen, read, end, after, at) = (
         clamp["seen"].as_i64().unwrap_or(-1),
         clamp["read"].as_i64().unwrap_or(-1),
         clamp["end"].as_i64().unwrap_or(-1),
         clamp["after"].as_i64().unwrap_or(-1),
+        clamp["seq"].as_i64().unwrap_or(from),
     );
     // The order the case models: a transaction read the offset ahead of the event before, and the
     // page got shorter inside it, the offset clamped between the two.
@@ -2124,14 +2128,22 @@ fn scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
          (clamp {clamp}; trace {})",
         scroll_trace(tab, 16)
     );
+    // The clamp's own event, the first scroll row after it: at the end, down from the event before
+    // and up from what the transaction read. The transaction's own correction (the top pad, while
+    // the glide lasts) moves the end once more; an event left at or above the event before would be
+    // a move up, which no test of a glide takes, and the case would test nothing.
     let js = format!(
-        "JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from} && e.event === 'scroll' && !e.user && Math.abs(e.top - {end}) <= 1; }}).map(function (e) {{ return [e.top, e.verdict, e.reach, e.glide == null ? null : e.glide, e.following]; }}))"
+        "JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {at} && e.event === 'scroll' && !e.user; }}).slice(0, 1).map(function (e) {{ return [e.top, e.verdict, e.reach, e.glide == null ? null : e.glide, e.following]; }}))"
     );
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default();
+    let event = rows.first().and_then(|r| r[0].as_i64()).unwrap_or(-1);
+    let reach = rows.first().and_then(|r| r[2].as_i64()).unwrap_or(-1);
     assert!(
-        !rows.is_empty(),
-        "{surface:?}: the clamp's own scroll event was heard (clamp {clamp}; trace {})",
+        event > seen && event < read && (0..=2).contains(&reach),
+        "{surface:?}: the clamp's own event is at the end, down from the event before and up from \
+         the transaction's read (clamp {clamp}; its row [top, verdict, reach, glide, following] \
+         {rows:?}; trace {})",
         scroll_trace(tab, 16)
     );
     assert!(
