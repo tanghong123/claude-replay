@@ -3195,20 +3195,47 @@ function unwatchSideways(all) {
 // lowering as the width moves, which can come before the window's `resize` and runs to a width from
 // mid-turn (Chrome 954 where the line's end settles at 1258, Safari 1931 for 2581 less 650). It sets
 // and moves nothing; the block's observer then puts it where its owner wants it (`placeAfterWidth`).
+//
+// #s1083 walk: WebKit reports a block's rubber band as offsets past the line's end (or below its
+// start), and those are no place. On the iPhone a step stopped at the line's end, the reader swiped
+// toward the end, and the band took the block 82px past it and back; read as the reader's place, it
+// was a place at the line's end, and the turn upright put the block at the longer line's end, the
+// step's hit out of the box. So an offset past an edge sets nothing, and nor does the band's return
+// to that edge (`sidewaysBand`), whoever's input it follows: the place stays as it was. One offset
+// past an edge is a place: the first, where the scroll before it was inside the line and short of
+// that edge, the reader carrying the block to the edge in one frame (a drag on the iPhone went from
+// 2175 to 2184 past a line's end at 2183); it is read as that edge.
+const sidewaysRead = new WeakMap(); // block → the offset its last scroll read
+const sidewaysBand = new WeakMap(); // block → the edge its rubber band went past (0 or the line's end)
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
   const width = block.clientWidth, end = block.scrollWidth - width;
-  if (width !== was.width) { endReaderInput(block); return; }
+  const read = block.scrollLeft, prior = sidewaysRead.get(block);
+  sidewaysRead.set(block, read);
+  if (width !== was.width) { endReaderInput(block); sidewaysBand.delete(block); return; }
+  let left = read;
+  const edge = read > end + 0.5 ? end : read < -0.5 ? 0 : null;
+  if (edge !== null) {
+    const reached = !sidewaysBand.has(block) && prior !== undefined && prior >= -0.5 && prior <= end + 0.5 && Math.abs(prior - edge) > 1;
+    sidewaysBand.set(block, edge);
+    // The band's scrolls still carry the reader's chain, so a glide that runs on is theirs.
+    if (!reached) { readerScrolled(block); return; }
+    left = edge;
+  } else if (sidewaysBand.has(block)) {
+    const landing = Math.abs(read - sidewaysBand.get(block)) <= 1;
+    sidewaysBand.delete(block);
+    if (landing) { readerScrolled(block); return; }
+  }
   const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
-  const lowered = (place ? place.left : was.left) > end + 1 && block.scrollLeft >= end - 1;
+  const lowered = (place ? place.left : was.left) > end + 1 && left >= end - 1;
   if (lowered ? !(place && readerScrolled(block, false)) : !readerScrolled(block)) {
-    if (!place) was.left = block.scrollLeft;
+    if (!place) was.left = left;
     return;
   }
   if (block.classList.contains("renderer-target")) return;
-  if (Math.abs(block.scrollLeft - was.left) < 2) { if (readerPlaces.size) readerPlaces.delete(holdsOf(block)); }
-  else readerPlaces.set(holdsOf(block), { left: block.scrollLeft, end: block.scrollLeft >= end - 1, searched: was.left, from: was.from });
+  if (Math.abs(left - was.left) < 2) { if (readerPlaces.size) readerPlaces.delete(holdsOf(block)); }
+  else readerPlaces.set(holdsOf(block), { left, end: left >= end - 1, searched: was.left, from: was.from });
 }, { capture: true, passive: true, signal });
 /** The block that scrolls `mark` sideways, or null while none does: a block that fits its line, or
  *  has no size yet, is looked for again at the next render, so one a narrower width makes overflow
