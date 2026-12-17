@@ -403,7 +403,7 @@ import { basename, join, relative, resolve } from "node:path";
 // packages/core/dist/renames.js
 var NOTHING = /^0+$/;
 function stepOf(sha, date, lines) {
-  const step = { sha, date, moves: /* @__PURE__ */ new Map(), undecided: /* @__PURE__ */ new Map(), gone: /* @__PURE__ */ new Set(), entries: /* @__PURE__ */ new Map() };
+  const step = { sha, date, moves: /* @__PURE__ */ new Map(), undecided: /* @__PURE__ */ new Map(), gone: /* @__PURE__ */ new Set(), added: /* @__PURE__ */ new Set(), entries: /* @__PURE__ */ new Map(), kept: /* @__PURE__ */ new Set() };
   const left = /* @__PURE__ */ new Map();
   const arrived = /* @__PURE__ */ new Map();
   for (const line of lines) {
@@ -425,10 +425,13 @@ function stepOf(sha, date, lines) {
     }
     step.entries.set(path2, newBlob);
     if (status === "A") {
+      step.added.add(path2);
       if (!NOTHING.test(newBlob))
         arrived.set(newBlob, path2);
       continue;
     }
+    if (status === "M" && oldBlob === newBlob)
+      step.kept.add(path2);
     if (status === "M" && oldBlob !== newBlob) {
       if (!NOTHING.test(oldBlob))
         left.set(oldBlob, { path: path2, deleted: false });
@@ -737,30 +740,28 @@ var CatFile = class {
     });
   }
 };
-function walkBranch(name, steps, windows, bornPresent) {
-  const born = windows[windows.length - 1];
-  if (name === null && born.since === null)
-    return null;
-  let has = bornPresent;
-  for (const step of steps) {
-    if (!step)
+function carried(step, name) {
+  if (step === null)
+    return name;
+  for (const [from, to] of step.moves)
+    if (to === name)
+      return from;
+  return step.added.has(name) ? null : name;
+}
+function cameThrough(edges, name) {
+  const same2 = edges.find(([, step]) => step === null || !step.entries.has(name))?.[0];
+  const out = [];
+  for (const [parent, step] of edges) {
+    const was = carried(step, name);
+    if (was === null)
       continue;
-    if (name === null) {
-      const blob = step.entries.get(born.name);
-      if (blob === void 0)
-        continue;
-      if (blob !== "" && !has)
-        name = born.name;
-      has = blob !== "";
-      continue;
-    }
-    const to = step.moves.get(name);
-    if (to !== void 0)
-      name = to;
-    else if (step.gone.has(name))
-      return null;
+    if (was !== name || (same2 === void 0 ? true : parent === same2))
+      out.push([parent, was]);
   }
-  return name;
+  return out;
+}
+function mayBeOffTrunk(map3, rev) {
+  return /^[0-9a-f]{7,40}$/.test(rev) && !map3.steps.some((s2) => s2.sha.startsWith(rev));
 }
 var GitBlobSource = class {
   repoRoot;
@@ -932,7 +933,7 @@ var GitBlobSource = class {
     if (rev === WORKTREE2)
       return readFile(join(this.repoRoot, path2), "utf8");
     const placed2 = await this.nameAt(rev, path2);
-    if (placed2 === null && (await this.renameCache()).absent.has(`${rev}\0${path2}`)) {
+    if (placed2 === null) {
       throw new GitError(`no such document at that revision: ${path2} at ${rev}`);
     }
     const name = placed2 ?? path2;
@@ -959,31 +960,41 @@ var GitBlobSource = class {
    * is a window of the backward walk (renames.ts: namesOf), found by
    * POSITION on the first-parent chain, never by date: a cherry-picked
    * commit keeps its author date, and a date can put a commit on the wrong
-   * side of a rename (tested). Off the trunk — a branch commit, listed
-   * because it touched the document before its merge — the name is what the
-   * branch made of it: the name at the fork point, walked forward through
-   * the branch's own first-parent chain up to `rev`, read by the same map
-   * builder. A branch cut from a branch recurses, a few levels deep.
+   * side of a rename (tested). Off the trunk — a branch commit, a commit of
+   * a branch never merged, a commit of a history with no root in common —
+   * one rule places it (docs/renames.md, "Where HEAD's document is at any
+   * commit"; placeName): on the line of a document brought onto the trunk at
+   * a merge, the name that line gives it; anywhere else, its parents' names
+   * carried across each edge, the first parent's first. Each commit is placed
+   * once and kept, so the answer never depends on what was asked before it
+   * (#s4977).
    *
-   * The answer is the name, `null` for a revision the map placed where the
-   * document has no name, or `undefined` for one it could not place — a fork
-   * deeper than the recursion goes, which reads by the literal path as main
-   * does (#s2738).
+   * The answer is the name, `null` for a revision the rule placed where the
+   * document is not, or `undefined` for one git would not say enough about
+   * (no such commit, a listing or a diff that failed, parents git hid).
+   * readBlob refuses the first and reads the second by the path (#s2738,
+   * #s4977).
    */
-  async nameAt(rev, path2, depth = 0) {
+  async nameAt(rev, path2) {
     const cache = await this.renameCache();
     const map3 = await cache.map;
     const windows = namesOf(map3, path2);
-    if (windows.length === 1 && windows[0].since === null)
+    if (!/^[0-9a-f]{40}$/.test(rev) && rev !== "HEAD" && rev !== this.head) {
+      const sha = (await this.git("rev-parse", "--verify", "--quiet", `${rev}^{commit}`).catch(() => "")).trim();
+      if (!/^[0-9a-f]{40}$/.test(sha))
+        return void 0;
+      rev = sha;
+    }
+    if (windows.length === 1 && windows[0].since === null && !mayBeOffTrunk(map3, rev))
       return path2;
+    return (await this.placedAt(cache, map3, windows, rev, path2))?.name;
+  }
+  /** Where the rule places the document at `rev` (placeName), once per revision and document. */
+  placedAt(cache, map3, windows, rev, path2) {
     const key2 = `${rev}\0${path2}`;
     let hit = cache.named.get(key2);
     if (!hit) {
-      hit = this.placeName(cache, map3, windows, rev, path2, depth).then((placed2) => {
-        if (placed2 === null)
-          cache.absent.add(key2);
-        return placed2;
-      });
+      hit = this.placeName(cache, map3, windows, rev, path2);
       cache.named.set(key2, hit);
     }
     return hit;
@@ -1013,155 +1024,555 @@ var GitBlobSource = class {
     }
     return at;
   }
-  /**
-   * The name a branch commit gives a document: the branch's own steps walked
-   * forward from what the fork had. When the fork had no name for it, the walk
-   * needs to know whether the birth name was already there, because a branch
-   * editing the previous occupant of the path is editing that document, not
-   * creating this one (#s2738). A fork on the trunk is read from the map's own
-   * entries up to it. A branch cut from a branch forks at a commit the trunk
-   * map does not carry, so git is asked what the path held there.
-   */
-  async placeOnBranch(cache, map3, windows, base3, fork, steps) {
-    if (base3 !== null)
-      return walkBranch(base3, steps, windows, false);
-    const born = windows[windows.length - 1];
-    if (born.since === null)
-      return null;
-    const at = await this.trunkStep(cache, map3, fork);
-    let present;
-    if (at === void 0) {
-      present = await this.heldAt(cache, fork, born.name);
-    } else {
-      present = false;
-      for (let i = 0; i <= at; i++) {
-        const blob = map3.steps[i].entries.get(born.name);
-        if (blob !== void 0)
-          present = blob !== "";
-      }
+  /** Whether `name` held a file at the trunk's map step `at`, and whether it did at any step up to it: the map's own entries (#s2738, #s4977). */
+  heldOnTrunk(map3, at, name) {
+    let held = false;
+    let ever = false;
+    for (let i = 0; i <= at; i++) {
+      const blob = map3.steps[i].entries.get(name);
+      if (blob !== void 0)
+        held = blob !== "";
+      ever ||= held;
     }
-    return walkBranch(null, steps, windows, present);
+    return { held, ever };
   }
   /**
-   * Whether `name` held a file at `rev`, for a fork the trunk map does not
-   * cover: a branch cut from a branch forks on the other branch, so the map's
-   * entries say nothing about it and git is asked instead (#s2738). A file,
-   * not a folder of that name, which is what the map's entries record. One
-   * run per fork and name, kept for the life of the map, as the others are.
+   * The name a revision gives a document, by the rule docs/renames.md writes
+   * down ("Where HEAD's document is at any commit", #s4977): on the trunk,
+   * the map's window; on the line of a document brought onto the trunk at a
+   * merge, the name that line gives it (lineOf); anywhere else, each parent's
+   * name carried across its edge, kept through a deletion: the first parent's
+   * whose file there the edge left unchanged, else — leaving out a name the
+   * edge changed where another parent has what this commit has there, a file
+   * or none, without giving the document that name — the first parent's
+   * whose name holds a file here, else the first parent's that has a name.
+   * A name with no file reads nothing, and a later commit that writes
+   * it again restores the document. Undefined where git would not say enough,
+   * or hid a commit's parents (hidesParents); nameAt gives the name, and a read
+   * refuses a revision with none or with no file at it, and reads one it could
+   * not place by the path (#s2738, #s4977).
    */
-  heldAt(cache, rev, name) {
-    const key2 = `${rev}\0${name}`;
-    let hit = cache.held.get(key2);
-    if (!hit) {
-      hit = this.git("cat-file", "-t", `${rev}^{commit}:${name}`).then((out) => out.trim() === "blob", () => false);
-      cache.held.set(key2, hit);
-    }
-    return hit;
-  }
-  /**
-   * The name a revision gives a document. `null` is a revision the map placed
-   * where the document has no name; `undefined` is one the map could not place
-   * (no such commit, too deep a branch, no merge to read). nameAt tells the two
-   * apart so a read knows which absence is definitive (#s2738).
-   */
-  async placeName(cache, map3, windows, rev, path2, depth) {
+  async placeName(cache, map3, windows, rev, path2) {
     const sha = /^[0-9a-f]{40}$/.test(rev) ? rev : (await this.git("rev-parse", "--verify", "--quiet", `${rev}^{commit}`).catch(() => "")).trim();
     if (!sha)
       return void 0;
     const at = await this.trunkStep(cache, map3, sha);
-    if (at !== void 0)
-      return nameAtStep(windows, at);
-    if (depth > 2)
+    if (at !== void 0) {
+      const name = nameAtStep(windows, at);
+      return name === null ? { name, held: false, ever: false } : { name, ...this.heldOnTrunk(map3, at, name) };
+    }
+    const line = await this.lineOf(cache, map3, windows, path2);
+    if (line === void 0)
+      return void 0;
+    const onLine = line.get(sha);
+    if (onLine !== void 0)
+      return onLine;
+    const parents = await this.parentsOf(cache, sha);
+    if (parents === void 0)
+      return void 0;
+    if (parents.length === 0 && await this.hidesParents(sha) !== false)
       return void 0;
     const trunk = await this.trunkPositions(cache);
-    const branch = await this.branchOf(cache, trunk, sha);
-    if (branch === void 0)
-      return this.placeByGit(trunk, sha, path2, depth);
-    if (branch === null)
-      return void 0;
-    const base3 = await this.nameAt(branch.fork, path2, depth + 1);
-    if (base3 === void 0)
-      return void 0;
-    const steps = await this.stepsOf(cache, branch.chain);
-    if (!steps)
-      return this.placeByGit(trunk, sha, path2, depth);
-    return this.placeOnBranch(cache, map3, windows, base3, branch.fork, steps);
-  }
-  /** placeName off the trunk, by git alone: the merge found by bisection, the fork by merge-base, the chain by log, for this one commit. */
-  async placeByGit(trunk, sha, path2, depth) {
-    let lo = 0;
-    let hi = trunk.shas.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (await this.isAncestor(sha, trunk.shas[mid]))
-        hi = mid;
-      else
-        lo = mid + 1;
+    const graph = await this.graphOf(cache);
+    if (graph && !cache.fetched.has(sha))
+      this.prefetch(cache, graph, trunk, [sha], []);
+    const gave = [];
+    const named = [];
+    let unchanged = null;
+    let unchangedOnTrunk = null;
+    for (const parent of parents) {
+      const from = await this.placedAt(cache, map3, windows, parent, path2);
+      if (from === void 0) {
+        if (unchanged)
+          break;
+        return void 0;
+      }
+      const gives = from.name === null || !from.held && !from.ever ? null : from.name;
+      gave.push([parent, gives]);
+      if (gives === null)
+        continue;
+      const step = await this.stepOn(cache, parent, sha);
+      if (step === void 0) {
+        if (unchanged)
+          break;
+        return void 0;
+      }
+      const name = step?.moves.get(gives) ?? gives;
+      const entry = step?.entries.get(name);
+      if ((entry === void 0 || step?.kept.has(name)) && from.held) {
+        if (name === path2)
+          return { name, held: true, ever: true };
+        if (trunk.at.has(parent))
+          unchangedOnTrunk ??= { name, held: true, ever: true };
+        unchanged ??= { name, held: true, ever: true };
+        continue;
+      }
+      const held = entry === void 0 ? from.held : entry !== "";
+      named.push({ parent, at: { name, held, ever: true }, touched: entry !== void 0 });
     }
-    if (lo === 0 || lo >= trunk.shas.length)
+    if (unchanged)
+      return unchangedOnTrunk ?? unchanged;
+    let changed = null;
+    let unheld = null;
+    for (const { parent, at: at2, touched } of named) {
+      if (at2.held ? changed : unheld)
+        continue;
+      if (touched) {
+        const other = await this.leftAsHad(cache, sha, gave, parent, at2.name);
+        if (other === void 0)
+          return void 0;
+        if (other)
+          continue;
+      }
+      if (at2.held)
+        changed = at2;
+      else
+        unheld = at2;
+    }
+    if (gave.every(([, gives]) => gives === null)) {
+      const restore = await this.restoreLineOf(cache, map3, windows, path2);
+      if (restore === void 0)
+        return void 0;
+      const onRestore = restore.get(sha);
+      if (onRestore !== void 0)
+        return onRestore;
+    }
+    return changed ?? unheld ?? { name: null, held: false, ever: false };
+  }
+  /**
+   * Whether a commit git lists with no parents names some in its own object:
+   * a shallow clone cut them off, or a replace graft hid them. Such a commit
+   * is no root, and the rule has nothing to place it from (#s4977, review
+   * round 6). Undefined when git would not say.
+   */
+  async hidesParents(sha) {
+    const raw2 = await this.git("--no-replace-objects", "cat-file", "commit", sha).catch(() => null);
+    if (raw2 === null)
       return void 0;
-    const merged = trunk.shas[lo];
-    const fork = (await this.git("merge-base", `${merged}^1`, sha).catch(() => "")).trim();
-    if (!fork)
+    const end = raw2.indexOf("\n\n");
+    return /^parent [0-9a-f]{40}$/m.test(end < 0 ? raw2 : raw2.slice(0, end));
+  }
+  /**
+   * Whether a parent of `sha` other than `parent` had what `sha` has at
+   * `name` (its edge did not touch the name) without giving the document
+   * that name; undefined when git would not say. `gave` is each parent with
+   * the name it gives the document, null for none (#s4977).
+   */
+  async leftAsHad(cache, sha, gave, parent, name) {
+    for (const [other, gives] of gave) {
+      if (other === parent || gives === name)
+        continue;
+      const step = await this.stepOn(cache, other, sha);
+      if (step === void 0)
+        return void 0;
+      if (step === null || !step.entries.has(name))
+        return true;
+    }
+    return false;
+  }
+  /**
+   * The commits off the trunk on the line a document came onto the trunk by
+   * at a merge (docs/renames.md, rule 2), with its name at each; undefined
+   * when git would not say. At a trunk merge holding the document, each
+   * parent other than the first that it came through (cameThrough: the one
+   * the merge left it unchanged from, else every one that kept it, and every
+   * one that moved another name to it) starts a line, and the line goes on
+   * down, each commit taking the parents it came through, to a commit that
+   * added it against every parent or to the trunk. Merges are taken newest
+   * first, the parents in order, each line walked to its end before the
+   * next; a commit already on a line keeps its name, and a line meeting it
+   * under another name goes on below it under its own. Once per document and
+   * HEAD (#s4976, #s4977).
+   */
+  lineOf(cache, map3, windows, path2) {
+    let hit = cache.lines.get(path2);
+    if (!hit) {
+      hit = (async () => {
+        const merges = await this.broughtIn(cache, map3, windows);
+        if (merges === void 0)
+          return void 0;
+        const trunk = await this.trunkPositions(cache);
+        const graph = await this.graphOf(cache);
+        if (graph && merges.length > 0)
+          this.prefetch(cache, graph, trunk, merges.flatMap((m) => m.others), merges.flatMap((m) => m.others.map((q) => `${m.merge}\0${q}`)));
+        const line = /* @__PURE__ */ new Map();
+        const walked = /* @__PURE__ */ new Set();
+        for (const { merge: merge2, name, first, others } of merges) {
+          const edges = [first];
+          for (const q of others) {
+            const step = await this.stepOn(cache, q, merge2);
+            if (step === void 0)
+              return void 0;
+            edges.push([q, step]);
+          }
+          const todo = cameThrough(edges, name).filter(([p2]) => p2 !== first[0]).reverse();
+          if (!await this.walkLines(cache, map3, windows, trunk, line, walked, todo, null))
+            return void 0;
+        }
+        return line;
+      })();
+      cache.lines.set(path2, hit);
+    }
+    return hit;
+  }
+  /**
+   * Walks each line in `todo` (a commit and the name it has there, the next
+   * to walk last) down to its end, into `into`: each commit takes the parents
+   * it came through (cameThrough), or through a restore after a plain
+   * deletion (restored). A commit on the trunk, or in `stop` (another walk's
+   * lines), ends it. False when git would not say (lineOf).
+   */
+  async walkLines(cache, map3, windows, trunk, into, walked, todo, stop) {
+    while (todo.length > 0) {
+      const [x, name] = todo.pop();
+      if (trunk.at.has(x) || stop?.has(x))
+        continue;
+      const had = into.get(x);
+      if (had !== void 0 && had.name === name)
+        continue;
+      if (walked.has(`${x}\0${name}`))
+        continue;
+      walked.add(`${x}\0${name}`);
+      if (had === void 0)
+        into.set(x, { name, held: true, ever: true });
+      const parents = await this.parentsOf(cache, x);
+      if (parents === void 0)
+        return false;
+      const down = [];
+      for (const p2 of parents) {
+        const step = await this.stepOn(cache, p2, x);
+        if (step === void 0)
+          return false;
+        down.push([p2, step]);
+      }
+      const next2 = cameThrough(down, name);
+      if (next2.length === 0) {
+        const back = await this.restored(cache, map3, windows, trunk, into, x, name, stop);
+        if (back === void 0)
+          return false;
+        if (back !== null)
+          next2.push(...back);
+      }
+      for (let i = next2.length - 1; i >= 0; i--)
+        todo.push(next2[i]);
+    }
+    return true;
+  }
+  /**
+   * The restores the trunk's walk cannot see (docs/renames.md, rule 2): a
+   * trunk commit that adds the name against every parent, where the walk
+   * goes on below it (it is no birth) and the trunk below it never had the
+   * name, restores the document when a merge below it on the trunk took in
+   * a parent whose first parents reach a plain deletion of it — the
+   * deletion came onto the trunk at that merge. (Where the trunk had the
+   * name before, the add restores the trunk's own deletion.) A line goes down from the commit
+   * before the deletion, as from a merge; a move of the name away met first
+   * is a birth, and the trunk, a root or a commit on a merge's line ends the
+   * search. Read only at a commit to which no parent gives a name. Built on
+   * first need, once per document and HEAD; a document whose name nothing
+   * below the add ever touched (one `rev-list`) has none. Undefined when git
+   * would not say (#s4977, review round 6).
+   */
+  restoreLineOf(cache, map3, windows, path2) {
+    let hit = cache.restores.get(path2);
+    if (!hit) {
+      hit = (async () => {
+        const line = await this.lineOf(cache, map3, windows, path2);
+        if (line === void 0)
+          return void 0;
+        const trunk = await this.trunkPositions(cache);
+        const into = /* @__PURE__ */ new Map();
+        const walked = /* @__PURE__ */ new Set();
+        for (let i = map3.steps.length - 1; i >= 0; i--) {
+          const step = map3.steps[i];
+          if (step.sha === "INDEX")
+            continue;
+          const name = nameAtStep(windows, i);
+          if (name === null || !step.entries.get(name) || nameAtStep(windows, i - 1) !== name || this.heldOnTrunk(map3, i - 1, name).ever)
+            continue;
+          const pos = trunk.at.get(step.sha);
+          if (pos === void 0 || pos === 0)
+            continue;
+          const parents = await this.parentsOf(cache, step.sha);
+          if (parents === void 0)
+            return void 0;
+          let added = true;
+          for (const q of parents.slice(1)) {
+            const edge = await this.stepOn(cache, q, step.sha);
+            if (edge === void 0)
+              return void 0;
+            if (carried(edge, name) !== null)
+              added = false;
+          }
+          if (!added)
+            continue;
+          const found = await this.deletionsBelow(cache, trunk, pos - 1, name, [line]);
+          if (found === void 0)
+            return void 0;
+          for (const p2 of found)
+            if (!await this.walkLines(cache, map3, windows, trunk, into, walked, [[p2, name]], line))
+              return void 0;
+        }
+        return into;
+      })();
+      cache.restores.set(path2, hit);
+    }
+    return hit;
+  }
+  /**
+   * A line that reaches a commit adding the name against every parent ends
+   * there, unless the add restores the name after a plain deletion, as the
+   * trunk's walk reads one (R25): then the commits before it that lack the
+   * name are on the line under it, and the line goes on from the commit
+   * before the deletion. The first parents are walked back from `x`; a move
+   * of the name away first is a birth, and ends the line, as reaching a root
+   * or a commit on `stop`'s lines does. Reaching the trunk, the deletion is
+   * looked for as for the trunk's own first add (restoreLineOf): where the
+   * trunk's walk keeps the name there and the trunk never held it, at a
+   * merge at or below that trunk commit (deletionsBelow); where the trunk
+   * held it, the add restores the trunk's own deletion, and the trunk's walk
+   * reads what is below (#s4977, round 7). Undefined when git would not say.
+   */
+  async restored(cache, map3, windows, trunk, line, x, name, stop) {
+    const lacking = [];
+    for (let y = x; ; ) {
+      const parents = await this.parentsOf(cache, y);
+      if (parents === void 0)
+        return void 0;
+      const p2 = parents[0];
+      if (p2 === void 0 || line.has(p2) || stop?.has(p2))
+        return null;
+      const pos = trunk.at.get(p2);
+      if (pos !== void 0) {
+        const at = await this.trunkStep(cache, map3, p2);
+        if (at === void 0)
+          return void 0;
+        if (nameAtStep(windows, at) !== name || this.heldOnTrunk(map3, at, name).ever)
+          return null;
+        const found = await this.deletionsBelow(cache, trunk, pos, name, [line, stop]);
+        if (found === void 0)
+          return void 0;
+        if (found.length === 0)
+          return null;
+        for (const c of lacking)
+          line.set(c, { name, held: false, ever: true });
+        return found.map((q) => [q, name]);
+      }
+      const step = await this.stepOn(cache, p2, y);
+      if (step === void 0)
+        return void 0;
+      if (y !== x && step !== null) {
+        if (step.moves.has(name))
+          return null;
+        if (step.entries.get(name) === "") {
+          for (const c of lacking)
+            line.set(c, { name, held: false, ever: true });
+          return [[p2, name]];
+        }
+      }
+      lacking.push(p2);
+      y = p2;
+    }
+  }
+  /**
+   * The plain deletions of `name` that came onto the trunk at a merge at or
+   * below the trunk's commit `from` (docs/renames.md, rule 2): for each such
+   * merge, each parent other than the first is walked back by first parents
+   * to an edge that deleted the name, whose parent is returned; a move of the
+   * name away met first is a birth, and the trunk, a root or a commit on one
+   * of `stops` ends the search. A trunk whose history below `from` never
+   * touched the name (one `rev-list`) has none. Undefined when git would not
+   * say (#s4977).
+   */
+  async deletionsBelow(cache, trunk, from, name, stops) {
+    const touched = await this.git("--literal-pathspecs", "rev-list", "-n", "1", "--full-history", trunk.shas[from], "--", name).then((out) => out.trim() !== "", () => void 0);
+    if (touched === void 0)
       return void 0;
-    const base3 = await this.nameAt(fork, path2, depth + 1);
-    if (base3 === void 0)
-      return void 0;
-    const chain = await this.git("log", "--first-parent", "--raw", "--no-abbrev", "-M", "--format=%H%x09%aI", `${fork}..${sha}`, "--", "*.md").catch(() => "");
-    const cache = await this.renameCache();
-    const map3 = await cache.map;
-    const windows = namesOf(map3, path2);
-    return this.placeOnBranch(cache, map3, windows, base3, fork, buildRenameMap(chain).steps);
+    if (!touched)
+      return [];
+    const found = [];
+    for (let j = from; j >= 0; j--) {
+      const merge2 = trunk.shas[j];
+      const up = await this.parentsOf(cache, merge2);
+      if (up === void 0)
+        return void 0;
+      for (const q of up.slice(1)) {
+        for (let child = merge2, p2 = q; ; ) {
+          if (trunk.at.has(p2) || stops.some((s2) => s2?.has(p2)))
+            break;
+          const edge = await this.stepOn(cache, p2, child);
+          if (edge === void 0)
+            return void 0;
+          if (edge?.moves.has(name))
+            break;
+          if (edge?.entries.get(name) === "") {
+            found.push(p2);
+            break;
+          }
+          const back = await this.parentsOf(cache, p2);
+          if (back === void 0)
+            return void 0;
+          if (back.length === 0)
+            break;
+          child = p2;
+          p2 = back[0];
+        }
+      }
+    }
+    return found;
+  }
+  /**
+   * The trunk merges the document may have come onto the trunk at, newest
+   * first: those holding it where the edge from the first parent touched its
+   * name (a merge that left it as the first parent had it came through the
+   * first parent). Each with the name, the first parent and that edge (the
+   * map's own step), and the other parents; undefined when git would not
+   * list a merge's parents.
+   */
+  async broughtIn(cache, map3, windows) {
+    const out = [];
+    for (let i = map3.steps.length - 1; i >= 0; i--) {
+      const step = map3.steps[i];
+      if (step.sha === "INDEX")
+        continue;
+      const name = nameAtStep(windows, i);
+      const blob = name === null ? void 0 : step.entries.get(name);
+      if (name === null || blob === void 0 || blob === "")
+        continue;
+      const parents = await this.parentsOf(cache, step.sha);
+      if (parents === void 0)
+        return void 0;
+      if (parents.length > 1)
+        out.push({ merge: step.sha, name, first: [parents[0], step], others: parents.slice(1) });
+    }
+    return out;
+  }
+  /** A commit's parents: from the graph, a commit HEAD never reached listed into it on first need; from git alone where there is no graph. */
+  async parentsOf(cache, sha) {
+    const graph = await this.graphOf(cache);
+    if (graph) {
+      if (!graph.parents.has(sha))
+        await this.listOutside(cache, graph, [sha]);
+      return graph.parents.get(sha);
+    }
+    let hit = cache.alone.get(sha);
+    if (!hit) {
+      hit = this.git("rev-list", "--parents", "-n", "1", sha).then((out) => {
+        const ids = out.trim().split(" ");
+        return ids[0] === sha ? ids.slice(1) : void 0;
+      }, () => void 0);
+      cache.alone.set(sha, hit);
+    }
+    return hit;
+  }
+  /**
+   * Commits HEAD never reached, into the graph with every commit only they
+   * reach: `git rev-list --parents <them> --not HEAD`, one run for as many
+   * as are asked. A run that fails asks each again alone, so one commit git
+   * does not have leaves the others placed (#s4977).
+   */
+  async listOutside(cache, graph, shas) {
+    const want = [...new Set(shas)].filter((s2) => !graph.parents.has(s2) && !cache.outside.has(s2));
+    if (want.length === 0) {
+      await Promise.all(shas.map((s2) => cache.outside.get(s2)));
+      return;
+    }
+    const list4 = async (some) => {
+      const out = await this.git("rev-list", "--parents", ...some, "--not", this.head).catch(() => null);
+      if (out === null)
+        return false;
+      for (const line of out.split("\n")) {
+        const ids = line.trim().split(" ");
+        if (ids[0] && !graph.parents.has(ids[0]))
+          graph.parents.set(ids[0], ids.slice(1));
+      }
+      return true;
+    };
+    const chunks = [];
+    for (let i = 0; i < want.length; i += 200)
+      chunks.push(want.slice(i, i + 200));
+    for (const chunk of chunks) {
+      const ran = list4(chunk).then(async (ok3) => ok3 || chunk.length === 1 || (await Promise.all(chunk.map((s2) => list4([s2])))).some(Boolean));
+      for (const s2 of chunk)
+        cache.outside.set(s2, ran.then(() => graph.parents.has(s2)));
+    }
+    await Promise.all(want.map((s2) => cache.outside.get(s2)));
+  }
+  /**
+   * Ask for the edges of `starts` and of every commit off the trunk they
+   * reach, with `more`, in one diff-tree run (loadSteps); what is asked once
+   * is not walked again. The rule then reads them from the cache.
+   */
+  prefetch(cache, graph, trunk, starts, more) {
+    const keys2 = [...more];
+    const walk = [...starts];
+    while (walk.length > 0) {
+      const x = walk.pop();
+      if (trunk.at.has(x) || cache.fetched.has(x))
+        continue;
+      const parents = graph.parents.get(x);
+      if (!parents)
+        continue;
+      cache.fetched.add(x);
+      for (const p2 of parents) {
+        keys2.push(`${x}\0${p2}`);
+        walk.push(p2);
+      }
+    }
+    this.loadSteps(cache, keys2);
+  }
+  /** What the edge from `parent` to `child` did to the documents' names: asked alone when no batch asked it. */
+  stepOn(cache, parent, child) {
+    const key2 = `${child}\0${parent}`;
+    if (!cache.steps.has(key2))
+      this.loadSteps(cache, [key2]);
+    return cache.steps.get(key2);
   }
   /**
    * PLACING MANY COMMITS AT ONCE (#s1583 review). Each (revision, document)
-   * pair whose document was ever renamed or re-created, at a commit off the
-   * trunk, is placed together: the graph is listed once, every branch is read
-   * from it, and what every branch commit did to the names is asked of git in
-   * one run. `pathAt` then answers each pair without a git run of its own. A
-   * listing calls this first; it changes no answer, only what the answers cost.
+   * pair at a commit off the trunk (#s4976), or whose document was ever renamed
+   * or re-created, is placed together: the graph is listed once, the commits
+   * HEAD never reached are listed into it in one run, and every edge the rule
+   * reads — of every commit asked and of every commit off the trunk it
+   * reaches, and of every merge a document came onto the trunk at — is asked
+   * of git in one run. `pathAt` then answers each pair without a git run of
+   * its own. A listing calls this first; it changes no answer, only what the
+   * answers cost.
    */
   async placeAll(asks) {
     const cache = await this.renameCache();
     const map3 = await cache.map;
-    const shas = [...new Set(asks.filter((a) => {
+    const wanted = asks.filter((a) => {
       if (!/^[0-9a-f]{40}$/.test(a.rev))
         return false;
       const windows = namesOf(map3, a.path);
-      return windows.length > 1 || windows[0].since !== null;
-    }).map((a) => a.rev))];
+      return windows.length > 1 || windows[0].since !== null || mayBeOffTrunk(map3, a.rev);
+    });
+    const shas = [...new Set(wanted.map((a) => a.rev))];
     if (shas.length === 0)
       return;
     const trunk = await this.trunkPositions(cache);
-    let level = shas.filter((s2) => !trunk.at.has(s2));
-    const chains = [];
-    for (let depth = 0; depth <= 2 && level.length > 0; depth++) {
-      const next2 = /* @__PURE__ */ new Set();
-      for (const sha of level) {
-        const branch = await this.branchOf(cache, trunk, sha);
-        if (!branch)
+    const graph = await this.graphOf(cache);
+    if (graph) {
+      const off = shas.filter((s2) => !trunk.at.has(s2));
+      await this.listOutside(cache, graph, off);
+      const starts = [...off];
+      const keys2 = [];
+      for (const path2 of new Set(wanted.map((a) => a.path))) {
+        if (cache.lines.has(path2))
           continue;
-        chains.push(...branch.chain);
-        if (!trunk.at.has(branch.fork))
-          next2.add(branch.fork);
+        const merges = await this.broughtIn(cache, map3, namesOf(map3, path2));
+        for (const m of merges ?? []) {
+          starts.push(...m.others);
+          keys2.push(...m.others.map((q) => `${m.merge}\0${q}`));
+        }
       }
-      level = [...next2];
+      this.prefetch(cache, graph, trunk, starts, keys2);
     }
-    const graph = await cache.graph;
-    if (!graph)
-      return;
-    this.loadSteps(cache, graph, chains);
-    await Promise.all(chains.map((c) => cache.steps.get(c)));
+    await Promise.all(wanted.map((a) => this.nameAt(a.rev, a.path)));
   }
-  /**
-   * Every commit HEAD reaches, and its parents, in one run per HEAD; and for
-   * each commit off the trunk, the position of the oldest trunk commit that
-   * contains it. Marked from the oldest trunk commit up, each one flooding
-   * from its parents after the first and stopping at what an older one
-   * marked: what is reachable from the trunk commit before it is marked
-   * already, so what a flood reaches is what this commit brought in.
-   */
-  graphOf(cache, trunk) {
+  /** Every commit HEAD reaches, and its parents, in one run per HEAD; null when git would not list them. */
+  graphOf(cache) {
     cache.graph ??= this.git("rev-list", "--parents", this.head).then((out) => {
       const parents = /* @__PURE__ */ new Map();
       for (const line of out.split("\n")) {
@@ -1169,110 +1580,40 @@ var GitBlobSource = class {
         if (ids[0])
           parents.set(ids[0], ids.slice(1));
       }
-      const merged = /* @__PURE__ */ new Map();
-      for (let i = 1; i < trunk.shas.length; i++) {
-        const flood = (parents.get(trunk.shas[i]) ?? []).slice(1);
-        while (flood.length > 0) {
-          const x = flood.pop();
-          if (trunk.at.has(x) || merged.has(x))
-            continue;
-          merged.set(x, i);
-          for (const p2 of parents.get(x) ?? [])
-            flood.push(p2);
-        }
-      }
-      return { parents, merged };
+      return { parents };
     }, () => null);
     return cache.graph;
   }
-  /** The branch a commit off the trunk is on (Branch), from the graph; undefined when there is no graph to read it from. */
-  async branchOf(cache, trunk, sha) {
-    const graph = await this.graphOf(cache, trunk);
-    if (!graph)
-      return void 0;
-    let hit = cache.branches.get(sha);
-    if (!hit) {
-      hit = this.branchIn(graph, trunk, sha);
-      cache.branches.set(sha, hit);
-    }
-    return hit;
-  }
-  async branchIn(graph, trunk, sha) {
-    const i = graph.merged.get(sha);
-    if (i === void 0)
-      return null;
-    const reachedBy = (x, n) => (trunk.at.get(x) ?? Infinity) <= n || (graph.merged.get(x) ?? Infinity) <= n;
-    const seen = /* @__PURE__ */ new Set([sha]);
-    const walk = [sha];
-    const found = [];
-    while (walk.length > 0) {
-      const x = walk.pop();
-      for (const p2 of graph.parents.get(x) ?? []) {
-        if (seen.has(p2))
-          continue;
-        seen.add(p2);
-        if (reachedBy(p2, i - 1))
-          found.push(p2);
-        else
-          walk.push(p2);
-      }
-    }
-    let top = null;
-    for (const c of found)
-      if (trunk.at.has(c) && (top === null || trunk.at.get(c) > trunk.at.get(top)))
-        top = c;
-    const rest = found.filter((c) => !trunk.at.has(c) && !(top !== null && reachedBy(c, trunk.at.get(top))));
-    const fork = rest.length === 0 ? top : top === null && rest.length === 1 ? rest[0] : (await this.git("merge-base", trunk.shas[i - 1], sha).catch(() => "")).trim() || null;
-    if (!fork)
-      return null;
-    const forkPos = trunk.at.get(fork);
-    let reached;
-    if (forkPos !== void 0)
-      reached = (x) => reachedBy(x, forkPos);
-    else {
-      const all4 = /* @__PURE__ */ new Set([fork]);
-      const up = [fork];
-      while (up.length > 0) {
-        for (const p2 of graph.parents.get(up.pop()) ?? []) {
-          if (all4.has(p2))
-            continue;
-          all4.add(p2);
-          up.push(p2);
-        }
-      }
-      reached = (x) => all4.has(x);
-    }
-    const chain = [];
-    for (let x = sha; x !== void 0 && !reached(x); x = graph.parents.get(x)?.[0])
-      chain.push(x);
-    return { fork, chain: chain.reverse() };
-  }
-  /** What each commit did to the documents' names (stepOf), from loadSteps; null when git would not say for one of them. */
-  async stepsOf(cache, commits) {
-    const graph = await cache.graph;
-    if (!graph)
-      return null;
-    this.loadSteps(cache, graph, commits);
-    const steps = await Promise.all(commits.map((c) => cache.steps.get(c)));
-    return steps.some((s2) => s2 === void 0) ? null : steps;
-  }
   /**
-   * One git run for every commit not asked yet: each against its first
-   * parent, the documents only, renames found — what `log --first-parent
-   * --raw -M` shows for it, a merge included — on stdin, however many.
+   * One git run for every edge not asked yet, `child\0parent`: the child
+   * against that parent, the documents only, renames found — what `log
+   * --first-parent --raw -M` shows for a commit against its first parent —
+   * on stdin, however many. A merge is asked once per parent, and git heads
+   * each answer with the commit alone; so `--always` gives every line of
+   * input its own header, even for a diff with nothing in it, and the
+   * answers are read in the order they were asked (#s4977). Every line names
+   * its parent: a line naming none would be read against a parent an earlier
+   * line named.
    */
-  loadSteps(cache, graph, commits) {
-    const want = [...new Set(commits.filter((c) => !cache.steps.has(c)))];
+  loadSteps(cache, keys2) {
+    const want = [...new Set(keys2.filter((k) => !cache.steps.has(k)))];
     if (want.length === 0)
       return;
-    const input = want.map((c) => [c, ...(graph.parents.get(c) ?? []).slice(0, 1)].join(" ")).join("\n") + "\n";
-    const ran = this.gitWith(input, "diff-tree", "--stdin", "-r", "--root", "--no-abbrev", "-M", "--", "*.md").then(
-      // each commit's own line, then its files: read as the rename map reads a log (its dates are not used here)
-      (out) => new Map(buildRenameMap(out.replace(/^([0-9a-f]{40})$/gm, "$1	1970-01-01T00:00:00Z")).steps.map((s2) => [s2.sha, s2])),
-      () => null
-    );
-    for (const c of want)
-      cache.steps.set(c, ran.then((m) => m ? m.get(c) ?? null : void 0));
+    const asked = want.map((k) => k.split("\0"));
+    const input = asked.map(([c, from]) => `${c} ${from}`).join("\n") + "\n";
+    const ran = this.gitWith(input, "diff-tree", "--stdin", "--always", "-r", "--no-abbrev", "-M", "--", "*.md").then((out) => {
+      const answers = [];
+      for (const line of out.split("\n")) {
+        if (/^[0-9a-f]{40}$/.test(line))
+          answers.push([line]);
+        else if (line.startsWith(":") && answers.length > 0)
+          answers[answers.length - 1].push(line);
+      }
+      if (answers.length !== asked.length || answers.some((a, i) => a[0] !== asked[i][0]))
+        return null;
+      return answers.map(([c, ...files]) => files.length === 0 ? null : buildRenameMap([`${c}	1970-01-01T00:00:00Z`, ...files].join("\n")).steps[0]);
+    }, () => null);
+    want.forEach((k, i) => cache.steps.set(k, ran.then((steps) => steps ? steps[i] : void 0)));
   }
   /**
    * The bodies of many commits in ONE git call, into the same cache bodyOf
@@ -1343,7 +1684,7 @@ var GitBlobSource = class {
 ${staged}`;
     if (this.renames?.key !== key2) {
       const log = this.git("log", "--first-parent", "--raw", "--no-abbrev", "-M", "--format=%H%x09%aI", ...this.tip, "--", "*.md").catch(() => "");
-      this.renames = { key: key2, mark: mark3 ?? "", map: log.then((out) => buildRenameMap(out, staged)), named: /* @__PURE__ */ new Map(), absent: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Map(), branches: /* @__PURE__ */ new Map(), steps: /* @__PURE__ */ new Map() };
+      this.renames = { key: key2, mark: mark3 ?? "", map: log.then((out) => buildRenameMap(out, staged)), named: /* @__PURE__ */ new Map(), outside: /* @__PURE__ */ new Map(), alone: /* @__PURE__ */ new Map(), fetched: /* @__PURE__ */ new Set(), lines: /* @__PURE__ */ new Map(), restores: /* @__PURE__ */ new Map(), steps: /* @__PURE__ */ new Map() };
     } else {
       this.renames.mark = mark3 ?? "";
     }
@@ -1392,9 +1733,6 @@ ${staged}`;
     });
     return cache.trunk;
   }
-  isAncestor(older, newer) {
-    return this.git("merge-base", "--is-ancestor", older, newer).then(() => true, () => false);
-  }
   async commitsFor(path2) {
     const format = "--format=%H%x09%aI%x09%an%x09%s";
     if (path2 === ".") {
@@ -1422,7 +1760,27 @@ ${staged}`;
         out.push({ ...info, path: w.name });
       }
     }
-    return out;
+    if (!path2.endsWith(".md"))
+      return out;
+    const steps = new Set(map3.steps.map((s2) => s2.sha));
+    const off = out.filter((c) => !steps.has(c.sha));
+    if (off.length === 0)
+      return out;
+    await this.placeAll(off.map((c) => ({ rev: c.sha, path: path2 })));
+    const placed2 = /* @__PURE__ */ new Map();
+    for (const c of off) {
+      const name = await this.nameAt(c.sha, path2);
+      if (name !== void 0)
+        placed2.set(c.sha, name);
+    }
+    const listed = [];
+    for (const c of out) {
+      const name = placed2.get(c.sha);
+      if (name === null)
+        continue;
+      listed.push(name === void 0 || name === c.path ? c : { ...c, path: name });
+    }
+    return listed;
   }
   /**
    * Every Markdown document this checkout tracks, oldest question there is.
@@ -18647,21 +19005,731 @@ function mdvExtensions(src) {
   };
 }
 
+// packages/engine/dist/latexMath.js
+var BACKSLASH = 92;
+var LEFT_PAREN = 40;
+var RIGHT_PAREN = 41;
+var LEFT_BRACKET = 91;
+var RIGHT_BRACKET = 93;
+var SPACE = 32;
+var CONTAINER_CODES = [42, 43, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 62, 91];
+var isLineEnding = (code4) => code4 !== null && code4 < -2;
+var isSpace = (code4) => code4 === -2 || code4 === -1 || code4 === SPACE;
+var trackers = /* @__PURE__ */ new WeakMap();
+var spyConstructs = /* @__PURE__ */ new WeakSet();
+function getTracker(parser) {
+  let tracker = trackers.get(parser);
+  if (!tracker) {
+    tracker = {
+      stack: [],
+      line: 0,
+      continued: 0,
+      approved: /* @__PURE__ */ new Set(),
+      rejected: /* @__PURE__ */ new Set()
+    };
+    trackers.set(parser, tracker);
+  }
+  return tracker;
+}
+function pruneRolledBackContainers(tracker, events, limit = events.length) {
+  while (tracker.stack.length > 0) {
+    const top = tracker.stack[tracker.stack.length - 1];
+    if (top.eventIndex < limit && events[top.eventIndex]?.[1] === top.token) {
+      break;
+    }
+    tracker.stack.pop();
+    if (top.openedLine === tracker.line && tracker.continued > 0) {
+      tracker.continued--;
+    }
+  }
+}
+function findRealContainer(parser, code4) {
+  const entry = parser.constructs.document[code4];
+  const list4 = Array.isArray(entry) ? entry : entry ? [entry] : [];
+  return list4.find((c) => !spyConstructs.has(c) && !!c.continuation && !!c.exit);
+}
+function createContainerSpy(code4) {
+  const spy = {
+    add: "before",
+    tokenize(effects, ok3, nok) {
+      const real = findRealContainer(this.parser, code4);
+      if (!real || real.name && this.parser.constructs.disable.null.includes(real.name)) {
+        return nok;
+      }
+      return real.tokenize.call(this, effects, ok3, nok);
+    },
+    resolve(events, context) {
+      const real = findRealContainer(context.parser, code4);
+      if (real) {
+        const tracker = getTracker(context.parser);
+        const eventIndex = context.events.length - events.length;
+        pruneRolledBackContainers(tracker, context.events, eventIndex);
+        const line = context.now().line;
+        if (tracker.line !== line) {
+          tracker.line = line;
+          tracker.continued = 0;
+        }
+        const resolved = real.resolve ? real.resolve(events, context) : events;
+        tracker.stack.push({
+          construct: real,
+          state: context.containerState,
+          eventIndex,
+          token: resolved[0]?.[1],
+          openedLine: line
+        });
+        tracker.continued++;
+        return resolved;
+      }
+      return events;
+    },
+    continuation: {
+      tokenize(effects, ok3, nok) {
+        const tracker = getTracker(this.parser);
+        pruneRolledBackContainers(tracker, this.events);
+        const line = this.now().line;
+        if (tracker.line !== line) {
+          tracker.line = line;
+          tracker.continued = 0;
+        }
+        const real = findRealContainer(this.parser, code4);
+        if (!real?.continuation)
+          return nok;
+        return real.continuation.tokenize.call(this, effects, ok3, nok);
+      },
+      resolve(events, context) {
+        const tracker = getTracker(context.parser);
+        tracker.continued++;
+        const real = findRealContainer(context.parser, code4);
+        return real?.continuation?.resolve ? real.continuation.resolve(events, context) : events;
+      }
+    },
+    exit(effects) {
+      const tracker = getTracker(this.parser);
+      pruneRolledBackContainers(tracker, this.events);
+      if (tracker.stack.length > 0 && tracker.stack[tracker.stack.length - 1].state === this.containerState) {
+        tracker.stack.pop();
+      }
+      const real = findRealContainer(this.parser, code4);
+      real?.exit?.call(this, effects);
+    }
+  };
+  spyConstructs.add(spy);
+  return spy;
+}
+function createLatexMathProbe(effectiveStack) {
+  return {
+    partial: true,
+    tokenize(effects, ok3, nok) {
+      const self2 = this;
+      const savedContainerState = self2.containerState;
+      const savedInterrupt = self2.interrupt;
+      const simStack = effectiveStack.map((entry) => ({
+        construct: entry.construct,
+        state: { ...entry.state }
+      }));
+      let inlineOpen = false;
+      let hasContent = false;
+      let lineHasNonSpace = false;
+      let simIndex = 0;
+      let inProbeToken = false;
+      const consumeProbe = (code4) => {
+        if (!inProbeToken) {
+          effects.enter("data");
+          inProbeToken = true;
+        }
+        effects.consume(code4);
+      };
+      const closeProbeToken = () => {
+        if (inProbeToken) {
+          effects.exit("data");
+          inProbeToken = false;
+        }
+      };
+      const finishOk = (code4) => {
+        closeProbeToken();
+        self2.containerState = savedContainerState;
+        self2.interrupt = savedInterrupt;
+        return ok3(code4);
+      };
+      const finishNok = (code4) => {
+        closeProbeToken();
+        self2.containerState = savedContainerState;
+        self2.interrupt = savedInterrupt;
+        return nok(code4);
+      };
+      const start = (code4) => {
+        if (code4 !== BACKSLASH)
+          return finishNok(code4);
+        consumeProbe(code4);
+        return openBracket;
+      };
+      const openBracket = (code4) => {
+        if (code4 !== LEFT_BRACKET)
+          return finishNok(code4);
+        consumeProbe(code4);
+        return skipOpenSpaces;
+      };
+      const skipOpenSpaces = (code4) => {
+        if (isSpace(code4)) {
+          consumeProbe(code4);
+          return skipOpenSpaces;
+        }
+        if (code4 === null)
+          return finishNok(code4);
+        if (isLineEnding(code4)) {
+          inlineOpen = false;
+          consumeProbe(code4);
+          closeProbeToken();
+          return nextLine;
+        }
+        inlineOpen = true;
+        lineHasNonSpace = false;
+        return lineContent(code4);
+      };
+      const lineContent = (code4) => {
+        if (code4 === null)
+          return finishNok(code4);
+        if (isLineEnding(code4)) {
+          if (inlineOpen && !lineHasNonSpace)
+            return finishNok(code4);
+          consumeProbe(code4);
+          closeProbeToken();
+          return nextLine;
+        }
+        if (isSpace(code4)) {
+          consumeProbe(code4);
+          return lineContent;
+        }
+        if (code4 === BACKSLASH) {
+          consumeProbe(code4);
+          return afterBackslash;
+        }
+        hasContent = true;
+        lineHasNonSpace = true;
+        consumeProbe(code4);
+        return lineContent;
+      };
+      const afterBackslash = (code4) => {
+        if (code4 === LEFT_BRACKET)
+          return finishNok(code4);
+        if (code4 === RIGHT_BRACKET) {
+          consumeProbe(code4);
+          return afterCloseBracket;
+        }
+        hasContent = true;
+        lineHasNonSpace = true;
+        if (code4 === BACKSLASH) {
+          consumeProbe(code4);
+          return lineContent;
+        }
+        return lineContent(code4);
+      };
+      const afterCloseBracket = (code4) => {
+        if (isSpace(code4)) {
+          consumeProbe(code4);
+          return afterCloseBracket;
+        }
+        if (code4 === null || isLineEnding(code4)) {
+          return hasContent ? finishOk(code4) : finishNok(code4);
+        }
+        return finishNok(code4);
+      };
+      const nextLine = (code4) => {
+        if (code4 === null)
+          return finishNok(code4);
+        simIndex = 0;
+        return runNextContainer(code4);
+      };
+      const onContainerContinued = (code4) => {
+        const entry = simStack[simIndex++];
+        if (entry.state._closeFlow) {
+          entry.state._closeFlow = void 0;
+          return finishNok(code4);
+        }
+        return runNextContainer(code4);
+      };
+      const runNextContainer = (code4) => {
+        if (simIndex === simStack.length) {
+          lineHasNonSpace = false;
+          return lineContent(code4);
+        }
+        const entry = simStack[simIndex];
+        self2.containerState = entry.state;
+        self2.interrupt = void 0;
+        return effects.attempt(entry.construct.continuation, onContainerContinued, finishNok)(code4);
+      };
+      return start;
+    }
+  };
+}
+var latexMathDocumentProbe = {
+  add: "before",
+  tokenize(effects, _ok, nok) {
+    const tracker = getTracker(this.parser);
+    const point5 = this.now();
+    const startOffset = point5.offset;
+    if (tracker.approved.has(startOffset) || tracker.rejected.has(startOffset)) {
+      return nok;
+    }
+    pruneRolledBackContainers(tracker, this.events);
+    const continued = tracker.line === point5.line ? tracker.continued : 0;
+    const effectiveStack = tracker.stack.slice(0, continued);
+    const probe = createLatexMathProbe(effectiveStack);
+    const onClosed = (code4) => {
+      tracker.approved.add(startOffset);
+      return nok(code4);
+    };
+    const onFailed = (code4) => {
+      tracker.rejected.add(startOffset);
+      return nok(code4);
+    };
+    return effects.check(probe, onClosed, onFailed);
+  }
+};
+spyConstructs.add(latexMathDocumentProbe);
+function factorySpace2(effects, ok3, type, max) {
+  const limit = max ? max - 1 : Number.POSITIVE_INFINITY;
+  let size = 0;
+  const start = (code4) => {
+    if (isSpace(code4)) {
+      effects.enter(type);
+      return prefix(code4);
+    }
+    return ok3(code4);
+  };
+  const prefix = (code4) => {
+    if (isSpace(code4) && size++ < limit) {
+      effects.consume(code4);
+      return prefix;
+    }
+    effects.exit(type);
+    return ok3(code4);
+  };
+  return start;
+}
+var inlineCloseSequence = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const start = (code4) => {
+      if (code4 !== BACKSLASH)
+        return nok(code4);
+      effects.enter("mathTextSequence");
+      effects.consume(code4);
+      return paren;
+    };
+    const paren = (code4) => {
+      if (code4 !== RIGHT_PAREN)
+        return nok(code4);
+      effects.consume(code4);
+      effects.exit("mathTextSequence");
+      return ok3;
+    };
+    return start;
+  }
+};
+function tokenizeLatexMathText(effects, ok3, nok) {
+  let hasData = false;
+  const start = (code4) => {
+    effects.enter("mathText");
+    effects.enter("mathTextSequence");
+    effects.consume(code4);
+    return openParen;
+  };
+  const openParen = (code4) => {
+    if (code4 !== LEFT_PAREN)
+      return nok(code4);
+    effects.consume(code4);
+    effects.exit("mathTextSequence");
+    return between;
+  };
+  const afterClose = (code4) => {
+    if (!hasData)
+      return nok(code4);
+    effects.exit("mathText");
+    return ok3(code4);
+  };
+  const afterBackslash = (code4) => {
+    if (code4 === LEFT_PAREN)
+      return nok(code4);
+    if (code4 === BACKSLASH) {
+      effects.consume(code4);
+      return data;
+    }
+    return data(code4);
+  };
+  const notClose = (code4) => {
+    hasData = true;
+    effects.enter("mathTextData");
+    effects.consume(code4);
+    return afterBackslash;
+  };
+  const between = (code4) => {
+    if (code4 === null)
+      return nok(code4);
+    if (code4 === BACKSLASH) {
+      return effects.attempt(inlineCloseSequence, afterClose, notClose)(code4);
+    }
+    if (code4 === SPACE) {
+      effects.enter("space");
+      effects.consume(code4);
+      effects.exit("space");
+      return between;
+    }
+    if (isLineEnding(code4)) {
+      effects.enter("lineEnding");
+      effects.consume(code4);
+      effects.exit("lineEnding");
+      return between;
+    }
+    if (!isSpace(code4))
+      hasData = true;
+    effects.enter("mathTextData");
+    return data(code4);
+  };
+  const data = (code4) => {
+    if (code4 === null || code4 === SPACE || code4 === BACKSLASH || isLineEnding(code4)) {
+      effects.exit("mathTextData");
+      return between(code4);
+    }
+    if (!isSpace(code4))
+      hasData = true;
+    effects.consume(code4);
+    return data;
+  };
+  return start;
+}
+function resolveLatexMathText(events) {
+  let tailExitIndex = events.length - 4;
+  let headEnterIndex = 3;
+  if ((events[headEnterIndex][1].type === "lineEnding" || events[headEnterIndex][1].type === "space") && (events[tailExitIndex][1].type === "lineEnding" || events[tailExitIndex][1].type === "space")) {
+    let index3 = headEnterIndex;
+    while (++index3 < tailExitIndex) {
+      if (events[index3][1].type === "mathTextData") {
+        events[tailExitIndex][1].type = "mathTextPadding";
+        events[headEnterIndex][1].type = "mathTextPadding";
+        headEnterIndex += 2;
+        tailExitIndex -= 2;
+        break;
+      }
+    }
+  }
+  let index2 = headEnterIndex - 1;
+  let enter2;
+  tailExitIndex++;
+  while (++index2 <= tailExitIndex) {
+    if (enter2 === void 0) {
+      if (index2 !== tailExitIndex && events[index2][1].type !== "lineEnding") {
+        enter2 = index2;
+      }
+    } else if (index2 === tailExitIndex || events[index2][1].type === "lineEnding") {
+      events[enter2][1].type = "mathTextData";
+      if (index2 !== enter2 + 2) {
+        events[enter2][1].end = events[index2 - 1][1].end;
+        events.splice(enter2 + 2, index2 - enter2 - 2);
+        tailExitIndex -= index2 - enter2 - 2;
+        index2 = enter2 + 2;
+      }
+      enter2 = void 0;
+    }
+  }
+  return events;
+}
+var latexMathText = {
+  name: "latexMathText",
+  tokenize: tokenizeLatexMathText,
+  resolve: resolveLatexMathText
+};
+var nonLazyContinuation3 = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const self2 = this;
+    const start = (code4) => {
+      if (code4 === null)
+        return nok(code4);
+      effects.enter("lineEnding");
+      effects.consume(code4);
+      effects.exit("lineEnding");
+      return lineStart;
+    };
+    const lineStart = (code4) => self2.parser.lazy[self2.now().line] ? nok(code4) : ok3(code4);
+    return start;
+  }
+};
+var closeAtBackslash = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const start = (code4) => {
+      if (code4 !== BACKSLASH)
+        return nok(code4);
+      effects.enter("mathFlowFence");
+      effects.enter("mathFlowFenceSequence");
+      effects.consume(code4);
+      return bracket;
+    };
+    const bracket = (code4) => {
+      if (code4 !== RIGHT_BRACKET)
+        return nok(code4);
+      effects.consume(code4);
+      effects.exit("mathFlowFenceSequence");
+      return factorySpace2(effects, after, "whitespace");
+    };
+    const after = (code4) => {
+      if (code4 === null || isLineEnding(code4)) {
+        effects.exit("mathFlowFence");
+        return ok3(code4);
+      }
+      return nok(code4);
+    };
+    return start;
+  }
+};
+var trailingClose = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const start = (code4) => {
+      if (!isSpace(code4))
+        return nok(code4);
+      return factorySpace2(effects, atBackslash, "whitespace")(code4);
+    };
+    const atBackslash = (code4) => effects.attempt(closeAtBackslash, ok3, nok)(code4);
+    return start;
+  }
+};
+var closingFenceLine = {
+  partial: true,
+  tokenize(effects, ok3, nok) {
+    const self2 = this;
+    const max = self2.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4;
+    const atFence = (code4) => effects.attempt(closeAtBackslash, ok3, nok)(code4);
+    return factorySpace2(effects, atFence, "linePrefix", max);
+  }
+};
+function tokenizeLatexMathFlow(effects, ok3, nok) {
+  const self2 = this;
+  const startOffset = self2.now().offset;
+  const tail = self2.events[self2.events.length - 1];
+  const initialSize = tail && tail[1].type === "linePrefix" ? tail[2].sliceSerialize(tail[1], true).length : 0;
+  let inlineOpen = false;
+  let hasContent = false;
+  let lineHasNonSpace = false;
+  const start = (code4) => {
+    if (!getTracker(self2.parser).approved.has(startOffset))
+      return nok(code4);
+    effects.enter("mathFlow");
+    effects.enter("mathFlowFence");
+    effects.enter("mathFlowFenceSequence");
+    effects.consume(code4);
+    return openBracket;
+  };
+  const openBracket = (code4) => {
+    if (code4 !== LEFT_BRACKET)
+      return nok(code4);
+    effects.consume(code4);
+    effects.exit("mathFlowFenceSequence");
+    return factorySpace2(effects, afterOpenSpace, "whitespace");
+  };
+  const afterOpenSpace = (code4) => {
+    if (code4 === null)
+      return nok(code4);
+    if (isLineEnding(code4)) {
+      effects.exit("mathFlowFence");
+      if (self2.interrupt) {
+        effects.exit("mathFlow");
+        return ok3(code4);
+      }
+      return effects.attempt(nonLazyContinuation3, beforeContinuationLine, nok)(code4);
+    }
+    inlineOpen = true;
+    lineHasNonSpace = false;
+    effects.exit("mathFlowFence");
+    return lineContentStart(code4);
+  };
+  const afterClosingFence = (code4) => {
+    if (!hasContent)
+      return nok(code4);
+    effects.exit("mathFlow");
+    return ok3(code4);
+  };
+  const beforeContinuationLine = (code4) => effects.attempt(closingFenceLine, afterClosingFence, continuationContentStart)(code4);
+  const continuationContentStart = (code4) => {
+    lineHasNonSpace = false;
+    return (initialSize ? factorySpace2(effects, beforeLineContent, "linePrefix", initialSize + 1) : beforeLineContent)(code4);
+  };
+  const beforeLineContent = (code4) => {
+    if (code4 === null)
+      return nok(code4);
+    if (isLineEnding(code4)) {
+      if (inlineOpen)
+        return nok(code4);
+      return effects.attempt(nonLazyContinuation3, beforeContinuationLine, nok)(code4);
+    }
+    return lineContentStart(code4);
+  };
+  const consumeSpaces = (code4) => {
+    if (isSpace(code4)) {
+      effects.consume(code4);
+      return consumeSpaces;
+    }
+    return valueChunk(code4);
+  };
+  const spaceAsValue = (code4) => {
+    effects.enter("mathFlowValue");
+    return consumeSpaces(code4);
+  };
+  const afterValueBackslash = (code4) => {
+    if (code4 === LEFT_BRACKET || code4 === RIGHT_BRACKET)
+      return nok(code4);
+    if (code4 === BACKSLASH) {
+      effects.consume(code4);
+      return valueChunk;
+    }
+    return valueChunk(code4);
+  };
+  const backslashAsValue = (code4) => {
+    hasContent = true;
+    lineHasNonSpace = true;
+    effects.enter("mathFlowValue");
+    effects.consume(code4);
+    return afterValueBackslash;
+  };
+  const lineContentStart = (code4) => {
+    if (code4 === null)
+      return nok(code4);
+    if (isLineEnding(code4)) {
+      if (inlineOpen && !lineHasNonSpace)
+        return nok(code4);
+      if (self2.interrupt) {
+        effects.exit("mathFlow");
+        return ok3(code4);
+      }
+      return effects.attempt(nonLazyContinuation3, beforeContinuationLine, nok)(code4);
+    }
+    if (isSpace(code4)) {
+      return effects.attempt(trailingClose, afterClosingFence, spaceAsValue)(code4);
+    }
+    if (code4 === BACKSLASH) {
+      return effects.attempt(closeAtBackslash, afterClosingFence, backslashAsValue)(code4);
+    }
+    hasContent = true;
+    lineHasNonSpace = true;
+    effects.enter("mathFlowValue");
+    effects.consume(code4);
+    return valueChunk;
+  };
+  const valueChunk = (code4) => {
+    if (code4 === null || isLineEnding(code4) || isSpace(code4) || code4 === BACKSLASH) {
+      effects.exit("mathFlowValue");
+      return lineContentStart(code4);
+    }
+    hasContent = true;
+    lineHasNonSpace = true;
+    effects.consume(code4);
+    return valueChunk;
+  };
+  return start;
+}
+var latexMathFlow = {
+  name: "latexMathFlow",
+  concrete: true,
+  tokenize: tokenizeLatexMathFlow
+};
+var documentHooks = {
+  [BACKSLASH]: latexMathDocumentProbe
+};
+for (const code4 of CONTAINER_CODES) {
+  documentHooks[code4] = createContainerSpy(code4);
+}
+function remarkLatexMath() {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push({
+    document: documentHooks,
+    flow: { [BACKSLASH]: latexMathFlow },
+    text: { [BACKSLASH]: latexMathText }
+  });
+}
+
 // packages/engine/dist/parse.js
 var processor;
 var noAutolinks;
+var noAutolinksOrTables;
+function installGfmWithoutAutolinks(processor2, options, tables) {
+  const data = processor2.data();
+  (data.micromarkExtensions ??= []).push(combineExtensions([gfmFootnote(), gfmStrikethrough(options), ...tables ? [gfmTable()] : [], gfmTaskListItem()]));
+  (data.fromMarkdownExtensions ??= []).push([gfmFootnoteFromMarkdown(), gfmStrikethroughFromMarkdown(), ...tables ? [gfmTableFromMarkdown()] : [], gfmTaskListItemFromMarkdown()]);
+}
 function gfmWithoutAutolinks(options) {
-  const data = this.data();
-  (data.micromarkExtensions ??= []).push(combineExtensions([gfmFootnote(), gfmStrikethrough(options), gfmTable(), gfmTaskListItem()]));
-  (data.fromMarkdownExtensions ??= []).push([gfmFootnoteFromMarkdown(), gfmStrikethroughFromMarkdown(), gfmTableFromMarkdown(), gfmTaskListItemFromMarkdown()]);
+  installGfmWithoutAutolinks(this, options, true);
+}
+function gfmWithoutAutolinksOrTables(options) {
+  installGfmWithoutAutolinks(this, options, false);
 }
 var mayHoldAutolink = (src) => /@|www|http|&(?:#|[a-z][a-z\d]*;)/i.test(src);
-function build(autolinks) {
-  return unified().use(remarkParse).use(autolinks ? remarkGfm : gfmWithoutAutolinks, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkDirective).freeze();
+function build(autolinks, tables = true) {
+  return unified().use(remarkParse).use(autolinks ? remarkGfm : tables ? gfmWithoutAutolinks : gfmWithoutAutolinksOrTables, { singleTilde: false }).use(src_default).use(remarkFrontmatter, ["yaml", "toml"]).use(remarkMath, { singleDollarTextMath: false }).use(remarkLatexMath).use(remarkDirective).freeze();
+}
+function plainTail(src, parser) {
+  if (src.length < 16384 || src.includes("\r") || /(^|\n) {0,3}\[/.test(src))
+    return;
+  const lines = src.split("\n");
+  const safe = (s2) => {
+    if (/^[A-Za-z][A-Za-z0-9 .,;?()]*$/.test(s2) && !s2.endsWith(" "))
+      return true;
+    return /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,;?()]*$/u.test(s2) && !/\s$/.test(s2) && !/^\d{1,9}[.)](?: |$)/.test(s2);
+  };
+  let i = lines.length - 1;
+  while (i >= 0 && lines[i] === "")
+    i--;
+  let count = 0;
+  let first = -1;
+  while (i >= 0 && safe(lines[i]) && (i === 0 || lines[i - 1] === "")) {
+    first = i;
+    count++;
+    i--;
+    while (i >= 0 && lines[i] === "")
+      i--;
+  }
+  if (count < 128)
+    return;
+  let offset = 0;
+  for (let n = 0; n < first; n++)
+    offset += lines[n].length + 1;
+  const end = offset + lines[first].length;
+  const tree = parser.parse(src.slice(0, end));
+  const last = tree.children.at(-1);
+  if (last?.type !== "paragraph" || last.position?.start.offset !== offset || last.position.end.offset !== end || last.children.length !== 1 || last.children[0].type !== "text" || last.children[0].value !== lines[first])
+    return;
+  return { tree, lines, first, end };
+}
+function plainTailForRender(src) {
+  if (src.length < 16384 || mayHoldAutolink(src))
+    return;
+  const parser = src.includes("|") || src.includes(":") ? noAutolinks ??= build(false) : noAutolinksOrTables ??= build(false, false);
+  const tail = plainTail(src, parser);
+  if (tail)
+    mdvExtensions(src)(tail.tree);
+  return tail;
+}
+function parsePlainTail(src, parser) {
+  const tail = plainTail(src, parser);
+  if (!tail)
+    return;
+  const { tree, lines, first, end } = tail;
+  let offset = end + 1;
+  for (let n = first + 1; n < lines.length; n++) {
+    const value2 = lines[n];
+    if (value2) {
+      const position4 = () => ({ start: { line: n + 1, column: 1, offset }, end: { line: n + 1, column: value2.length + 1, offset: offset + value2.length } });
+      tree.children.push({ type: "paragraph", children: [{ type: "text", value: value2, position: position4() }], position: position4() });
+    }
+    offset += value2.length + 1;
+  }
+  if (tree.position)
+    tree.position.end = { line: lines.length, column: lines.at(-1).length + 1, offset: src.length };
+  return tree;
 }
 function parseMd(src, autolinks = mayHoldAutolink(src)) {
-  const parser = autolinks ? processor ??= build(true) : noAutolinks ??= build(false);
-  const tree = parser.parse(src);
+  const parser = autolinks ? processor ??= build(true) : src.includes("|") || src.includes(":") ? noAutolinks ??= build(false) : noAutolinksOrTables ??= build(false, false);
+  const tree = !autolinks && parsePlainTail(src, parser) || parser.parse(src);
   mdvExtensions(src)(tree);
   return tree;
 }
@@ -19543,9 +20611,213 @@ function markCaseChanges(script, tokensA, tokensB) {
   return out;
 }
 function diffTokens(tokensA, tokensB, ownerA, ownerB, landsTopLevel) {
+  if (editingRule) {
+    tokensA = editingTokens(tokensA);
+    tokensB = editingTokens(tokensB);
+  }
   const script = markCaseChanges(diffArrays(tokensA, tokensB, { comparator: sameWord }), tokensA, tokensB);
-  const parts = collapseRegions(groupShredded(script, ownerA, ownerB), landsTopLevel);
-  return { parts, shape: measure(tokensA, tokensB, script, parts) };
+  if (!editingRule) {
+    const parts = collapseRegions(groupShredded(script, ownerA, ownerB), landsTopLevel);
+    return { parts, tokensA, tokensB, shape: measure(tokensA, tokensB, script, parts) };
+  }
+  const grouped = editingGroups(script, tokensA, tokensB, ownerA, ownerB);
+  const drawn = refineLetters(grouped.parts, grouped.tokensA, grouped.tokensB);
+  return { ...drawn, shape: measure(tokensA, tokensB, script, drawn.parts) };
+}
+function append(to, from) {
+  for (const x of from)
+    to.push(x);
+}
+var editingRule = false;
+function setEditingRule(on) {
+  editingRule = on;
+}
+function editingTokens(tokens) {
+  const cut = (t) => t.text !== ATOMIC && (isWs(t) || t.key === t.text && hasCJK(t.text)) && Array.from(t.text).length > 1;
+  if (!tokens.some(cut))
+    return tokens;
+  const out = [];
+  for (const t of tokens) {
+    if (!cut(t)) {
+      out.push(t);
+      continue;
+    }
+    let at = t.start;
+    for (const ch of Array.from(t.text)) {
+      out.push({ text: ch, start: at, key: isWs(t) ? " " : ch });
+      at += ch.length;
+    }
+  }
+  return out;
+}
+function editingGroups(script, tokensA, tokensB, ownerA, ownerB) {
+  const marked = (p2) => Boolean(p2 && (p2.added || p2.removed));
+  const parts = [];
+  const outA = [];
+  const outB = [];
+  let ai = 0;
+  let bi = 0;
+  const asFound = (from, to) => {
+    for (let k = from; k < to; k++) {
+      const p2 = script[k];
+      const n = p2.value.length;
+      if (!p2.added)
+        append(outA, tokensA.slice(ai, ai + n));
+      if (!p2.removed)
+        append(outB, tokensB.slice(bi, bi + n));
+      if (!p2.added)
+        ai += n;
+      if (!p2.removed)
+        bi += n;
+      parts.push(p2);
+    }
+  };
+  let i = 0;
+  while (i < script.length) {
+    if (!marked(script[i])) {
+      asFound(i, i + 1);
+      i++;
+      continue;
+    }
+    let j = i;
+    let a = ai;
+    let b = bi;
+    let end = i;
+    let endA = ai;
+    let endB = bi;
+    while (j < script.length) {
+      const p2 = script[j];
+      const n = p2.value.length;
+      if (marked(p2)) {
+        if (p2.removed)
+          a += n;
+        else
+          b += n;
+        j++;
+        end = j;
+        endA = a;
+        endB = b;
+        continue;
+      }
+      if (realWords(p2.value) !== 0 || !marked(script[j + 1]))
+        break;
+      a += n;
+      b += n;
+      j++;
+    }
+    const x = tokensA.slice(ai, endA);
+    const y = tokensB.slice(bi, endB);
+    const together = end - i > 1 && x.length > 0 && y.length > 0 && oneOwner(x, ownerA) && oneOwner(y, ownerB);
+    const fine = together ? byLetter(x, y, "exact") ?? alignUnits(x, y) ?? { parts: [{ value: x, removed: true }, { value: y, added: true }], tokensA: x, tokensB: y } : null;
+    if (fine) {
+      append(parts, fine.parts);
+      append(outA, fine.tokensA);
+      append(outB, fine.tokensB);
+      ai = endA;
+      bi = endB;
+    } else
+      asFound(i, end);
+    i = end;
+  }
+  return { parts: coalesce(parts), tokensA: outA, tokensB: outB };
+}
+function unitsOf(toks) {
+  const out = [];
+  for (const run5 of wordsOf(toks)) {
+    const last = out[out.length - 1];
+    if (isWs(run5[0])) {
+      if (last && last.space.length === 0)
+        last.space = run5;
+      else
+        out.push({ core: [], space: run5 });
+    } else
+      out.push({ core: run5, space: [] });
+  }
+  return out;
+}
+var textOf2 = (toks) => toks.map((t) => t.text).join("");
+function alignUnits(x, y) {
+  const ux = unitsOf(x);
+  const uy = unitsOf(y);
+  if (ux.length * uy.length > 2500)
+    return null;
+  const same2 = (a, b) => {
+    if (!a.core.length || !b.core.length)
+      return null;
+    const ta = textOf2(a.core);
+    const tb = textOf2(b.core);
+    if (ta === tb)
+      return "same";
+    const fine = byLetter(a.core, b.core, "exact");
+    return fine && fine.parts.some((p2) => !p2.added && !p2.removed) ? "stretch" : null;
+  };
+  const n = ux.length;
+  const m = uy.length;
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = same2(ux[i], uy[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const pairs = [];
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (same2(ux[i], uy[j]) && dp[i][j] === dp[i + 1][j + 1] + 1)
+      pairs.push([i++, j++]);
+    else if (dp[i + 1][j] >= dp[i][j + 1])
+      i++;
+    else
+      j++;
+  }
+  if (!pairs.some(([i, j]) => same2(ux[i], uy[j]) === "stretch"))
+    return null;
+  const parts = [];
+  const tokensA = [];
+  const tokensB = [];
+  const out = (toks, side) => {
+    if (!toks.length)
+      return;
+    parts.push(side === "removed" ? { value: toks, removed: true } : { value: toks, added: true });
+    append(side === "removed" ? tokensA : tokensB, toks);
+  };
+  const keep = (a, b) => {
+    if (!a.length && !b.length)
+      return;
+    if (a.length === b.length && textOf2(a) === textOf2(b)) {
+      parts.push({ value: b });
+      append(tokensA, a);
+      append(tokensB, b);
+    } else {
+      out(a, "removed");
+      out(b, "added");
+    }
+  };
+  let pi = 0;
+  let pj = 0;
+  for (const [i, j] of [...pairs, [n, m]]) {
+    const r = ux.slice(pi, i).flatMap((u) => [...u.core, ...u.space]);
+    const a = uy.slice(pj, j).flatMap((u) => [...u.core, ...u.space]);
+    let k = 0;
+    while (k < r.length && k < a.length && isWs(r[r.length - 1 - k]) && r[r.length - 1 - k].text === a[a.length - 1 - k].text)
+      k++;
+    out(r.slice(0, r.length - k), "removed");
+    out(a.slice(0, a.length - k), "added");
+    if (k)
+      keep(r.slice(r.length - k), a.slice(a.length - k));
+    if (i < n && j < m) {
+      const a2 = ux[i];
+      const b = uy[j];
+      if (same2(a2, b) === "same")
+        keep(a2.core, b.core);
+      else {
+        const fine = byLetter(a2.core, b.core, "exact");
+        append(parts, fine.parts);
+        append(tokensA, fine.tokensA);
+        append(tokensB, fine.tokensB);
+      }
+      keep(a2.space, b.space);
+    }
+    pi = i + 1;
+    pj = j + 1;
+  }
+  return { parts: coalesce(parts), tokensA, tokensB };
 }
 function textShape(aText, bText) {
   return diffTokens(tokenize2(aText), tokenize2(bText), noOwner, noOwner, () => true).shape;
@@ -19561,8 +20833,8 @@ function inlineDiff(a, b) {
     const off = bi < tokensB.length ? tokensB[bi].start : projB.text.length;
     return pieceAt(projB.pieces, off)?.parent === b;
   };
-  const { parts, shape } = diffTokens(tokensA, tokensB, ownerLookup(projA), ownerLookup(projB), landsTopLevel);
-  return { b, projA, projB, tokensA, tokensB, parts, shape };
+  const drawn = diffTokens(tokensA, tokensB, ownerLookup(projA), ownerLookup(projB), landsTopLevel);
+  return { b, projA, projB, tokensA: drawn.tokensA, tokensB: drawn.tokensB, parts: drawn.parts, shape: drawn.shape };
 }
 var MAX_BRIDGE = 2;
 var ENDS_SENTENCE = /[.!?][)"'\u2019\u201d\]]*$/;
@@ -19747,6 +21019,157 @@ function collapseRegions(parts, landsTopLevel) {
   flush2(parts.length);
   return out;
 }
+var LETTERS_KEPT_SHARE = 0.5;
+var LETTERS_MIN_KEPT = 2;
+var UNCUTTABLE = /[\p{M}\u200d\ufe0f\u{10000}-\u{10ffff}]/u;
+var WHOLE_WORD = /[\p{N}\p{M}\u200d\ufe0f\u{10000}-\u{10ffff}]/u;
+function refineLetters(parts, tokensA, tokensB) {
+  const outA = [];
+  const outB = [];
+  const out = [];
+  let ai = 0;
+  let bi = 0;
+  let refined = false;
+  for (let i = 0; i < parts.length; i++) {
+    const p2 = parts[i];
+    const next2 = parts[i + 1];
+    if (p2.removed && next2?.added) {
+      const a = tokensA.slice(ai, ai + p2.value.length);
+      const b = tokensB.slice(bi, bi + next2.value.length);
+      const fine = editingRule ? byLetter(a, b, "exact") ?? byWord(a, b) ?? byLetter(a, b, "typed") : byWord(a, b);
+      if (fine) {
+        append(out, fine.parts);
+        append(outA, fine.tokensA);
+        append(outB, fine.tokensB);
+        ai += a.length;
+        bi += b.length;
+        i++;
+        refined = true;
+        continue;
+      }
+    }
+    const n = p2.value.length;
+    if (!p2.added)
+      append(outA, tokensA.slice(ai, ai + n));
+    if (!p2.removed)
+      append(outB, tokensB.slice(bi, bi + n));
+    if (!p2.added)
+      ai += n;
+    if (!p2.removed)
+      bi += n;
+    out.push(p2);
+  }
+  return refined ? { parts: coalesce(out), tokensA: outA, tokensB: outB } : { parts, tokensA, tokensB };
+}
+function wordsOf(toks) {
+  const out = [];
+  for (const t of toks) {
+    const last = out[out.length - 1];
+    if (last && isWs(last[0]) === isWs(t))
+      last.push(t);
+    else
+      out.push([t]);
+  }
+  return out;
+}
+function byWord(a, b) {
+  const wa = wordsOf(a);
+  const wb = wordsOf(b);
+  if (wa.length !== wb.length)
+    return null;
+  const parts = [];
+  const tokensA = [];
+  const tokensB = [];
+  let any = false;
+  for (let k = 0; k < wa.length; k++) {
+    const x = wa[k];
+    const y = wb[k];
+    if (isWs(x[0]) !== isWs(y[0]))
+      return null;
+    if (isWs(x[0])) {
+      if (x.length !== y.length)
+        return null;
+      parts.push({ value: y });
+      append(tokensA, x);
+      append(tokensB, y);
+      continue;
+    }
+    const fine = byLetter(x, y);
+    if (fine) {
+      any = true;
+      append(parts, fine.parts);
+      append(tokensA, fine.tokensA);
+      append(tokensB, fine.tokensB);
+    } else {
+      parts.push({ value: x, removed: true }, { value: y, added: true });
+      append(tokensA, x);
+      append(tokensB, y);
+    }
+  }
+  return any ? { parts: coalesce(parts), tokensA, tokensB } : null;
+}
+function byLetter(x, y, mode = "reading") {
+  if (x.some((t) => t.text === ATOMIC) || y.some((t) => t.text === ATOMIC))
+    return null;
+  const sa = x.map((t) => t.text).join("");
+  const sb = y.map((t) => t.text).join("");
+  if ((mode === "exact" ? UNCUTTABLE : WHOLE_WORD).test(sa + sb))
+    return null;
+  let head2 = 0;
+  while (head2 < sa.length && head2 < sb.length && sa[head2] === sb[head2])
+    head2++;
+  let tail = 0;
+  while (tail < sa.length - head2 && tail < sb.length - head2 && sa[sa.length - 1 - tail] === sb[sb.length - 1 - tail])
+    tail++;
+  const kept = head2 + tail;
+  const fewest = hasCJK(sa + sb) ? 1 : LETTERS_MIN_KEPT;
+  if (mode === "exact") {
+    if (sa.length === sb.length || kept < Math.min(sa.length, sb.length))
+      return null;
+  } else if (mode === "typed") {
+    if (/\s/.test(sb.slice(head2, sb.length - tail)) || sb.slice(0, head2).trim().length < fewest)
+      return null;
+  } else if (kept < fewest || kept < LETTERS_KEPT_SHARE * Math.max(sa.length, sb.length))
+    return null;
+  const cutsOf = (toks) => toks.map((t) => t.start - toks[0].start);
+  const cutsA = cutsOf(x);
+  const cutsB = cutsOf(y);
+  const cut = (word, base3, s2, e, cuts) => {
+    const at = [s2, ...[...new Set(cuts.filter((c) => c > s2 && c < e))].sort((p2, q) => p2 - q), e];
+    const toks = [];
+    for (let k = 0; k + 1 < at.length; k++) {
+      const text9 = word.slice(at[k], at[k + 1]);
+      toks.push({ text: text9, start: base3 + at[k], key: text9 });
+    }
+    return toks;
+  };
+  const parts = [];
+  const tokensA = [];
+  const tokensB = [];
+  const keep = (oa, ob, n) => {
+    if (n === 0)
+      return;
+    const both = [...cutsA.map((c) => c - oa), ...cutsB.map((c) => c - ob)].filter((c) => c > 0 && c < n);
+    const tA = cut(sa, x[0].start, oa, oa + n, both.map((c) => c + oa));
+    const tB = cut(sb, y[0].start, ob, ob + n, both.map((c) => c + ob));
+    parts.push({ value: tB });
+    append(tokensA, tA);
+    append(tokensB, tB);
+  };
+  keep(0, 0, head2);
+  if (sa.length - tail > head2) {
+    const t = cut(sa, x[0].start, head2, sa.length - tail, cutsA);
+    parts.push({ value: t, removed: true });
+    append(tokensA, t);
+  }
+  if (sb.length - tail > head2) {
+    const t = cut(sb, y[0].start, head2, sb.length - tail, cutsB);
+    parts.push({ value: t, added: true });
+    append(tokensB, t);
+  }
+  keep(sa.length - tail, sb.length - tail, tail);
+  return { parts, tokensA, tokensB };
+}
 var TERMINAL = /^[.!?]$/;
 var CLOSER = /^[)"'\u2019\u201d\]]$/;
 function sentenceLandmark(toks, after) {
@@ -19780,7 +21203,7 @@ function mergeInlineDiff(d) {
     const n = part.value.length;
     if (part.added) {
       const toks = tokensB.slice(bi, bi + n);
-      if (!toks.every(isWs)) {
+      if (toks.length && (editingRule || !toks.every(isWs))) {
         const s2 = toks[0].start;
         const last = toks[toks.length - 1];
         insRanges.push({ s: s2, e: last.start + last.text.length });
@@ -19788,7 +21211,7 @@ function mergeInlineDiff(d) {
       bi += n;
     } else if (part.removed) {
       const toks = tokensA.slice(ai, ai + n);
-      if (!toks.every(isWs)) {
+      if (toks.length && (editingRule || !toks.every(isWs))) {
         const off = bi < tokensB.length ? tokensB[bi].start : projB.text.length;
         delOps.push({ off, children: delChildren(toks, projA.pieces) });
       }
@@ -20364,10 +21787,34 @@ function asDeleted(node2) {
   mark(shown, "del");
   return shown;
 }
+var editingBlocks = false;
+function pairInPlace(ops, a, b) {
+  const out = [];
+  for (let k = 0; k < ops.length; ) {
+    let e = k;
+    while (e < ops.length && (ops[e].op === "del" || ops[e].op === "ins"))
+      e++;
+    if (e === k) {
+      out.push(ops[k++]);
+      continue;
+    }
+    const run5 = ops.slice(k, e);
+    const del2 = run5.filter((o) => o.op === "del");
+    const ins2 = run5.filter((o) => o.op === "ins");
+    const kind = del2.length === 1 ? a[del2[0].i].type : null;
+    if (del2.length === 1 && ins2.length === 1 && kind === b[ins2[0].j].type && (kind === "paragraph" || kind === "heading"))
+      out.push({ op: "pair", i: del2[0].i, j: ins2[0].j });
+    else
+      out.push(...run5);
+    k = e;
+  }
+  return out;
+}
 function mergeContainers(aChildren, bChildren) {
   const aInfos = aChildren.map(makeInfo);
   const bInfos = bChildren.map(makeInfo);
-  const ops = coalesceRewriteRuns(alignOps(aInfos, bInfos), aInfos, bInfos);
+  const aligned = alignOps(aInfos, bInfos);
+  const ops = coalesceRewriteRuns(editingBlocks ? pairInPlace(aligned, aInfos, bInfos) : aligned, aInfos, bInfos);
   const out = [];
   for (const op of ops) {
     if (op.op === "rewrite") {
@@ -20395,13 +21842,18 @@ function mergeContainers(aChildren, bChildren) {
   return out;
 }
 function mergeDocs(a, b, opts = {}) {
-  policy = opts.rewrite ?? "auto";
-  setRegionRule(opts.regions ?? "kept");
+  const editing = opts.editing ?? false;
+  policy = opts.rewrite ?? (editing ? "never" : "auto");
+  setRegionRule(opts.regions ?? (editing ? "none" : "kept"));
+  setEditingRule(editing);
+  editingBlocks = editing;
   try {
     return mergeDocsUnder(a, b);
   } finally {
     policy = "auto";
     setRegionRule("kept");
+    setEditingRule(false);
+    editingBlocks = false;
   }
 }
 function mergeDocsUnder(a, b) {
@@ -34186,7 +35638,7 @@ function floorColumns(table2) {
   const floors = [];
   for (const { tr: tr2 } of rows) {
     cellsOf(tr2).forEach((cell, j) => {
-      const longest = Math.max(0, ...textOf2(cell).split(/\s+/).map(columnsOf));
+      const longest = Math.max(0, ...textOf3(cell).split(/\s+/).map(columnsOf));
       floors[j] = Math.max(floors[j] ?? 0, Math.min(10, longest));
     });
   }
@@ -34204,8 +35656,8 @@ function floorColumns(table2) {
   }
   keepWhereThereIsRoom(table2, rows, cellsOf);
 }
-function textOf2(n, without) {
-  return n.type === "text" ? n.value : n.type === "element" ? n.tagName === without ? "" : n.children.map((c) => textOf2(c, without)).join("") : n.type === "raw" ? /^<br\b/i.test(n.value) ? " " : "" : "";
+function textOf3(n, without) {
+  return n.type === "text" ? n.value : n.type === "element" ? n.tagName === without ? "" : n.children.map((c) => textOf3(c, without)).join("") : n.type === "raw" ? /^<br\b/i.test(n.value) ? " " : "" : "";
 }
 var OPAQUE2 = /* @__PURE__ */ new Set(["img", "svg", "math", "picture", "video", "audio", "iframe", "object", "embed", "canvas", "input", "button", "select", "textarea", "table"]);
 function opaque(n) {
@@ -34222,7 +35674,7 @@ var MARK = "\uE000";
 var CUT = "\uE001";
 function drawnOf(n, folded) {
   if (n.type !== "element")
-    return textOf2(n);
+    return textOf3(n);
   const inner = n.children.map((c) => drawnOf(c, folded)).join("");
   if (n.tagName === "ins")
     return `${MARK}${inner}`;
@@ -34263,7 +35715,7 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
     const cells2 = cellsOf(tr2);
     columns = Math.max(columns, cells2.length);
     cells2.forEach((cell, j) => {
-      const plain = textOf2(cell);
+      const plain = textOf3(cell);
       const drawn = [drawnOf(cell, false), drawnOf(cell, true)];
       if (head2) {
         header[j] = Math.max(header[j] ?? 0, ...drawn.map((d) => columnsOf(wordsIn(asLetters(d)).join(" "))));
@@ -34278,7 +35730,7 @@ function keepWhereThereIsRoom(table2, rows, cellsOf) {
       letters2[j] = Math.max(letters2[j] ?? 0, longestIn(plain));
       amount[j] = (amount[j] ?? 0) + columnsOf(wordsIn(plain).join(""));
       for (const side of ["ins", "del"]) {
-        const words = wordsIn(textOf2(cell, side));
+        const words = wordsIn(textOf3(cell, side));
         if (words.length)
           worded[j] = true;
         if (words.length > 1 || words.some((w) => columnsOf(w) > 10))
@@ -34756,7 +36208,7 @@ function markDiscussion(root5) {
   const kids = root5.children.filter((c) => c.type === "element");
   const headings = kids.filter((el) => /^h[1-6]$/.test(el.tagName) && !isDeleted(el));
   const head2 = headings.at(-1);
-  if (!head2 || !DISCUSS.test(textOf2(head2).trim()))
+  if (!head2 || !DISCUSS.test(textOf3(head2).trim()))
     return;
   if (headings.length < 2)
     return;
@@ -34782,7 +36234,40 @@ function markDiscussion(root5) {
     }
   }
 }
+function plainTailHtml(root5, opts) {
+  if (root5.data || root5.children.length < 128)
+    return;
+  const tail = [];
+  let i = root5.children.length;
+  while (i > 0) {
+    const p2 = root5.children[i - 1];
+    if (p2.type !== "paragraph" || p2.data || p2.children.length !== 1)
+      break;
+    const text9 = p2.children[0];
+    if (text9.type !== "text" || text9.data || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,;?()]*$/u.test(text9.value))
+      break;
+    const a = p2.position?.start.offset;
+    const b = p2.position?.end.offset;
+    const c = text9.position?.start.offset;
+    const d = text9.position?.end.offset;
+    if ([a, b, c, d].some((n) => typeof n !== "number" || !Number.isFinite(n)))
+      break;
+    tail.push(opts.sourceMap ? `<p data-mdv-src="${a},${b}"><span data-mdv-src="${c},${d}">${text9.value}</span></p>` : `<p>${text9.value}</p>`);
+    i--;
+  }
+  if (tail.length < 128)
+    return;
+  const hasFootnotes = (node2) => node2.type === "footnoteReference" || node2.type === "footnoteDefinition" || (node2.children?.some((c) => hasFootnotes(c)) ?? false);
+  const prefix = root5.children.slice(0, i);
+  if (prefix.some((node2) => hasFootnotes(node2)))
+    return;
+  const before = prefix.length ? treeToHtml({ ...root5, children: prefix }, opts) : "";
+  return (before ? before + "\n" : "") + tail.reverse().join("\n");
+}
 function treeToHtml(root5, opts = {}) {
+  const plainTail2 = plainTailHtml(root5, opts);
+  if (plainTail2 !== void 0)
+    return plainTail2;
   let policy2 = opts.html ?? "filter";
   const cleaned = /* @__PURE__ */ new Map();
   if (policy2 === "filter") {
@@ -35017,15 +36502,15 @@ function readsLikeNear(docText, anchor) {
   if (best === null)
     return { state: "orphaned" };
   const coarse = best;
-  const isSpace = (i) => i < 0 || i >= docText.length || /\s/.test(docText[i]);
+  const isSpace2 = (i) => i < 0 || i >= docText.length || /\s/.test(docText[i]);
   const starts = [];
   const ends = [];
   for (let i = Math.max(0, coarse.start - step * 3); i <= Math.min(docText.length, coarse.start + step * 3); i++) {
-    if (!isSpace(i) && isSpace(i - 1))
+    if (!isSpace2(i) && isSpace2(i - 1))
       starts.push(i);
   }
   for (let i = Math.max(0, coarse.start); i <= Math.min(docText.length, coarse.start + Math.ceil(len * 2)); i++) {
-    if (!isSpace(i - 1) && isSpace(i))
+    if (!isSpace2(i - 1) && isSpace2(i))
       ends.push(i);
   }
   const thinned = (xs) => {
@@ -35400,13 +36885,42 @@ function stripUnchangedFrontmatter(root5) {
 function renderDiff(aSrc, bSrc, opts = {}) {
   const a = parseMd(aSrc);
   const b = parseMd(bSrc);
-  const merged = mergeDocs(a, b, { rewrite: opts.rewrite, regions: opts.regions });
+  const merged = mergeDocs(a, b, { rewrite: opts.rewrite, regions: opts.regions, editing: opts.editing });
   stripUnchangedFrontmatter(merged);
   const changes = assignChangeIds(merged);
   return { html: treeToHtml(merged, opts), changes, stats: statsOf(changes) };
 }
 var lastPlain = null;
+function renderPlainTail(src, opts) {
+  const tail = plainTailForRender(src);
+  if (!tail)
+    return;
+  const hasFootnotes = (node2) => node2.type === "footnoteReference" || node2.type === "footnoteDefinition" || (node2.children?.some((c) => hasFootnotes(c)) ?? false);
+  if (tail.tree.children.some((node2) => hasFootnotes(node2)))
+    return;
+  tail.tree.children = tail.tree.children.filter((c) => c.type !== "yaml");
+  const chunks = [treeToHtml(tail.tree, opts)];
+  let offset = tail.end + 1;
+  for (let n = tail.first + 1; n < tail.lines.length; n++) {
+    const text9 = tail.lines[n];
+    if (text9) {
+      const end = offset + text9.length;
+      if (opts.sourceMap) {
+        const stamp2 = `${offset},${end}`;
+        chunks.push(`<p data-mdv-src="${stamp2}"><span data-mdv-src="${stamp2}">${text9}</span></p>`);
+      } else
+        chunks.push(`<p>${text9}</p>`);
+    }
+    offset += text9.length + 1;
+  }
+  return chunks.join("\n");
+}
 function renderPlain(src, opts = {}) {
+  const plain = renderPlainTail(src, opts);
+  if (plain !== void 0) {
+    lastPlain = { src };
+    return { html: plain };
+  }
   const root5 = parseMd(src);
   root5.children = root5.children.filter((c) => c.type !== "yaml");
   const html7 = treeToHtml(root5, opts);
@@ -35438,7 +36952,7 @@ function harnessHere(env2 = process.env) {
 var thisHost = () => hostname().split(".")[0] || hostname();
 function agentMark(env2 = process.env) {
   const name = harnessHere(env2);
-  return { ...name ? { name } : {}, host: thisHost() };
+  return { ...name ? { name } : {}, host: env2.MDREV_AGENT_HOST?.trim() || thisHost() };
 }
 function agentLabel(a) {
   return `${a.name ?? "an agent"} on ${a.host}`;
@@ -39705,11 +41219,11 @@ ${offer.skipped ? `  (${offer.skipped})
     if (!pointer)
       throw new StoreError(NO_POINTER, "other");
   }
-  const carried = await pairingFollowed(root5);
-  if (carried) {
-    io.say(`${formatFollowed(carried)}
+  const carried2 = await pairingFollowed(root5);
+  if (carried2) {
+    io.say(`${formatFollowed(carried2)}
 `);
-    return carried;
+    return carried2;
   }
   const git3 = await identityOf(root5);
   io.say(describeStore(pointer, await storeVsOrigin(root5, pointer)));
@@ -40205,7 +41719,7 @@ async function draftShared(source, kind, target, body3, author, who) {
     note = fresh ?? { path: asked.path, annotation: asked.note };
   }
   const draft = { id: mintDraft(), kind, re: re2, ...head2 ? { commit: head2 } : {} };
-  const updated = await appendReply(source.notesHome, note.path, note.annotation.id, { author, body: body3.trim(), agent: who.agent, draft });
+  const updated = await appendReply(source.notesHome, note.path, note.annotation.id, { author, body: body3.trim(), agent: who.agent, ...who.device ? { device: who.device } : {}, draft });
   if (!updated)
     throw new StoreError(`no note '${note.annotation.id}' here`, "other");
   return { path: note.path, annotation: updated };
@@ -41568,7 +43082,7 @@ async function upgradeAnchors(source, path2, annotations) {
   if (stale.length === 0)
     return annotations;
   const texts = /* @__PURE__ */ new Map();
-  const textOf3 = async (a) => {
+  const textOf4 = async (a) => {
     const key2 = a.blob ?? "";
     if (!texts.has(key2)) {
       let text9 = null;
@@ -41585,7 +43099,7 @@ async function upgradeAnchors(source, path2, annotations) {
   };
   const upgraded = /* @__PURE__ */ new Map();
   for (const ann of stale) {
-    const src = await textOf3(ann);
+    const src = await textOf4(ann);
     if (src === null)
       continue;
     const at = src.indexOf(ann.anchor.exact);
@@ -41725,14 +43239,15 @@ async function closeNote(source, id, status, note, by, who = CLI) {
       commit = (await source.resolve("HEAD")).rev;
   } catch {
   }
-  const { agent: _was, ...before } = found.annotation.resolvedBy ?? {};
+  const { agent: _was, device: _from, ...before } = found.annotation.resolvedBy ?? {};
   const resolvedBy = {
     ...before,
     ...note ? { note } : {},
     ...commit ? { commit } : {},
     by: by ?? `${userInfo2().username}@${hostname3()}`,
     at: (/* @__PURE__ */ new Date()).toISOString(),
-    ...who.agent ? { agent: who.agent } : {}
+    ...who.agent ? { agent: who.agent } : {},
+    ...who.device ? { device: who.device } : {}
   };
   const updated = await updateAnnotation(source.notesHome, found.path, id, {
     status,
@@ -41748,7 +43263,7 @@ async function replyToNote(source, id, body3, author, who = CLI, saveId) {
   const found = await findAnnotation(source.notesHome, id);
   if (!found)
     return null;
-  const updated = await appendReply(source.notesHome, found.path, id, { author, body: body3, ...who.agent ? { agent: who.agent } : {}, ...saveId ? { saveId } : {} });
+  const updated = await appendReply(source.notesHome, found.path, id, { author, body: body3, ...who.agent ? { agent: who.agent } : {}, ...who.device ? { device: who.device } : {}, ...saveId ? { saveId } : {} });
   return updated ? { path: found.path, annotation: updated } : null;
 }
 async function savedReply(source, id, body3, saveId) {
@@ -41776,7 +43291,7 @@ async function reopenNote(source, id, why, author, who = CLI) {
     return null;
   if (!why && !who.agent)
     return { path: found.path, annotation: updated };
-  const withReply = await appendReply(source.notesHome, found.path, id, { author, body: why ?? "", event: "reopened", ...who.agent ? { agent: who.agent } : {} });
+  const withReply = await appendReply(source.notesHome, found.path, id, { author, body: why ?? "", event: "reopened", ...who.agent ? { agent: who.agent } : {}, ...who.device ? { device: who.device } : {} });
   return { path: found.path, annotation: withReply ?? updated };
 }
 async function dropNote(source, id, who = CLI) {
@@ -43243,6 +44758,14 @@ var InService = class _InService {
   async uncommitted(path2) {
     return (await git2(this.mode.root, ["status", "--porcelain", "--", path2])).out.trim() !== "";
   }
+  /**
+   * Whether Git tracks a document: it is in the index, committed or only added. One Git does not track — untracked
+   * or ignored — has no committed text to file a personal note on, so a note there stays on this computer (S1's
+   * exception, #s4932). The path is taken literally, never as a pattern.
+   */
+  async tracked(path2) {
+    return (await git2(this.mode.root, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path2])).code === 0;
+  }
   /** A note's record, for a refusal that depends on whose it is. */
   async note(id) {
     return isSharedId(id) ? null : findAnnotation(this.source.notesHome, id);
@@ -43326,6 +44849,14 @@ var InService = class _InService {
       const on = r.resolvedBy?.agent?.host ?? r.device ?? this.mode.joined.device;
       return { ...r, notPushed: { on, ...r.resolvedBy?.at ? { at: r.resolvedBy.at } : {} } };
     });
+  }
+  /**
+   * A viewer's records, each note that is not personal marked `localOnly` — in the answer, never the record — so the
+   * laptop's page says it stays on this computer ("Personal notes"; #s4932): it never syncs, and the person's other
+   * devices never see it. A shared thread is the review store's, and is not marked.
+   */
+  static markLocalOnly(records) {
+    return records.map((r) => r.personal || r.shared ? r : { ...r, localOnly: true });
   }
   /**
    * C6 ON A LAPTOP (docs/personal-service.md, "Branches"; #s148): in service
@@ -43487,6 +45018,9 @@ Options:
                   or, for the person's own notes and nothing shared, the notes key in MDREV_NOTES_KEY
                   (notes-token there)
   --for ID        a write to a shared thread from the command line names the open local note that asked for it
+  --draft-for ID  a host's, writing for an agent: its reply, resolve or reopen of a shared thread is a draft on the
+                  local note ID, which asked, for its person to share, as in service mode, on any tree; the answer
+                  is that note, with its path
   --fetch         for review status: fetch the store first
   --header "K: V" for conform: a header to send with every request (repeatable) \u2014 the host's session
   --cap C         for conform: the capability the host minted for --path, if it gates reads
@@ -43496,6 +45030,8 @@ Environment:
   MDREV_AGENT     the agent this harness runs (codex, qoder, \u2026), for one mdrev does not know by its own
                   variables: a note write from it is marked as that agent's, and it is never taken for
                   a person at their terminal. Claude Code's CLAUDECODE is known already
+  MDREV_AGENT_HOST  the computer an agent's write is marked as made on, when a host writes for an agent
+                  working on another computer, and the record's device; this computer's name otherwise
   MDREV_GIT_USER, MDREV_GIT_TOKEN   a host acting for a person: the person's code server account and
                   token, which a review store's fetch and push use instead of this machine's git
                   credentials, and the account a pairing is checked against. Never on the command line
@@ -43570,6 +45106,8 @@ function parse5(argv) {
       o.viewer = true;
     else if (a === "--for")
       o.for = next2();
+    else if (a === "--draft-for")
+      o.draftFor = next2();
     else if (a === "--fetch")
       o.fetch = true;
     else if (a === "--now")
@@ -43728,7 +45266,9 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
     return 1;
   }
   const atTerminal = Boolean(as.person || personAtTerminal());
-  const who = o.viewer ? { via: "viewer" } : { via: "cli", ...o.for ? { for: o.for } : {}, ...atTerminal ? {} : { agent: agentMark() } };
+  const asking = o.for ?? o.draftFor;
+  const hostNamed = process.env.MDREV_AGENT_HOST?.trim();
+  const who = o.viewer ? { via: "viewer" } : { via: "cli", ...asking ? { for: asking } : {}, ...atTerminal ? {} : { agent: agentMark(), ...hostNamed ? { device: hostNamed } : {} } };
   const personal = o.viewer ? who : atTerminal ? { via: "person" } : who;
   const emit = (value2) => out(`${JSON.stringify(value2, null, 2)}
 `);
@@ -43793,17 +45333,27 @@ async function run4(argv, out = (s2) => process.stdout.write(s2), input = readSt
       }
       if (o.draft && !side)
         throw new UsageError("--draft writes a draft for your person to share, which only service mode has; elsewhere an agent opens no thread (shared-review.md B3)");
-      if (side && agentHere && id && (isSharedId(id) && ["reply", "resolve", "reopen"].includes(sub ?? "") || o.draft && sub === "reply")) {
+      if (o.draftFor !== void 0) {
+        if (o.for !== void 0 && o.for !== o.draftFor)
+          throw new UsageError("--draft-for names the note that asked, as --for does: give one, or the same note");
+        if (!agentHere)
+          throw new UsageError("--draft-for is a host's, writing for an agent: a person's words, and a viewer's, are never drafts");
+        if (o.draft || !id || !isSharedId(id) || !["reply", "resolve", "reopen"].includes(sub ?? ""))
+          throw new UsageError("--draft-for drafts a reply, resolve or reopen of a shared thread (shr-\u2026)");
+      }
+      if ((side || o.draftFor !== void 0) && agentHere && id && (isSharedId(id) && ["reply", "resolve", "reopen"].includes(sub ?? "") || o.draft && sub === "reply")) {
         const kind = o.draft ? "thread" : sub;
-        const noteId = o.draft ? id : need(o.for, "--for (the note that asked)");
+        const noteId = o.draft ? id : need(asking, "--for (the note that asked)");
         const words = sub === "reply" ? need(o.body, "--body") : o.note ?? "";
-        const done = await side.changing(noteId, () => draftShared(source, kind, id, words, author, who));
+        const draft = () => draftShared(source, kind, id, words, author, who);
+        const done = side ? await side.changing(noteId, draft) : await draft();
         const d = done.annotation.replies?.at(-1)?.draft;
         if (o.text)
           said(`${d?.id ?? "draft"} written on ${noteId}, for your person to share`, done.path, words || kind);
         else
-          emit(done.annotation);
-        await side.send(say);
+          emit(o.draftFor !== void 0 ? { ...done.annotation, path: done.path } : done.annotation);
+        if (side)
+          await side.send(say);
         return 0;
       }
       if (side && id?.startsWith("dft-") && sub === "delete") {
@@ -43868,7 +45418,7 @@ ${formatElsewhere(groups, { device: side.mode.joined.device })}
             }
             if (o.records) {
               const records = await recordsFor(source, { path: o.path, all: o.all, revs, upgrade: o.path !== void 0 });
-              const local2 = side ? await side.markNotPushed(records) : records;
+              const local2 = side ? InService.markLocalOnly(await side.markNotPushed(records)) : records;
               const threads = o.viewer && !notesOnly ? await threadsFor(source, { path: o.path, all: o.all }) : [];
               emit([...local2, ...side ? await side.placeThreads(threads) : threads]);
               return 0;
@@ -43965,11 +45515,11 @@ ${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
                     throw new UsageError(`this note was saved already, as ${made2.id}, with the words you first sent, and cannot take the new ones: ${e.message}`);
                   }
                 }
-                emit({ ...now, retried: true });
+                emit({ ...side ? InService.markLocalOnly([now])[0] : now, retried: true });
                 return 0;
               }
             }
-            const personalNote = side && record.shared !== true;
+            const personalNote = side && record.shared !== true && await side.tracked(path2);
             if (side && record.shared === true && record.ref === void 0) {
               const ref = await side.branch();
               if (ref)
@@ -43985,7 +45535,8 @@ ${formatElsewhere(elsewhere2, side ? { device: side.mode.joined.device } : {})}
             const review = new Review(new SourceRegistry(source));
             const create3 = () => review.createAnnotation({ path: path2, annotation: { type: "comment", ...record }, author, ...stamp2 ? { stamp: stamp2 } : {}, who });
             if (!personalNote) {
-              emit(await create3());
+              const note = await create3();
+              emit(side ? InService.markLocalOnly([note])[0] : note);
               return 0;
             }
             let refused = false;
@@ -44044,7 +45595,7 @@ act on them first, then close it \u2014 mdrev --notes shows the whole thread; --
             }
             if (side && sub === "resolve" && !o.viewer && !isSharedId(which)) {
               const found = await side.note(which);
-              if (found && await side.uncommitted(found.path))
+              if (found && (found.annotation.personal || await side.tracked(found.path)) && await side.uncommitted(found.path))
                 throw new UsageError(`${found.path} has changes not committed: in service mode a resolve records the commit at HEAD as the one that closed the note \u2014 commit first, then resolve`);
             }
             const close2 = () => closeNote(source, which, sub === "resolve" ? "resolved" : "wontfix", o.note, author, who);
@@ -44324,13 +45875,13 @@ ${p2.machineName ? `this machine's display name is now ${p2.machineName}, for ev
           const pointer = await pointerFor(source.repoRoot);
           if (!pointer)
             throw new UsageError(NO_POINTER);
-          const carried = await pairingFollowed(source.repoRoot);
-          if (carried) {
+          const carried2 = await pairingFollowed(source.repoRoot);
+          if (carried2) {
             if (o.text)
-              out(`${formatFollowed(carried)}
+              out(`${formatFollowed(carried2)}
 `);
             else
-              emit({ paired: carried, followed: carried.moved?.at(-1) });
+              emit({ paired: carried2, followed: carried2.moved?.at(-1) });
             return 0;
           }
           const name = o.name ?? machineDisplayName() ?? void 0;

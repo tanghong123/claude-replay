@@ -219,6 +219,13 @@ with no price in `claude-replay-engine/pricing.json` (`where: model.unpriced`, c
 that session's cost silently becomes a lower bound. A model its adapter calls deliberately unpriced
 is left out (`TranscriptAdapter::deliberately_unpriced`, #s671: Qwenwork's routing modes, `mode-` and
 32 hex digits, which its gateway resolves to a model it never names); its cost still reads unpriced.
+The Qoder adapter leaves out `auto` and `qmodel_latest` (#s1095), the two ids the Qoder stores of
+denali and hong-devserver held on 2026-12-17: a router and an alias whose target moves, both billed
+by Qoder in its own credits; Qoder publishes no price per token. Its answers write their counts at 0, but a
+compaction writes real ones beside its credits, so every Qoder session that compacted was reported.
+The ids the Qoder app's picker names and no store has shown (`qmodel_38max`, a dated model, the other
+`*model_latest` aliases, the tiers `lite` to `ultimate`) are still reported, as QoderWork's were left
+by #s671: add one by the same rule once a store shows it.
 And every FILE a store holds that no reader can
 open (`where: store.unread`, #s385, Hong's choice on #s384): a Codex rollout with an ending nothing
 reads, named by that ending, or a `.jsonl.zst` that does not decode, counted in files, the example

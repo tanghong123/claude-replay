@@ -9,7 +9,7 @@ You will serve some static files, add one script to a page, implement six small 
 ## 1. What is in the box
 
 ```text
-mdrev-embed-1.1.99/
+mdrev-embed-1.1.100/
   README.md
   bundle/              the guest — what the reader's browser runs
     mdrev.js             the entry: an ES module exporting mountMdrev   (~510 KB)
@@ -160,34 +160,34 @@ reveal — and the rest is unaffected.
 
 The same tree, three ways.
 
-**With Homebrew** — a developer's machine, or any host with Homebrew (macOS or Linux):
+**With Homebrew** — a developer's Mac, with Apple silicon or Intel, on macOS 13.5 or later; the application carries the node it runs on, built for the Mac's own CPU, so Homebrew installs no node for it:
 
 ```bash
 brew install tanghong123/tap/mdrev     # the mdrev application, with the kit inside it
 brew upgrade tanghong123/tap/mdrev     # later versions
 ```
 
-The kit is not a formula of its own on GitHub: it ships inside the `mdrev` application, whose keg you use by path — you copy `bundle/` into your own static files and run `mdrev-cli` from wherever you keep it — and `mdrev-cli` and `mdrev-v2` are linked into `/opt/homebrew/bin` beside `mdrev`. `brew --prefix mdrev` (`/opt/homebrew/opt/mdrev` on Apple silicon) is a path that stays the same across upgrades, so a deployment script can refer to it:
+The kit is not a formula of its own on GitHub: it ships inside the `mdrev` application, whose keg you use by path — you copy `bundle/` into your own static files and run `mdrev-cli` from wherever you keep it — and `mdrev-cli` and `mdrev-v2` are linked into Homebrew's `bin` beside `mdrev` (`/opt/homebrew/bin` on Apple silicon, `/usr/local/bin` on Intel). `brew --prefix mdrev` (`/opt/homebrew/opt/mdrev` on Apple silicon) is a path that stays the same across upgrades, so a deployment script can refer to it:
 
 ```text
 $(brew --prefix mdrev)/libexec                the release tree; the kit is the part of it below
 $(brew --prefix mdrev)/libexec/bundle         the guest — copy it into your static files
 $(brew --prefix mdrev)/libexec/example        the sample host's source
 $(brew --prefix mdrev)/libexec/docs           this guide, the contract, the design
-$(brew --prefix mdrev)/bin/mdrev-cli          the commands, with Homebrew's node resolved for you
+$(brew --prefix mdrev)/bin/mdrev-cli          the commands, on the node the application carries
 $(brew --prefix mdrev)/bin/mdrev-v2
 ```
 
-`brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current.
+`brew pin mdrev` holds a version while you qualify the next one; `brew info tanghong123/tap/mdrev` says which is current. The commands run on the node the application carries (Node 24, built for the Mac's CPU), never on Homebrew's or one from `PATH`.
 
-**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.99`, with two tarballs: `mdrev-1.1.99-macos.tar.gz`, the application with the kit inside it, and `mdrev-embed-1.1.99.tar.gz`, the kit alone — the tree above, exactly as unpacked. The name of the first notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle are pure JavaScript and run wherever node ≥ 20 and git are; only the `mdrev` application's Finder integration is macOS-only:
+**The tarball, without Homebrew** — a Linux server, a container, a CI job. Every release is on GitHub, tagged `mdrev-1.1.100`, with three tarballs: `mdrev-1.1.100-macos-arm64.tar.gz` and `mdrev-1.1.100-macos-x64.tar.gz`, the application with the kit inside it, for a Mac with Apple silicon and for an Intel Mac, and `mdrev-embed-1.1.100.tar.gz`, the kit alone — the tree above, exactly as unpacked. Their names notwithstanding, `mdrev-cli`, `mdrev-v2` and the bundle in the first two are pure JavaScript and run wherever node ≥ 20 and git are (each one's own node is used on macOS and left alone elsewhere); only the `mdrev` application's Finder integration is macOS-only:
 
 ```bash
-curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.99/mdrev-embed-1.1.99.tar.gz
-tar xzf mdrev-embed-1.1.99.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.99
+curl -LO https://github.com/tanghong123/homebrew-tap/releases/download/mdrev-1.1.100/mdrev-embed-1.1.100.tar.gz
+tar xzf mdrev-embed-1.1.100.tar.gz -C /opt        # → /opt/mdrev-embed-1.1.100
 ```
 
-Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.99/mdrev-cli` — with node on the path. The releases page lists the current version.
+Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.100/mdrev-cli` — with node on the path. The releases page lists the current version.
 
 **From source** — `bash scripts/build-release.sh` in a checkout of the repository emits both tarballs into `dist-release/public/`.
 
@@ -196,8 +196,8 @@ Unpacked, the tree runs where it is — `/opt/mdrev-embed-1.1.99/mdrev-cli` — 
 Run the sample host against a git checkout that has Markdown in it:
 
 ```bash
-tar xzf mdrev-embed-1.1.99.tar.gz
-cd mdrev-embed-1.1.99
+tar xzf mdrev-embed-1.1.100.tar.gz
+cd mdrev-embed-1.1.100
 ./mdrev-v2 ~/src/your-docs/README.md --last 3   # or --root ~/src/your-docs for the whole checkout
 # mdrev-v2: README.md @ /Users/you/src/your-docs
 #   http://127.0.0.1:4600/?path=README.md&from=…&code=…

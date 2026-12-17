@@ -102,6 +102,13 @@ pub(crate) struct MetricsAcc {
     /// - `no_counts`, a non-empty usage object with no key the cost reads — nothing read. Zero
     ///   occurrences anywhere.
     saw_readable_usage: bool,
+    /// Whether any tokens came from a usage block carrying no `credits` number (#s1099). Where the
+    /// agent's own credits are the session's figure, tokens from a block that carried them are in
+    /// it, and tokens from any other block are not: the figure is the credits alone, never the
+    /// credits plus an estimate (INV-3). So only a session whose every token came with credits
+    /// can drop its lower-bound mark (Hong's choice on #s1098). A Claude block never carries
+    /// `credits`, so for Claude this is set by the first token, and the mark is what it was.
+    uncredited_tokens: bool,
     span: TimeSpan,
     extra: std::collections::BTreeMap<String, u64>,
     /// The API call the last `usage` belonged to — `message.id`, plus the top-level
@@ -304,7 +311,8 @@ impl MetricsAcc {
                 if let Some(tokens) = usage_counts(cu).map(cached_part_out) {
                     if names_a_model(&compact_model) {
                         if tokens != TokenCounts::default() {
-                            let bucket = self.credit_to(&compact_model, true, tokens);
+                            let bucket =
+                                self.credit_to(&compact_model, true, carries_credits(cu), tokens);
                             // #s883: the summarization is a call of its own, US-only only where
                             // its own usage says so.
                             if us_inference(cu) {
@@ -491,7 +499,7 @@ impl MetricsAcc {
                 None if fast_rule && credit != TokenCounts::default() => Some(class(None)),
                 None => None,
             };
-            let bucket = self.credit_to(&m, read.is_some(), credit);
+            let bucket = self.credit_to(&m, read.is_some(), carries_credits(u), credit);
             if let Some(long) = long {
                 bucket.long_prompt += long.into();
             }
@@ -664,10 +672,22 @@ impl MetricsAcc {
     /// a key was read for them ([`usage_tokens`] gave `Some`), which marks the session's usage
     /// reported (#s869), at zero too. Counts above zero mark it whatever the caller says: they
     /// are what a figure is made of, so a future read site that passed `false` still cannot
-    /// give a figure without the flag.
-    fn credit_to(&mut self, model: &str, reported: bool, tokens: TokenCounts) -> &mut TokenCounts {
+    /// give a figure without the flag. `credited` says the block carrying them priced itself in
+    /// the agent's own credits ([`carries_credits`]); tokens from any other block set
+    /// [`uncredited_tokens`](Self::uncredited_tokens) (#s1099). Every caller says, so no read site
+    /// can leave it out.
+    fn credit_to(
+        &mut self,
+        model: &str,
+        reported: bool,
+        credited: bool,
+        tokens: TokenCounts,
+    ) -> &mut TokenCounts {
         if reported || tokens != TokenCounts::default() {
             self.usage_reported_for(model);
+        }
+        if !credited && tokens != TokenCounts::default() {
+            self.uncredited_tokens = true;
         }
         let bucket = self.per_model.entry(model.to_string()).or_default();
         *bucket += tokens;
@@ -715,7 +735,8 @@ impl MetricsAcc {
             if tokens != TokenCounts::default() {
                 credited.push(model.to_string());
             }
-            let bucket = self.credit_to(model, read.is_some(), tokens);
+            // An advisor entry carries no credits of its own, whatever its call carries.
+            let bucket = self.credit_to(model, read.is_some(), false, tokens);
             let long = long_prompt_over(model).is_some_and(|over| tokens.prompt() > over);
             if long {
                 bucket.long_prompt += tokens.into();
@@ -768,6 +789,7 @@ impl MetricsAcc {
             "last_real_model": self.last_real_model,
             "saw_model_answer": self.saw_model_answer,
             "saw_readable_usage": self.saw_readable_usage,
+            "uncredited_tokens": self.uncredited_tokens,
             "credited": self.credited,
             "credited_advisors": self.credited_advisors,
             "runtime": self.runtime,
@@ -842,6 +864,11 @@ impl MetricsAcc {
                 self.saw_readable_usage = true;
             }
         }
+        // A cursor parked before #s1099 cannot say whether its tokens came with credits, so
+        // `reseed` above counted any tokens as uncredited, which is the mark as it was.
+        if let Some(uncredited) = state.get("uncredited_tokens").and_then(Value::as_bool) {
+            self.uncredited_tokens = uncredited;
+        }
         self.last_usage_model = state
             .get("last_usage_model")
             .and_then(|x| x.as_str())
@@ -897,6 +924,10 @@ impl MetricsAcc {
         extra: std::collections::BTreeMap<String, u64>,
         span: Option<(f64, f64)>,
     ) {
+        // Totals alone cannot say which tokens came with credits (#s1099), so a reseeded fold
+        // counts any tokens as uncredited, which keeps the mark as it was. `restore` reads the
+        // cursor's own record over it.
+        self.uncredited_tokens = tokens.values().any(|c| *c != TokenCounts::default());
         self.per_model = tokens;
         self.extra = extra;
         self.span
@@ -914,13 +945,21 @@ impl MetricsAcc {
         // one session's money would double-count (INV-3). Claude never writes the key, so it
         // and historical QoderWork sessions without credits stay bit-for-bit what
         // they were (INV-2); current QoderWork sessions with credits intentionally take this
-        // path too. `cost_partial` is untouched — zero tokens report no omission, and a mixed
-        // session keeps its honest `≥` marker.
+        // path too.
         // The same holds for an agent that reports its own dollar figure (#s662): it beats the
         // estimate, and credits, a measured deduction, beat it.
-        let cost_usd = credits_cost(&self.extra)
-            .or_else(|| stated_cost(&self.extra))
-            .or(cost_usd);
+        let credits = credits_cost(&self.extra);
+        // Where the credits are the figure and every token came from a call that priced itself in
+        // them, the tokens leave nothing out of it, so they set no lower-bound mark even under a
+        // model no catalog prices (#s1099, Hong's choice on #s1098). A Qoder session whose
+        // compaction wrote real counts under `qmodel_latest` read `≥` beside a figure that was
+        // already whole. Any token from a block without credits keeps the mark as it was, priced
+        // model or not: the figure is the credits alone (INV-3), so those tokens are not in it,
+        // and a mixed session keeps the mark it had. This only ever drops a mark, never adds one.
+        // With no credits figure the mark is what it was (INV-2): a session whose every credit
+        // was zero or unbillable has no figure to stand for its tokens, and stays unpriced.
+        let cost_partial = cost_partial && (credits.is_none() || self.uncredited_tokens);
+        let cost_usd = credits.or_else(|| stated_cost(&self.extra)).or(cost_usd);
         // A session that ANSWERED and reported nothing at all is UNPRICED, not a measured zero
         // (#s869, Hong's decision on #s864). A native Qoder or Qwenwork client computes its four
         // token counts per answer and writes them only into its own log segments, so such a
@@ -1028,6 +1067,15 @@ fn names_a_model(model: &str) -> bool {
     !model.is_empty() && model != "<synthetic>"
 }
 
+/// Whether a usage object priced its own call in the agent's credits (#s1099): it carries a
+/// `credits` number, as a Qoder CLI or QoderWork answer's usage and a compaction's `compactUsage`
+/// do. The read the credits fold makes, at key presence: a zero or a `billable:false` figure is
+/// the client's own price for the call too (a failed call is billed nothing), so its tokens are
+/// covered as well. Claude Code writes no such key.
+fn carries_credits(usage: &Value) -> bool {
+    usage.get(USAGE_CREDITS).and_then(Value::as_f64).is_some()
+}
+
 /// Whether a usage object says its call ran US-only (#s883). Any other word (`global`,
 /// `not_available`, a region not yet seen) or none is priced at the standard rates; the census
 /// reports a word it has not seen (`usage_value_known` in `model.rs`).
@@ -1053,8 +1101,11 @@ fn us_inference(usage: &Value) -> bool {
 /// cache read and input over the ratio exactly the 200,000-token window, on 675 answers of 4
 /// sessions. Such counts are read apart by [`cached_part_out`]. Every usage without the key reads
 /// as written: Claude Code's, the QoderWork family's own stores', and the Qwenwork chats mirrored
-/// from opencode, whose input is written beside its cache read. A compaction's `compactUsage`, which
-/// carries no ratio, is the caller's to read whole (see `push`).
+/// from opencode, whose input is written beside its cache read. A compaction's `compactUsage` is
+/// the caller's to read (see `push`), as a whole prompt whether or not it carries the ratio. The
+/// Qoder CLI 1.1.102 writes the ratio there too (#s1095: about 0.88 on the one compaction denali's
+/// store held, 2026-12-17), the share in use BEFORE the compaction, which the context reading
+/// never takes: it reads an answer's usage alone.
 fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
     let tokens = usage_counts(usage)?;
     let whole_prompt = usage.get(USAGE_CONTEXT_RATIO).is_some_and(Value::is_number);
@@ -2519,6 +2570,38 @@ mod runtime_tests {
         assert_eq!(without.context_left_percent(), None);
     }
 
+    /// #s1095: the Qoder CLI (1.1.102) writes `context_usage_ratio` on a compaction's
+    /// `compactUsage` too, the share in use BEFORE it compacted (about 0.88 on denali). The
+    /// context reading takes an answer's share alone, so a compaction after an answer at 0.1
+    /// leaves 90% context left, and a compaction with no answer before it sets none. Its tokens
+    /// still count, the cached part out of its input whether it carries the ratio or not.
+    #[test]
+    fn a_qoder_compactions_context_share_is_not_the_context_left() {
+        let head = r#"{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","reasoningEffort":null,"contextWindow":null,"timestamp":1}"#;
+        let answer = r#"{"type":"assistant","version":"1.1.102-hotfix.6","message":{"id":"m1","model":"qmodel_latest","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"inference_geo":"","credits":1.5,"original_credits":1.5,"billable":true,"context_usage_ratio":0.1}},"timestamp":"2026-12-17T01:00:00.000Z"}"#;
+        let compaction = |ratio: &str| {
+            format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"1.1.102-hotfix.6","uuid":"c1","compactMetadata":{{"trigger":"auto","preTokens":176000,"postTokens":9000}},"compactUsage":{{"input_tokens":175000,"output_tokens":6000,"cache_creation_input_tokens":0,"cache_read_input_tokens":2000,"credits":17.0,"context_usage_ratio":{ratio}}},"timestamp":"2026-12-17T01:05:00.000Z"}}"#
+            )
+        };
+        let after = fold(&[head, answer, &compaction("0.88")]).finish();
+        assert_eq!(after.runtime.context_used_ratio, Some(0.1), "the answer's");
+        assert_eq!(after.context_left_percent(), Some(90));
+        let t = after
+            .per_model
+            .get("qmodel_latest")
+            .expect("the compaction's tokens");
+        assert_eq!((t.input, t.cache_read, t.output), (173_000, 2_000, 6_000));
+        let alone = fold(&[head, &compaction("0.88")]).finish();
+        assert!(
+            alone.runtime.context_used_ratio.is_none(),
+            "no answer, no share"
+        );
+        assert_eq!(alone.context_left_percent(), None);
+        let without = fold(&[head, answer, &compaction("null")]).finish();
+        assert_eq!(without.per_model, after.per_model, "read alike either way");
+    }
+
     /// The Qoder family's assistant records name the ROUTER ("auto"); the model the
     /// person picked is written reliably in the `runtime-config` head. The pick's tokens
     /// belong on the pick's row, not the router's. A head naming the router itself,
@@ -3662,6 +3745,206 @@ mod answer_tests {
         // prefix may have reported and the cursor cannot say.
         acc.push(&serde_json::from_str::<Value>(&answer_with("claude-opus-5-5", None)).unwrap());
         assert!(!acc.finish().cost_partial);
+    }
+
+    /// An answer with its own call id, so two in a row are two calls (#s1099).
+    fn call(id: &str, model: &str, usage: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","message":{{"role":"assistant","id":"{id}",
+               "model":"{model}","usage":{usage}}},"timestamp":"2026-12-06T10:00:00Z"}}"#
+        )
+    }
+
+    /// A compaction carrying `usage` as its `compactUsage`, as Qoder CLI writes it (#s1099).
+    fn compaction_with(uuid: &str, usage: &str) -> String {
+        format!(
+            r#"{{"type":"system","subtype":"compact_boundary","uuid":"{uuid}",
+               "timestamp":"2026-12-06T10:05:00Z",
+               "compactMetadata":{{"trigger":"auto","preTokens":1000,"postTokens":100}},
+               "compactUsage":{usage}}}"#
+        )
+    }
+
+    /// Tokens a call priced in its own credits leave no lower bound where those credits are the
+    /// figure (#s1099, Hong's choice on #s1098). The rows that flip are the change; the rows that
+    /// keep `≥` are what the change must not touch: a block without credits, a priced model or an
+    /// advisor outside the credits, a session with no credits figure, and Claude.
+    #[test]
+    fn tokens_a_call_priced_in_its_own_credits_leave_no_lower_bound() {
+        let credited = r#"{"input_tokens":100,"output_tokens":10,"credits":1.0}"#;
+        let bare = r#"{"input_tokens":100,"output_tokens":10}"#;
+        let compacted = r#"{"input_tokens":1000,"output_tokens":50,"credits":2.0,"billable":true}"#;
+        let compacted_bare = r#"{"input_tokens":1000,"output_tokens":50}"#;
+        let failed = r#"{"input_tokens":1000,"output_tokens":50,"credits":7.0,"billable":false}"#;
+        let cases: Vec<(&str, Vec<String>, bool, Option<f64>)> = vec![
+            // f086ce17's shape: Qoder's alias, every call carrying credits.
+            (
+                "every call credited",
+                vec![
+                    call("a1", "qmodel_latest", credited),
+                    compaction_with("c1", compacted),
+                ],
+                false,
+                Some(0.03),
+            ),
+            // QoderWork's tier names take the same path.
+            (
+                "a QoderWork tier",
+                vec![call("a1", "ultimate", credited)],
+                false,
+                Some(0.01),
+            ),
+            // A failed compaction is billed nothing, and its credits say so.
+            (
+                "an unbillable compaction beside a billed answer",
+                vec![
+                    call("a1", "qmodel_latest", credited),
+                    compaction_with("c1", failed),
+                ],
+                false,
+                Some(0.01),
+            ),
+            // The figure is the credits alone (INV-3), so a priced model's tokens without credits
+            // are not in it: the mark stays (#s1099 review).
+            (
+                "a priced model without credits",
+                vec![
+                    call("a1", "claude-opus-5-5", bare),
+                    call("a2", "qmodel_latest", credited),
+                ],
+                true,
+                Some(0.01),
+            ),
+            // An advisor entry inside a credited call is a request of its own, which those
+            // credits did not price.
+            (
+                "an advisor inside a credited call",
+                vec![call(
+                    "a1",
+                    "qmodel_latest",
+                    r#"{"input_tokens":100,"output_tokens":10,"credits":1.0,
+                        "iterations":[{"type":"advisor_message","model":"claude-opus-5-5",
+                        "input_tokens":10,"output_tokens":5}]}"#,
+                )],
+                true,
+                Some(0.01),
+            ),
+            (
+                "a compaction without credits",
+                vec![
+                    call("a1", "qmodel_latest", credited),
+                    compaction_with("c1", compacted_bare),
+                ],
+                true,
+                Some(0.01),
+            ),
+            (
+                "an answer without credits",
+                vec![
+                    call("a1", "qmodel_latest", bare),
+                    compaction_with("c1", compacted),
+                ],
+                true,
+                Some(0.02),
+            ),
+            // No credits figure: nothing stands for the tokens, so the mark is what it was.
+            (
+                "only zero credits",
+                vec![call(
+                    "a1",
+                    "qmodel_latest",
+                    r#"{"input_tokens":100,"output_tokens":10,"credits":0}"#,
+                )],
+                true,
+                None,
+            ),
+            (
+                "only unbillable credits",
+                vec![call(
+                    "a1",
+                    "qmodel_latest",
+                    r#"{"input_tokens":100,"output_tokens":10,"credits":7.0,"billable":false}"#,
+                )],
+                true,
+                None,
+            ),
+            (
+                "Claude on a model no catalog prices",
+                vec![call("a1", "claude-unknown-9", bare)],
+                true,
+                None,
+            ),
+        ];
+        for (name, lines, want_partial, want_cost) in cases {
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let m = fold(&refs).finish();
+            assert_eq!(m.cost_partial, want_partial, "{name}: cost_partial");
+            match want_cost {
+                Some(want) => {
+                    let got = m.cost_usd.unwrap_or_else(|| panic!("{name}: no figure"));
+                    assert!((got - want).abs() < 1e-9, "{name}: {got} for {want}");
+                }
+                None => assert_eq!(m.cost_usd, None, "{name}: a figure"),
+            }
+        }
+    }
+
+    /// A resume reads the same mark as a cold fold wherever it parks between a credited block and
+    /// one without credits (#s1099), and a cursor parked before the rule keeps the mark rather
+    /// than guessing which of its tokens came with credits.
+    #[test]
+    fn a_resumed_fold_keeps_which_tokens_came_with_credits() {
+        let credited = call(
+            "a1",
+            "qmodel_latest",
+            r#"{"input_tokens":100,"output_tokens":10,"credits":1.0}"#,
+        );
+        let bare = call(
+            "a2",
+            "qmodel_latest",
+            r#"{"input_tokens":100,"output_tokens":10}"#,
+        );
+        let compacted = compaction_with(
+            "c1",
+            r#"{"input_tokens":1000,"output_tokens":50,"credits":2.0}"#,
+        );
+        let compacted_bare = compaction_with("c2", r#"{"input_tokens":1000,"output_tokens":50}"#);
+        for lines in [
+            vec![&credited, &compacted],
+            vec![&credited, &compacted, &compacted_bare],
+            vec![&bare, &credited, &compacted],
+            vec![&credited, &bare],
+        ] {
+            let refs: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
+            let cold = fold(&refs).finish().cost_partial;
+            for split in 0..=refs.len() {
+                let parked = fold(&refs[..split]).state();
+                let mut after = MetricsAcc::recording(&["effort", "permission", "client"]);
+                after.restore(&parked);
+                for l in &refs[split..] {
+                    after.push(&serde_json::from_str::<Value>(l).unwrap());
+                }
+                assert_eq!(
+                    after.finish().cost_partial,
+                    cold,
+                    "a resume at line {split} of {refs:?} disagreed with the cold fold"
+                );
+            }
+        }
+        assert!(!fold(&[&credited, &compacted]).finish().cost_partial);
+        let mut parked = fold(&[&credited]).state();
+        parked
+            .as_object_mut()
+            .unwrap()
+            .remove("uncredited_tokens")
+            .expect("the key the fallback is about");
+        let mut old = MetricsAcc::recording(&["effort", "permission", "client"]);
+        old.restore(&parked);
+        old.push(&serde_json::from_str::<Value>(&compacted).unwrap());
+        assert!(
+            old.finish().cost_partial,
+            "a cursor that cannot say keeps the mark"
+        );
     }
 
     /// A compaction carrying `compactUsage`, after the answers before it (#s869).

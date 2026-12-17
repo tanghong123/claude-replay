@@ -1916,6 +1916,264 @@ fn app_shell_keeps_a_search_hit_at_the_end_through_growth() {
     scenario_a_search_hit_at_the_end_stays_through_growth(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a classic search step that writes nothing keeps the tail's unheard write (#s1087) ──
+
+/// How the step in `scenario_a_search_step_that_writes_nothing_at_a_live_end` lands its hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StepInView {
+    /// The hit already reads comfortably where it sits: the step moves only the selection, and runs
+    /// no command (`goTo`'s `keepIfVisible`).
+    Comfortable,
+    /// A phone's keyboard band (the visual viewport made shorter than the window) leaves the hit
+    /// under it: the step reveals it, and at the session's true end the reveal is held there and
+    /// writes nothing (`place`'s clamp, #s767).
+    UnderKeyboard,
+    /// [`StepInView::Comfortable`], then the reader's wheel before the tail's event is let through.
+    ThenWheel,
+}
+
+/// The browser's scroll events of the classic page's document are kept from the page from now on,
+/// until the case lets them through (`__letScrollsThrough`), each as it was made. A capture
+/// listener on the window hears them before the engine's own listener there.
+const HOLD_DOCUMENT_SCROLLS: &str = "(function(){ window.__heldScrolls = []; window.__holdScrolls = true; addEventListener('scroll', function (e) { if (window.__holdScrolls && e.isTrusted && e.target === document) { e.stopImmediatePropagation(); window.__heldScrolls.push(e); } }, true); window.__letScrollsThrough = function () { window.__holdScrolls = false; var held = window.__heldScrolls; window.__heldScrolls = []; held.forEach(function (e) { document.dispatchEvent(e); }); return held.length; }; return 'ok'; })()";
+
+/// The trace's last row's `seq`, 0 for none. The page must be open with the trace on.
+fn last_trace_seq(tab: &headless_chrome::Tab) -> i64 {
+    eval(
+        tab,
+        "(function(){ var t = window.__viewportTrace || []; return t.length ? t[t.length - 1].seq : 0; })()",
+    )
+    .as_i64()
+    .unwrap_or(0)
+}
+
+/// The trace's rows after `seq`, one object each: `seq`, `event`, the offset it read or wrote
+/// (`top`, `to`), and for a scroll event whose it was (`user`), what it did to the pin (`verdict`)
+/// and the pin after it (`following`).
+fn trace_rows_since(tab: &headless_chrome::Tab, seq: i64) -> Vec<serde_json::Value> {
+    let js = format!("JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {seq}; }}).map(function (e) {{ return {{ seq: e.seq, event: e.event, top: e.top == null ? null : Math.round(e.top), to: e.to == null ? null : Math.round(e.to), user: e.user == null ? null : e.user, verdict: e.verdict || null, following: e.following == null ? null : e.following }}; }}))");
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default()
+}
+
+/// #s1087: on the classic page, a search step at the end of a live session that writes nothing,
+/// taken after the engine has placed the tail for a turn and before the browser reports that
+/// write. The step stamps intent itself (`stepHit`'s `markIntent`: Enter in the search box is no
+/// input the engine hears), and the stamp made the engine forget its write; the step then found the
+/// hit already in sight and wrote nothing, or revealed it where the page's end held the view still,
+/// and dropped the pin. The tail write's late event, at the true end and made before the stamp, was
+/// read as the reader's and took the pin back, so the next turn carried the hit off the top. The
+/// same race as #s1081's, which `command()` closes for a command the page stamps; this stamp is the
+/// page's own. The case makes the order certain by holding the document's scroll events from just
+/// before the turn until the step has landed, and reads it in the trace: a `place` no scroll event
+/// reported, and a step that placed nothing. `ThenWheel` holds what must not change: the reader's
+/// own input after the step makes the late event theirs, and at the true end it takes the pin.
+fn scenario_a_search_step_that_writes_nothing_at_a_live_end(
+    tab: &headless_chrome::Tab,
+    fx: &Fixture,
+    how: StepInView,
+) {
+    let surface = Surface::Classic;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    until_engine_quiet(tab);
+    assert_eq!(
+        harness::search(tab, surface, "needle"),
+        2,
+        "the query counts its two hits"
+    );
+    // Typing counts the hits and moves nothing: the reader is still at the end, the page following.
+    assert!(
+        at_tail(tab, surface) && engine_following(tab),
+        "the premise: the reader at the end and the page following it, the query typed ({how:?})"
+    );
+    let s = surface.scroller();
+    let gap = format!("Math.round({s}.scrollHeight - {s}.clientHeight - {s}.scrollTop)");
+    let facts = format!("(function(){{ var m = document.querySelector('#stream mark.hl.cur'), r = m && m.getBoundingClientRect(), mid = r ? (r.top + r.bottom) / 2 : null, b = document.getElementById('topbar').getBoundingClientRect().bottom; return JSON.stringify({{ text: m ? (m.parentElement.textContent.match(/needle \\w+/) || [''])[0] : null, mid: mid == null ? null : Math.round(mid), seen: mid != null && mid >= b && mid <= innerHeight, gap: {gap}, scroll: Math.round({s}.scrollTop) }}); }})()");
+    let read = || -> serde_json::Value {
+        serde_json::from_str(eval(tab, &facts).as_str().unwrap_or("{}")).unwrap_or_default()
+    };
+    eval(tab, HOLD_DOCUMENT_SCROLLS);
+    let before_turn = last_trace_seq(tab);
+    harness::append(
+        &fx.path,
+        &format!(
+            "{}{}",
+            user_at("live question: a short one", &now_minus(20)),
+            assistant_at("live answer: a short one.", &now_minus(19))
+        ),
+    );
+    until(
+        tab,
+        &format!(
+            "/live answer: a short one/.test(document.getElementById('stream').textContent) && {gap} <= 2"
+        ),
+        "the short turn to land at the end, the page following it",
+        Duration::from_secs(20),
+        &gap,
+    );
+    settle();
+    if how == StepInView::UnderKeyboard {
+        // A keyboard up, as iOS has it: the visual viewport shorter than the window, its foot 20px
+        // above the last hit, so the step reads the hit as hidden and reveals it.
+        let foot = eval(tab, "(function(){ var m = [...document.querySelectorAll('#stream mark.hl')].find(function (x) { return /needle last/.test(x.parentElement.textContent); }); if (!m) return -1; var h = Math.round(m.getBoundingClientRect().top) - 20; Object.defineProperty(visualViewport, 'height', { configurable: true, get: function () { return h; } }); return h; })()").as_i64().unwrap_or(-1);
+        assert!(
+            foot > 200,
+            "the premise: the last hit mounted, low enough for a band above it to hold a line: {foot}"
+        );
+    }
+    let before_step = last_trace_seq(tab);
+    let turn_rows = trace_rows_since(tab, before_turn);
+    let tail = turn_rows
+        .iter()
+        .rev()
+        .find(|row| row["event"] == "place")
+        .cloned()
+        .unwrap_or_default();
+    let tail_at = tail["to"].as_i64().or(tail["top"].as_i64());
+    assert!(
+        tail_at.is_some()
+            && !turn_rows
+                .iter()
+                .any(|row| row["event"].as_str().unwrap_or("").starts_with("scroll"))
+            && engine_following(tab),
+        "the premise: the engine placed the tail for the turn, following, and no scroll event has \
+         reported it (the case holds them) ({how:?}): {turn_rows:?}"
+    );
+    harness::search_next(tab, surface);
+    let landed = read();
+    let step_rows = trace_rows_since(tab, before_step);
+    let wrote = step_rows.iter().any(|row| row["event"] == "place");
+    let revealed = step_rows.iter().any(|row| row["event"] == "reveal");
+    let heard = step_rows
+        .iter()
+        .any(|row| row["event"].as_str().unwrap_or("").starts_with("scroll"));
+    assert!(
+        landed["text"] == "needle last"
+            && landed["seen"] == true
+            && landed["gap"].as_i64().is_some_and(|g| g <= 2)
+            && !wrote
+            && !heard
+            && revealed == (how == StepInView::UnderKeyboard),
+        "the premise: the step lands the last hit, in sight at the true end, and writes nothing \
+         ({}), the tail's event still to come: {landed}\n{step_rows:?}",
+        if how == StepInView::UnderKeyboard {
+            "a reveal the end holds still"
+        } else {
+            "no command"
+        }
+    );
+    if how == StepInView::ThenWheel {
+        eval(
+            tab,
+            &format!(
+                "{s}.dispatchEvent(new WheelEvent('wheel', {{ deltaY: 0, bubbles: true }})); 1"
+            ),
+        );
+    }
+    let let_through = eval(tab, "window.__letScrollsThrough()")
+        .as_i64()
+        .unwrap_or(0);
+    assert!(
+        let_through >= 1,
+        "the premise: the tail write's scroll event was held ({let_through}): {turn_rows:?}"
+    );
+    settle();
+    if how == StepInView::UnderKeyboard {
+        eval(tab, "delete visualViewport.height; 1");
+    }
+    // The pin is read in the trace, whose every row carries the engine's flag as it stood: a step that
+    // runs no command records no state in the history (`engine_following`), so the history still
+    // says what the tail's placement left. The event's own row is the pin as the event found it, the
+    // step having dropped it; the last row is the pin after it.
+    let rows = trace_rows_since(tab, before_step);
+    let event = rows
+        .iter()
+        .find(|row| row["event"].as_str().unwrap_or("").starts_with("scroll"))
+        .cloned()
+        .unwrap_or_default();
+    let pin_after = rows.last().map(|row| row["following"] == true);
+    if how == StepInView::ThenWheel {
+        assert!(
+            event["event"] == "scroll"
+                && event["following"] == false
+                && event["user"] == true
+                && event["verdict"] == "follow"
+                && pin_after == Some(true),
+            "the tail's late event after the reader's wheel is theirs, and at the true end takes the \
+             pin the step dropped: {event}\n{rows:?}"
+        );
+        return;
+    }
+    assert!(
+        event["event"] == "scroll:own"
+            && event["following"] == false
+            && event["top"]
+                .as_i64()
+                .zip(tail_at)
+                .is_some_and(|(top, at)| (top - at).abs() <= 1)
+            && pin_after == Some(false),
+        "the tail write's late event, at the tail with no input of the reader's since the step's \
+         stamp, is the engine's own and takes no pin ({how:?}): {event}\n{rows:?}"
+    );
+    let growth = LiveGrowth::start(
+        fx.path.clone(),
+        long_growth_script(),
+        Duration::from_millis(1200),
+    );
+    assert_eq!(
+        growth.finish(Duration::from_secs(40)),
+        12,
+        "the driver appended the whole script"
+    );
+    // > every consumer's poll: the last apply lands.
+    std::thread::sleep(Duration::from_millis(4000));
+    let after = read();
+    assert!(
+        after["text"] == "needle last"
+            && after["seen"] == true
+            && after["gap"].as_i64().unwrap_or(0) > 80,
+        "the hit stays in view, and current, as the session writes on below it, and the view does \
+         not follow the turns ({how:?}): landed {landed}, after {after}\n{}",
+        follow_trace(tab)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_to_a_hit_in_view_stays_through_the_tail_s_late_event() {
+    let _serial = serial();
+    let fx = live_search_fixture("scenario-search-step-unheard-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_search_step_that_writes_nothing_at_a_live_end(
+        &page.tab,
+        &fx,
+        StepInView::Comfortable,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_search_step_to_a_hit_under_the_keyboard_stays_through_the_tail_s_late_event() {
+    let _serial = serial();
+    let fx = live_search_fixture("scenario-search-step-unheard-keyboard-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_search_step_that_writes_nothing_at_a_live_end(
+        &page.tab,
+        &fx,
+        StepInView::UnderKeyboard,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_the_reader_s_wheel_after_a_search_step_owns_the_tail_s_late_event() {
+    let _serial = serial();
+    let fx = live_search_fixture("scenario-search-step-unheard-wheel-classic");
+    let page = open_with(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_search_step_that_writes_nothing_at_a_live_end(&page.tab, &fx, StepInView::ThenWheel);
+}
+
 // ── scenario: a phone's search step judges "on screen" above the keyboard (#s1000) ──────────
 
 /// Twelve turns, then two hits an exchange apart ("needle alpha", then "needle bravo" below a

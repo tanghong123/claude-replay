@@ -288,6 +288,17 @@ forgets the writes. `app_shell_a_link_opened_following_at_the_end_of_a_live_sess
 holds it, the browser's scroll events of the transcript held from the load until the link has landed
 and the order read in the trace; its classic twin is coverage, since
 the classic page opens a link not following and places nothing before it lands it.
+The classic page's search step stamps intent itself (`stepHit`: Enter in the box is no input the
+engine hears), so its stamp forgot the tail's write the same way, and a step that then wrote nothing
+let that write's late event take back the pin the step drops (#s1087). A step writes nothing for a
+hit already in comfortable view, which runs no command, and for one revealed under a phone's
+keyboard at the true end, where `place` holds the view still. The step now reads `unheardWrite()`
+before its stamp and keeps it after the landing (`keepUnheardWrite`).
+`classic_page_a_search_step_to_a_hit_{in_view,under_the_keyboard}_stays_through_the_tail_s_late_event`
+hold it, the document's scroll events held from before a live turn until the step has landed, and
+the pin read in the trace (a step that runs no command records no state in the history).
+`classic_page_the_reader_s_wheel_after_a_search_step_owns_the_tail_s_late_event` holds that the
+reader's input after the step still makes that event theirs.
 `app_shell_a_reader_back_at_the_end_after_a_link_opened_following_follows`,
 `app_shell_the_reader_s_input_after_a_link_opened_following_owns_the_tail_s_late_event` and
 `app_shell_a_scroll_after_a_link_followed_at_the_end_is_the_reader_s` hold what must not change, and

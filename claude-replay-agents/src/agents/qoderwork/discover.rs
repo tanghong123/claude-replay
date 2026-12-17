@@ -166,6 +166,27 @@ pub(crate) const FAMILY_RECORD_KEYS: &[&str] = &[
     // Agents pane might show); (2) the key on a main-session record, on a record other than a
     // sub-agent's first prompt, or on a record that is not `user`.
     "isDelegatedTask",
+    // #s1096 (Qoder CLI 1.1.102-hotfix.6, measured 2026-12-17 on denali over the one compaction of
+    // that box's one Qoder session, keys and value types only): the boolean true on the records the
+    // client writes to rebuild the context right after a compaction. That is the user record
+    // carrying the continuation summary (beside `isCompactSummary` and `isVisibleInTranscriptOnly`)
+    // and the 6 context attachments written again after it (`skill_listing`, `environment`,
+    // `mcp_instructions_delta`, `mcp_lazy_tools_delta`, `agent_listing_delta`, `session_context`),
+    // each a type in Claude's `ATTACHMENT_TYPES_KNOWN` that draws nothing. The same types written
+    // at the session's start and before the compaction carry no such key, and neither does the
+    // restored-files attachment written after them. Unread: client bookkeeping, since the boundary
+    // and `isCompactSummary` already draw the compaction and its summary. Kept to the family's
+    // list, so a Claude Code record carrying it is still news. REVISIT: a false value, or the key
+    // on a record type other than `user` or `attachment`.
+    "isCompactionPrefix",
+    // #s1096 (same compaction): on the `compact_boundary` system record, beside
+    // `isCompactSummary`, `compactMetadata` and `compactUsage`, an array of one UUID-shaped
+    // string: the request id of the summarization call. Unread: the fold already counts that call
+    // once, keyed `compact:<record uuid>` (claude/metrics.rs), and the page shows no request id
+    // for answers either. It is a client-written alternative to that minted id, for #s777 and
+    // #s784 to weigh. REVISIT: more than one id (several summarization calls in one compaction,
+    // which the fold counts as one call), or the key on a record other than `compact_boundary`.
+    "modelRequestIds",
 ];
 
 /// The keys the family writes inside an answer's `message.usage` beyond Claude Code's own (#s882),
