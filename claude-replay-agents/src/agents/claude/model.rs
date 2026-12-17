@@ -16347,6 +16347,93 @@ mod tests {
         );
     }
 
+    /// #s1106: client 2.1.352's `declined-call`, written when the person answers No to a
+    /// permission prompt (the menu's No, or Escape), right before the call's error result, in the
+    /// shape #s1104 measured: `{type, sessionId, call}`, type first, no timestamp or uuid, `call`
+    /// holding `{id, name, fromHost, madeElsewhere, at, input, message, markers}` in that order,
+    /// `input` the call's input nested whole and `message` the error result's own text. It is
+    /// known, and the transcript folds to the same blocks with it as without (the card shows the
+    /// declined call through its error result), while a record type nobody has met beside it is
+    /// still reported. The ids and texts are made up.
+    #[test]
+    fn a_declined_call_record_is_known() {
+        unknown_watch_keys(true);
+        let prompt = r#"{"type":"user","version":"2.1.352","sessionId":"s-s1106","uuid":"u1","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"clear the build"}}"#;
+        let call = r#"{"type":"assistant","version":"2.1.352","sessionId":"s-s1106","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-17T01:00:02.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_s1106","name":"Bash","input":{"command":"rm -r build","description":"Remove the build"}}],"stop_reason":"tool_use"}}"#;
+        let declined = r#"{"type":"declined-call","sessionId":"s-s1106","call":{"id":"toolu_s1106","name":"Bash","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"command":"rm -r build","description":"Remove the build"},"message":"The person declined this call.","markers":[]}}"#;
+        let result = r#"{"type":"user","version":"2.1.352","sessionId":"s-s1106","uuid":"u2","parentUuid":"a1","timestamp":"2026-12-17T01:00:07.010Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1106","content":"The person declined this call.","is_error":true}]}}"#;
+        let future = r#"{"type":"a-record-type-nobody-has-met-s1106","sessionId":"s-s1106"}"#;
+        let shape: Value = serde_json::from_str(declined).unwrap();
+        assert_eq!(
+            shape.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["call", "sessionId", "type"],
+            "the three keys measured"
+        );
+        let keys = [
+            "id",
+            "name",
+            "fromHost",
+            "madeElsewhere",
+            "at",
+            "input",
+            "message",
+            "markers",
+        ];
+        let mut measured: Vec<&str> = keys.to_vec();
+        measured.sort_unstable();
+        assert_eq!(
+            shape["call"].as_object().unwrap().keys().collect::<Vec<_>>(),
+            measured,
+            "the eight call keys measured"
+        );
+        let at: Vec<usize> = keys
+            .iter()
+            .map(|k| declined.find(&format!("\"{k}\":")).unwrap())
+            .collect();
+        assert!(
+            declined.starts_with("{\"type\":\"declined-call\",\"sessionId\":\"")
+                && at.is_sorted()
+                && !declined.contains("\"timestamp\""),
+            "type first, the call's keys in the order measured, no timestamp"
+        );
+        let blocks = parse(&[prompt, call, declined, result].join("\n"));
+        assert_eq!(
+            format!("{blocks:?}"),
+            format!("{:?}", parse(&[prompt, call, result].join("\n"))),
+            "the record draws nothing"
+        );
+        let _ = parse(future);
+        let seen: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s1106"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            seen,
+            vec!["a-record-type-nobody-has-met-s1106".to_string()],
+            "declined-call is known; a type nobody has met is still reported"
+        );
+    }
+
+    /// #s1106: a `declined-call` is never the conversation to the monitor's raw-line reads. Its
+    /// `call.input` nests the declined call's input unescaped, so a tool whose input quotes a
+    /// record (an MCP tool's may; the two measured were Bash, whose input is strings) read, by
+    /// substring, as an answer that ended the turn and as a word between a command and its
+    /// output. Without `client_log_line` passing it by, both answers below are wrong.
+    #[test]
+    fn turn_ended_reads_no_declined_call_as_the_conversation() {
+        let declined = r#"{"type":"declined-call","sessionId":"s","call":{"id":"toolu_d1106","name":"mcp__notes__post","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"quoted":{"type":"assistant","message":{"stop_reason":"end_turn"},"to":{"type":"user","id":"u"}}},"message":"The person declined this call.","markers":[]}}"#;
+        assert!(client_log_line(declined), "{declined}");
+        assert_eq!(turn_ended(declined), None, "{declined}");
+        let command = r#"{"type":"user","sessionId":"s","uuid":"c1","message":{"role":"user","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>"}}"#;
+        let output = r#"{"type":"user","sessionId":"s","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Compacted</local-command-stdout>"}}"#;
+        assert_eq!(
+            turn_aside(&[command, declined, output]),
+            vec![true, false, true],
+            "the client's own command is still answered by its output across a declined call"
+        );
+    }
+
     /// #s1101: a `call-started` line is no line time. Written just before the thinking of the
     /// message that makes its call, and stamped after that call (590 of 1,158 thinking records
     /// measured on maunakea had a later one before them), it became the thinking clock's zero,
