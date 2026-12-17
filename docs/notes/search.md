@@ -262,18 +262,28 @@ place, and the search brought the block drawn anew to its hit, green with the li
 (#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
 alone if one is in sight, else brought to its current hit or its first. A block the reader moved goes
 back to the offset they set. A place they set at the line's end goes to the new line's end, unless
-that end would cut the hit: then the hit wins (`endPlaceLeft`). The iPhone walk of r6
-(`stepshortslow`) showed why. A slow swipe took a block to its line's end held sideways, 2190, the
-hit in sight. Upright the line's end was 2328, which left numbat 316px from the end in a box 260px
-wide: the block at that end cut the hit, 3 of 3, where main kept the offset 2190 and the hit
-whole. The same rule had cut koala in the walk's (d) `dend`. So the place goes to the new line's
-end only where a hit of the block is whole there. Otherwise it goes to the offset nearest that end
-that shows the block's current hit whole (the hit nearest the end where the block holds none
-current): the hit's start at the box's left edge. The place itself stays the reader's at the end,
-so a wider line takes it back to its end. Where the hit sits at the line's end, nothing changes
+that end would cut the current hit they had in sight there: then the hit wins (`endPlaceLeft`). The
+iPhone walk of r6 (`stepshortslow`) showed why. A slow swipe took a block to its line's end held
+sideways, 2190, the hit in sight. Upright the line's end was 2328, which left numbat 316px from the
+end in a box 260px wide: the block at that end cut the hit, 3 of 3, where main kept the offset 2190
+and the hit whole. The same rule had cut koala in the walk's (d) `dend`. So the place goes to the
+new line's end unless the block's current hit was whole at the reader's place and is not whole at
+the new end. The place was the old line's end, so the hit was whole there when it starts at or
+after the place's offset. Then the block goes to the offset nearest the new end that shows the
+current hit whole: the hit's start at the box's left edge
 (`a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block`,
 `…_that_draws_its_block_anew`, red on the rule before with the block at the new end and the hit
-cut). Each
+cut). It is the current hit that decides, not any hit of the block: a second hit whole at the new
+end left the current one cut (#s1083 review of r7,
+`a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_where_another_hit_fits_the_end`).
+Only a block that holds no current hit keeps the end where any of its hits is whole there, and is
+otherwise decided by the hit nearest the end. A reader who swiped past the hit to read the line's
+end, the hit out of sight there, goes to the new end
+(`a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end`, red where the rule
+of r7 pulled the block back to the hit). The place itself stays the reader's at the end, so a
+wider box takes it back to its line's end. Where the hit is whole at the new end, nothing changes
+(`a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block`,
+`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`). Each
 block the search looks at is watched by a `ResizeObserver` from its first look, and each remembers
 the width it was placed at; when the observer reads a different width, `placeAfterWidth` places it
 again, after layout and before the frame is painted. A block drawn anew is placed at its first look,
@@ -287,7 +297,7 @@ the browser's. Only a scroll that follows the reader's own input on that block (
 and lands at the line's end, where their place lay past it, sets a place at the line's end
 (`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`). Its
 hit stays whole at the longer line's end, so it goes there. Where the longer line's end would cut
-the hit, the hit wins, as above.
+a current hit the reader had in sight at the end, the hit wins, as above.
 On the iPhone, WebKit scrolled a block twice as the phone turned sideways: to the narrower line's
 end, then 8px short of it. That second scroll was taken for the reader's place, and the block drawn
 anew when the phone turned back was put there, its hit cut at the box's edge. Chrome makes one of
