@@ -3040,6 +3040,8 @@ const sidewaysMoved = new Set();
 const markBlock = new WeakMap(); // mark → the block that scrolls it sideways
 const readerPlaces = new Map(); // what a block holds → { left: where the reader put it, end: whether that was the line's end, searched: where the search left it, from }
 let sidewaysKey = "";
+const sidewaysRead = new WeakMap(); // block → { left, reader }: the offset its last scroll read, and whether that scroll was the reader's
+const sidewaysBand = new WeakMap(); // block → the edge its rubber band went past (0 or the line's end)
 const blockHolds = new WeakMap();
 /** What `block` holds, as `readerPlaces` knows it across the elements a unit is drawn into: its
  *  tag, its text's length and its first and last 96 characters, read once per element. Two blocks
@@ -3207,8 +3209,6 @@ function unwatchSideways(all) {
 // iPhone went from 2175 to 2184 past a line's end at 2183); it is read as that edge. After a scroll
 // of the page's or the browser's (a step that stopped 3px short of the end, a first look), the first
 // offset past the edge is the band: the reader's swipe from there went straight into it.
-const sidewaysRead = new WeakMap(); // block → { left, reader }: the offset its last scroll read, and whether that scroll was the reader's
-const sidewaysBand = new WeakMap(); // block → the edge its rubber band went past (0 or the line's end)
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
@@ -3294,6 +3294,9 @@ function revealHitsSideways() {
   }
   for (const { block, from, by, to, searched, width } of moves) {
     watchSideways(block);
+    // What its scrolls read before, and a band they went into, belong to no stroke of this query's.
+    sidewaysRead.delete(block);
+    sidewaysBand.delete(block);
     if (to != null || by != null) endReaderInput(block);
     if (to != null) {
       if (Math.abs(block.scrollLeft - to) >= 1) block.scrollLeft = to;
