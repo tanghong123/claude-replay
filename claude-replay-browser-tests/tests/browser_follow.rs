@@ -39236,6 +39236,29 @@ fn sideways_world_tail(
     std::sync::Arc<headless_chrome::Tab>,
     std::path::PathBuf,
 ) {
+    let line = if tail > 0 {
+        format!("status=quokka after 3 attempts {}", "y".repeat(tail - 1))
+    } else {
+        "status=quokka after 3 attempts".to_string()
+    };
+    sideways_world_line(port, case, phone, answered, after, &line)
+}
+
+/// [`sideways_world_tail`], with `line` as the end of `quokka`'s line in place of its status and
+/// tail (#s1083 review of r7: a second hit on the line).
+fn sideways_world_line(
+    port: u16,
+    case: &str,
+    phone: bool,
+    answered: bool,
+    after: usize,
+    line: &str,
+) -> (
+    harness::Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    std::path::PathBuf,
+) {
     const SID: &str = "aaaa1111-0000-4000-8000-00000000s1056";
     let base = harness::base(case);
     let stores = harness::Stores::new(&base);
@@ -39245,8 +39268,7 @@ fn sideways_world_tail(
     let log: String = (0..6)
         .map(|i| {
             let tail = match i {
-                3 if tail > 0 => format!("status=quokka after 3 attempts {}", "y".repeat(tail - 1)),
-                3 => "status=quokka after 3 attempts".to_string(),
+                3 => line.to_string(),
                 1 => "status=ok after a dingo retry".to_string(),
                 0 => "status=ok koala".to_string(),
                 _ => "status=ok".to_string(),
@@ -41802,8 +41824,8 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
 }
 
 /// #s1083 walk of r6 (`stepshortslow`): a place the reader set at the line's end goes to the new
-/// line's end only where the search's current hit is whole there; otherwise to the offset nearest
-/// that end that shows the hit whole. Held sideways, the search for `quokka` brings the output to its
+/// line's end unless the search's current hit, whole at the reader's place, is not whole there;
+/// then to the offset nearest that end that shows the hit whole. Held sideways, the search for `quokka` brings the output to its
 /// hit, 16px short of its line's end; the reader pans it back 40px and then drags it to the end, the
 /// hit in sight. Upright the line's end lies more than a box's width past the hit's start, so the
 /// new end cuts the hit: on the iPhone, numbat at 125-168 in a box at 93-353 where the old rule kept
@@ -41811,8 +41833,9 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
 /// hit wins: upright the output sits with the hit's start at the box's left edge, whole. Turned
 /// sideways again, the place is still the reader's at the line's end, which shows the hit. `kept`:
 /// the output 300px down, where the turns keep its element (`placeAfterWidth` places it); else 40px
-/// down, where the turn upright draws it anew (the first look places it).
-fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool) {
+/// down, where the turn upright draws it anew (the first look places it). `hits`: how many hits the
+/// output holds, the current one its first.
+fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool, hits: i64) {
     open_every_fold(tab);
     harness::eval(tab, SIDEWAYS_RECORDER);
     turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
@@ -41830,6 +41853,16 @@ fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool) {
     );
     put_output_at(tab, if kept { 300 } else { 40 });
     let searched = sideways_snapshot(tab);
+    let marked = harness::eval(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, all = p.querySelectorAll('mark.search-mark'); return all.length && p.querySelector('mark.search-mark.current') === all[0] ? all.length : -all.length; }})()"),
+    )
+    .as_i64()
+    .unwrap_or(0);
+    assert_eq!(
+        marked, hits,
+        "the output holds {hits} hits, the current one its first: {searched}"
+    );
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
     let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
     let end = n(&searched, "end");
@@ -41900,7 +41933,7 @@ fn a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_tu
         8,
         STEP_SHORT_TAIL,
     );
-    sideways_end_place_cuts_the_hit(&tab, true);
+    sideways_end_place_cuts_the_hit(&tab, true, 1);
 }
 
 #[test]
@@ -41916,7 +41949,109 @@ fn a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_tu
         8,
         STEP_SHORT_TAIL,
     );
-    sideways_end_place_cuts_the_hit(&tab, false);
+    sideways_end_place_cuts_the_hit(&tab, false, 1);
+}
+
+/// #s1083 review of r7: the hit that decides is the current one, not any hit of the block. The line
+/// holds a second `quokka` about 210px past the current one, so both are in sight at the line's end
+/// held sideways, and upright the second is whole at the new line's end while the current one is
+/// cut there. Taking any whole hit for enough, the turn put the output at that end, the current hit
+/// out of the box.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_where_another_hit_fits_the_end(
+) {
+    let _serial = serial();
+    let line = format!(
+        "status=quokka after 3 attempts {} quokka {}",
+        "y".repeat(5),
+        "y".repeat(14)
+    );
+    let (_m, _b, tab, _) =
+        sideways_world_line(3505, "sideways-end-place-two-hits", true, true, 8, &line);
+    sideways_end_place_cuts_the_hit(&tab, true, 2);
+}
+
+/// #s1083 review of r7, the coordinator's decision: a place at the line's end yields to the hit only
+/// where the reader had the hit in sight at that place. Held sideways, the search for `quokka`
+/// brings the output to its hit, far from its line's end; the reader drags past it to the end, to
+/// read the line's last characters, the hit out of sight there. Upright the block goes to the new
+/// line's end, as the reader left it, not back to the hit (the rule of r7 pulled it back). Turned
+/// sideways again, it is at the line's end again. The output's group is 300px down, so the turns keep
+/// its element.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3506, "sideways-end-place-past-hit", true, true, 8, 60);
+    open_every_fold(&tab);
+    harness::eval(&tab, SIDEWAYS_RECORDER);
+    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(&tab, "quokka");
+    harness::until(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(&tab, 300);
+    let searched = sideways_snapshot(&tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    let end = n(&searched, "end");
+    harness::eval(&tab, "window.__sw.phase = 'the drag past the hit'; 1");
+    reader_scrolls_output(&tab, end - 100);
+    reader_scrolls_output(&tab, end);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let dragged = sideways_snapshot(&tab);
+    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(&tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(&tab);
+    let record = format!(
+        "searched {searched}\ndragged {dragged}\nupright {up}\nsideways again {back}\nevents {log}"
+    );
+    eprintln!("#s1083 a place at the line's end past its hit:\n{record}");
+
+    // The premise: the search brought the output to its hit, short of the line's end; the reader
+    // dragged it to the end, the hit out of sight to the left; upright the hit is not whole at the
+    // new line's end either; the turns keep the element.
+    let hit = n(&searched, "left") + at(&searched, "mark", 0) - at(&searched, "box", 0);
+    assert!(
+        searched["whole"] == true && end - n(&searched, "left") > 60,
+        "the search brought the output to its hit, far short of its line's end:\n{record}"
+    );
+    assert!(
+        n(&dragged, "left") == end && dragged["whole"] == false && hit < end,
+        "the reader dragged the output to its line's end, past the hit ({hit}px along its line), \
+         out of sight there:\n{record}"
+    );
+    assert!(
+        hit < n(&up, "end"),
+        "upright the hit is not whole at the new line's end:\n{record}"
+    );
+    let node = |s: &serde_json::Value| n(s, "node");
+    assert!(
+        node(&dragged) > 0 && node(&up) == node(&dragged) && node(&back) == node(&dragged),
+        "the output's element is the same object through both turns:\n{record}"
+    );
+    assert_eq!(
+        up["left"], up["end"],
+        "turned upright, a place the reader set at the line's end past the hit is at the new line's \
+         end, not back at the hit:\n{record}"
+    );
+    assert_eq!(
+        back["left"], back["end"],
+        "turned sideways again, the output is at the line's end:\n{record}"
+    );
 }
 
 /// #s1059: an agent the monitor reads and finds no session for has no group in the
