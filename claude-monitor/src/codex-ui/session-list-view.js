@@ -240,6 +240,67 @@ expandBtn.setAttribute("aria-label", "Expand every group");
 // What `renderTree` last wrote into the list, so an unchanged refresh leaves the rows in place (#s72),
 // into the rail's marks (#s482) and into an agent's flyout from them (#s493).
 let treeWritten = null, railWritten = null, flyoutWritten = null;
+// #s1105: nor is the list drawn under a finger, the session view's rule for its outline panes and its
+// transcript (#s753, #s758). iOS WebKit withholds a tap's click when what is shown changes just after
+// the tap: on an iPad (iOS 27.2, de-replay's walk), 2 of 247 taps on the outline's overlay rows got no
+// click, and in exactly those 2 the index's refresh rewrote the tree 41 and 49ms after touchstart,
+// before touchend; none of the 245 that clicked had a write there. So from a touch's press until its
+// click, or 400ms after the last finger lifts or is cancelled without one (5 s for a press that never
+// lifts, as far as the page hears), the list only notes that it is wanted. It is drawn just after the
+// click's handlers, which act on the rows the reader tapped and may draw it themselves; and a run of
+// presses holds it no longer than `FINGER_HOLD_MAX` from the first draw held, on a timer of its own,
+// after which the rest of that run draws as it comes. A mouse or a pen is never held. The list's own
+// listeners, not the view's: a host may mount the list without the view.
+const FINGER_HOLD_MAX = 2000;
+let fingerHeld = false, fingerTouches = null, fingerRelease = 0, treeWanted = false, heldCap = 0, heldOver = false, heldApply = 0;
+const treeHeld = () => fingerHeld && !heldOver;
+function dropFingerHold() {
+  clearTimeout(heldCap); clearTimeout(heldApply);
+  heldCap = 0; heldApply = 0; heldOver = false; treeWanted = false;
+}
+/** The run of presses has held its first draw `FINGER_HOLD_MAX`: it is drawn now. */
+function fingerOverdue() {
+  heldCap = 0; heldOver = true;
+  if (treeWanted) { treeWanted = false; renderTree(); }
+}
+/** What waited under the finger, once the press that held it is over (a timer: after the click's
+ *  handlers). A new press since goes on with the run's hold, unless that run reached its cap. */
+function drawWaited() {
+  heldApply = 0;
+  if (fingerHeld) { if (heldOver) dropFingerHold(); return; }
+  const wanted = treeWanted;
+  dropFingerHold();
+  if (wanted) renderTree();
+}
+function letFingerGo() {
+  clearTimeout(fingerRelease);
+  fingerHeld = false;
+  fingerTouches?.clear();
+  if (treeWanted || heldCap || heldOver) { clearTimeout(heldApply); heldApply = setTimeout(drawWaited, 0); }
+}
+addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch") return;
+  // A primary touch has no other down with it, so a finger whose lift went unheard is let go here.
+  if (event.isPrimary) fingerTouches?.clear();
+  (fingerTouches ||= new Set()).add(event.pointerId);
+  clearTimeout(fingerRelease);
+  fingerHeld = true;
+  fingerRelease = setTimeout(letFingerGo, 5000);
+}, { capture: true, signal });
+const liftFinger = event => {
+  if (event.pointerType !== "touch" || !fingerHeld) return;
+  // One finger of two lifting leaves the other's press held.
+  fingerTouches?.delete(event.pointerId);
+  if (fingerTouches?.size) return;
+  clearTimeout(fingerRelease);
+  fingerRelease = setTimeout(letFingerGo, 400);
+};
+addEventListener("pointerup", liftFinger, { capture: true, signal });
+addEventListener("pointercancel", liftFinger, { capture: true, signal });
+// The click ends the hold as it is dispatched, so the handlers of this click draw the list if they
+// ask; what waited is drawn after them. No apostrophe in here: the contract reads the call of each
+// listener by its quotes.
+addEventListener("click", () => { if (fingerHeld) letFingerGo(); }, { capture: true, signal });
 // Where the focus in the tree came from (stage 4): the input just before it, a press in the tree (the
 // mouse's, which focuses a row as it goes down, or a finger's, whose focus comes as it lifts) or a key
 // anywhere (Tab, a step). A modifier alone does not count: it starts a chord (Cmd-Tab's Meta reaches
@@ -776,6 +837,9 @@ function renderTree() {
   // A host that unmounts the list from inside one of its own callbacks (`onIndex`, `onOpen`) is back
   // in the list's code when it returns, which would draw, tell the host and ask the monitor again.
   if (unmounted) return;
+  // #s1105: under a finger it is only wanted, and drawn once the press is over or its hold is capped.
+  if (treeHeld()) { treeWanted = true; if (!heldCap) heldCap = setTimeout(fingerOverdue, FINGER_HOLD_MAX); return; }
+  treeWanted = false;
   // #s1018: a wait that begins while its session is open is seen there: the read mark follows it,
   // so its heads stay dark when the reader moves on. Written only when it moves.
   const open = selectedRow();
