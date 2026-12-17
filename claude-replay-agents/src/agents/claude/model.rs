@@ -1327,7 +1327,15 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // transcripts, never in a sub-agent's: Bash 1,093, Edit 193, Write 126, TaskStop 2, none for
     // Read, Grep, Glob, Agent, SendMessage, ToolSearch or WebSearch. On hong-devserver a headless
     // run wrote it for the 12 Bash calls that ran and not the 4 the permission layer refused: it
-    // is written once the permission gate passes. It lands BEFORE the assistant records of the
+    // is written once the permission gate passes. #s1104 measured it with a person answering
+    // the prompt (2.1.352, interactive, maunakea, 2026-12-17): two Bash Yes, two Bash No (the
+    // menu's No, then Escape), one Write Yes, each the only call of its message. With the prompt
+    // up there was no call-started on disk; it was written at the answer (its timestamp within
+    // about 20 ms of the key, 5 to 11 s after the prompt showed), its result 15 to 145 ms after
+    // it. A No wrote none: a `declined-call` record and an error result instead. A Bash call's
+    // assistant record was on disk while the prompt was up, so it preceded the call-started; the
+    // one Write's was written only after the answer, after the call-started, as below. Across the
+    // stores it lands BEFORE the assistant records of the
     // message that makes the call (1,395 of 1,414; the thinking and text before the call in
     // between), its timestamp after that record's (p50 57 ms, max 5.9 s); every one measured had
     // its result later in the file. Nothing drawn: the call is its own card. Its raw readers:
@@ -1346,7 +1354,9 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // running only until a turn end follows it (the in-flight scan closes it) or it has sat quiet
     // for the stall window with no child (the state reads as the stall rule does), and the scan
     // drops it once 256 KiB of tail pass it by; measure how often that happens if a session is
-    // ever seen stalled on one; (4) one in a sub-agent's transcript.
+    // ever seen stalled on one; (4) one in a sub-agent's transcript; (5) with a person answering
+    // (#s1104), still unmeasured: an Edit or a TaskStop, and a message with two calls, one started
+    // and the next one's prompt up.
     "call-started",
     "continued-in",
     "cost-state",

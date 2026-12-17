@@ -93,7 +93,18 @@ id (the `tool_use` block's `id`, the result's `tool_use_id`), `name` its tool, `
 `promptUuid` the user record that opened the turn. Measured on maunakea on 2026-12-17: 1,414
 records in 5 transcripts, none in a sub-agent's, for Bash, Edit, Write and TaskStop only; on
 hong-devserver a headless run wrote one for each Bash call that ran and none for the four the
-permission layer refused, so it is written past the permission gate. It lands BEFORE the
+permission layer refused, so it is written past the permission gate. **With a person answering
+the prompt** (#s1104: client 2.1.352, interactive, maunakea, 2026-12-17; two Bash calls answered
+Yes, two answered No, one by the menu's No and one by Escape, and one Write answered Yes, each the
+only call of its message) no call-started was on disk while the prompt was up. It was written at
+the answer, its timestamp within about 20 ms of the key and 5 to 11 s after the prompt showed, and
+the result followed it by 15 to 145 ms. A No wrote none: the client wrote `declined-call`
+(`{type, sessionId, call}`, no timestamp, its `call` nesting the call's input; not yet in
+`RECORD_TYPES_KNOWN`) and then an error result. A Bash call's assistant record was already on disk
+while the prompt was up, so in that case the call-started came after it; the one Write's assistant
+record was written only once the prompt was answered, after the call-started. An Edit or a
+TaskStop, and a message with two calls, are unmeasured with a person answering. Across the
+stores it lands BEFORE the
 assistant records of the message that makes the call (1,395 of 1,414), with a timestamp after
 the call record's (p50 57 ms, max 5.9 s), and every one measured had its result later in the
 file (a call that never gets one, a session killed mid-call, is unmeasured). It is in

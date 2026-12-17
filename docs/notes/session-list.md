@@ -49,7 +49,19 @@ inference that a quiet call with no child waits on a permission never fires for 
 TaskStop runs inside the client's own process); a real prompt still reads from the client's own
 word (#s76), and a dead process with one exited mid-work, as with any call
 (`a_started_call_reads_as_that_tool_running` in `state.rs`, `a_started_call_is_inflight_until_its_result`
-and `a_started_call_is_never_read_as_a_permission_wait`). **What bounds a started call that never
+and `a_started_call_is_never_read_as_a_permission_wait`). That rests on the record never being on
+disk while a prompt is up, which #s1104 measured with a person answering (client 2.1.352,
+interactive, 2026-12-17: Bash answered Yes twice and No twice, Write answered Yes once, each the
+only call of its message). The call-started was written at the answer, within about 20 ms of the
+key, and a No wrote none. So in those cases a session waiting on a person never read busy from
+one; an Edit, a TaskStop and a message with two calls are unmeasured. Throughout each prompt the
+client's status file read `waiting`, `permission prompt`, and it read `busy` again from the
+answer. One thing 2.1.352 does differently from what #s76 measured on 2.1.296: a Bash call's
+assistant record was already on disk while its prompt was up (the one Write's was not), so the tail
+ends on a call with no result and no call-started. Rule 2b, the client's own word, comes before
+rules 3 to 5 in `derive_state`, so it answers first; `a_started_call_is_never_read_as_a_permission_wait`
+holds that for a pending Bash with no call-started beside a started call. The live monitor itself
+was not read during the probe. **What bounds a started call that never
 gets its result** (the review of #s1101: the process killed and resumed into the same file, a call
 retried under a new id; every one measured had its result). Two things, besides the 256 KiB window
 the scan reads. A turn END after it ends it in the scan: an answer whose own `stop_reason` is
