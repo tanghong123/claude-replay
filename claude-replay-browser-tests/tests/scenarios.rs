@@ -1980,7 +1980,12 @@ fn classic_page_a_fling_whose_momentum_reaches_the_end_follows() {
     let _serial = serial();
     let fx = fixture("scenario-fling-end-classic", 20);
     let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
-    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx, false);
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+        false,
+    );
 }
 
 #[test]
