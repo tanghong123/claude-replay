@@ -3257,6 +3257,8 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.ok(viewSrc.includes("const mark = marks.length && !inSight ? marks.find(m => m.classList.contains(\"current\")) || marks[0] : null;"), "#s1083: after a change of width the search's block is brought to a hit unless one is in sight");
   assert.match(viewSrc, /const sidewaysWatch = new ResizeObserver\(entries => \{[^]*?placeAfterWidth\(blocks\);\n\}\);/, "#s1083: each block the search looked at is watched for its own width, so a kept block is placed again too");
   assert.match(viewSrc, /for \(const \{ block, from, by, to, searched, width \} of moves\) \{\n\s+watchSideways\(block\);/, "#s1083: a block is watched from its first look");
+  assert.ok(viewSrc.includes('for (const kind of ["touchstart", "touchend", "touchcancel"]) addEventListener(kind, noteReaderInput, { capture: true, passive: true, signal });'), "#s1083 walk: a finger's landing and its lift open the reader's window on the block, so WebKit's glide after a still finger lifts, and a stroke whose touchmoves never reach the page, are the reader's own");
+  assert.ok(viewSrc.includes("    watchSideways(block);\n    if (to != null || by != null) endReaderInput(block);"), "#s1083 walk: the page's write to a block at its first look ends the reader's input on it, so a tap's window does not take the write for theirs");
   console.log("#111 search haystack cases passed");
 }
 

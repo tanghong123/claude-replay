@@ -3053,22 +3053,27 @@ function holdsOf(block) {
   }
   return holds;
 }
-// #s1083: a scroll is the reader's only when it follows their own input on the block: a finger's
-// move, a wheel or a mouse's press on it, or a sideways key, the first scroll within
-// `READER_SCROLL_GAP` of it and each next one within that of the one before, so a glide after the
-// finger lifts stays theirs. A turn of the phone ends it. On the iPhone, WebKit scrolled a block
-// twice as the phone turned sideways, the second time 8px short of the line's end, and that scroll
-// was taken for a place the reader set: the block drawn anew when the phone turned back was put
-// there, its hit cut. The page's own writes (the search's, the put-back of a block drawn anew) and
-// the browser's (a widening's lowering, a turn's settle) are no input of the reader's; a step's
-// sideways move is a place of theirs (`stepPlace`), as the reader asked for it.
+// #s1083: a scroll is the reader's only when it follows their own input on the block: a finger
+// landing on it, moving or lifting, a wheel or a mouse's press on it, or a sideways key, the first
+// scroll within `READER_SCROLL_GAP` of it and each next one within that of the one before, so a
+// glide stays theirs. The lift opens the window again: on the iPhone a finger held still 400ms
+// before it lifted, and WebKit's glide began 33ms after the lift, past the window the last move
+// had opened; and the landing opens it, since WebKit scrolled one stroke to the line's end with no
+// touchmove, touchend or touchcancel reaching the page. A turn of the phone ends it. On the
+// iPhone, WebKit scrolled a block twice as the phone turned sideways, the second time 8px short of
+// the line's end, and that scroll was taken for a place the reader set: the block drawn anew when
+// the phone turned back was put there, its hit cut. The page's own writes (the search's, the
+// put-back of a block drawn anew) and the browser's (a widening's lowering, a turn's settle) are no
+// input of the reader's, and each write of the page's ends the reader's input on its block, so a
+// tap's window does not take it for theirs; a step's sideways move is a place of theirs
+// (`stepPlace`), as the reader asked for it.
 const READER_SCROLL_GAP = 400;
 const SIDEWAYS_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 let readerInput = null; // { at, target, key: whether a key, which names no block } the reader's last
 let readerHeld = null; // what a mouse or pen pressed in the transcript until it lets go: a scrollbar's drag
 let readerScrolledAt = new WeakMap(); // block → when the reader last scrolled it
-/** Called by `readerMoves` for the reader's input, and for a pointer's press and lift, reading no
- *  layout. */
+/** Called by `readerMoves` for the reader's input, for a finger's landing and lift, and for a
+ *  pointer's press and lift, reading no layout. */
 function noteReaderInput(event) {
   const type = event.type, target = event.target;
   if (type === "pointerup" || type === "pointercancel") { readerHeld = null; return; }
@@ -3096,6 +3101,8 @@ addEventListener("resize", () => {
   readerInput = null; readerHeld = null; readerScrolledAt = new WeakMap();
 }, { signal });
 for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, noteReaderInput, { capture: true, passive: true, signal });
+// A finger's landing and lift (a touch's target is where it landed, so a lift names its block too).
+for (const kind of ["touchstart", "touchend", "touchcancel"]) addEventListener(kind, noteReaderInput, { capture: true, passive: true, signal });
 /** A change of `block`'s own width ends the reader's input on it too: its box can change width
  *  before the window's `resize` arrives, and the browser's lowering of its offset with it. */
 function endReaderInput(block) {
@@ -3257,6 +3264,7 @@ function revealHitsSideways() {
   }
   for (const { block, from, by, to, searched, width } of moves) {
     watchSideways(block);
+    if (to != null || by != null) endReaderInput(block);
     if (to != null) {
       if (Math.abs(block.scrollLeft - to) >= 1) block.scrollLeft = to;
       sidewaysMoved.add(block);
