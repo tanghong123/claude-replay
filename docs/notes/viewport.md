@@ -261,6 +261,10 @@ glide's frames still count; over the walk's pass no moving row sat below the upd
 transcript right after its read, the transaction's own correction for the clamp (the top pad,
 while the glide lasts) moves the end again, and the clamp's event lands between the event before
 and the read. Red on 5f40d687: the event read `glide` true and verdict `follow`.
+One order is still taken as a glide: a clamp that comes before any transaction has read the offset
+since the event before (a phone turned mid-glide, whose relayout clamps first) has no read to be
+measured against, so its move down from the event before counts. No case drives it, and the iPhone
+walk of 432e5754 (a turn landing mid-glide, upright and sideways) saw no false pin from it.
 `…_a_fling_read_a_frame_ahead_reaches_the_end_and_follows` (both pages) runs the momentum in iOS's
 order (`install_fling`'s `lead`): each step's offset is set with no event as soon as the step before
 has sent its own, and Chrome's own scroll events are kept from the page while it lasts. It reads the
