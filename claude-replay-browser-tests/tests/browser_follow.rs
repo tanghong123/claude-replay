@@ -40996,7 +40996,8 @@ fn a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_
 /// its line's end; held sideways, that is past the shorter line's end, and the block sits at the
 /// end. The reader then drags it to the end, a scroll that arrives at the end (here one away and
 /// back within a frame, the one scroll event at the end; Chrome sends none for a drag that stays at
-/// the end, and whether the iPhone's bounce at the end sends one is unmeasured). Read as the
+/// the end; the iPhone's rubber band at the end reads offsets past it, which set no place, as
+/// `a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` holds). Read as the
 /// browser lowering a place past the end, it left the place at its old offset, not at the end, so
 /// the turn upright put the block short of the new line's end, the line's last characters out of
 /// sight. The output's group is 300px down, so the turns keep its
@@ -41113,7 +41114,7 @@ const STROKE_LIFT: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect
 /// is dispatched on it for each, which is all the page's scroll listener reads (the offset, the
 /// line's width and the box's, which the rubber band leaves as they are). The shadow is taken away
 /// before the last scroll, a real write to the line's end.
-const STROKE_NO_MOVES: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, s = window.__stroke = { done: false, lift: null, scrolls: [] }, fake = p.scrollLeft; p.addEventListener('scroll', function(){ s.scrolls.push([Math.round(performance.now()), Math.round(p.scrollLeft)]); }); Object.defineProperty(p, 'scrollLeft', { configurable: true, get: function(){ return fake; } }); var emit = function(v){ fake = v; p.dispatchEvent(new Event('scroll')); }; var t = new Touch({ identifier: 12, target: p, clientX: x, clientY: y }); p.dispatchEvent(new TouchEvent('touchstart', { touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true })); var out = []; for (var v = end - 295; v <= end + 60; v += 10) out.push(v); var back = []; for (var w = end + 56; w > end; w -= 5) back.push(w); var play = function(list, i, then){ emit(list[i]); if (i + 1 < list.length) setTimeout(function(){ play(list, i + 1, then); }, 16); else then(); }; setTimeout(function(){ play(out, 0, function(){ setTimeout(function(){ play(back, 0, function(){ setTimeout(function(){ delete p.scrollLeft; p.scrollLeft = end; setTimeout(function(){ s.done = true; }, 150); }, 16); }); }, 420); }); }, 54); return 1; })()";
+const STROKE_NO_MOVES: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, s = window.__stroke = { done: false, lift: null, scrolls: [] }, fake = p.scrollLeft; p.addEventListener('scroll', function(){ s.scrolls.push([Math.round(performance.now()), Math.round(p.scrollLeft)]); }); Object.defineProperty(p, 'scrollLeft', { configurable: true, get: function(){ return fake; } }); var emit = function(v){ fake = v; p.dispatchEvent(new Event('scroll')); }; var t = new Touch({ identifier: 12, target: p, clientX: x, clientY: y }); p.dispatchEvent(new TouchEvent('touchstart', { touches: [t], targetTouches: [t], changedTouches: [t], bubbles: true })); var out = []; for (var v = end - 295; v <= end + 60; v += 10) { out.push(v); if (v <= end) s.inside = v; } var back = []; for (var w = end + 56; w > end; w -= 5) back.push(w); var play = function(list, i, then){ emit(list[i]); if (i + 1 < list.length) setTimeout(function(){ play(list, i + 1, then); }, 16); else then(); }; setTimeout(function(){ play(out, 0, function(){ setTimeout(function(){ play(back, 0, function(){ setTimeout(function(){ delete p.scrollLeft; p.scrollLeft = end; setTimeout(function(){ s.done = true; }, 150); }, 16); }); }, 420); }); }, 54); return 1; })()";
 
 /// #s1083 walk: the reader's last stroke carries the output to its line's end, where the search
 /// left it at its hit, but the scrolls that bring it there come in a way the page did not hear as
@@ -41124,10 +41125,18 @@ const STROKE_NO_MOVES: &str = "(function(){ var p = OUT, r = p.getBoundingClient
 /// was 2321) and wrote it back at each turn, the hit cut upright in 11 of 12 runs; and for the stroke
 /// with no touchmove, the place before it (1986). The case proves the place the page would have kept
 /// cuts the hit upright, so a stale place shows; then turns the phone sideways and back and asks for
-/// the hit whole.
-fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke) {
+/// the hit whole. `start_sideways`: all of it held sideways, then the phone turned upright and
+/// sideways again, as the walk's sideways start did; there the stroke's last offset inside the line
+/// is 5 short of the end and the next is past it (the walk read 2175, then 2184 past an end at 2183),
+/// and that place written back upright cuts the hit too, so the case holds the rule that the first
+/// offset past the end is the reader reaching it, not the band. The element is not asserted kept
+/// there: the walk drew it anew at both turns, and either way the place decides.
+fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke, start_sideways: bool) {
     open_every_fold(tab);
     harness::eval(tab, SIDEWAYS_RECORDER);
+    if start_sideways {
+        turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    }
     type_search(tab, "quokka");
     harness::until(
         tab,
@@ -41180,31 +41189,49 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke) {
             .unwrap_or("{}"),
     )
     .unwrap_or_default();
-    let side = turn_phone(tab, "sideways", TURNED_SIDEWAYS);
-    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let (mid, last) = if start_sideways {
+        (
+            turn_phone(tab, "upright", TURNED_UPRIGHT),
+            turn_phone(tab, "sideways again", TURNED_SIDEWAYS),
+        )
+    } else {
+        (
+            turn_phone(tab, "sideways", TURNED_SIDEWAYS),
+            turn_phone(tab, "upright", TURNED_UPRIGHT),
+        )
+    };
     let log = sideways_log(tab);
     let record = format!(
-        "searched {first}\nlanded {landed}\nstroke {played}\nsideways {side}\nupright {up}\nevents {log}"
+        "searched {first}\nlanded {landed}\nstroke {played}\nfirst turn {mid}\nsecond turn {last}\nevents {log}"
     );
-    eprintln!("#s1083 the last stroke on the output, {stroke:?}:\n{record}");
+    eprintln!(
+        "#s1083 the last stroke on the output, {stroke:?}, sideways from the start {start_sideways}:\n{record}"
+    );
 
     // The premise: the stroke landed the output at its line's end, the hit whole; a block put back
-    // where the page would have kept it (the finger's stop, or the place before a stroke it did not
-    // hear) cuts the hit at this width; the turns keep the element.
+    // upright where the page would have kept it (the finger's stop, the place before a stroke it did
+    // not hear, or the stroke's last offset inside the line) cuts the hit; the turns keep the element
+    // where the case starts upright.
     assert!(
         (n(&landed, "left") - n(&landed, "end")).abs() <= 1 && landed["whole"] == true,
         "the stroke landed the output at its line's end, the hit whole:\n{record}"
     );
     let stale = match stroke {
-        LateStroke::Lift => played["stop"].as_i64().unwrap_or(-1),
-        LateStroke::NoMoves => set,
+        LateStroke::Lift => vec![played["stop"].as_i64().unwrap_or(-1)],
+        LateStroke::NoMoves if start_sideways => {
+            vec![set, played["inside"].as_i64().unwrap_or(-1)]
+        }
+        LateStroke::NoMoves => vec![set],
     };
-    let hit_right = n(&landed, "left") + at(&landed, "mark", 1) - at(&landed, "box", 0);
-    assert!(
-        hit_right - stale > n(&landed, "cw"),
-        "at the place the stroke left behind ({stale}), the hit's right edge ({hit_right}px along its \
-         line) lies past the box:\n{record}"
-    );
+    let upright = if start_sideways { &mid } else { &landed };
+    let hit_right = n(upright, "left") + at(upright, "mark", 1) - at(upright, "box", 0);
+    for stale in stale {
+        assert!(
+            stale > 0 && hit_right - stale > n(upright, "cw"),
+            "upright at the place the stroke left behind ({stale}), the hit's right edge ({hit_right}px \
+             along its line) lies past the box:\n{record}"
+        );
+    }
     if stroke == LateStroke::Lift {
         // The lift's glide came after the finger had been still longer than the reader's window.
         let lift = played["lift"].as_i64().unwrap_or(-1);
@@ -41218,18 +41245,20 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke) {
         );
     }
     let node = |s: &serde_json::Value| n(s, "node");
-    assert!(
-        node(&first) > 0 && node(&first) == node(&side) && node(&side) == node(&up),
-        "the output's element is the same object through both turns:\n{record}"
+    if !start_sideways {
+        assert!(
+            node(&first) > 0 && node(&first) == node(&mid) && node(&mid) == node(&last),
+            "the output's element is the same object through both turns:\n{record}"
+        );
+    }
+    assert_eq!(
+        mid["whole"], true,
+        "after the first turn, the output shows its hit whole:\n{record}"
     );
     assert_eq!(
-        side["whole"], true,
-        "held sideways, the output shows its hit whole:\n{record}"
-    );
-    assert_eq!(
-        up["whole"], true,
-        "turned sideways and back, the output shows its hit whole, where the reader's last stroke \
-         left it at its line's end ({stroke:?}):\n{record}"
+        last["whole"], true,
+        "turned back, the output shows its hit whole, where the reader's last stroke left it at its \
+         line's end ({stroke:?}):\n{record}"
     );
 }
 
@@ -41238,7 +41267,7 @@ fn sideways_late_stroke(tab: &headless_chrome::Tab, stroke: LateStroke) {
 fn a_phone_search_takes_the_glide_after_a_still_finger_lifts_for_the_reader_s_own() {
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3488, "sideways-late-lift", true, true, 8);
-    sideways_late_stroke(&tab, LateStroke::Lift);
+    sideways_late_stroke(&tab, LateStroke::Lift, false);
 }
 
 #[test]
@@ -41246,7 +41275,15 @@ fn a_phone_search_takes_the_glide_after_a_still_finger_lifts_for_the_reader_s_ow
 fn a_phone_search_takes_a_stroke_whose_touchmoves_never_came_for_the_reader_s_own() {
     let _serial = serial();
     let (_m, _b, tab, _) = sideways_world_with(3490, "sideways-late-no-moves", true, true, 8);
-    sideways_late_stroke(&tab, LateStroke::NoMoves);
+    sideways_late_stroke(&tab, LateStroke::NoMoves, false);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_stroke_carried_past_the_line_s_end_for_a_place_at_the_end() {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_with(3498, "sideways-late-past-end", true, true, 8);
+    sideways_late_stroke(&tab, LateStroke::NoMoves, true);
 }
 
 /// The JS that plays the iPhone walk's (e) bounce on the output (#s1083, `p5c`): a swipe toward the
