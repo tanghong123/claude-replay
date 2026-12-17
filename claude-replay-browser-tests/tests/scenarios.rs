@@ -1712,6 +1712,12 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
 /// easing out over `ms` to `short` px above the end. With `caught`, a new finger lands once the view
 /// is within that many px of the end, and the momentum stops there. `push` is a finger of its own
 /// moving the view to the end. Each touch lands on what is under the finger then.
+///
+/// With `lead`, the momentum runs as iOS's does (the walk of ac3d5a12): each step's offset is set,
+/// with no event, as soon as the step before has sent its own, so the window update the engine runs
+/// after that event reads the offset the next event will report. The browser's own scroll events
+/// for those writes are kept from the page while the momentum lasts: iOS sends one per frame, the
+/// momentum's, and Chrome's, heard before the update, would tell the engine of the move first.
 fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
     let classic = matches!(surface, Surface::Classic);
     let s = surface.scroller();
@@ -1730,26 +1736,34 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
         var end = function () {{ return s.scrollHeight - s.clientHeight; }};
         var write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); }};
         var g = window.__s1089 = {{}};
-        g.flick = function (short, ms, caught) {{
+        var mute = function (e) {{ if (e.isTrusted) {{ e.stopImmediatePropagation(); g.muted = (g.muted || 0) + 1; }} }};
+        g.flick = function (short, ms, caught, lead) {{
             if (!aim()) return missed();
             send('touchstart', touch(y)); send('touchmove', touch(y - 30)); write(s.scrollTop + 30);
             g.moved = performance.now(); send('touchend', touch(y - 30));
             g.lifted = Math.round(end() - s.scrollTop);
-            return g.glide(short, ms, caught);
+            return g.glide(short, ms, caught, lead);
         }};
-        g.glide = function (short, ms, caught) {{
-            g.done = false; g.arrived = null; g.caught = null; g.pause = 0;
-            var from = s.scrollTop, t0 = performance.now(), last = g.moved;
+        g.glide = function (short, ms, caught, lead) {{
+            g.done = false; g.arrived = null; g.caught = null; g.pause = 0; g.muted = 0;
+            var from = s.scrollTop, t0 = performance.now(), last = g.moved, next = null;
+            var eased = function (now) {{
+                var f = Math.min(1, (now - t0) / ms), to = end() - short;
+                return f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
+            }};
+            var finish = function () {{ g.done = true; if (lead) removeEventListener('scroll', mute, true); }};
+            if (lead) addEventListener('scroll', mute, true);
             var step = function () {{
                 var now = performance.now(); g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
-                var f = Math.min(1, (now - t0) / ms), to = end() - short;
-                var at = f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
+                var to = end() - short;
+                var at = next != null ? next : eased(now);
                 if (caught != null && end() - at <= caught) {{
                     if (aim()) {{ send('touchstart', touch(y)); send('touchend', touch(y)); }}
-                    g.caught = Math.round(end() - s.scrollTop); g.done = true; return;
+                    g.caught = Math.round(end() - s.scrollTop); finish(); return;
                 }}
                 write(at);
-                if (f >= 1) {{ g.arrived = Math.round(performance.now() - g.moved); g.done = true; return; }}
+                if (lead ? at >= to : now - t0 >= ms) {{ g.arrived = Math.round(performance.now() - g.moved); finish(); return; }}
+                if (lead) {{ next = eased(now + 16); s.scrollTop = next; }}
                 setTimeout(step, 16);
             }};
             setTimeout(step, 16);
@@ -1787,6 +1801,35 @@ fn fling_rows_since(tab: &headless_chrome::Tab, from: i64) -> Vec<serde_json::Va
     serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default()
 }
 
+/// The momentum's order, read from the viewport trace after `from` (a `seq`): `arrival` is the top
+/// of the first scroll row not the finger's within the acquire slack of the end, and `update` the top
+/// the window update before it read; `moving` counts the scroll rows not the finger's that moved down
+/// from the scroll row before, and `led` those of them whose offset the update before had already
+/// read (iOS's order); `glided` those read as a glide; `muted` the browser's own scroll events kept
+/// from the page.
+fn read_ahead_since(tab: &headless_chrome::Tab, from: i64) -> serde_json::Value {
+    let js = format!(
+        r#"JSON.stringify((function () {{
+        var rows = (window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from}; }});
+        var out = {{ arrival: null, update: null, moving: 0, led: 0, glided: 0, muted: (window.__s1089 || {{}}).muted || 0 }};
+        var update = null, prev = null;
+        rows.forEach(function (e) {{
+            if (e.event === 'update') {{ update = e.top; return; }}
+            if (e.event !== 'scroll') return;
+            if (!e.user && prev != null && e.top > prev + 0.5) {{
+                out.moving++;
+                if (update != null && e.top <= update + 0.5) out.led++;
+                if (e.glide) out.glided++;
+            }}
+            if (!e.user && out.arrival == null && e.reach <= 2) {{ out.arrival = e.top; out.update = update; }}
+            prev = e.top;
+        }});
+        return out;
+    }})())"#
+    );
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+}
+
 /// The reader, not following, well up from the end: by their own scroll up, past its intent window.
 fn fling_from_up_the_page(tab: &headless_chrome::Tab, surface: Surface, what: &str) {
     scroll_by(tab, surface, -1000);
@@ -1801,8 +1844,15 @@ fn fling_from_up_the_page(tab: &headless_chrome::Tab, surface: Surface, what: &s
     );
 }
 
-/// A flick and its momentum (`install_fling`), then a wait for the view to be still.
-fn fling(tab: &headless_chrome::Tab, surface: Surface, short: i64, caught: Option<i64>) -> i64 {
+/// A flick and its momentum (`install_fling`), then a wait for the view to be still. `lead` runs the
+/// momentum in iOS's order.
+fn fling(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    short: i64,
+    caught: Option<i64>,
+    lead: bool,
+) -> i64 {
     install_fling(tab, surface);
     let caught = match caught {
         Some(c) => c.to_string(),
@@ -1812,7 +1862,7 @@ fn fling(tab: &headless_chrome::Tab, surface: Surface, short: i64, caught: Optio
     // on a slow runner would end the glide before it began.
     let flicked = eval(
         tab,
-        &format!("window.__s1089.flick({short}, 700, {caught})"),
+        &format!("window.__s1089.flick({short}, 700, {caught}, {lead})"),
     );
     assert_eq!(flicked.as_str(), Some("ok"), "{surface:?}: the flick");
     let lifted = eval(tab, "window.__s1089.lifted").as_i64().unwrap_or(-1);
@@ -1852,6 +1902,7 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
     tab: &headless_chrome::Tab,
     surface: Surface,
     fx: &Fixture,
+    lead: bool,
 ) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
@@ -1863,9 +1914,30 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
     );
     fling_from_up_the_page(tab, surface, "the fling to the end");
     let from = trace_seq(tab);
-    let lifted = fling(tab, surface, 0, None);
+    let lifted = fling(tab, surface, 0, None, lead);
     let arrived = eval(tab, "window.__s1089.arrived").as_i64().unwrap_or(-1);
     let rows = fling_rows_since(tab, from);
+    if lead {
+        // The order the case models, read back from the trace: the window update before the
+        // arrival's scroll event already read the arrival's offset, and so did most of the
+        // momentum's. Otherwise the case tests the old order, and passes whatever the engine does.
+        let ahead = read_ahead_since(tab, from);
+        let arrival_top = ahead["arrival"].as_i64();
+        let update_top = ahead["update"].as_i64();
+        let (moving, led) = (
+            ahead["moving"].as_i64().unwrap_or(0),
+            ahead["led"].as_i64().unwrap_or(0),
+        );
+        eprintln!("{surface:?} #s1089 iOS order: {ahead}");
+        assert!(
+            arrival_top.is_some()
+                && update_top.is_some_and(|u| (u - arrival_top.unwrap_or(-9)).abs() <= 1)
+                && moving >= 10
+                && led * 2 >= moving,
+            "{surface:?}: the momentum ran in iOS's order, each window update reading the offset the \
+             next scroll event reports ({ahead})"
+        );
+    }
     // The arrival: the first row within the acquire slack of the end (the rows after it are the
     // events at the end that follow it).
     let arrival = rows
@@ -1908,7 +1980,7 @@ fn classic_page_a_fling_whose_momentum_reaches_the_end_follows() {
     let _serial = serial();
     let fx = fixture("scenario-fling-end-classic", 20);
     let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
-    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx);
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx, false);
 }
 
 #[test]
@@ -1917,7 +1989,42 @@ fn app_shell_a_fling_whose_momentum_reaches_the_end_follows() {
     let _serial = serial();
     let fx = fixture("scenario-fling-end-app", 20);
     let page = open_phone(Surface::AppShell, &fx, 9513, "trace=viewport");
-    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::AppShell, &fx);
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        false,
+    );
+}
+
+/// #s1089, the iPhone walk of the first fix (ac3d5a12, Mobile Safari, upright and sideways): a
+/// fling's momentum onto the end took the pin in 19 of 30 arrivals. On iOS the window update the
+/// engine runs about 1ms after each scroll event reads the offset already moved to what the next
+/// event will report, and the glide test read its move from `P`, which that update re-reads: most
+/// of a glide's frames read as no move, and an arrival took the pin only after a skipped frame. The
+/// same fling, its momentum run in that order (`install_fling`'s `lead`), takes the pin, and the
+/// next turn is followed.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-ahead-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-ahead-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9515, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        true,
+    );
 }
 
 /// #s1089's counter-cases: momentum that stops short of the end takes no pin, within the hold slack
@@ -1937,7 +2044,7 @@ fn scenario_a_fling_that_stops_short_of_the_end_does_not_follow(
         let what = format!("momentum stopping {short}px short");
         fling_from_up_the_page(tab, surface, &what);
         let from = trace_seq(tab);
-        fling(tab, surface, short, None);
+        fling(tab, surface, short, None, false);
         let rows = fling_rows_since(tab, from);
         let stopped = gap_of(tab, surface);
         assert!(
@@ -1958,7 +2065,7 @@ fn scenario_a_fling_that_stops_short_of_the_end_does_not_follow(
     }
     fling_from_up_the_page(tab, surface, "momentum caught by a new finger");
     let from = trace_seq(tab);
-    fling(tab, surface, 0, Some(300));
+    fling(tab, surface, 0, Some(300), false);
     let caught = eval(tab, "window.__s1089.caught").as_i64().unwrap_or(-1);
     let rows = fling_rows_since(tab, from);
     assert!(

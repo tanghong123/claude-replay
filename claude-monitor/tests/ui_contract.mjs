@@ -4691,6 +4691,21 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.deepEqual([follower.following, follower.healed], [true, 1], "a follower's glide is judged as before: a move up with no input behind it, past the heal slack, is healed");
   }
   {
+    // iOS's order (the walk of ac3d5a12): the window update that runs about 1ms after a glide's scroll
+    // event reads the offset already moved to what the next event reports, and re-reads `P` there.
+    // The next event then sits at `P`'s offset. Read against `P`, it was no move, and the arrival
+    // took the pin only after a skipped frame (19 of 30). It is read against the offset the event
+    // before it reported (`topSeen`).
+    const led = make(3576, end, { position: { at: end, source: "anchor", index: 0 } });
+    assert.equal(led.following, true, "a glide's arrival whose offset the window update had already read takes the pin, read against the event before it (#s1089)");
+    assert.equal(led.saved, 1, "…and the place is saved");
+    assert.equal(make(3576, end - 40, { position: { at: end - 40, source: "anchor", index: 0 } }).following, false, "…where one 40px short, in the same order, takes nothing");
+    // A clamp after such an update: the event before at 3880, the update read 3895, and the page,
+    // laid out shorter, clamps the offset up onto its end at 3890. Down from the event before, up
+    // from the update: the clamp of #s1004, which takes nothing.
+    assert.equal(make(3880, end, { position: { at: end + 5, source: "anchor", index: 0 } }).following, false, "a clamp up onto the end below the offset the update read takes nothing, though it is down from the event before (#s1004, #s1089)");
+  }
+  {
     // The reader's new touch catches the glide: its input makes the next event theirs, by the clock.
     const caught = make(3576, end, { lastInputStamp: performance.now() - 10, lastUserInput: performance.now() - 10 });
     assert.equal(caught.following, true, "an event inside a new touch's intent window is the reader's at the end, as before");
