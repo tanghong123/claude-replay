@@ -3202,34 +3202,37 @@ function unwatchSideways(all) {
 // was a place at the line's end, and the turn upright put the block at the longer line's end, the
 // step's hit out of the box. So an offset past an edge sets nothing, and nor does the band's return
 // to that edge (`sidewaysBand`), whoever's input it follows: the place stays as it was. One offset
-// past an edge is a place: the first, where the scroll before it was inside the line and short of
-// that edge, the reader carrying the block to the edge in one frame (a drag on the iPhone went from
-// 2175 to 2184 past a line's end at 2183); it is read as that edge.
-const sidewaysRead = new WeakMap(); // block → the offset its last scroll read
+// past an edge is a place: the first, where the scroll before it was the reader's own, inside the
+// line and short of that edge, the reader carrying the block to the edge in one frame (a drag on the
+// iPhone went from 2175 to 2184 past a line's end at 2183); it is read as that edge. After a scroll
+// of the page's or the browser's (a step that stopped 3px short of the end, a first look), the first
+// offset past the edge is the band: the reader's swipe from there went straight into it.
+const sidewaysRead = new WeakMap(); // block → { left, reader }: the offset its last scroll read, and whether that scroll was the reader's
 const sidewaysBand = new WeakMap(); // block → the edge its rubber band went past (0 or the line's end)
 transcript.addEventListener("scroll", event => {
   const block = event.target, was = sidewaysShown.get(block);
   if (!was || !sidewaysKey || was.key !== sidewaysKey) return;
   const width = block.clientWidth, end = block.scrollWidth - width;
-  const read = block.scrollLeft, prior = sidewaysRead.get(block);
-  sidewaysRead.set(block, read);
+  const read = block.scrollLeft, prior = sidewaysRead.get(block), seen = { left: read, reader: false };
+  sidewaysRead.set(block, seen);
   if (width !== was.width) { endReaderInput(block); sidewaysBand.delete(block); return; }
   let left = read;
   const edge = read > end + 0.5 ? end : read < -0.5 ? 0 : null;
   if (edge !== null) {
-    const reached = !sidewaysBand.has(block) && prior !== undefined && prior >= -0.5 && prior <= end + 0.5 && Math.abs(prior - edge) > 1;
+    const reached = !sidewaysBand.has(block) && !!prior?.reader && prior.left >= -0.5 && prior.left <= end + 0.5 && Math.abs(prior.left - edge) > 1;
     sidewaysBand.set(block, edge);
     // The band's scrolls still carry the reader's chain, so a glide that runs on is theirs.
-    if (!reached) { readerScrolled(block); return; }
+    if (!reached) { seen.reader = readerScrolled(block); return; }
     left = edge;
   } else if (sidewaysBand.has(block)) {
     const landing = Math.abs(read - sidewaysBand.get(block)) <= 1;
     sidewaysBand.delete(block);
-    if (landing) { readerScrolled(block); return; }
+    if (landing) { seen.reader = readerScrolled(block); return; }
   }
   const place = readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
   const lowered = (place ? place.left : was.left) > end + 1 && left >= end - 1;
-  if (lowered ? !(place && readerScrolled(block, false)) : !readerScrolled(block)) {
+  seen.reader = lowered ? !!place && readerScrolled(block, false) : readerScrolled(block);
+  if (!seen.reader) {
     if (!place) was.left = left;
     return;
   }
