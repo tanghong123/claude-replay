@@ -22141,6 +22141,363 @@ fn a_session_list_refresh_that_changes_nothing_keeps_its_rows() {
     );
 }
 
+/// #s1105: what the page watches in the list's world. Every write to the list's tree, the touch
+/// presses and lifts and the clicks, each stamped on the page's clock; the first `/api/sessions`
+/// answer that names `window.__holdMarker` held back until `window.__handOver()`, which stamps the
+/// moment it hands it to the list; and an element of its own over the session view for the finger,
+/// so the click a case sends it does nothing but end the press.
+const LIST_HOLD_PROBE: &str = r#"(function () {
+  var tree = document.getElementById('tree');
+  window.__treeWrites = []; window.__downs = []; window.__lifts = []; window.__clicks = [];
+  window.__listHeld = []; window.__holdMarker = null; window.__handed = null;
+  new MutationObserver(function () { window.__treeWrites.push(performance.now()); }).observe(tree, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch') window.__downs.push(performance.now()); }, true);
+  addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') window.__lifts.push(performance.now()); }, true);
+  addEventListener('click', function () { window.__clicks.push(performance.now()); }, true);
+  var fetched = window.fetch;
+  window.fetch = function (input) {
+    var answer = fetched.apply(this, arguments), marker = window.__holdMarker;
+    if (!marker || !/\/api\/sessions(\?|$)/.test(String(input && input.url || input))) return answer;
+    return answer.then(function (r) {
+      return r.clone().text().then(function (text) {
+        if (text.indexOf(marker) < 0 || window.__holdMarker !== marker) return r;
+        window.__holdMarker = null;
+        return new Promise(function (resolve) { window.__listHeld.push(function () { window.__handed = performance.now(); resolve(r); }); });
+      });
+    });
+  };
+  window.__handOver = function () { var held = window.__listHeld; window.__listHeld = []; held.forEach(function (go) { go(); }); return held.length; };
+  var box = document.querySelector('.transcript').getBoundingClientRect();
+  var e = document.createElement('span');
+  e.id = 'underFinger';
+  e.style.cssText = 'position:fixed;width:120px;height:60px;z-index:2147483647;left:' + Math.round(box.left + box.width / 2 - 60) + 'px;top:' + Math.round(box.top + box.height / 2 - 30) + 'px';
+  document.body.appendChild(e);
+  var r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  return { x: x, y: y, hit: document.elementFromPoint(x, y) === e };
+})()"#;
+
+/// #s1105: an iPad upright (820×1180, touch) open on a session, the list beside it, and the store,
+/// for a case that adds sessions while the page reads; the point the finger lands on.
+fn ipad_list_world(
+    port: u16,
+    case: &str,
+) -> (
+    Monitor,
+    harness::Chrome,
+    std::sync::Arc<headless_chrome::Tab>,
+    Stores,
+    (f64, f64),
+) {
+    let base = base(case);
+    let stores = Stores::new(&base);
+    let sid = "dddd1105-0000-4000-8000-000000001105";
+    stores.claude_session(sid, &harness::long_session(6, harness::Shape::default()));
+    stores.claude_session(
+        "eeee1105-0000-4000-8000-000000001105",
+        &harness::long_session(3, harness::Shape::default()),
+    );
+    let m = Monitor::spawn(Kind::V1, port, &base, Some(&stores), true);
+    let (browser, tab) = harness::chrome_tab();
+    m.pair(&tab);
+    harness::phone(&tab, 820, 1180);
+    m.open(&tab, &format!("?ui=app&session={sid}"));
+    harness::until(
+        &tab,
+        "innerWidth === 820 && !!document.querySelector('.transcript .turn.user') && !!document.querySelector('#tree .tree-row.session') && document.getElementById('tree').getBoundingClientRect().width > 0",
+        "the session drawn beside the list",
+        Duration::from_secs(20),
+        "innerWidth + ' ' + document.getElementById('app').className + ' ' + document.body.innerText.slice(0, 200)",
+    );
+    let at = harness::probe(&tab, LIST_HOLD_PROBE);
+    assert_eq!(
+        at["hit"], true,
+        "the finger's element takes the point: {at}"
+    );
+    let point = (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap());
+    (m, browser, tab, stores, point)
+}
+
+/// What a list case reads: the stamps, and whether the tree draws the session `sid`.
+fn list_hold_stamps(tab: &headless_chrome::Tab, sid: &str) -> serde_json::Value {
+    let js = format!("JSON.stringify({{ writes: window.__treeWrites, downs: window.__downs, lifts: window.__lifts, clicks: window.__clicks, handed: window.__handed, drawn: document.getElementById('tree').innerHTML.indexOf('{sid}') >= 0 }})");
+    serde_json::from_str(harness::eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+}
+
+/// A session `sid` added to the store, and the first index answer that lists it held back at the
+/// page, from a quiet tree; the stamps start afresh.
+fn hold_a_listing(tab: &headless_chrome::Tab, stores: &Stores, sid: &str) {
+    harness::until(
+        tab,
+        "window.__treeWrites.length === 0 || performance.now() - window.__treeWrites[window.__treeWrites.length - 1] > 600",
+        "a quiet list",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__treeWrites)",
+    );
+    harness::eval(tab, &format!("window.__holdMarker = '{sid}'; 'ok'"));
+    let mut t = harness::user_at(
+        &format!("a session listed as {sid}"),
+        &harness::rfc3339_secs_ago(0),
+    );
+    t += &harness::assistant_at("listed", &harness::rfc3339_secs_ago(0));
+    stores.claude_session(sid, &t);
+    harness::until(
+        tab,
+        "window.__listHeld.length > 0",
+        "an index answer listing the new session, held at the page",
+        Duration::from_secs(15),
+        "JSON.stringify({ marker: window.__holdMarker, held: window.__listHeld.length })",
+    );
+    harness::eval(
+        tab,
+        "window.__treeWrites = []; window.__downs = []; window.__lifts = []; window.__clicks = []; window.__handed = null; 'ok'",
+    );
+}
+
+/// The tree's writes at or after `from`.
+fn tree_writes_since(v: &serde_json::Value, from: f64) -> Vec<f64> {
+    v["writes"]
+        .as_array()
+        .map(|w| {
+            w.iter()
+                .filter_map(|t| t.as_f64())
+                .filter(|t| *t >= from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A finger's touch at `(x, y)` (`Some`) or its lift (`None`), and nothing else.
+fn list_finger(tab: &headless_chrome::Tab, at: Option<(f64, f64)>) {
+    use headless_chrome::protocol::cdp::Input::{
+        DispatchTouchEvent, DispatchTouchEventTypeOption as Touch, TouchPoint,
+    };
+    let (kind, points) = match at {
+        Some((x, y)) => (
+            Touch::TouchStart,
+            vec![TouchPoint {
+                x,
+                y,
+                radius_x: None,
+                radius_y: None,
+                rotation_angle: None,
+                force: None,
+                tangential_pressure: None,
+                tilt_x: None,
+                tilt_y: None,
+                twist: None,
+                id: Some(0.0),
+            }],
+        ),
+        None => (Touch::TouchEnd, Vec::new()),
+    };
+    tab.call_method(DispatchTouchEvent {
+        Type: kind,
+        touch_points: points,
+        modifiers: None,
+        timestamp: None,
+    })
+    .expect("the finger's touch");
+}
+
+/// #s1105: nor is the session list drawn under a finger, as the outline panes and the transcript are
+/// not (#s753, #s758). On an iPad (iOS 27.2, de-replay's walk, real XCUITest taps) 2 of 247 taps on
+/// the outline's overlay rows got no click, and in exactly those 2 the index's refresh rewrote the
+/// list's tree 41 and 49ms after touchstart, before touchend; WebKit then sent only the tap's hover
+/// half. Chrome has no such observer, so the case holds the rule: an index answer that changes the
+/// list, handed to it while a finger is down on the session view, writes nothing to the tree; lifted
+/// with no click, it is drawn 400ms after the lift; a tap's is drawn just after its click, well
+/// before those 400ms. A mouse's press or a pen's holds nothing.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_on_the_page_holds_the_session_list_until_its_click() {
+    let _serial = serial();
+    let (_m, _b, tab, stores, point) = ipad_list_world(9533, "list-finger-hold");
+
+    // A press with no click (its touchend's default prevented, as a scroll's is).
+    let pressed = "f1105001-0000-4000-8000-000000001105";
+    hold_a_listing(&tab, &stores, pressed);
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    list_finger(&tab, Some(point));
+    assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
+    std::thread::sleep(Duration::from_millis(450));
+    let held = list_hold_stamps(&tab, pressed);
+    let down = held["downs"][0].as_f64().unwrap_or(f64::INFINITY);
+    assert!(
+        held["handed"].as_f64().is_some()
+            && tree_writes_since(&held, down).is_empty()
+            && held["drawn"] == false,
+        "a session listed while a finger is down writes nothing to the list's tree: {held}"
+    );
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("document.getElementById('tree').innerHTML.indexOf('{pressed}') >= 0"),
+        "the session that waited, drawn once the finger lifted",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__lifts)",
+    );
+    let lifted = list_hold_stamps(&tab, pressed);
+    let lift = lifted["lifts"][0].as_f64().unwrap_or(f64::NAN);
+    let first = tree_writes_since(&lifted, down)
+        .first()
+        .copied()
+        .unwrap_or(f64::NAN);
+    assert!(
+        lifted["clicks"].as_array().is_some_and(|c| c.is_empty())
+            && first - lift >= 350.0
+            && first - lift < 1500.0,
+        "with no click, the list that waited is drawn 400ms after the lift: {lifted}"
+    );
+
+    // A tap: the lift, and its click 30ms on, sent from the page (a CDP round trip on a loaded
+    // runner can take longer than the 400ms after the lift).
+    let tapped_sid = "f1105002-0000-4000-8000-000000001105";
+    hold_a_listing(&tab, &stores, tapped_sid);
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') setTimeout(function () { document.getElementById('underFinger').click(); }, 30); }, { capture: true, once: true }); 'ok'");
+    list_finger(&tab, Some(point));
+    assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
+    std::thread::sleep(Duration::from_millis(450));
+    let down_held = list_hold_stamps(&tab, tapped_sid);
+    let down = down_held["downs"][0].as_f64().unwrap_or(f64::INFINITY);
+    assert!(
+        tree_writes_since(&down_held, down).is_empty() && down_held["drawn"] == false,
+        "the tap's session too wrote nothing to the tree while the finger was down: {down_held}"
+    );
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("window.__clicks.length > 0 && document.getElementById('tree').innerHTML.indexOf('{tapped_sid}') >= 0"),
+        "the tap's session, drawn once its click came",
+        Duration::from_secs(5),
+        "JSON.stringify({ lifts: window.__lifts, clicks: window.__clicks })",
+    );
+    let tapped = list_hold_stamps(&tab, tapped_sid);
+    let (lift, click) = (
+        tapped["lifts"][0].as_f64().unwrap_or(f64::NAN),
+        tapped["clicks"][0].as_f64().unwrap_or(f64::NAN),
+    );
+    let first = tree_writes_since(&tapped, down)
+        .first()
+        .copied()
+        .unwrap_or(f64::NAN);
+    assert!(
+        first >= click && first - lift < 350.0 && click - lift < 300.0,
+        "nothing is written to the tree before the tap's click, and the list goes in right after it: {tapped}"
+    );
+
+    // A mouse's press and a pen's hold nothing: what comes while either is down is drawn at once.
+    for (kind, sid) in [
+        ("mouse", "f1105003-0000-4000-8000-000000001105"),
+        ("pen", "f1105004-0000-4000-8000-000000001105"),
+    ] {
+        hold_a_listing(&tab, &stores, sid);
+        harness::eval(&tab, &format!("document.getElementById('underFinger').dispatchEvent(new PointerEvent('pointerdown', {{ pointerType: '{kind}', pointerId: 7, isPrimary: true, bubbles: true }})); 'ok'"));
+        assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
+        harness::until(
+            &tab,
+            &format!("document.getElementById('tree').innerHTML.indexOf('{sid}') >= 0"),
+            &format!("the session listed while a {kind} is down, drawn"),
+            Duration::from_secs(5),
+            "JSON.stringify({ handed: window.__handed, writes: window.__treeWrites })",
+        );
+        let pressed = list_hold_stamps(&tab, sid);
+        let handed = pressed["handed"].as_f64().unwrap_or(f64::NAN);
+        let first = tree_writes_since(&pressed, handed)
+            .first()
+            .copied()
+            .unwrap_or(f64::NAN);
+        assert!(
+            first - handed < 300.0,
+            "a {kind}'s press holds nothing: the list is drawn as its answer comes: {pressed}"
+        );
+        harness::eval(&tab, &format!("document.getElementById('underFinger').dispatchEvent(new PointerEvent('pointerup', {{ pointerType: '{kind}', pointerId: 7, isPrimary: true, bubbles: true }})); 'ok'"));
+    }
+}
+
+/// #s1105: a finger resting on the page holds the list no longer than 2 s from the first draw held,
+/// on a timer of its own, as it holds the transcript (#s758): drawn about 2 s after its answer came,
+/// the finger still down, not when the press gives up (5 s); and the next press, once that one is
+/// let go, holds again.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_finger_resting_on_the_page_holds_the_session_list_no_longer_than_its_cap() {
+    let _serial = serial();
+    let (_m, _b, tab, stores, point) = ipad_list_world(9534, "list-finger-cap");
+    let resting = "f1105011-0000-4000-8000-000000001105";
+    hold_a_listing(&tab, &stores, resting);
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    list_finger(&tab, Some(point));
+    assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
+    let early = list_hold_stamps(&tab, resting);
+    let came = early["handed"].as_f64().unwrap_or(f64::NAN)
+        - early["downs"][0].as_f64().unwrap_or(f64::NAN);
+    assert!(
+        came < 1900.0,
+        "the answer reached the list {came:.0}ms after the press (a slow box): too late to tell the cap from the press giving up: {early}"
+    );
+    harness::until(
+        &tab,
+        &format!("document.getElementById('tree').innerHTML.indexOf('{resting}') >= 0"),
+        "the session drawn by the cap, the finger still down",
+        Duration::from_millis(3500),
+        "JSON.stringify({ handed: window.__handed, writes: window.__treeWrites, lifts: window.__lifts })",
+    );
+    let capped = list_hold_stamps(&tab, resting);
+    list_finger(&tab, None);
+    let (handed, down) = (
+        capped["handed"].as_f64().unwrap_or(f64::NAN),
+        capped["downs"][0].as_f64().unwrap_or(f64::NAN),
+    );
+    let drawn = tree_writes_since(&capped, handed)
+        .first()
+        .copied()
+        .unwrap_or(f64::NAN);
+    assert!(
+        capped["lifts"].as_array().is_some_and(|l| l.is_empty())
+            && drawn - handed >= 1700.0
+            && drawn - handed < 2600.0
+            && drawn - down < 4500.0,
+        "a held list is drawn about 2 s after its answer came, the finger still down, before the press gives up: {capped}"
+    );
+    // Once the capped press is let go (400ms after a lift with no click), a press holds again.
+    harness::until(
+        &tab,
+        "window.__lifts.length > 0 && performance.now() - window.__lifts[0] > 1200",
+        "the capped press let go",
+        Duration::from_secs(5),
+        "JSON.stringify(window.__lifts)",
+    );
+    let next = "f1105012-0000-4000-8000-000000001105";
+    hold_a_listing(&tab, &stores, next);
+    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); 'ok'");
+    list_finger(&tab, Some(point));
+    assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
+    std::thread::sleep(Duration::from_millis(450));
+    let held = list_hold_stamps(&tab, next);
+    assert!(
+        held["drawn"] == false,
+        "the press after a capped one holds the list while it is down: {held}"
+    );
+    list_finger(&tab, None);
+    harness::until(
+        &tab,
+        &format!("document.getElementById('tree').innerHTML.indexOf('{next}') >= 0"),
+        "the next session drawn after the lift",
+        Duration::from_secs(3),
+        "JSON.stringify(window.__lifts)",
+    );
+    let after = list_hold_stamps(&tab, next);
+    let lift = after["lifts"][0].as_f64().unwrap_or(f64::NAN);
+    let first = tree_writes_since(&after, lift)
+        .first()
+        .copied()
+        .unwrap_or(f64::NAN);
+    assert!(
+        (350.0..1500.0).contains(&(first - lift)),
+        "lifted with no click, the next press lets the list in about 400ms after the lift: {after}"
+    );
+}
+
 /// #313, the owner: "Make the left bar work as a drawer that does not cover the whole session view,
 /// and have a 'sticky' button at the top left to open or close it (typical mobile app style); also
 /// allow user to hit the uncovered portion of the session view to close the drawer." #310 had made
