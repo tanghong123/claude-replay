@@ -177,7 +177,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // v39: #s956 — a run's line counts an edit stopped while it ran apart (`1 edit stopped`),
     // where it said `1 edit not applied`, and an Antigravity edit CANCELED says "Stopped; may be
     // partly applied", so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 39;
+    // v40: #s1097 — a Qoder CLI compaction's restored files draw as file chips after it, where
+    // nothing was drawn, so every record of such a session is rendered again.
+    const RECORD_SCHEMA: u16 = 40;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
