@@ -955,7 +955,7 @@ impl MetricsAcc {
         // compaction wrote real counts under `qmodel_latest` read `≥` beside a figure that was
         // already whole. Any token from a block without credits keeps the mark as it was, priced
         // model or not: the figure is the credits alone (INV-3), so those tokens are not in it,
-        // and a mixed session keeps its honest `≥`. This only ever drops a mark, never adds one.
+        // and a mixed session keeps the mark it had. This only ever drops a mark, never adds one.
         // With no credits figure the mark is what it was (INV-2): a session whose every credit
         // was zero or unbillable has no figure to stand for its tokens, and stays unpriced.
         let cost_partial = cost_partial && (credits.is_none() || self.uncredited_tokens);
@@ -3767,8 +3767,8 @@ mod answer_tests {
 
     /// Tokens a call priced in its own credits leave no lower bound where those credits are the
     /// figure (#s1099, Hong's choice on #s1098). The rows that flip are the change; the rows that
-    /// keep `≥` are what the change must not touch: a block without credits, a session with no
-    /// credits figure, and Claude.
+    /// keep `≥` are what the change must not touch: a block without credits, a priced model or an
+    /// advisor outside the credits, a session with no credits figure, and Claude.
     #[test]
     fn tokens_a_call_priced_in_its_own_credits_leave_no_lower_bound() {
         let credited = r#"{"input_tokens":100,"output_tokens":10,"credits":1.0}"#;

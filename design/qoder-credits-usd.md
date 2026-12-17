@@ -86,7 +86,7 @@ claude_metrics::Acc::finish(self) -> Metrics                             [modifi
            credits_cost is Some and every token came from a usage block carrying a `credits`
            number, cost_partial is false (INV-6, #s1099, Hong's choice on #s1098: "Drop the
            mark where a call's own credits priced it"). Any token from a block without credits
-           leaves total_cost's flag as it is, so a mixed session keeps its honest `≥` marker.
+           leaves total_cost's flag as it is, so a mixed session keeps the marker it had.
            Where credits_cost is None, cost_partial is untouched. It never sets a mark.
   raises:  never (unchanged).
 
