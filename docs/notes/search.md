@@ -217,7 +217,11 @@ nothing, and nor does the band's return to that edge, the first scroll back with
 (`sidewaysBand`): the place stays as it was, here the step's. The one offset past an edge that is a
 place is the first, when the scroll before it was inside the line and short of the edge: the reader
 carried the block to the edge in one frame (a drag on the iPhone read 2175, then 2184 past an end at
-2183), and it reads as the edge. A drag to the end that Chrome reports at the end is unchanged.
+2183), and it reads as the edge
+(`a_phone_search_takes_a_stroke_carried_past_the_line_s_end_for_a_place_at_the_end`, held sideways,
+where the stroke's last offset inside the line, 5 short of the end, cuts the hit upright; red with
+every offset past the edge setting nothing). A drag to the end that Chrome reports at the end is
+unchanged.
 `a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
 offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
 its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the
