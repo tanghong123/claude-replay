@@ -413,6 +413,39 @@ mod tests {
         assert_eq!(running(&p), vec![], "its result closes it");
     }
 
+    /// #s1101 review: a started call with no result is not in flight once a TURN END follows it
+    /// (the process killed and resumed into the same file, the call retried under another id): an
+    /// answer whose `stop_reason` is `end_turn` or `stop_sequence`. The call's own record, written
+    /// after the `call-started` with `stop_reason` `tool_use`, is no end, and nor is an end
+    /// written before the call started, nor a line that only quotes one.
+    #[test]
+    fn a_turn_end_after_a_started_call_ends_it() {
+        let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_e1","name":"Bash","input":{"command":"cargo build"},"promptUuid":"u1","lastRowUuid":"u0"}"#;
+        let call = r#"{"parentUuid":"u1","type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:00:02.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_e1","name":"Bash","input":{"command":"cargo build"}}],"stop_reason":"tool_use"}}"#;
+        let earlier_end = r#"{"parentUuid":"u0","type":"assistant","sessionId":"s","timestamp":"2026-12-17T00:59:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done before."}],"stop_reason":"end_turn"}}"#;
+        let quoting = r#"{"parentUuid":"a1","type":"user","sessionId":"s","timestamp":"2026-12-17T01:00:03.000Z","message":{"role":"user","content":"see {\"type\":\"assistant\",\"stop_reason\":\"end_turn\"} and \"stop_reason\":\"end_turn\""}}"#;
+        let prompt = r#"{"parentUuid":"a1","type":"user","sessionId":"s","timestamp":"2026-12-17T01:05:00.000Z","message":{"role":"user","content":"go on"}}"#;
+        let end = r#"{"parentUuid":"u2","type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:05:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}}"#;
+        let p = fixture("call-started-turn-end");
+        let bash = vec![("toolu_e1".to_string(), "Bash".to_string())];
+        write_tail(
+            &p,
+            &format!("{earlier_end}\n{started}\n{call}\n{quoting}\n"),
+        );
+        assert_eq!(
+            running(&p),
+            bash,
+            "its own record, an earlier end and a quoted one end nothing"
+        );
+        write_tail(
+            &p,
+            &format!("{earlier_end}\n{started}\n{call}\n{prompt}\n{end}\n"),
+        );
+        assert_eq!(running(&p), vec![], "a turn end after it ends it");
+        write_tail(&p, &format!("{started}\n{prompt}\n{end}\n"));
+        assert_eq!(running(&p), vec![], "with or without the call's own record");
+    }
+
     /// #s1101: a call the client wrote as started is marked so, whether or not its own record is
     /// in the tail yet; a call with no `call-started` (a Read, or a client before 2.1.349) is not.
     #[test]

@@ -831,11 +831,13 @@ mod tests {
 
     /// Rule 5 (#s1101): a call the client wrote as started is past its permission gate, so a
     /// quiet session with no child is still running it, never inferred to wait on a person; the
-    /// card names the started call's tool. An unstarted call beside it changes nothing.
+    /// card names the started call's tool. An unstarted call beside it changes nothing. Past the
+    /// permission threshold, inside the stall window.
     #[test]
     fn a_started_call_is_never_read_as_a_permission_wait() {
         let mut s = base();
-        s.quiet_secs = 3600;
+        s.quiet_secs = STALL_AFTER_SECS - 1;
+        assert!(s.quiet_secs >= PERMISSION_QUIET_SECS);
         s.tool_children = Some(false);
         let started = PendingTool {
             id: "t2".into(),
@@ -868,6 +870,47 @@ mod tests {
         s.client_wait = None;
         s.process_alive = false;
         assert_eq!(derive_state(&s).reason, StateReason::ExitedMidWork);
+    }
+
+    /// #s1101 review: a started call that never got a result (the process killed and resumed into
+    /// the same file, a call retried under a new id) is no call running once it has sat quiet for
+    /// the stall window with no child: it reads as the stall rule reads, not `busy · tool` for
+    /// good. A live child keeps it busy at any age, as rule 5 keeps any call; and stalled, it is
+    /// still never an inferred permission wait.
+    #[test]
+    fn a_started_call_quiet_past_the_stall_window_with_no_child_is_a_stall() {
+        let started = PendingTool {
+            id: "t3".into(),
+            name: "Bash".into(),
+            interactive: false,
+            started: true,
+        };
+        let mut s = base();
+        s.last = TailLast::AssistantMid;
+        s.pending = vec![started];
+        s.quiet_secs = STALL_AFTER_SECS;
+        s.tool_children = Some(false);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.confidence),
+            (AgentState::Idle, StateReason::Stalled, Confidence::Observed),
+            "a started call quiet for the stall window with no child"
+        );
+        s.tool_children = Some(true);
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.detail.as_str()),
+            (AgentState::Busy, StateReason::Tool, "Bash"),
+            "a live child keeps it running at any age"
+        );
+        s.tool_children = Some(false);
+        s.quiet_secs = STALL_AFTER_SECS - 1;
+        let v = derive_state(&s);
+        assert_eq!(
+            (v.state, v.reason, v.detail.as_str()),
+            (AgentState::Busy, StateReason::Tool, "Bash"),
+            "inside the window it runs"
+        );
     }
 
     /// Rule 6: an ended turn is idle, with the context split three ways.
