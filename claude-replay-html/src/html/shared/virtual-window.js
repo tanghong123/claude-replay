@@ -2996,6 +2996,9 @@ class VirtualWindow {
     // smooth write travels (no input forgot it) is read against where it was last seen on its path.
     // With no belief yet (the first scroll after a load) the move is not taken as one up.
     const before = this.wrote && typeof this.wrote === "object" ? this.wrote.last : this.topBelief();
+    // Where the last event the engine heard (or its own write since) left the offset, which no window
+    // update moves: a glide's move is read from here (`glided`, #s1089).
+    const seen = this.wrote == null ? this.topSeen : typeof this.wrote === "object" ? this.wrote.last : this.wrote;
     // One read, for the classification, kept as the engine's belief of the offset for the history
     // (`topBelief`): the reader's own scroll is the one move the engine does not make.
     const top = this.frame.scrollTop();
@@ -3085,7 +3088,12 @@ class VirtualWindow {
     // as the page got shorter pulls the offset up onto the end, and while a glide lasts a move across a
     // relayout is counted the reader's (`movedByReader`), so the transaction does not take that clamp
     // as its own (#s1004). Nor a pinch (#s989). A follower's glide is judged as before.
-    const glided = !user && !this.following && !this.pinching && this.glides && this.touchGlide && before != null && top > before + 0.5;
+    // The move is read from the offset the event before reported (`seen`), not from `P`: on iOS the
+    // window update about 1ms after each event reads the offset already moved to what the next event
+    // reports, and re-reads `P` there, so read against `P` most of a glide's frames were no move and
+    // its arrival took the pin only after a skipped frame (19 of 30 on an iPhone). Nor is it a move up
+    // from `P` (`before`): a clamp up onto the end below the offset the update read is #s1004's.
+    const glided = !user && !this.following && !this.pinching && this.glides && this.touchGlide && before != null && seen != null && top > seen + 0.5 && top >= before - 0.5;
     const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
