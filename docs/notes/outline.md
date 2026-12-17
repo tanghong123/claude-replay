@@ -92,7 +92,24 @@ two off a glyph presses the strip's own box (its padding, or the 2px gap between
 then moves the click onto the nearest glyph, as on #s750's pill: so a press there leaves the decision
 to its click, which acts as a tap on the glyph it lands on (the open glyph folds, the other swaps)
 or on the overlay's row it lands on (8px from the strip; the overlay stays), and closes the overlay
-anywhere else. Escape gives the glyph its focus back with a ring only for a reader on the keyboard:
-an overlay a key opened, or one a key (Tab, an arrow) was pressed in. Held by ten cases in
-`browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or `open_in_the_outline`
-(ports 9471–9480).
+anywhere else. A finger a little further off, 4 to 5px right of the strip, presses the outline's
+column there (`#sessionNavigator`), outside the strip and the overlay, so the press folds the
+overlay; WebKit still moves that tap's click onto the glyph beside it, 70 to 80ms later (11 of 11
+such taps in the iPad walk of a71df0b9, where the overlay then opened again or swapped). So a
+finger's or a pen's press that folds the overlay is kept until its click (`foldPress`), and that
+click opens nothing on a glyph (`foldedClick`, `pressColumnGlyph`): the tap was outside. The click is
+tied to its press as the pill's and the strip's are, by time and order rather than by pointer id
+(WebKit's click is not sure to carry the touch's id, and a case's dispatched click carries none): the
+next click within a second, unless another press came first. A click no press came with (Enter or
+Space, `detail` 0) is never that tap's, so a key still opens the overlay; a mouse's press is never
+kept, since its click stays where it pressed. Escape gives the glyph its focus back with a ring only
+for a reader on the keyboard: an overlay a key opened, or one a key (Tab, an arrow) was pressed in.
+
+A task row in the panel off the phone (the column's overlay and the bar's panel alike) has the
+outline card's three columns: out of the card it fell back to a four-column grid made for another
+list, and its title took the 12px second column ("R.."), as the phone's sheet once did. The bar's
+panel cut them on main as well (measured at a5ffbae2, at 1080px and at 520px); the overlay's walk
+found it.
+
+Held by twelve cases in `browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or
+`open_in_the_outline` (ports 9471–9482).
