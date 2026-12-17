@@ -1560,7 +1560,8 @@ function fenced(handle) {
 }
 
 return fenced({
-  /** Draw the list again, from the index and the choices as they stand. */
+  /** Draw the list again, from the index and the choices as they stand. Under a finger this, and
+   *  every other draw (a `select`, a filter, the index), waits for the press to end (#s1105). */
   redraw: () => renderTree(),
   /** Read the index now. */
   refresh: () => loadSessions(),
