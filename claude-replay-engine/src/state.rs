@@ -275,11 +275,19 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     //    a permission dialog. Unknown child state stays busy — the safe direction. A call the
     //    client wrote as started (#s1101) is past its permission gate, so it runs whatever the
     //    child probe says (a quiet Edit or TaskStop runs in the client's own process); a
-    //    permission prompt the client raises is read from its own word (rule 2b).
+    //    permission prompt the client raises is read from its own word (rule 2b). Its result can
+    //    be lost (the process killed and resumed into the same file, the call retried under a new
+    //    id), so it runs only while the stall rule below would not fire: quiet for the stall
+    //    window with no live child, it gives way to the rules below and reads as the stall rule
+    //    reads (#s1101 review). A turn end after it ends it in the in-flight scan already. A
+    //    started call is never an inferred permission wait, stalled or not.
+    let stalled = s.quiet_secs >= STALL_AFTER_SECS && s.tool_children != Some(true);
     if let Some(t) = s.pending.iter().find(|t| t.started) {
-        return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
+        if !stalled {
+            return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
+        }
     }
-    if let Some(t) = s.pending.first() {
+    if let Some(t) = s.pending.iter().find(|t| !t.started) {
         return match s.tool_children {
             Some(false) if s.quiet_secs >= PERMISSION_QUIET_SECS => Verdict {
                 state: Wait,
@@ -316,8 +324,7 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     }
     // 7 + fallback. A prompt in with nothing observable yet, or assistant output that
     //    never concluded: busy — until it has sat unmoving long enough with no child,
-    //    which is a stall the human has to unblock.
-    let stalled = s.quiet_secs >= STALL_AFTER_SECS && s.tool_children != Some(true);
+    //    which is a stall the human has to unblock (`stalled`, computed at rule 5).
     if stalled {
         return Verdict::observed(Idle, StateReason::Stalled, "");
     }

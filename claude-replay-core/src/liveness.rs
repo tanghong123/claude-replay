@@ -234,6 +234,16 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
             }
             continue;
         }
+        // #s1101 review: a turn END after a started call ends it. The turn cannot have ended with
+        // the call running, so a call-started with no result before an end is a call whose result
+        // was lost (the process killed and resumed into the same file, a call retried under a new
+        // id), and read as running it would hold the session busy at an idle prompt until the
+        // window passed it by. The end is an answer whose own `stop_reason` says so, parsed, never
+        // a quoted one; the call's own record, written after its `call-started`, stops for
+        // `tool_use` and ends nothing. A call record with no `call-started` is left as it was.
+        if !started.is_empty() && claude_turn_end(line) {
+            results.extend(started.iter().cloned());
+        }
         if line.contains("\"type\":\"tool_use\"") {
             // The tool's name rides the same record as its id; take the line's first
             // `name` field as the best-effort label for every use on the line.
@@ -269,6 +279,27 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
             name,
         })
         .collect()
+}
+
+/// Whether a raw line is a Claude answer that ENDED its turn: an `assistant` record whose own
+/// `message.stop_reason` is `end_turn` or `stop_sequence`, as the adapter's `turn_ended` reads it.
+/// Parsed, so text that only quotes such a record is none; only a line that names one of the two
+/// words is parsed.
+fn claude_turn_end(line: &str) -> bool {
+    if !(line.contains("\"stop_reason\":\"end_turn\"")
+        || line.contains("\"stop_reason\":\"stop_sequence\""))
+    {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    v.get("type").and_then(serde_json::Value::as_str) == Some("assistant")
+        && matches!(
+            v.pointer("/message/stop_reason")
+                .and_then(serde_json::Value::as_str),
+            Some("end_turn" | "stop_sequence")
+        )
 }
 
 #[cfg(test)]

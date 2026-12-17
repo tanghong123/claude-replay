@@ -47,12 +47,20 @@ the call's result closes it, and marks it `started` (`InflightTool`, then `Pendi
 derivation then reads `busy · tool · <tool>`: a started call is past its gate, so rule 5's
 inference that a quiet call with no child waits on a permission never fires for it (an Edit or a
 TaskStop runs inside the client's own process); a real prompt still reads from the client's own
-word (#s76), and a dead process with one exited mid-work, as with any call. Before, a prompt
-followed only by a started call read `stalled` after ten quiet minutes
+word (#s76), and a dead process with one exited mid-work, as with any call
 (`a_started_call_reads_as_that_tool_running` in `state.rs`, `a_started_call_is_inflight_until_its_result`
-and `a_started_call_is_never_read_as_a_permission_wait`). A started call that never gets a result
-reads running until 256 KiB of tail pass it by, as a call record without one does; every one
-measured had its result.
+and `a_started_call_is_never_read_as_a_permission_wait`). **What bounds a started call that never
+gets its result** (the review of #s1101: the process killed and resumed into the same file, a call
+retried under a new id; every one measured had its result). Two things, besides the 256 KiB window
+the scan reads. A turn END after it ends it in the scan: an answer whose own `stop_reason` is
+`end_turn` or `stop_sequence`, parsed (`claude_turn_end`), never the call's own record, which is
+written after the `call-started` and stops for `tool_use`; a call record with no `call-started` is
+left as it was (`a_turn_end_after_a_started_call_ends_it`,
+`a_started_call_with_a_turn_end_after_it_is_done`: `idle · done` at the prompt). And rule 5 reads a
+started call running only while the stall rule would not fire: quiet for `STALL_AFTER_SECS` with no
+live child, it gives way and the session reads `idle · stalled`, never an inferred permission wait; a
+live child keeps it busy at any age, as with any call
+(`a_started_call_quiet_past_the_stall_window_with_no_child_is_a_stall`).
 
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened

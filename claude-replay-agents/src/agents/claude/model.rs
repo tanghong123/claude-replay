@@ -1342,8 +1342,11 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // the same second. It is no line time now (`line_time`, FOLD_VERSION 145).
     // REVISIT: (1) a key beyond these eight, a uuid or parentUuid (it would join the record
     // chain); (2) a call-started for an interactive tool (AskUserQuestion, ExitPlanMode); (3) one
-    // that never gets a result (unmeasured: a session killed mid-call and resumed, say): the scan
-    // reads it running until 256 KiB of tail pass it by; (4) one in a sub-agent's transcript.
+    // that never gets a result (unmeasured: a session killed mid-call and resumed, say): it reads
+    // running only until a turn end follows it (the in-flight scan closes it) or it has sat quiet
+    // for the stall window with no child (the state reads as the stall rule does), and the scan
+    // drops it once 256 KiB of tail pass it by; measure how often that happens if a session is
+    // ever seen stalled on one; (4) one in a sub-agent's transcript.
     "call-started",
     "continued-in",
     "cost-state",
