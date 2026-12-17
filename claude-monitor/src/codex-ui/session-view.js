@@ -3125,9 +3125,26 @@ function stepPlace(block, left) {
   endReaderInput(block);
   readerPlaces.set(holdsOf(block), { left, end: false, searched: was.left, from: was.from });
 }
+/** #s1083 walk of r6: the offset a place the reader set at the line's end puts `block` at, whose line
+ *  ends at `end` for a box `width` wide: that end, unless no hit the block holds is whole there; then
+ *  the offset nearest the end that shows its current hit whole (the hit nearest the end where it
+ *  holds none current), the hit's start at the box's left edge. On the iPhone a slow swipe took a
+ *  block to its line's end held sideways, the hit in sight; upright the longer line's end left the
+ *  hit 316px from it in a box 260px wide, cut, where main had kept the offset and the hit. Reads
+ *  only, so a caller measures every block before it writes any. */
+function endPlaceLeft(block, end, width) {
+  const marks = [...block.querySelectorAll("mark.search-mark")];
+  if (!marks.length) return end;
+  const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, at = block.scrollLeft;
+  const hits = marks.map(mark => { const r = mark.getBoundingClientRect(); return { mark, from: r.left - left + at, to: r.right - left + at }; });
+  if (hits.some(h => h.from >= end - 0.5 && h.to <= end + width + 0.5)) return end;
+  const hit = hits.find(h => h.mark.classList.contains("current")) || hits.reduce((a, b) => (b.from > a.from ? b : a));
+  return Math.max(0, Math.min(end, Math.floor(hit.from)));
+}
 /** #s1083: the blocks of `blocks` whose width is not the one they were placed at, put where their
  *  owner wants them for the new width. A place the reader set goes back to its offset, or to the new
- *  line's end where they set it at the end; the search's block, unless a hit of it is in sight
+ *  line's end where they set it at the end, short of it where that end would cut the hit
+ *  (`endPlaceLeft`); the search's block, unless a hit of it is in sight
  *  already, is brought to its current hit or its first, as at its first look. Every block is measured
  *  before any is written, and an offset already right is not written. What was a place stays as it
  *  was: a write here, and the browser's lowering, are no input of the reader's. */
@@ -3142,7 +3159,7 @@ function placeAfterWidth(blocks) {
     endReaderInput(block);
     const end = block.scrollWidth - width, head = block.classList.contains("renderer-target");
     const place = !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
-    if (place) { moves.push({ block, to: place.end ? end : Math.min(place.left, end), reader: true }); continue; }
+    if (place) { moves.push({ block, to: place.end ? endPlaceLeft(block, end, width) : Math.min(place.left, end), reader: true }); continue; }
     const marks = [...block.querySelectorAll("mark.search-mark")];
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
@@ -3282,10 +3299,10 @@ function revealHitsSideways() {
   for (const [block, marks] of blocks) {
     const prior = sidewaysShown.get(block), head = block.classList.contains("renderer-target");
     // Drawn anew where the reader had put the block it replaces: back there, not to its hit, and to
-    // the new line's end where they had put it at the end.
+    // the new line's end where they had put it at the end, or as near it as keeps the hit whole.
     const place = !prior && !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : null;
     const width = block.clientWidth;
-    if (place) { moves.push({ block, from: place.from, to: place.end ? block.scrollWidth - width : place.left, searched: place.searched, width }); continue; }
+    if (place) { moves.push({ block, from: place.from, to: place.end ? endPlaceLeft(block, block.scrollWidth - width, width) : place.left, searched: place.searched, width }); continue; }
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const from = prior && (head || Math.abs(block.scrollLeft - prior.left) < 2) ? prior.from : block.scrollLeft;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
