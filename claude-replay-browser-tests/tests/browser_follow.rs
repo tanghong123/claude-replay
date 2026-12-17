@@ -41671,12 +41671,12 @@ fn a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke(
 /// there goes into the rubber band, and the query is cleared while the band is out, so its return
 /// reaches no search (the output goes back to its start). The reader scrolls the output 14px short
 /// of the end while no search looks at it; the same query again finds its hit in sight. The reader
-/// then drags the output to the line's end: a place at the end, and upright the output is at the
-/// longer line's end, its last characters in sight, as
-/// `a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end` holds.
-/// With the earlier band still held, the drag was read as the band's return to the end and set
-/// nothing. The search's first look of the block forgets the band. The output is brought 300px down
-/// before the drag, where the turn keeps its element.
+/// then drags the output to the line's end: a place at the end. Upright the longer line's end would
+/// cut the hit, so the output goes as near that end as keeps the hit whole (#s1083 walk of r6,
+/// `sideways_end_place_cuts_the_hit`), past where the drag left it. With the earlier band still
+/// held, the drag was read as the band's return to the end and set nothing, and the output stayed
+/// where the drag left it, the hit in sight. The search's first look of the block forgets the band.
+/// The output is brought 300px down before the drag, where the turn keeps its element.
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_for_a_place_at_the_end(
@@ -41784,11 +41784,139 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
         "the reader dragged the output to its line's end, and upright the line's end lies further \
          along:\n{record}"
     );
-    assert_eq!(
-        up["left"], up["end"],
-        "turned upright, a place the reader dragged to the line's end is at the new line's end, its \
-         last characters in sight:\n{record}"
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    // Upright the new line's end would cut the hit, so the place at the end puts the output as near
+    // that end as keeps the hit whole (`sideways_end_place_cuts_the_hit`); the search's own block
+    // would have stayed where the drag left it, the hit in sight there.
+    let hit = n(&dragged, "left") + at(&dragged, "mark", 0) - at(&dragged, "box", 0);
+    assert!(
+        hit < n(&up, "end") && hit - end > 1,
+        "upright the line's end would cut the hit ({hit}px along its line), which lies past where \
+         the drag left the output:\n{record}"
     );
+    assert!(
+        up["whole"] == true && (n(&up, "left") - hit).abs() <= 1,
+        "turned upright, a place the reader dragged to the line's end is as near the new line's end \
+         as keeps the hit whole, its start at the box's left edge:\n{record}"
+    );
+}
+
+/// #s1083 walk of r6 (`stepshortslow`): a place the reader set at the line's end goes to the new
+/// line's end only where the search's current hit is whole there; otherwise to the offset nearest
+/// that end that shows the hit whole. Held sideways, the search for `quokka` brings the output to its
+/// hit, 16px short of its line's end; the reader pans it back 40px and then drags it to the end, the
+/// hit in sight. Upright the line's end lies more than a box's width past the hit's start, so the
+/// new end cuts the hit: on the iPhone, numbat at 125-168 in a box at 93-353 where the old rule kept
+/// the number 2190 of an end at 2328, and at -12.7-30.3 where r6 took it to the end, 3 of 3. The
+/// hit wins: upright the output sits with the hit's start at the box's left edge, whole. Turned
+/// sideways again, the place is still the reader's at the line's end, which shows the hit. `kept`:
+/// the output 300px down, where the turns keep its element (`placeAfterWidth` places it); else 40px
+/// down, where the turn upright draws it anew (the first look places it).
+fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
+    harness::until(
+        tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
+        "the output moved to its hit",
+        Duration::from_secs(10),
+        "document.getElementById('transcriptSearchCount').textContent",
+    );
+    harness::pause(
+        "anything the typing set moving to arrive",
+        Duration::from_millis(400),
+    );
+    put_output_at(tab, if kept { 300 } else { 40 });
+    let searched = sideways_snapshot(tab);
+    let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
+    let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
+    let end = n(&searched, "end");
+    harness::eval(tab, "window.__sw.phase = 'the pan and the drag'; 1");
+    reader_scrolls_output(tab, end - 40);
+    reader_scrolls_output(tab, end);
+    harness::pause(
+        "the reader's input to grow older than its window",
+        Duration::from_millis(600),
+    );
+    let dragged = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(tab);
+    let record = format!(
+        "searched {searched}\ndragged {dragged}\nupright {up}\nsideways again {back}\nevents {log}"
+    );
+    eprintln!("#s1083 a place at the line's end that the new end would cut the hit at, kept {kept}:\n{record}");
+
+    // The premise: the search left the output short of the line's end, the hit whole; the reader
+    // dragged it to the end, the hit still whole; upright the hit's start lies more than the box's
+    // width short of the line's last character, so the output at its end cuts the hit; the element is kept,
+    // or drawn anew, as the case asks.
+    assert!(
+        searched["whole"] == true && (2..=60).contains(&(end - n(&searched, "left"))),
+        "the search brought the output to its hit, short of its line's end:\n{record}"
+    );
+    assert!(
+        n(&dragged, "left") == end && dragged["whole"] == true,
+        "the reader dragged the output to its line's end, the hit whole:\n{record}"
+    );
+    let hit = n(&dragged, "left") + at(&dragged, "mark", 0) - at(&dragged, "box", 0);
+    assert!(
+        hit > 0 && hit < n(&up, "end"),
+        "upright the hit, {hit}px along its line, starts short of the offset at the line's end, \
+         more than the box's width from the line's last character:\n{record}"
+    );
+    let node = |s: &serde_json::Value| n(s, "node");
+    assert!(
+        node(&dragged) > 0 && (node(&up) == node(&dragged)) == kept,
+        "the turn upright keeps the output's element ({kept}):\n{record}"
+    );
+    assert_eq!(
+        up["whole"], true,
+        "turned upright, the output shows its current hit whole, not the new line's end:\n{record}"
+    );
+    assert!(
+        (n(&up, "left") - hit).abs() <= 1,
+        "upright the output sits as near the line's end as keeps the hit whole, its start at the \
+         box's left edge ({hit}):\n{record}"
+    );
+    assert!(
+        n(&back, "left") == n(&back, "end") && back["whole"] == true,
+        "turned sideways again, the place is the reader's at the line's end, the hit whole:\n{record}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_tail(
+        3503,
+        "sideways-end-place-kept",
+        true,
+        true,
+        8,
+        STEP_SHORT_TAIL,
+    );
+    sideways_end_place_cuts_the_hit(&tab, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_turn_that_draws_its_block_anew(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_tail(
+        3504,
+        "sideways-end-place-anew",
+        true,
+        true,
+        8,
+        STEP_SHORT_TAIL,
+    );
+    sideways_end_place_cuts_the_hit(&tab, false);
 }
 
 /// #s1059: an agent the monitor reads and finds no session for has no group in the
