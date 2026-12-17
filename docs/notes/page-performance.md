@@ -66,7 +66,19 @@ be given a row that write took out of the page, and an index read against the li
 task card is for the task the row's key names now (`data-task-key`; a task gone opens nothing), beside
 the row drawn for it, else beside the list, never at the corner a node out of the page measures at,
 and focus goes back to that row as it closes (#s756,
-`a_task_card_opens_beside_its_row_when_the_tap_redrew_it`).
+`a_task_card_opens_beside_its_row_when_the_tap_redrew_it`). **Nor is the session list** (#s1105,
+`treeHeld` in `session-list-view.js`): on an iPad (iOS 27.2, de-replay's walk, real XCUITest taps),
+2 of 247 taps on the outline's overlay rows got no click, and in exactly those 2 the index's refresh
+rewrote the list's `#tree` (9 nodes in, 9 out) 41 and 49ms after touchstart, before touchend at about
+77ms; WebKit sent only the tap's hover half, no mousedown, mouseup or click. None of the 245 that
+clicked had a write there. The list keeps its own hold, with listeners of its own (a host may mount it
+without the view), in the same window: from a touch's press until its click, or 400ms after the last
+finger lifts or is cancelled without one, `renderTree` only notes that it is wanted (the tree, the
+rail's marks and their flyout with it), and draws just after the click's handlers, which may draw it
+themselves; a run of presses holds it at most 2 s from the first draw held (`FINGER_HOLD_MAX`, its own
+timer), and a mouse or a pen is never held
+(`a_finger_on_the_page_holds_the_session_list_until_its_click`,
+`a_finger_resting_on_the_page_holds_the_session_list_no_longer_than_its_cap`).
 
 **The classic page's meta record** (`renderMeta` in `export.js`) comes whenever the session's usage
 moves, every few seconds on a live session, so what it draws is compared before it is written. The

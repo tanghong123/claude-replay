@@ -194,3 +194,6 @@ rewrites (`the_session_list_says_which_agents_it_read_without_a_session` and
 3491–3492; `the_index_names_each_agent_it_read_without_a_session` in `index.rs`). `agent-replay
 --agent` and `agent-monitor --agents` name all six agents, held to the adapter registry by
 `tests/agent_help.rs` and `the_help_names_every_agent_the_monitor_reads`.
+
+**The list is not drawn under a finger** (#s1105): a refresh that rewrote the tree just after a tap
+cost an iPad that tap's click. `page-performance.md` has the hold, its window and cap, and its cases.
