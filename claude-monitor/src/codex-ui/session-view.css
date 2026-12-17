@@ -2068,6 +2068,7 @@
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-jumps{display:none}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 6px 6px}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .navigator-list{overflow:visible}
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .work-task-head{grid-template-columns:15px minmax(0,1fr) auto;align-items:center}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu.column-overlay:not([hidden]){right:auto}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:not([hidden]){display:grid;place-items:center;flex:none;width:32px;height:32px;margin-left:auto;border-radius:8px;background:transparent;color:var(--sub);cursor:pointer}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline .icon{width:16px;height:16px}

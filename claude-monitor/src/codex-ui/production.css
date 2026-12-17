@@ -1730,6 +1730,12 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-jumps{display:none}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 6px 6px}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .navigator-list{overflow:visible}
+/* A task row's own layout off the phone too (#s1091, the iPad walk of a71df0b9): out of the outline's
+   card a task row fell back to a four-column grid made for another list, and its title took the 12px
+   second column, one letter and an ellipsis ("R.."), in the column's overlay and in the bar's panel
+   alike, as it did in the phone's sheet before (below). The card's three columns, and only the
+   properties the phone's rule gives the same values, so a row there is drawn as it was. */
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .work-task-head{grid-template-columns:15px minmax(0,1fr) auto;align-items:center}
 /* #s1091 (Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
    turns, tasks, or agents to show as an overlay when we hover over or click individual glyphs"): in the
    glyphs' own column the same panel opens beside the strip, level with its glyph (`placeOverlay` writes
