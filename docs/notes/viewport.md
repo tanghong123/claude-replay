@@ -246,10 +246,21 @@ offset, and an iPhone walk of it (ac3d5a12, Mobile Safari, upright and sideways)
 offset already moved to what the next event will report, and re-reads `P` there: over one pass's 911
 moving rows, `glide` was true exactly when the row's offset was above the update before it, and 687
 of them read as no move while the view was still moving. An arrival took the pin only after a
-skipped frame, and slow even glides almost never. The move must also not be one up from `P`
-(`before`): an event down from the one before but below the offset the update read is a clamp up
-onto a shorter page's end, #s1004's, which takes nothing. Over that pass no moving row sat below the
-update's offset, so that half loses no arrival.
+skipped frame, and slow even glides almost never. The move must also not be one up from the
+furthest a transaction read the offset since the event before (`furthestRead`, kept by `transact`
+from its `startTop` and cleared by each event heard), nor from `P` (`before`). A review of
+5f40d687 found that `P` alone refuses nothing in the page's real order: a transaction that read the
+offset a frame ahead and then laid the page out shorter (units at the end measured under their
+estimates) has the browser clamp the offset onto the new end inside it, and
+re-reads `P` at the clamp. The clamp's event comes after it, level with `P` and down from the event
+before, so it took the pin. Read against what the transaction read, it is a move up: #s1004's clamp,
+which takes nothing. In iOS's order the transaction's read is the next event's own offset, so a
+glide's frames still count; over the walk's pass no moving row sat below the update's offset.
+`…_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow` (both pages) runs that order: in the
+`lead` momentum, the first transaction to read the offset near the end shortens a block below the
+transcript right after its read, the transaction's own correction for the clamp (the top pad,
+while the glide lasts) moves the end again, and the clamp's event lands between the event before
+and the read. Red on 5f40d687: the event read `glide` true and verdict `follow`.
 `…_a_fling_read_a_frame_ahead_reaches_the_end_and_follows` (both pages) runs the momentum in iOS's
 order (`install_fling`'s `lead`): each step's offset is set with no event as soon as the step before
 has sent its own, and Chrome's own scroll events are kept from the page while it lasts. It reads the
