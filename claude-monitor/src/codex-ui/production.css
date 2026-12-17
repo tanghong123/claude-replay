@@ -1703,7 +1703,7 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 /* #s431 stage 3 (design/pane-layout.md, "The glyphs in the top bar"): off the phone reader, where the
    owner's order leaves the outline's glyphs no column, they join the session's top bar before the
    pane's control (`outline-in-bar`), and each opens its list as a panel 290px wide over the
-   transcript's right edge, under the bar; so does a glyph in the column where the outline cannot open.
+   transcript's right edge, under the bar; a glyph in the column opens it beside the strip (#s1091, below).
    The panel is the phone's sheet, moved into the session's card. */
 #sessionView.outline-in-bar .workspace>.topbar>.phone-pane{display:grid;position:relative;flex:none}
 #sessionView.outline-in-bar .workspace>.topbar>:is(.phone-info,#navigatorRailExpand){display:grid;place-items:center;flex:none}
@@ -1730,6 +1730,22 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-jumps{display:none}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 6px 6px}
 #sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .navigator-list{overflow:visible}
+/* A task row's own layout off the phone too (#s1091, the iPad walk of a71df0b9): out of the outline's
+   card a task row fell back to a four-column grid made for another list, and its title took the 12px
+   second column, one letter and an ellipsis ("R.."), in the column's overlay and in the bar's panel
+   alike, as it did in the phone's sheet before (below). The card's three columns, and only the
+   properties the phone's rule gives the same values, so a row there is drawn as it was. */
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-body .work-task-head{grid-template-columns:15px minmax(0,1fr) auto;align-items:center}
+/* #s1091 (Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
+   turns, tasks, or agents to show as an overlay when we hover over or click individual glyphs"): in the
+   glyphs' own column the same panel opens beside the strip, level with its glyph (`placeOverlay` writes
+   its left, top and height), with no dim. Its head offers "Open in the outline" where the window holds
+   the outline, and the strip's glyph it is open for is tinted. */
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu.column-overlay:not([hidden]){right:auto}
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:not([hidden]){display:grid;place-items:center;flex:none;width:32px;height:32px;margin-left:auto;border-radius:8px;background:transparent;color:var(--sub);cursor:pointer}
+#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline .icon{width:16px;height:16px}
+@media(hover:hover){#sessionView:not(.pl-phone) .workspace>.phone-pane-menu .phone-pane-outline:hover{background:var(--hover)}}
+#sessionView .session-navigator>.outline-rail>button[data-nav-card-open][aria-expanded="true"]{background:var(--hover);color:var(--ink)}
 /* #s582 (Hong, 2026-11-18, in place of #s520's design for this bar): the bar the glyphs join is the
    session's column, 480–547px (the order puts them there only while they have no column of their
    own), and it reads, left to right, the outline's three glyphs, the search box, Aa, Info and the

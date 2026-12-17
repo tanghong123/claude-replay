@@ -65,3 +65,51 @@ used to be a dot on the card's head, where it was both unfindable and unclickabl
 is absolutely positioned over a head that outranked it, so it reported a perfect 24×24 rectangle
 and answered no click at all; `.outline-card-action` is `z-index:3` now, which is what makes the
 Tasks centring control work as well. `harness::show_every_pane_row` drives the menu.
+
+**A glyph in the folded outline's column opens its pane as an overlay** (#s1091, Hong: "when the
+outline pane is collapsed to a vertical strip of glyphs, we should allow the turns, tasks, or agents
+to show as an overlay when we hover over or click individual glyphs. The overlay stays open so that a
+user can select individual items, but automatically folds when mouse leaves the area or finger clicks
+outside the overlay area"). It is the top bar's panel (`#phonePaneMenu`, which borrows the pane's own
+list), placed beside the strip level with the glyph (`placeOverlay`), with no dim; only in the glyphs'
+own column (a desktop layout, `pl-outline-glyphs`), so the bar's panel and the phone's sheets keep
+their ways, and any change of arrangement closes it. A mouse opens it by resting on a glyph (140ms,
+at once in place of another pane's) and folds it by leaving the glyphs, the overlay and a task card
+opened from it (a 280ms grace covers the trip between them; Info and the expand control count as
+leaving); a click opens it or keeps it, never closes it. A finger's hover shows nothing (#s545): a tap
+opens it, a second tap on the same glyph or a tap outside folds it, and nothing in it is written
+under the finger (#s753's hold covers the borrowed list wherever it is). A pick keeps it open, unless
+it leaves the session; Enter takes the focus into it, Escape gives it back to the glyph, and a focus
+landing outside folds it. The glyph no longer opens the outline: the overlay's head does ("Open in the
+outline", where `outlineCanOpen`), and so does the strip's expand control.
+
+A task's card opened from the overlay is part of its area and closes with it, however the overlay
+closes (`leaveColumn`): the pointer leaving, a swap to another glyph, Escape, focus leaving, a change
+of arrangement, or one press outside. That press folds both at once, unlike the phone's sheet, where
+the card's dim takes the first tap (#319, #s510): off the phone there is no dim, so a first tap that
+closed only the card landed on the transcript and left the overlay for a second. A finger a pixel or
+two off a glyph presses the strip's own box (its padding, or the 2px gap between glyphs), and WebKit
+then moves the click onto the nearest glyph, as on #s750's pill: so a press there leaves the decision
+to its click, which acts as a tap on the glyph it lands on (the open glyph folds, the other swaps)
+or on the overlay's row it lands on (8px from the strip; the overlay stays), and closes the overlay
+anywhere else. A finger a little further off, 4 to 5px right of the strip, presses the outline's
+column there (`#sessionNavigator`), outside the strip and the overlay, so the press folds the
+overlay; WebKit still moves that tap's click onto the glyph beside it, 70 to 80ms later (11 of 11
+such taps in the iPad walk of a71df0b9, where the overlay then opened again or swapped). So a
+finger's or a pen's press that folds the overlay is kept until its click (`foldPress`), and that
+click opens nothing on a glyph (`foldedClick`, `pressColumnGlyph`): the tap was outside. The click is
+tied to its press as the pill's and the strip's are, by time and order rather than by pointer id
+(WebKit's click is not sure to carry the touch's id, and a case's dispatched click carries none): the
+next click within a second, unless another press came first. A click no press came with (Enter or
+Space, `detail` 0) is never that tap's, so a key still opens the overlay; a mouse's press is never
+kept, since its click stays where it pressed. Escape gives the glyph its focus back with a ring only
+for a reader on the keyboard: an overlay a key opened, or one a key (Tab, an arrow) was pressed in.
+
+A task row in the panel off the phone (the column's overlay and the bar's panel alike) has the
+outline card's three columns: out of the card it fell back to a four-column grid made for another
+list, and its title took the 12px second column ("R.."), as the phone's sheet once did. The bar's
+panel cut them on main as well (measured at a5ffbae2, at 1080px and at 520px); the overlay's walk
+found it.
+
+Held by twelve cases in `browser_follow.rs` whose names hold `column_glyph`, `column_overlay` or
+`open_in_the_outline` (ports 9471–9482).

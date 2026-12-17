@@ -354,7 +354,7 @@ let arrangeInputs = () => ({}), outlineWanted = () => true;
 // reader types): the layout reads no gap to the window's top or bottom from that place.
 let keyboardRides = false;
 // Set by the phone shell below, which holds the glyphs and their panel: none until it has run.
-let placeOutlineGlyphs = () => {}, openOutlinePanel = () => false;
+let placeOutlineGlyphs = () => {}, openOutlinePanel = () => false, pressColumnGlyph = () => false;
 const layout = mountPaneLayout(element, { signal, onChange: () => layoutHeard?.(), inputs: () => arrangeInputs(), onArrange: arrangement => drawOutline(arrangement), rides: () => keyboardRides });
 // How the view is laid out and read, made once the layout has decided (the outline's default is the
 // view's phone family's). A view mounted hidden (its host's `hidden`, #s464, or a hidden ancestor) was
@@ -2614,10 +2614,13 @@ const navigatorClick = event => {
     toggleDrawer(card.dataset.navCardToggle);
     return;
   }
-  // A glyph in the column opens the outline at its pane where the outline fits (#s431 stage 3: with
-  // the room its host could give), and its list as the top bar's panel where it does not.
+  // A glyph in the column opens its pane as an overlay beside the strip (#s1091, `pressColumnGlyph`),
+  // whose head opens the outline at that pane where it fits. Anywhere else (no column) a glyph opened
+  // the outline at its pane where the outline fits (#s431 stage 3: with the room its host could give),
+  // and its list as the top bar's panel where it does not.
   const rail = event.target.closest("[data-nav-card-open]");
   if (rail) {
+    if (pressColumnGlyph(rail, event)) return;
     if (!layout.arrangement()?.outlineCanOpen && openOutlinePanel(rail.dataset.navCardOpen)) return;
     toggleNavigator(true);
     setDrawerOpen(rail.dataset.navCardOpen, 1);
@@ -5616,7 +5619,7 @@ var phoneDock, placeDockJump;
   menu.id = "phonePaneMenu";
   menu.hidden = true;
   menu.setAttribute("role", "dialog");
-  menu.innerHTML = '<div class="phone-pane-head"><strong></strong><button type="button" class="phone-pane-filter" hidden></button><button type="button" class="phone-pane-close" aria-label="Close">✕</button></div><div class="phone-pane-jumps" role="toolbar" aria-label="Jump to a state" hidden></div><div class="phone-pane-body"></div>';
+  menu.innerHTML = `<div class="phone-pane-head"><strong></strong><button type="button" class="phone-pane-filter" hidden></button><button type="button" class="phone-pane-outline" title="Open in the outline" aria-label="Open in the outline" hidden>${svg("railOpen")}</button><button type="button" class="phone-pane-close" aria-label="Close">✕</button></div><div class="phone-pane-jumps" role="toolbar" aria-label="Jump to a state" hidden></div><div class="phone-pane-body"></div>`;
   // #s55: the session dims behind an open sheet; a tap there closes it (the outside tap below).
   const paneScrim = document.createElement("div");
   paneScrim.className = "pane-scrim";
@@ -5626,6 +5629,62 @@ var phoneDock, placeDockJump;
   const jumps = menu.querySelector(".phone-pane-jumps");
   const headFilter = menu.querySelector(".phone-pane-filter");
   let openPane = null, home = null;
+  // #s1091 (Hong: "when the outline pane is collapsed to a vertical strip of glyphs, we should allow the
+  // turns, tasks, or agents to show as an overlay when we hover over or click individual glyphs. The
+  // overlay stays open so that a user can select individual items, but automatically folds when mouse
+  // leaves the area or finger clicks outside the overlay area"): where the glyphs have their own column
+  // (a desktop's layout, the outline folded there), a pane's glyph opens this same panel as an overlay
+  // beside the strip, level with the glyph. `overlayGlyph` is the strip's glyph it is open for; none
+  // while the panel is the top bar's or the phone's sheet, which keep their ways.
+  const strip = byId("outlineRail");
+  const stripGlyphs = strip ? [...strip.querySelectorAll("[data-nav-card-open]")].filter(glyph => panes.some(pane => pane.key === glyph.dataset.navCardOpen)) : [];
+  const paneOf = glyph => panes.find(pane => pane.key === glyph?.dataset.navCardOpen) || null;
+  const inColumn = (arrangement = layout.arrangement()) => !!arrangement && !arrangement.phone && arrangement.outline === "glyphs";
+  const overlayButton = menu.querySelector(".phone-pane-outline");
+  // `overlayKeyed`: opened by a key, so Escape's focus back on its glyph shows a ring; `glyphTap`: the
+  // finger's tap the next click on a glyph comes from; `stripPress`: a press on the strip's own box,
+  // between or beside the glyphs, whose click decides (#s750's pill, below); `foldPress`: a finger's
+  // press outside the overlay's area that folded it, and `foldedClick` that tap's click, which WebKit
+  // may move onto a glyph beside the strip (R1 of the iPad walk, below).
+  let overlayGlyph = null, overlayOpenTimer = 0, overlayCloseTimer = 0, overlayKeyed = false, glyphTap = null, stripPress = null, foldPress = null, foldedClick = null;
+  // Each glyph says it opens a dialog, and whether it is open (`showPane`, `leaveColumn`), as the dock's
+  // and the bar's glyphs do.
+  for (const glyph of stripGlyphs) { glyph.setAttribute("aria-haspopup", "dialog"); glyph.setAttribute("aria-expanded", "false"); }
+  // What the overlay's area is, for a pointer leaving it and a focus leaving it: the strip's pane glyphs,
+  // the overlay, and a task's card opened from it, which lies beside it.
+  const overlayArea = () => [menu, ...stripGlyphs, taskPopover.hidden ? null : taskPopover];
+  const inOverlayArea = node => !!node && overlayArea().some(part => !!part && part.contains(node));
+  // Beside the strip, 8px right of it, its top level with the glyph's less 6px, inside the workspace with
+  // 8px to spare and never taller than it: measured in the workspace's own box, where it is placed. Each
+  // value is written only where it changes (#s753).
+  const placeOverlay = () => {
+    const host = menu.offsetParent;
+    if (!overlayGlyph || !strip || !host) return;
+    const box = host.getBoundingClientRect(), x0 = box.left + host.clientLeft, y0 = box.top + host.clientTop;
+    const most = `${Math.max(0, Math.round(host.clientHeight - 16))}px`;
+    if (menu.style.maxHeight !== most) menu.style.maxHeight = most;
+    const glyph = overlayGlyph.getBoundingClientRect(), edge = strip.getBoundingClientRect().right;
+    const left = `${Math.round(Math.max(8, Math.min(edge + 8 - x0, host.clientWidth - menu.offsetWidth - 8)))}px`;
+    const top = `${Math.round(Math.max(8, Math.min(glyph.top - 6 - y0, host.clientHeight - menu.offsetHeight - 8)))}px`;
+    if (menu.style.left !== left) menu.style.left = left;
+    if (menu.style.top !== top) menu.style.top = top;
+  };
+  // The panel goes back to the bar's and the sheet's own place as the overlay closes: a placement left
+  // on it would outrank the bar's panel under the bar at the right. A task's card open then is one the
+  // overlay opened (in the column a card opens only from a row of its list) and part of its area, so
+  // it closes with it, however the overlay closes, rather than staying over a list that has gone. The
+  // phone's sheet and the bar's panel keep a card over their list (#319).
+  const leaveColumn = () => {
+    clearTimeout(overlayOpenTimer);
+    clearTimeout(overlayCloseTimer);
+    if (!overlayGlyph) return;
+    if (!taskPopover.hidden) closeTaskPopover(false);
+    setAttr(overlayGlyph, "aria-expanded", "false");
+    overlayGlyph = null;
+    menu.classList.remove("column-overlay");
+    for (const name of ["left", "top", "max-height"]) if (menu.style.getPropertyValue(name)) menu.style.removeProperty(name);
+    setHidden(overlayButton, true);
+  };
   // #319: the Tasks drop-down lists every state (a phone cannot reach the outline's state filter),
   // so its head jumps between them — each named and counted as the state's own head in the list,
   // which stays pinned at the top while its rows scroll under it (production.css).
@@ -5674,9 +5733,13 @@ var phoneDock, placeDockJump;
     home = null;
     menu.hidden = true;
     sessionView.classList.remove("pane-open");
+    leaveColumn();
     renderJumps();
   };
-  const showPane = pane => {
+  // `glyph`: the strip's glyph the pane opens beside, as the column's overlay (#s1091); none for the
+  // bar's panel and the phone's sheet. The overlay offers the way to the outline at this pane where the
+  // window holds the outline (`outlineCanOpen`). The scrim and `pane-open` act only on a phone.
+  const showPane = (pane, glyph = null) => {
     closePane();
     const node = byId(pane.body);
     if (!node) return;
@@ -5685,8 +5748,16 @@ var phoneDock, placeDockJump;
     menu.querySelector(".phone-pane-head strong").textContent = pane.label;
     openPane = pane;
     pane.button.setAttribute("aria-expanded", "true");
+    if (glyph) {
+      overlayGlyph = glyph;
+      overlayKeyed = false;
+      setAttr(glyph, "aria-expanded", "true");
+      menu.classList.add("column-overlay");
+      setHidden(overlayButton, !layout.arrangement()?.outlineCanOpen);
+    }
     menu.hidden = false;
     sessionView.classList.add("pane-open");
+    placeOverlay();
     renderJumps();
     menuBody.scrollTop = 0;
     // The current turn in the middle of the list — by moving the drop-down's OWN scroller, never
@@ -5702,11 +5773,110 @@ var phoneDock, placeDockJump;
     if (pane.key === "tasks" && moving) jumpTo(moving.dataset.taskGroup);
   };
   panes.forEach(pane => pane.button.addEventListener("click", () => (openPane === pane ? closePane() : showPane(pane))));
+  // #s1091: the column's overlay, by its glyph. A mouse resting on a glyph opens it after a beat, or at
+  // once in place of another pane's; the pointer crossing to the overlay keeps it (a grace on leaving
+  // either), and leaving the glyphs, the overlay and a task card opened from it folds it (Info and the
+  // expand control are not among the glyphs). Only a mouse (#s545): a finger's hover shows nothing,
+  // since WebKit spends a tap whose hover shows content as that hover and sends no click. A press on a
+  // glyph opens it or keeps it open, so a click never closes what its own hover just opened; a finger's
+  // tap on the glyph it is open for folds it (a press on it stamps the tap its click comes from). A
+  // keyboard's press (Enter or Space: a click no press came with) takes the focus into the list.
+  const OVERLAY_OPEN_MS = 140, OVERLAY_GRACE_MS = 280;
+  // Keys held for a shortcut, which alone move nothing (Escape, below).
+  const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
+  const openOverlay = glyph => {
+    clearTimeout(overlayOpenTimer);
+    clearTimeout(overlayCloseTimer);
+    const pane = paneOf(glyph);
+    if (!pane || !inColumn()) return;
+    // Open already: left as it is, its list's scroll and the row it is centred on with it.
+    if (overlayGlyph === glyph && openPane === pane) return;
+    showPane(pane, glyph);
+  };
+  const hoverGlyph = event => {
+    if (event.pointerType !== "mouse" || !inColumn()) return;
+    clearTimeout(overlayCloseTimer);
+    const glyph = event.currentTarget;
+    if (overlayGlyph === glyph) return;
+    clearTimeout(overlayOpenTimer);
+    if (overlayGlyph) openOverlay(glyph);
+    else overlayOpenTimer = setTimeout(() => openOverlay(glyph), OVERLAY_OPEN_MS);
+  };
+  // A keyboard's focus inside keeps it while the mouse is away; a mouse press's does not (Chrome focuses
+  // a pressed button, with no focus ring, #s548). A task's card opened from it folds with it
+  // (`leaveColumn`).
+  const leaveOverlay = event => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(overlayOpenTimer);
+    if (!overlayGlyph) return;
+    clearTimeout(overlayCloseTimer);
+    overlayCloseTimer = setTimeout(() => {
+      const active = viewRoot.active();
+      if (!overlayGlyph || hovered(...overlayArea()) || (inOverlayArea(active) && active.matches(":focus-visible"))) return;
+      closePane();
+    }, OVERLAY_GRACE_MS);
+  };
+  const stayOverlay = event => { if (event.pointerType === "mouse") clearTimeout(overlayCloseTimer); };
+  // Focus leaving the glyphs and the overlay folds it, once it has landed outside them: a focus lost to
+  // nothing (a press on what takes none, a focused row written again) folds nothing, and a press outside
+  // folds it itself.
+  const foldOnFocusOut = () => {
+    if (!overlayGlyph) return;
+    setTimeout(() => {
+      const active = viewRoot.active();
+      if (overlayGlyph && active && active.tagName !== "BODY" && !inOverlayArea(active)) closePane();
+    }, 0);
+  };
+  for (const glyph of stripGlyphs) {
+    glyph.addEventListener("pointerenter", hoverGlyph);
+    glyph.addEventListener("pointerleave", leaveOverlay);
+    glyph.addEventListener("pointerdown", event => { if (event.pointerType !== "mouse") glyphTap = { glyph, at: event.timeStamp }; });
+    glyph.addEventListener("focusout", foldOnFocusOut);
+  }
+  for (const part of [menu, taskPopover]) {
+    part.addEventListener("pointerenter", stayOverlay);
+    part.addEventListener("pointerleave", leaveOverlay);
+    part.addEventListener("focusout", foldOnFocusOut);
+  }
+  pressColumnGlyph = (glyph, event) => {
+    if (!stripGlyphs.includes(glyph) || !inColumn()) return false;
+    // The click of a tap outside that folded the overlay, which WebKit moved onto this glyph: it is
+    // that tap, so it opens nothing, and the overlay stays folded.
+    if (event === foldedClick) { foldedClick = null; glyphTap = null; return true; }
+    const tap = glyphTap?.glyph === glyph && event.timeStamp - glyphTap.at < 1000;
+    glyphTap = null;
+    if (tap && overlayGlyph === glyph) { closePane(); return true; }
+    openOverlay(glyph);
+    if (!tap && event.detail === 0 && overlayGlyph === glyph) {
+      overlayKeyed = true;
+      // The current turn, where the list is centred, or else its first control drawn.
+      const drawn = node => node.getClientRects().length > 0;
+      const row = menuBody.querySelector(".outline-turn-row.current") || [...menuBody.querySelectorAll("button, [tabindex='0']")].find(drawn);
+      (row || menu.querySelector(".phone-pane-close"))?.focus({ preventScroll: true });
+    }
+    return true;
+  };
+  // The list's height changes as its rows do: the overlay stays inside the workspace.
+  new ResizeObserver(() => { if (overlayGlyph) placeOverlay(); }).observe(menu);
   menu.addEventListener("click", event => {
     if (event.target.closest(".phone-pane-close")) { closePane(); return; }
+    // #s1091: the glyph opens the overlay now, and the overlay's head opens the outline at its pane.
+    if (event.target.closest(".phone-pane-outline")) {
+      const key = openPane?.key;
+      closePane();
+      toggleNavigator(true);
+      if (key) setDrawerOpen(key, 1);
+      return;
+    }
     const jump = event.target.closest("[data-jump-group]");
     if (jump) { jumpTo(jump.dataset.jumpGroup); return; }
     navigatorClick(event);
+    // #s1091: "The overlay stays open so that a user can select individual items": a pick in the
+    // column's overlay keeps it, unless it leaves this session for another.
+    if (overlayGlyph) {
+      if (event.target.closest("[data-child-outline], [data-worker-session]")) closePane();
+      return;
+    }
     // A task's card opens OVER the list, which stays open under it (#319, the owner): closing the
     // card goes back to the list, where the next task is one tap away.
     if (event.target.closest("[data-turn-record], [data-task-record], [data-agent-record], [data-child-outline], [data-worker-session]")) closePane();
@@ -5743,18 +5913,57 @@ var phoneDock, placeDockJump;
     }
     pillPress = event.target === dockPill;
     pillPressAt = event.timeStamp;
+    // The overlay of the column (#s1091): its area is the panel, the glyphs of the strip and a card of
+    // a task it opened, and one press anywhere else folds the overlay and the card together. Off the
+    // phone no dim catches that press, so a first press that closed only the card landed on the
+    // transcript and left the overlay for a second one. A press on the strip itself, in its padding or
+    // a gap between two glyphs, is the case of the pill again: WebKit moves its click onto the nearest
+    // glyph, so the click decides (below). (No apostrophes here: the node contract reads a listener to
+    // its closing parenthesis past quotes, and one in a comment opens a string.)
+    stripPress = overlayGlyph && event.target === strip ? event.timeStamp : null;
+    // R1 of the iPad walk of a71df0b9: a finger 4 to 5px right of the strip presses the column of the
+    // outline there, outside the strip and the overlay, and folds the overlay; then WebKit moves the
+    // click of that tap onto the glyph beside it, 70 to 80ms later, which opened the overlay again
+    // (or swapped it, on another row). So a press of a finger or a pen that folds the overlay is kept
+    // until its click (`foldPress`), and that click opens nothing on a glyph (`pressColumnGlyph`). The
+    // click is tied to the press as the pill and the strip are: the next click within a second, and
+    // only if no other press came first. A mouse is left out, since its click stays where it pressed.
+    foldPress = null;
+    if (overlayGlyph) {
+      if (stripPress == null && !inOverlayArea(event.target)) {
+        if (event.pointerType !== "mouse") foldPress = event.timeStamp;
+        closePane();
+      }
+      return;
+    }
     // A press on the task card's dim is that card's tap, never one beside the sheet: the dim stays,
     // catching, after the touch closed the card until the tap's click (#s510), and a press there is
     // the tap's mouse half, which closed the Tasks sheet under the card (#s703).
     if (!pillPress && openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
   addEventListener("click", event => {
+    // The click of the tap whose press folded the overlay (`foldPress`, above), which the glyph it
+    // lands on hears as that tap. A click no press came with (Enter or Space on a glyph, detail 0)
+    // is never it.
+    foldedClick = foldPress != null && event.timeStamp - foldPress < 1000 && event.detail > 0 ? event : null;
+    foldPress = null;
     const press = pillPress && event.timeStamp - pillPressAt < 1000;
     pillPress = false;
     if (press && openPane && taskPopover.hidden && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
+    // A press on the strip, then its click on one of the glyphs: a tap on that glyph, which folds the
+    // overlay of the open one or swaps to the other, as on the pill (`pressColumnGlyph`). Any other
+    // click closes it.
+    const fromStrip = stripPress != null && event.timeStamp - stripPress < 1000;
+    stripPress = null;
+    if (!fromStrip || !overlayGlyph) return;
+    const glyph = event.target.closest?.("[data-nav-card-open]");
+    if (stripGlyphs.includes(glyph)) glyphTap = { glyph, at: event.timeStamp };
+    // A click WebKit put on a row of the overlay, 8px from the strip, is a tap on that row: it acts
+    // there, and the overlay stays for it, as for any pick.
+    else if (!inOverlayArea(event.target)) closePane();
   }, { capture: true, signal });
   // A press the browser took over (a scroll) gets no click.
-  addEventListener("pointercancel", () => { pillPress = false; }, { capture: true, signal });
+  addEventListener("pointercancel", () => { pillPress = false; stripPress = null; glyphTap = null; foldPress = null; }, { capture: true, signal });
   const lifted = event => {
     if (event.pointerId !== catchingPointer) return;
     catchingPointer = null;
@@ -5767,16 +5976,41 @@ var phoneDock, placeDockJump;
     clearTimeout(catchTimer);
     paneScrim.classList.remove("catching");
   });
-  addEventListener("keydown", event => { if (viewEscape(event)) closePane(); }, { signal });
+  // The column's overlay (#s1091) also closes on Escape while the pointer is on it or its glyphs,
+  // whatever the last press was (WCAG 1.4.13, as Info's peek, #s557), and a focus inside it goes back
+  // to its glyph rather than staying on a row the close hides.
+  addEventListener("keydown", event => {
+    // Any other key pressed with the focus in the overlay or on its glyphs (Tab, an arrow) makes the
+    // reader one on the keyboard there, however the overlay opened.
+    if (event.key !== "Escape") {
+      if (overlayGlyph && !MODIFIER_KEYS.has(event.key) && inOverlayArea(viewRoot.active())) overlayKeyed = true;
+      return;
+    }
+    if (!openPane) return;
+    const glyph = overlayGlyph;
+    if (!viewEscape(event) && !(glyph && hovered(...overlayArea()))) return;
+    const active = viewRoot.active(), back = !!glyph && inOverlayArea(active);
+    // A ring on the glyph only for a reader on the keyboard: an overlay a key opened or a key moved
+    // through. One only a mouse or a finger used gets its focus back unringed, where the browser
+    // honours `focusVisible`. Not read from the focus inside: Chrome rings a mouse-focused row as soon
+    // as a key (this Escape) is pressed on it.
+    const keyed = overlayKeyed;
+    closePane();
+    if (back) glyph.focus({ preventScroll: true, focusVisible: keyed });
+  }, { signal });
   // #s431 stage 3 (design/pane-layout.md, "The glyphs in the top bar"): off the phone reader, where the
   // owner's order leaves the outline's glyphs no column of their own, the same three glyphs join the
   // session's top bar, at its start (#s582), Info and the pane's control at its end; each
   // opens its list as a panel over the transcript's right edge, 290px wide, one at a time (this sheet,
   // drawn as a panel there), and a click elsewhere or Esc closes it. A glyph in the column opens the
-  // same panel where the outline cannot open. The panel borrows the outline's own list, so it closes
-  // before the outline opens again.
+  // same panel beside the strip, as the column's overlay (#s1091, above). The panel borrows the
+  // outline's own list, so it closes before the outline opens again.
   const columnHomes = new Map();
   placeOutlineGlyphs = arrangement => {
+    // The overlay belongs to the glyphs' column (#s1091): the outline opening, the glyphs going to the
+    // bar or the view becoming the phone reader closes it, since both of those keep the panel in the
+    // session's card and the move below would close nothing.
+    if (overlayGlyph && !inColumn(arrangement)) closePane();
     // The panel lives in the session's card off the phone reader, under its top bar; the phone's
     // sheet in the view, as before. A move between them closes what was open.
     const panelHome = arrangement && !arrangement.phone ? viewRoot.$(".workspace") : sessionView;
@@ -5831,6 +6065,12 @@ var phoneDock, placeDockJump;
     if (wasInCard && !columnHomes.has(heading)) markTitleWord();
     if (!inBar) fitHeadingSoon();
     if (arrangement?.outline === "open") closePane();
+    // Still in the column: placed again for the box as it is now, its way to the outline offered where
+    // the outline can open there.
+    if (overlayGlyph) {
+      setHidden(overlayButton, !arrangement?.outlineCanOpen);
+      placeOverlay();
+    }
   };
   openOutlinePanel = key => {
     const pane = panes.find(p => p.key === key);
@@ -5839,8 +6079,9 @@ var phoneDock, placeDockJump;
     return true;
   };
   placeOutlineGlyphs(layout.arrangement());
-  // The card's own jump to the turn leaves for the transcript: the list goes with the card.
-  taskPopover.addEventListener("click", event => { if (event.target.closest("[data-task-record], [data-task-find]")) closePane(); });
+  // The card's own jump to the turn leaves for the transcript: the list goes with the card. The
+  // column's overlay stays, as it does for a pick in it (#s1091).
+  taskPopover.addEventListener("click", event => { if (!overlayGlyph && event.target.closest("[data-task-record], [data-task-find]")) closePane(); });
 
 
   // `--phone-top` (the bar's bottom) places the sheets that hang from the top, `--phone-bottom` (the

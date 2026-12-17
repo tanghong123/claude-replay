@@ -367,6 +367,8 @@ rely on it are listed with the stage, each with what it asserted before.
   1271px with it open at the defaults. On a touch screen the one exception is a pane over the phone
   reader (790–992px windows, below): there the rail's expand stays enabled wherever expanding would
   open the list beside the pane, so a reader who folded the list for a wider pane can bring it back.
+- A glyph in the outline's column opens its pane as an overlay beside the strip (#s1091); expanding
+  the outline is the strip's expand control's, or the overlay's "Open in the outline".
 - A collapse the reader makes is remembered (`am-…sidebar`, `am-demo-navigator`, as today), and a
   wider window never undoes it. A fold the width forced is not remembered: it comes back when the
   window has room. Today a list or an outline the reader opened stays open at any width and squeezes
@@ -439,8 +441,9 @@ screen up to 760px):
   edge, 290px wide, one at a time, closed by a click elsewhere or Esc, as an 820px window opens the
   outline today (hd-replay's research
   on #s462: Windows NavigationView's minimal mode, JetBrains' undocked tool windows, VS Code's
-  title-bar toggles). A glyph in the column opens the outline at its pane where the outline fits, as
-  today, and its list as the same panel where the outline does not.
+  title-bar toggles). A glyph in the column opened the outline at its pane where the outline fit, and
+  its list as the same panel where it did not; since #s1091 it opens that panel beside the strip, as
+  the column's overlay, whose head opens the outline where it fits.
   That bar is the session's column alone, 480–547px, and it carries nine controls beside the title,
   ten where the host gives the transcript a tab of its own (#s433's ↗). Laid out at their widest they
   did not fit (#s520): the search box took 180 or 286px by the window's bands, the title shrank to a
