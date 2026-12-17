@@ -3033,8 +3033,10 @@ function revealSideways(mark) {
  *  #s1083: after any change of a block's width, the block is put where its owner wants it, whether
  *  the engine kept its element or drew it anew: the search's block shows a hit, a block the reader
  *  moved goes back to the offset they set, and a place they set at the line's end goes to the new
- *  line's end. A block drawn anew is placed at the first look below; a kept one when its observer
- *  reads its new width (`placeAfterWidth`). No scroll while the width moves sets or moves a place. */
+ *  line's end, unless the current hit they had in sight there would be cut at it; then as near that
+ *  end as keeps the hit whole (`endPlaceLeft`). A block drawn anew is placed at the first look
+ *  below; a kept one when its observer reads its new width (`placeAfterWidth`). No scroll while the
+ *  width moves sets or moves a place. */
 const sidewaysShown = new WeakMap(); // block → { key, left: where it was left, from: where it was before, width: its clientWidth when placed }
 const sidewaysMoved = new Set();
 const markBlock = new WeakMap(); // mark → the block that scrolls it sideways
@@ -3125,20 +3127,26 @@ function stepPlace(block, left) {
   endReaderInput(block);
   readerPlaces.set(holdsOf(block), { left, end: false, searched: was.left, from: was.from });
 }
-/** #s1083 walk of r6: the offset a place the reader set at the line's end puts `block` at, whose line
- *  ends at `end` for a box `width` wide: that end, unless no hit the block holds is whole there; then
- *  the offset nearest the end that shows its current hit whole (the hit nearest the end where it
- *  holds none current), the hit's start at the box's left edge. On the iPhone a slow swipe took a
- *  block to its line's end held sideways, the hit in sight; upright the longer line's end left the
- *  hit 316px from it in a box 260px wide, cut, where main had kept the offset and the hit. Reads
- *  only, so a caller measures every block before it writes any. */
-function endPlaceLeft(block, end, width) {
+/** #s1083 walk of r6: the offset a place the reader set at the line's end, at `placed`, puts `block`
+ *  at, whose line ends at `end` for a box `width` wide. That end, unless the block's current hit was
+ *  whole at the place and is not whole at the new end: then the offset nearest the end that shows it
+ *  whole, the hit's start at the box's left edge. Where the block holds no current hit, any hit
+ *  whole at the new end keeps the end, and else the hit nearest the end decides. On the iPhone a slow
+ *  swipe took a block to its line's end held sideways, the hit in sight; upright the longer line's end
+ *  left the hit 316px from it in a box 260px wide, cut, where main had kept the offset and the hit.
+ *  A reader who swiped past the hit to read the line's end goes to the new end (#s1083 review of r7).
+ *  The place was the old line's end, so a hit starting at or after it was whole there. Reads only, so
+ *  a caller measures every block before it writes any. */
+function endPlaceLeft(block, end, width, placed) {
   const marks = [...block.querySelectorAll("mark.search-mark")];
   if (!marks.length) return end;
   const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, at = block.scrollLeft;
   const hits = marks.map(mark => { const r = mark.getBoundingClientRect(); return { mark, from: r.left - left + at, to: r.right - left + at }; });
-  if (hits.some(h => h.from >= end - 0.5 && h.to <= end + width + 0.5)) return end;
-  const hit = hits.find(h => h.mark.classList.contains("current")) || hits.reduce((a, b) => (b.from > a.from ? b : a));
+  const whole = h => h.from >= end - 0.5 && h.to <= end + width + 0.5;
+  const current = hits.find(h => h.mark.classList.contains("current"));
+  if (!current && hits.some(whole)) return end;
+  const hit = current || hits.reduce((a, b) => (b.from > a.from ? b : a));
+  if (whole(hit) || hit.from < placed - 0.5) return end;
   return Math.max(0, Math.min(end, Math.floor(hit.from)));
 }
 /** #s1083: the blocks of `blocks` whose width is not the one they were placed at, put where their
@@ -3159,7 +3167,7 @@ function placeAfterWidth(blocks) {
     endReaderInput(block);
     const end = block.scrollWidth - width, head = block.classList.contains("renderer-target");
     const place = !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : undefined;
-    if (place) { moves.push({ block, to: place.end ? endPlaceLeft(block, end, width) : Math.min(place.left, end), reader: true }); continue; }
+    if (place) { moves.push({ block, to: place.end ? endPlaceLeft(block, end, width, place.left) : Math.min(place.left, end), reader: true }); continue; }
     const marks = [...block.querySelectorAll("mark.search-mark")];
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
@@ -3209,8 +3217,10 @@ function unwatchSideways(all) {
 // what the line has left to show: a block left past its line's end and now sitting at that end. That
 // is the browser's, or the page's own write of such a place clamped to the end, unless it follows the
 // reader's own input on that block (a key names none): a reader who drags a block to the line's end
-// where their place lay past it sets a place at the line's end (#s1083 review), which a longer line
-// then takes to its own end. A card head's offset is never the reader's. Nor is any scroll while the block's width is not the one it was placed at: the browser's
+// where their place lay past it sets a place at the line's end (#s1083 review), which a narrower box
+// then takes to its longer line's end, or as near it as keeps a current hit they had in sight whole
+// (`endPlaceLeft`). A card head's offset is never the reader's. Nor is any scroll while the block's
+// width is not the one it was placed at: the browser's
 // lowering as the width moves, which can come before the window's `resize` and runs to a width from
 // mid-turn (Chrome 954 where the line's end settles at 1258, Safari 1931 for 2581 less 650). It sets
 // and moves nothing; the block's observer then puts it where its owner wants it (`placeAfterWidth`).
@@ -3302,7 +3312,7 @@ function revealHitsSideways() {
     // the new line's end where they had put it at the end, or as near it as keeps the hit whole.
     const place = !prior && !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : null;
     const width = block.clientWidth;
-    if (place) { moves.push({ block, from: place.from, to: place.end ? endPlaceLeft(block, block.scrollWidth - width, width) : place.left, searched: place.searched, width }); continue; }
+    if (place) { moves.push({ block, from: place.from, to: place.end ? endPlaceLeft(block, block.scrollWidth - width, width, place.left) : place.left, searched: place.searched, width }); continue; }
     const box = block.getBoundingClientRect(), left = box.left + block.clientLeft, right = left + width;
     const from = prior && (head || Math.abs(block.scrollLeft - prior.left) < 2) ? prior.from : block.scrollLeft;
     const inSight = marks.some(mark => { const r = mark.getBoundingClientRect(); return r.left >= left - 0.5 && r.right <= right + 0.5; });
