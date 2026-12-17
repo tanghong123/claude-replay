@@ -9230,13 +9230,19 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                     // #236 mirror: a hook that failed, or one killed for running long.
                     out.push(Block::ToolResult(note));
                 } else if let Some(files) = a.and_then(restored_files) {
-                    // #s1097 mirror: the client's, never given by the person.
-                    out.extend(
-                        files
-                            .iter()
-                            .filter_map(restored_file)
-                            .map(Block::Attachment),
-                    );
+                    // #s1097 mirror: one chip per restored file, given exactly as the `file` arm
+                    // below gives one, which the streaming fold does for both alike.
+                    for mut att in files.iter().filter_map(restored_file) {
+                        if att.kind == AttachmentKind::File {
+                            att.given = named.as_ref().is_some_and(|(at, names)| {
+                                out[at + 1..]
+                                    .iter()
+                                    .all(|b| matches!(b, Block::Attachment(_)))
+                                    && names.iter().any(|n| att.named_by(n))
+                            });
+                        }
+                        out.push(Block::Attachment(att));
+                    }
                 } else if let Some(mut att) = a.and_then(attachment_from_event) {
                     // A file/plan/edited/compact attachment — surface it so the reader
                     // can download the embedded content or reveal the path (see
@@ -9683,12 +9689,11 @@ fn restored_text(entry: &Value) -> Option<&str> {
 /// `compact_file_reference` does, a path to reveal: the chip never offers less than the file as
 /// if it were the file. An entry naming no path draws nothing.
 fn restored_file(entry: &Value) -> Option<Attachment> {
+    fn a_path(p: Option<&Value>) -> Option<&str> {
+        p.and_then(Value::as_str).filter(|p| !p.is_empty())
+    }
     let file = entry.pointer("/readResult/file");
-    let path = entry
-        .get("filePath")
-        .and_then(Value::as_str)
-        .or_else(|| file?.get("filePath")?.as_str())
-        .filter(|p| !p.is_empty())?;
+    let path = a_path(entry.get("filePath")).or_else(|| a_path(file?.get("filePath")))?;
     let name = entry
         .get("displayPath")
         .and_then(Value::as_str)
@@ -14987,8 +14992,9 @@ mod tests {
     /// chip each, as a restored `file` attachment does: named by `displayPath` (else the path's
     /// last part), its lines the count put back, its text loaded on demand by its place among
     /// the line's downloadable chips. An entry not whole (`truncated`, or not a text read) is a
-    /// path to reveal and takes no place; one naming no path draws nothing. A record whose list
-    /// is empty draws nothing and is not reported as new.
+    /// path to reveal and takes no place; one whose own path is empty takes its read's, and one
+    /// naming no path draws nothing. A record whose list is empty draws nothing and is not
+    /// reported as new.
     #[test]
     fn a_qoder_compactions_restored_files_draw_one_chip_each() {
         let entry = |path: &str, display: Option<&str>, kind: &str, text: &str, truncated: bool| {
@@ -15014,6 +15020,10 @@ mod tests {
             ),
             entry("/w/src/b.rs", Some("src/b.rs"), "text", "fn b() {}", true),
             entry("/w/notes.md", None, "text", "# notes\none\ntwo", false),
+            // An empty path of its own falls back to its read's.
+            serde_json::json!({"filePath": "", "displayPath": "inner.rs", "truncated": false,
+                "readResult": {"type": "text", "file": {"filePath": "/w/inner.rs",
+                    "content": "x", "numLines": 1}}}),
             entry("/w/shot.png", Some("shot.png"), "image", "", false),
             serde_json::json!({"displayPath": "nowhere.rs", "truncated": false}),
         ]);
@@ -15058,11 +15068,19 @@ mod tests {
                     Some("/w/notes.md"),
                     false
                 ),
+                (
+                    "file",
+                    "inner.rs",
+                    Some(1),
+                    true,
+                    Some("/w/inner.rs"),
+                    false
+                ),
                 ("ref", "shot.png", None, false, Some("/w/shot.png"), false),
             ],
             "{blocks:?}"
         );
-        assert_eq!(blocks.len(), 4, "nothing else is drawn: {blocks:?}");
+        assert_eq!(blocks.len(), 5, "nothing else is drawn: {blocks:?}");
         // The loader counts the downloadable chips in the decoder's order.
         assert_eq!(
             nth_loaded_attachment(&line, 0),
@@ -15072,12 +15090,46 @@ mod tests {
             nth_loaded_attachment(&line, 1),
             Some(LoadedAttachment::Text("# notes\none\ntwo".into()))
         );
-        assert_eq!(nth_loaded_attachment(&line, 2), None);
+        assert_eq!(
+            nth_loaded_attachment(&line, 2),
+            Some(LoadedAttachment::Text("x".into()))
+        );
+        assert_eq!(nth_loaded_attachment(&line, 3), None);
         // Both decode paths draw it alike.
         let mut ut = Vec::new();
         assert_eq!(
             format!("{:?}", parse_main(std::iter::once(line.as_str()), &mut ut)),
             format!("{blocks:?}")
+        );
+        // Right after a prompt the person typed that names one of the files (unmeasured: a
+        // compaction sits between them in the one record seen), that chip is given as a `file`
+        // attachment's would be, on both decode paths alike.
+        let named = format!(
+            "{}\n{line}",
+            serde_json::json!({"type": "user", "message": {"content": "read @src/a.rs"}})
+        );
+        let via_engine = parse(&named);
+        assert_eq!(
+            format!("{:?}", parse_main(named.lines(), &mut Vec::new())),
+            format!("{via_engine:?}")
+        );
+        let given: Vec<_> = via_engine
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((a.name.as_str(), a.given)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            given,
+            vec![
+                ("src/a.rs", true),
+                ("src/b.rs", false),
+                ("notes.md", false),
+                ("inner.rs", false),
+                ("shot.png", false)
+            ],
+            "{via_engine:?}"
         );
         let empty = r#"{"type":"attachment","version":"1.1.102-hotfix.6","sessionId":"s-1097e","uuid":"r2","attachment":{"type":"post_compact_restored_files","files":[]}}"#;
         assert!(parse(empty).is_empty(), "an empty list draws nothing");

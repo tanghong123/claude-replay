@@ -119,7 +119,9 @@ file outside the allowlist and refuses a compaction's re-read.
 `post_compact_restored_files`, whose `files` list holds each file put back into the context with
 the Read result it was given (client 1.1.102-hotfix.6; one record on denali, 4 whole files, each
 read earlier in the session). Each entry draws as Claude Code's re-read does, a `File` chip with its
-text downloadable from the transcript, and is never `given`: the client chose it, not the person.
+text downloadable from the transcript, and is `given` only as that re-read is, right after a prompt
+the person typed that names it, which the compaction between them prevents in the record seen. The
+Qoder adapter hands nothing over in any case: it has no `hands_over` of its own.
 An entry that is not whole (`truncated`, none seen, or a read that is not text) draws as a path to
 reveal, as `compact_file_reference` does, rather than a chip that offers part of a file as the file.
 The case is `agents::claude::model::tests::a_qoder_compactions_restored_files_draw_one_chip_each`,
