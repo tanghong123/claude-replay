@@ -16276,6 +16276,60 @@ mod tests {
         );
     }
 
+    /// #s1101: a `call-started` line is no line time. Written just before the thinking of the
+    /// message that makes its call, and stamped after that call (590 of 1,158 thinking records
+    /// measured on maunakea had a later one before them), it became the thinking clock's zero,
+    /// so the thinking lost its duration. The fold and the golden reference both time the thinking
+    /// from the line before it, as without the line, and the call's own time is what it was.
+    #[test]
+    fn a_call_started_line_is_no_thinking_clock() {
+        let prompt = r#"{"type":"user","version":"2.1.349","sessionId":"s-t1101","uuid":"u1","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"list the notes"}}"#;
+        let started = r#"{"type":"call-started","sessionId":"s-t1101","timestamp":"2026-12-17T01:00:05.057Z","toolUseId":"toolu_t1101","name":"Bash","input":{"command":"ls notes"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let thinking = r#"{"type":"assistant","version":"2.1.349","sessionId":"s-t1101","uuid":"a0","parentUuid":"u1","timestamp":"2026-12-17T01:00:04.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"look","signature":"sig"}]}}"#;
+        let call = r#"{"type":"assistant","version":"2.1.349","sessionId":"s-t1101","uuid":"a1","parentUuid":"a0","timestamp":"2026-12-17T01:00:05.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_t1101","name":"Bash","input":{"command":"ls notes"}}],"stop_reason":"tool_use"}}"#;
+        let result = r#"{"type":"user","version":"2.1.349","sessionId":"s-t1101","uuid":"u2","parentUuid":"a1","timestamp":"2026-12-17T01:00:08.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_t1101","content":"a.md"}]}}"#;
+        let answer = r#"{"type":"assistant","version":"2.1.349","sessionId":"s-t1101","uuid":"a2","parentUuid":"u2","timestamp":"2026-12-17T01:00:09.000Z","requestId":"r2","message":{"id":"m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"One note."}],"stop_reason":"end_turn"}}"#;
+        let with = [prompt, started, thinking, call, result, answer].join("\n");
+        let without = [prompt, thinking, call, result, answer].join("\n");
+        let (mut t_with, mut t_without) = (Vec::new(), Vec::new());
+        for (blocks, label) in [
+            (parse(&with), "the fold"),
+            (parse_main(with.lines(), &mut t_with), "the reference"),
+        ] {
+            let Some(Block::Thinking {
+                duration_secs,
+                tools,
+                ..
+            }) = blocks.iter().find(|b| matches!(b, Block::Thinking { .. }))
+            else {
+                panic!("{label}: a thinking block: {blocks:?}");
+            };
+            assert_eq!(*duration_secs, Some(4), "{label}: 01:00:04 − 01:00:00");
+            let Some(Block::ToolUse {
+                execution: Some(e), ..
+            }) = tools.first()
+            else {
+                panic!("{label}: the call under the thinking: {tools:?}");
+            };
+            assert_eq!(
+                e.duration,
+                Some(ToolDuration { secs: 3, nanos: 0 }),
+                "{label}: the call's time, 01:00:05 to 01:00:08, as before"
+            );
+        }
+        assert_eq!(
+            format!("{:?}", parse(&with)),
+            format!("{:?}", parse(&without)),
+            "the fold: the same blocks as without the line"
+        );
+        assert_eq!(
+            format!("{:?}", parse_main(with.lines(), &mut Vec::new())),
+            format!("{:?}", parse_main(without.lines(), &mut t_without)),
+            "the reference: the same blocks as without the line"
+        );
+        assert_eq!(t_with, t_without, "and the same turn times");
+    }
+
     /// #s1101: a `call-started` line says nothing about the turn, and is often a live
     /// transcript's last line while its call runs. Its `input` is the call's input as a JSON
     /// object, nested unescaped, so a tool whose input quotes a record (as an MCP tool's may; the

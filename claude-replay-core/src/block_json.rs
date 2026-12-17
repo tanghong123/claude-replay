@@ -920,6 +920,50 @@ mod tests {
         assert!(edit.get("status").is_none(), "{edit}");
     }
 
+    /// #s1101: a `call-started` line (client 2.1.349), written before the thinking of the message
+    /// that makes its call and stamped after the call, is no line time. The stream is the same
+    /// with it as without it, the call's `ms` included, which still runs from the call's own
+    /// record to its result.
+    #[test]
+    fn a_call_started_line_changes_nothing_in_the_stream() {
+        let prompt = r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"list the notes"}}"#;
+        let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:05.057Z","toolUseId":"b1","name":"Bash","input":{"command":"ls notes"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let lines = [
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:04.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"look","signature":"sig"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls notes"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"a.md"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"One note."}]}}"#,
+        ];
+        let stream = |name: &str, head: &[&str]| -> String {
+            let p = tmp(name);
+            let all: Vec<&str> = head.iter().chain(lines.iter()).copied().collect();
+            std::fs::write(&p, all.join("\n") + "\n").unwrap();
+            let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+            let mut buf = Vec::new();
+            write_block_stream(&s, &mut buf).unwrap();
+            let _ = std::fs::remove_file(&p);
+            String::from_utf8(buf).unwrap()
+        };
+        let with = stream("call-started-with.jsonl", &[prompt, started]);
+        let without = stream("call-started-without.jsonl", &[prompt]);
+        let thinking = with
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|v| v["tools"].is_array())
+            .expect("the thinking span's line");
+        let bash = &thinking["tools"][0];
+        assert_eq!(
+            (&bash["name"], &bash["ms"]),
+            (&json!("Bash"), &json!(3_250)),
+            "the call's time, from its record to its result: {thinking}"
+        );
+        assert_eq!(
+            thinking["duration_secs"], 4,
+            "the thinking timed from the prompt: {thinking}"
+        );
+        assert_eq!(with, without, "the same stream, byte for byte");
+    }
+
     /// The execution facts: `status`/`exit`/`ms` from [`ToolExecution`], names stable and
     /// lowercase, `ms` a plain integer — nothing re-inferred from output text.
     #[test]
