@@ -261,7 +261,19 @@ place, and the search brought the block drawn anew to its hit, green with the li
 **After any change of a block's width, each block holding a hit goes where its owner wants it**
 (#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
 alone if one is in sight, else brought to its current hit or its first. A block the reader moved goes
-back to the offset they set. A place they set at the line's end goes to the new line's end. Each
+back to the offset they set. A place they set at the line's end goes to the new line's end, unless
+that end would cut the hit: then the hit wins (`endPlaceLeft`). The iPhone walk of r6
+(`stepshortslow`) showed why. A slow swipe took a block to its line's end held sideways, 2190, the
+hit in sight. Upright the line's end was 2328, which left numbat 316px from the end in a box 260px
+wide: the block at that end cut the hit, 3 of 3, where main kept the offset 2190 and the hit
+whole. The same rule had cut koala in the walk's (d) `dend`. So the place goes to the new line's
+end only where a hit of the block is whole there. Otherwise it goes to the offset nearest that end
+that shows the block's current hit whole (the hit nearest the end where the block holds none
+current): the hit's start at the box's left edge. The place itself stays the reader's at the end,
+so a wider line takes it back to its end. Where the hit sits at the line's end, nothing changes
+(`a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block`,
+`…_that_draws_its_block_anew`, red on the rule before with the block at the new end and the hit
+cut). Each
 block the search looks at is watched by a `ResizeObserver` from its first look, and each remembers
 the width it was placed at; when the observer reads a different width, `placeAfterWidth` places it
 again, after layout and before the frame is painted. A block drawn anew is placed at its first look,
@@ -273,7 +285,9 @@ offset a narrower line allowed. When the window
 widens, the browser lowers an offset that no longer fits the line to the line's end, and that is
 the browser's. Only a scroll that follows the reader's own input on that block (a key names none)
 and lands at the line's end, where their place lay past it, sets a place at the line's end
-(`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`).
+(`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`). Its
+hit stays whole at the longer line's end, so it goes there. Where the longer line's end would cut
+the hit, the hit wins, as above.
 On the iPhone, WebKit scrolled a block twice as the phone turned sideways: to the narrower line's
 end, then 8px short of it. That second scroll was taken for the reader's place, and the block drawn
 anew when the phone turned back was put there, its hit cut at the box's edge. Chrome makes one of
