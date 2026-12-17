@@ -41433,7 +41433,8 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
 }
 
 /// The characters added after `quokka`'s line's last word for the case below, so that held
-/// sideways a step to its hit stops short of the line's end (13px at the suite's font), not at it.
+/// sideways a step to its hit stops short of the line's end (16px in Chrome on linux-build), not
+/// at it.
 const STEP_SHORT_TAIL: usize = 28;
 
 /// The bounce of [`STROKE_BOUNCE`] played on the output where it sits held sideways, then the output
@@ -41505,7 +41506,7 @@ fn bounce_then_upright(tab: &headless_chrome::Tab, what: &str, before: &serde_js
 
 /// #s1083 review of r5: a step that stops 2px or more short of the line's end, then a swipe whose
 /// first frame the page reads already past the end, is still the step's place. Held sideways, the
-/// search for `quokka` brings the output to its hit, 13px short of its line's end; the reader scrolls
+/// search for `quokka` brings the output to its hit, 16px short of its line's end; the reader scrolls
 /// it back to its start; Enter steps to the hit again, a place of the reader's. The reader then swipes
 /// toward the end and bounces. The first offset past an edge after one inside the line, more than
 /// 1px short of it, is the reader carrying the block to the edge in one frame: so the swipe was read,

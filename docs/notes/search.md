@@ -187,9 +187,10 @@ apart cheaply: a block the first look writes is one the reader has not touched u
 (a new element holds no earlier touch's target, and a kept one was put back only where the search,
 not the reader, left it), and the write lands on the search's own offset, which clears a place, or
 on the reader's place, which sets it again as it was. Only a sideways key, which names no block,
-pressed within 400ms before a redraw that puts a block drawn anew back at a place past its shorter
-line's end could reach it: taken for the reader's, the browser's clamp to the end would become a
-place at the end. `ui_contract.mjs` holds the line. A change of the window's width
+pressed within 400ms before a redraw that puts a block drawn anew back at a place within 1px of the
+new line's end could reach it: taken for the reader's, that put-back would set the place again
+with its end flag on. A put-back past the line's end, clamped there, is read as the browser lowering
+it, where a key does not count. `ui_contract.mjs` holds the line. A change of the window's width
 ends it, and so does a change of the block's own width, which can come before the window's `resize`.
 Any other scroll keeps the block's owner. A block with no place of the reader's stays the
 search's, now where the scroll left it, so a query it no longer matches sends it back to its start.
@@ -229,7 +230,7 @@ edge: the reader carried the block to the edge in one frame (a drag on the iPhon
 where the stroke's last offset inside the line, 5 short of the end, cuts the hit upright; red with
 every offset past the edge setting nothing). Each scroll records whether it was the reader's
 (`sidewaysRead`). After a scroll of the page's or the browser's, the first offset past the edge is
-the band: a step that wanted 13px short of the line's end, which the end did not stop, then a swipe
+the band: a step that wanted 16px short of the line's end, which the end did not stop, then a swipe
 whose first read is past the end, was read as the reader reaching it, a place at the end, the hit out
 of the box upright (#s1083 review of r5,
 `a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce`). Every reach in the
