@@ -221,7 +221,7 @@ is left out (`TranscriptAdapter::deliberately_unpriced`, #s671: Qwenwork's routi
 32 hex digits, which its gateway resolves to a model it never names); its cost still reads unpriced.
 The Qoder adapter leaves out `auto` and `qmodel_latest` (#s1095), the two ids the Qoder stores of
 denali and hong-devserver held on 2026-12-17: a router and an alias whose target moves, both billed
-in Qoder's credits, which publishes no price per token. Its answers write their counts at 0, but a
+by Qoder in its own credits; Qoder publishes no price per token. Its answers write their counts at 0, but a
 compaction writes real ones beside its credits, so every Qoder session that compacted was reported.
 The ids the Qoder app's picker names and no store has shown (`qmodel_38max`, a dated model, the other
 `*model_latest` aliases, the tiers `lite` to `ultimate`) are still reported, as QoderWork's were left
