@@ -114,6 +114,9 @@ struct Boundary {
     sandbox_on: bool,
     /// The stopped replies nothing had named as of this line's start (#s470).
     refused: std::collections::BTreeMap<String, Option<String>>,
+    /// The call-starts held for calls whose results had not joined as of this line's start
+    /// (#s1107), by call id: a resume can begin between a call-started and its call's record.
+    started: std::collections::BTreeMap<String, EpochSeconds>,
     /// Opaque adapter preprocessing state as of this line's start. A durable resume begins at
     /// `offset`, so it must restore everything the adapter learned from bytes below that point
     /// before classifying the first re-read line.
@@ -296,6 +299,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             cwd: mm.cwd,
             sandbox_on: mm.sandbox_on,
             refused: mm.refused,
+            started: mm.started,
             pre: resume.pre.clone(),
             metrics_state: resume.metrics_state.clone(),
             answer_totals: mm.answer_totals,
@@ -399,6 +403,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
             span: e.span,
             sandbox_on: e.sandbox_on,
             refused: e.refused.clone(),
+            started: e.started.clone(),
         }
     }
 
@@ -611,6 +616,7 @@ impl<S: BlockStore> SessionAccumulator<S> {
                 cwd: self.cwd.clone(),
                 sandbox_on: self.replayer.sandbox_on(),
                 refused: self.replayer.refused().clone(),
+                started: self.replayer.started().clone(),
                 pre,
                 metrics_state,
                 answer_totals: self.live_answer_totals.clone(),
@@ -807,6 +813,9 @@ impl<S: BlockStore> SessionAccumulator<S> {
         }
         if e.refused != self.emitted.refused {
             rec.refused = Some(e.refused.clone());
+        }
+        if e.started != self.emitted.started {
+            rec.started = Some(e.started.clone());
         }
         rec.resume = Some(crate::engine::meta_stream::Resume {
             id: self.committed.len(),

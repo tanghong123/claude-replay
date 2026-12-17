@@ -139,9 +139,11 @@ whichever order the two records came: before the call record, as across the stor
 as a Bash call answered at a prompt writes it. Only a call whose time was recorded gets one, so
 Qoder's calls, which are not timed, and a call with no result have none; a wait that is not
 positive is none too. The fold holds at most 256 call-starts waiting for their results. A resume
-point is where a turn may open, and a call-started sits beside its call's record; should one fall
-between them (a queued prompt picked up there, unmeasured), the resumed fold draws no wait for that
-call, since the meta does not carry them. The pages
+point is where a turn may open, and one can fall between a call-started and its call's record (a
+queued prompt picked up there), so the held call-starts cross a resume in the meta stream as the
+stopped replies do (`started` on a resume record, written whole when it changes; a v145 stream has
+none and is refolded anyway). The cached `--json` dump and the live page fold by resume, so without
+it a resumed fold lost the wait a cold fold has (`call_wait_resume.rs`, every cut). The pages
 and the TUI note a wait of a second or more beside the call's time, "waited 1.60s" in the time's
 own words (`present::tool_wait_note`; a `wait` chip right after the time chip, RECORD_SCHEMA 41;
 `app-shell.md` says where each page draws it). The time itself is unchanged. `--json` keeps each

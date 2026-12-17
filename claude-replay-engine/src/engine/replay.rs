@@ -180,8 +180,10 @@ pub struct Replayer<'a> {
     /// #s1107: the time each call really started (`Message::CallStarted`), by its id, until its
     /// result joins and gives the call its wait. Kept apart from `call_ts`, which `drain_committed`
     /// retires by slot: a `call-started` usually comes before its call's record, so before it has
-    /// a slot. At most [`STARTED_HELD`].
-    started: HashMap<String, EpochSeconds>,
+    /// a slot. At most [`STARTED_HELD`]. It crosses a resume through the meta stream, as
+    /// `refused` does: a resume point can fall between a call-started and its call's record (a
+    /// queued prompt picked up there).
+    started: BTreeMap<String, EpochSeconds>,
     /// Timestamp of the previous event line of ANY kind — CC's thinking clock (#57):
     /// a thinking's duration is `its ts − this` (so a burst right after the turn's own
     /// text measures from that text, not from the last tool result).
@@ -453,7 +455,7 @@ impl<'a> Replayer<'a> {
             stamped: 0,
             tool_slot: HashMap::new(),
             call_ts: HashMap::new(),
-            started: HashMap::new(),
+            started: BTreeMap::new(),
             prev_ts: None,
             queue: Vec::new(),
             suppress: Vec::new(),
@@ -1473,17 +1475,21 @@ impl<'a> Replayer<'a> {
         self.stamped = 0;
         self.out.clear();
         self.durable.clear();
-        // #s1107: a resume point is where a turn may open, and a call-started sits in its call's
-        // turn, next to its call's record. One the resume point falls between (a queued prompt
-        // picked up between the two, unmeasured) is lost to the resumed fold, whose call then
-        // draws no wait; the meta does not carry them.
-        self.started.clear();
+        // #s1107: the call-starts held as of the resume point, which can fall between one and its
+        // call's record (a queued prompt picked up there).
+        self.started = mm.started.clone();
     }
 
     /// Whether the fold knows the transcript ran with the Bash sandbox on (#s381) — the gauge
     /// the builder captures at each resume point.
     pub(crate) fn sandbox_on(&self) -> bool {
         self.sandbox_on
+    }
+
+    /// The call-starts held for calls whose results have not joined (#s1107) — the state the
+    /// builder captures at each resume point.
+    pub(crate) fn started(&self) -> &BTreeMap<String, EpochSeconds> {
+        &self.started
     }
 
     /// Whether the person gave this file with their prompt (#s836, #s838): it comes right after
