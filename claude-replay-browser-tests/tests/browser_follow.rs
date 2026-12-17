@@ -41825,16 +41825,16 @@ fn a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_f
 
 /// #s1083 walk of r6 (`stepshortslow`): a place the reader set at the line's end goes to the new
 /// line's end unless the search's current hit, whole at the reader's place, is not whole there;
-/// then to the offset nearest that end that shows the hit whole. Held sideways, the search for `quokka` brings the output to its
-/// hit, 16px short of its line's end; the reader pans it back 40px and then drags it to the end, the
-/// hit in sight. Upright the line's end lies more than a box's width past the hit's start, so the
-/// new end cuts the hit: on the iPhone, numbat at 125-168 in a box at 93-353 where the old rule kept
-/// the number 2190 of an end at 2328, and at -12.7-30.3 where r6 took it to the end, 3 of 3. The
-/// hit wins: upright the output sits with the hit's start at the box's left edge, whole. Turned
-/// sideways again, the place is still the reader's at the line's end, which shows the hit. `kept`:
-/// the output 300px down, where the turns keep its element (`placeAfterWidth` places it); else 40px
-/// down, where the turn upright draws it anew (the first look places it). `hits`: how many hits the
-/// output holds, the current one its first.
+/// then to the offset nearest that end that shows the hit whole. Held sideways, the search for
+/// `quokka` brings the output to its hit, 16px short of its line's end; the reader pans it back 40px
+/// and then drags it to the end, the hit in sight. Upright the line's end lies more than a box's
+/// width past the hit's start, so the new end cuts the hit: on the iPhone, numbat at 125-168 in a
+/// box at 93-353 where the old rule kept the number 2190 of an end at 2328, and at -12.7-30.3 where
+/// r6 took it to the end, 3 of 3. The hit wins: upright the output sits with the hit's start at the
+/// box's left edge, whole. Turned sideways again, the place is still the reader's at the line's end,
+/// which shows the hit. `kept`: the output 300px down, where the turns keep its element
+/// (`placeAfterWidth` places it); else 40px down, where the turn upright draws it anew (the first
+/// look places it). `hits`: how many hits the output holds, the current one its first.
 fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool, hits: i64) {
     open_every_fold(tab);
     harness::eval(tab, SIDEWAYS_RECORDER);
@@ -41884,8 +41884,8 @@ fn sideways_end_place_cuts_the_hit(tab: &headless_chrome::Tab, kept: bool, hits:
 
     // The premise: the search left the output short of the line's end, the hit whole; the reader
     // dragged it to the end, the hit still whole; upright the hit's start lies more than the box's
-    // width short of the line's last character, so the output at its end cuts the hit; the element is kept,
-    // or drawn anew, as the case asks.
+    // width short of the line's last character, so the output at its end cuts the hit; the element
+    // is kept, or drawn anew, as the case asks.
     assert!(
         searched["whole"] == true && (2..=60).contains(&(end - n(&searched, "left"))),
         "the search brought the output to its hit, short of its line's end:\n{record}"
@@ -41962,14 +41962,42 @@ fn a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_tu
 fn a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_where_another_hit_fits_the_end(
 ) {
     let _serial = serial();
-    let line = format!(
+    let (_m, _b, tab, _) = sideways_world_line(
+        3505,
+        "sideways-end-place-two-hits",
+        true,
+        true,
+        8,
+        &two_hit_line(),
+    );
+    sideways_end_place_cuts_the_hit(&tab, true, 2);
+}
+
+/// The end of `quokka`'s line for the two-hit cases: a second `quokka` about 210px past the first,
+/// the line as long as `STEP_SHORT_TAIL`'s.
+fn two_hit_line() -> String {
+    format!(
         "status=quokka after 3 attempts {} quokka {}",
         "y".repeat(5),
         "y".repeat(14)
+    )
+}
+
+/// The two-hit case where the turn upright draws the output anew (the first look places it).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_where_another_hit_fits_the_end_drawn_anew(
+) {
+    let _serial = serial();
+    let (_m, _b, tab, _) = sideways_world_line(
+        3507,
+        "sideways-end-place-two-hits-anew",
+        true,
+        true,
+        8,
+        &two_hit_line(),
     );
-    let (_m, _b, tab, _) =
-        sideways_world_line(3505, "sideways-end-place-two-hits", true, true, 8, &line);
-    sideways_end_place_cuts_the_hit(&tab, true, 2);
+    sideways_end_place_cuts_the_hit(&tab, false, 2);
 }
 
 /// #s1083 review of r7, the coordinator's decision: a place at the line's end yields to the hit only
@@ -41977,20 +42005,15 @@ fn a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_wher
 /// brings the output to its hit, far from its line's end; the reader drags past it to the end, to
 /// read the line's last characters, the hit out of sight there. Upright the block goes to the new
 /// line's end, as the reader left it, not back to the hit (the rule of r7 pulled it back). Turned
-/// sideways again, it is at the line's end again. The output's group is 300px down, so the turns keep
-/// its element.
-#[test]
-#[ignore = "needs a local Chrome and a built agent-monitor"]
-fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() {
-    let _serial = serial();
-    let (_m, _b, tab, _) =
-        sideways_world_tail(3506, "sideways-end-place-past-hit", true, true, 8, 60);
-    open_every_fold(&tab);
-    harness::eval(&tab, SIDEWAYS_RECORDER);
-    turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
-    type_search(&tab, "quokka");
+/// sideways again, it is at the line's end again. `kept`: the output 300px down, where the turns keep
+/// its element; else 40px down, where the turn upright draws it anew.
+fn sideways_end_place_past_the_hit(tab: &headless_chrome::Tab, kept: bool) {
+    open_every_fold(tab);
+    harness::eval(tab, SIDEWAYS_RECORDER);
+    turn_phone(tab, "sideways, before the search", TURNED_SIDEWAYS);
+    type_search(tab, "quokka");
     harness::until(
-        &tab,
+        tab,
         &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
         "the output moved to its hit",
         Duration::from_secs(10),
@@ -42000,30 +42023,30 @@ fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() 
         "anything the typing set moving to arrive",
         Duration::from_millis(400),
     );
-    put_output_at(&tab, 300);
-    let searched = sideways_snapshot(&tab);
+    put_output_at(tab, if kept { 300 } else { 40 });
+    let searched = sideways_snapshot(tab);
     let n = |s: &serde_json::Value, k: &str| s[k].as_i64().unwrap_or(-1);
     let at = |s: &serde_json::Value, k: &str, i: usize| s[k][i].as_i64().unwrap_or(-1);
     let end = n(&searched, "end");
-    harness::eval(&tab, "window.__sw.phase = 'the drag past the hit'; 1");
-    reader_scrolls_output(&tab, end - 100);
-    reader_scrolls_output(&tab, end);
+    harness::eval(tab, "window.__sw.phase = 'the drag past the hit'; 1");
+    reader_scrolls_output(tab, end - 100);
+    reader_scrolls_output(tab, end);
     harness::pause(
         "the reader's input to grow older than its window",
         Duration::from_millis(600),
     );
-    let dragged = sideways_snapshot(&tab);
-    let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
-    let back = turn_phone(&tab, "sideways again", TURNED_SIDEWAYS);
-    let log = sideways_log(&tab);
+    let dragged = sideways_snapshot(tab);
+    let up = turn_phone(tab, "upright", TURNED_UPRIGHT);
+    let back = turn_phone(tab, "sideways again", TURNED_SIDEWAYS);
+    let log = sideways_log(tab);
     let record = format!(
         "searched {searched}\ndragged {dragged}\nupright {up}\nsideways again {back}\nevents {log}"
     );
-    eprintln!("#s1083 a place at the line's end past its hit:\n{record}");
+    eprintln!("#s1083 a place at the line's end past its hit, kept {kept}:\n{record}");
 
     // The premise: the search brought the output to its hit, short of the line's end; the reader
     // dragged it to the end, the hit out of sight to the left; upright the hit is not whole at the
-    // new line's end either; the turns keep the element.
+    // new line's end either; the turn upright keeps the element, or draws it anew, as asked.
     let hit = n(&searched, "left") + at(&searched, "mark", 0) - at(&searched, "box", 0);
     assert!(
         searched["whole"] == true && end - n(&searched, "left") > 60,
@@ -42040,8 +42063,8 @@ fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() 
     );
     let node = |s: &serde_json::Value| n(s, "node");
     assert!(
-        node(&dragged) > 0 && node(&up) == node(&dragged) && node(&back) == node(&dragged),
-        "the output's element is the same object through both turns:\n{record}"
+        node(&dragged) > 0 && (node(&up) == node(&dragged)) == kept,
+        "the turn upright keeps the output's element ({kept}):\n{record}"
     );
     assert_eq!(
         up["left"], up["end"],
@@ -42052,6 +42075,24 @@ fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() 
         back["left"], back["end"],
         "turned sideways again, the output is at the line's end:\n{record}"
     );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3506, "sideways-end-place-past-hit", true, true, 8, 60);
+    sideways_end_place_past_the_hit(&tab, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end_drawn_anew() {
+    let _serial = serial();
+    let (_m, _b, tab, _) =
+        sideways_world_tail(3508, "sideways-end-place-past-hit-anew", true, true, 8, 60);
+    sideways_end_place_past_the_hit(&tab, false);
 }
 
 /// #s1059: an agent the monitor reads and finds no session for has no group in the

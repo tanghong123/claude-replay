@@ -3309,7 +3309,8 @@ function revealHitsSideways() {
   for (const [block, marks] of blocks) {
     const prior = sidewaysShown.get(block), head = block.classList.contains("renderer-target");
     // Drawn anew where the reader had put the block it replaces: back there, not to its hit, and to
-    // the new line's end where they had put it at the end, or as near it as keeps the hit whole.
+    // the new line's end where they had put it at the end, or as near it as keeps the current hit
+    // they had in sight there whole (`endPlaceLeft`).
     const place = !prior && !head && readerPlaces.size ? readerPlaces.get(holdsOf(block)) : null;
     const width = block.clientWidth;
     if (place) { moves.push({ block, from: place.from, to: place.end ? endPlaceLeft(block, block.scrollWidth - width, width, place.left) : place.left, searched: place.searched, width }); continue; }
