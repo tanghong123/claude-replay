@@ -315,6 +315,69 @@ fn a_qwenwork_routing_mode_is_not_reported_unpriced_and_a_claude_model_still_is(
     );
 }
 
+/// #s1095: a Qoder CLI session's answers write their counts at 0 beside their credits, but a
+/// compaction writes real counts beside its own, credited to the session's model. The Qoder
+/// store's two credit-billed ids, `qmodel_latest` and the router `auto`, are not reported for
+/// it, while the picker's dated `qmodel_38max` still is, and so is `qmodel_latest` from a Claude
+/// session: the skip is the Qoder adapter's. Without it every Qoder session that compacted was
+/// reported each day.
+#[test]
+fn a_compacted_qoder_session_on_a_credit_alias_is_not_reported_unpriced_and_a_dated_model_is() {
+    let root = scratch("qoder-alias");
+    let session = |sid: &str, model: &str| {
+        let head = format!(
+            r#"{{"type":"runtime-config","sessionId":"{sid}","model":"{model}","reasoningEffort":null,"contextWindow":null,"timestamp":1797400000000}}"#
+        );
+        let prompt = format!(
+            r#"{{"type":"user","cwd":"/work/models","sessionId":"{sid}","version":"1.1.102-hotfix.6","message":{{"role":"user","content":[{{"type":"text","text":"hi"}}]}},"timestamp":"2026-12-17T01:00:00.000Z"}}"#
+        );
+        let answer = format!(
+            r#"{{"type":"assistant","cwd":"/work/models","sessionId":"{sid}","version":"1.1.102-hotfix.6","message":{{"role":"assistant","id":"m1","model":"{model}","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"inference_geo":"","credits":1.5,"original_credits":1.5,"billable":true,"context_usage_ratio":0.1}}}},"timestamp":"2026-12-17T01:00:01.000Z"}}"#
+        );
+        let compaction = format!(
+            r#"{{"type":"system","subtype":"compact_boundary","cwd":"/work/models","sessionId":"{sid}","version":"1.1.102-hotfix.6","uuid":"c-{sid}","compactMetadata":{{"trigger":"auto","preTokens":176000,"postTokens":9000}},"compactUsage":{{"input_tokens":175000,"output_tokens":6000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"credits":17.0,"context_usage_ratio":0.88}},"timestamp":"2026-12-17T01:05:00.000Z"}}"#
+        );
+        format!("{head}\n{prompt}\n{answer}\n{compaction}\n")
+    };
+    let qproject = root.join("qoder").join("-work-models");
+    std::fs::create_dir_all(&qproject).unwrap();
+    let latest = "0f0e0d0c-0000-4000-8000-000000001095";
+    let auto = "0f0e0d0c-0000-4000-8000-000000001096";
+    let dated = "0f0e0d0c-0000-4000-8000-000000001097";
+    for (sid, model) in [
+        (latest, "qmodel_latest"),
+        (auto, "auto"),
+        (dated, "qmodel_38max"),
+    ] {
+        std::fs::write(qproject.join(format!("{sid}.jsonl")), session(sid, model)).unwrap();
+    }
+    let cproject = root.join("claude").join("-work-models");
+    std::fs::create_dir_all(&cproject).unwrap();
+    let claude = format!(
+        "{}\n{}\n",
+        r#"{"type":"user","cwd":"/work/models","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-12-17T01:00:00Z"}"#,
+        r#"{"type":"assistant","cwd":"/work/models","sessionId":"0f0e0d0c-0000-4000-8000-000000000276","version":"9.9.9","message":{"role":"assistant","model":"qmodel_latest","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}},"timestamp":"2026-12-17T01:00:01Z"}"#,
+    );
+    std::fs::write(cproject.join(format!("{SID}.jsonl")), claude).unwrap();
+    let (out, err, ok) = run(&root, &root, &["--unknown", "--json"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("scanning 4 transcript"), "{err}");
+    let mut unpriced: Vec<_> = rows(&out)
+        .into_iter()
+        .filter(|r| r["where"] == "model.unpriced")
+        .map(|r| (r["agent"].clone(), r["name"].clone(), r["example"].clone()))
+        .collect();
+    unpriced.sort_by_key(|r| r.0.to_string());
+    assert_eq!(
+        unpriced,
+        [
+            ("claude".into(), "qmodel_latest".into(), SID.into()),
+            ("qoder".into(), "qmodel_38max".into(), dated.into()),
+        ],
+        "{out}"
+    );
+}
+
 /// A Claude store whose one session spawned one sub-agent, in the session's own `subagents/` dir,
 /// the sub-agent's records carrying the root session's id as Claude Code writes them. `main` and
 /// `sub` are extra lines for each transcript.

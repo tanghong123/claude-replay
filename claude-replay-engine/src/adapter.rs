@@ -505,8 +505,9 @@ pub trait TranscriptAdapter: Sync {
     }
 
     /// A model id this agent records that no price catalog can know, by design (#s671): a routing
-    /// key its service resolves to a model it never names. `--unknown` does not report it as
-    /// unpriced; the session's cost still reads as unpriced, or as a lower bound. Default: none.
+    /// key its service resolves to a model it never names, or an alias whose target moves that the
+    /// agent bills in its own credits (#s1095). `--unknown` does not report it as unpriced; the
+    /// session's cost still reads as unpriced, or as a lower bound. Default: none.
     fn deliberately_unpriced(&self, _model: &str) -> bool {
         false
     }

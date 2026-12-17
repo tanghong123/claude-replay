@@ -437,6 +437,13 @@ impl TranscriptAdapter for QoderAdapter {
     fn store_contains(&self, path: &Path) -> bool {
         path.starts_with(agents::qoder::discover::projects_dir())
     }
+    /// The router `auto` and the alias `qmodel_latest` (#s1095), billed in Qoder's credits:
+    /// a compaction's `compactUsage` credits real counts to the session's model beside the
+    /// credits that price it, so without this the daily review reported every Qoder session
+    /// that compacted. Its cost still reads as a lower bound, as the trait says.
+    fn deliberately_unpriced(&self, model: &str) -> bool {
+        agents::qoder::discover::is_credit_alias(model)
+    }
     /// The Qoder CLI's temp folder for the session's project, `<per-user temp dir>/qoder-cli-<uid>/
     /// <project slug>/`, where a backgrounded command writes its output (#s928, Hong on #s930),
     /// when only the transcript's owner could have made it (#s932).

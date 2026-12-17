@@ -44,6 +44,20 @@ pub fn transcript_by_id(id: &str) -> Option<PathBuf> {
     crate::agents::claude::discover::transcript_by_id_in(&projects_dir(), id)
 }
 
+/// The model ids this store records that Qoder bills in its own credits and that no price
+/// catalog can know (#s1095): `auto`, the router, and `qmodel_latest`, an alias whose target
+/// moves. The Qoder app's model picker labels `qmodel_latest` with a model of the day, but a
+/// transcript never records what a call resolved to, and Qoder publishes credits per plan, not a
+/// price per token for any model. These two are the ids the stores hold: measured on denali and
+/// hong-devserver, 2026-12-17, in answers and in `runtime-config` heads, and nothing else. The
+/// app's picker names more, which no store has shown yet, so they are still reported, as #s671
+/// left QoderWork's: `qmodel_38max`, a dated model and not an alias, the other vendors'
+/// `*model_latest`, `qmodel_latest_preview`, and the tiers `lite`, `efficient`, `performance` and
+/// `ultimate`.
+pub(crate) fn is_credit_alias(model: &str) -> bool {
+    matches!(model, "auto" | "qmodel_latest")
+}
+
 /// Every `subagents/` dir that may hold this session's children, in probe order: beside the
 /// transcript first (Claude's layout), then `<root>/<any-slug>/<sid>/subagents` across the
 /// store. The second form is real, not defensive: a mid-session `cwd` change (entering a
@@ -229,6 +243,36 @@ mod tests {
         writeln!(f, r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"hello qoder"}}]}},"timestamp":"2026-08-13T07:32:00Z","isSidechain":false}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"cmodel","content":[{{"type":"thinking","thinking":"pondering","signature":""}}],"usage":{{"input_tokens":0,"output_tokens":0,"credits":1.25}}}},"timestamp":"2026-08-13T07:32:05Z","isSidechain":false}}"#).unwrap();
         writeln!(f, r#"{{"type":"assistant","message":{{"role":"assistant","model":"cmodel","content":[{{"type":"text","text":"hi","citations":null}}],"usage":{{"input_tokens":0,"output_tokens":0,"credits":0.75}}}},"timestamp":"2026-08-13T07:32:06Z","isSidechain":false}}"#).unwrap();
+    }
+
+    /// #s1095: the Qoder adapter calls the two ids its stores hold deliberately unpriced, exact
+    /// ids only. The picker's dated model, the aliases and tiers no store has shown, a near miss
+    /// and a Claude model are still its news, and the Claude adapter answers for none of them.
+    #[test]
+    fn only_the_measured_credit_aliases_are_deliberately_unpriced() {
+        use claude_replay_engine::seam::TranscriptAdapter;
+        let qoder = crate::adapters::QoderAdapter;
+        for id in ["auto", "qmodel_latest"] {
+            assert!(is_credit_alias(id), "{id}");
+            assert!(qoder.deliberately_unpriced(id), "{id}");
+            assert!(
+                !crate::adapters::ClaudeAdapter.deliberately_unpriced(id),
+                "{id}"
+            );
+        }
+        for id in [
+            "qmodel_38max",
+            "qmodel_latest_preview",
+            "gmodel_latest",
+            "ultimate",
+            "Auto",
+            "qmodel_latest ",
+            "qmodel",
+            "",
+            "claude-opus-4-8",
+        ] {
+            assert!(!qoder.deliberately_unpriced(id), "{id:?}");
+        }
     }
 
     /// Discovery over a fake Qoder store: candidates come back tagged `QODER`, scoped to the

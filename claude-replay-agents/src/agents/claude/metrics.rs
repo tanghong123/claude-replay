@@ -1053,8 +1053,11 @@ fn us_inference(usage: &Value) -> bool {
 /// cache read and input over the ratio exactly the 200,000-token window, on 675 answers of 4
 /// sessions. Such counts are read apart by [`cached_part_out`]. Every usage without the key reads
 /// as written: Claude Code's, the QoderWork family's own stores', and the Qwenwork chats mirrored
-/// from opencode, whose input is written beside its cache read. A compaction's `compactUsage`, which
-/// carries no ratio, is the caller's to read whole (see `push`).
+/// from opencode, whose input is written beside its cache read. A compaction's `compactUsage` is
+/// the caller's to read (see `push`), as a whole prompt whether or not it carries the ratio. The
+/// Qoder CLI 1.1.102 writes the ratio there too (#s1095: about 0.88 on the one compaction denali's
+/// store held, 2026-12-17), the share in use BEFORE the compaction, which the context reading
+/// never takes: it reads an answer's usage alone.
 fn usage_tokens(usage: &Value) -> Option<TokenCounts> {
     let tokens = usage_counts(usage)?;
     let whole_prompt = usage.get(USAGE_CONTEXT_RATIO).is_some_and(Value::is_number);
@@ -2517,6 +2520,38 @@ mod runtime_tests {
         let without = fold(&[head, &answer("m1", "null")]).finish();
         assert!(without.runtime.context_used_ratio.is_none());
         assert_eq!(without.context_left_percent(), None);
+    }
+
+    /// #s1095: the Qoder CLI (1.1.102) writes `context_usage_ratio` on a compaction's
+    /// `compactUsage` too, the share in use BEFORE it compacted (about 0.88 on denali). The
+    /// context reading takes an answer's share alone, so a compaction after an answer at 0.1
+    /// leaves 90% context left, and a compaction with no answer before it sets none. Its tokens
+    /// still count, the cached part out of its input whether it carries the ratio or not.
+    #[test]
+    fn a_qoder_compactions_context_share_is_not_the_context_left() {
+        let head = r#"{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","reasoningEffort":null,"contextWindow":null,"timestamp":1}"#;
+        let answer = r#"{"type":"assistant","version":"1.1.102-hotfix.6","message":{"id":"m1","model":"qmodel_latest","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"inference_geo":"","credits":1.5,"original_credits":1.5,"billable":true,"context_usage_ratio":0.1}},"timestamp":"2026-12-17T01:00:00.000Z"}"#;
+        let compaction = |ratio: &str| {
+            format!(
+                r#"{{"type":"system","subtype":"compact_boundary","version":"1.1.102-hotfix.6","uuid":"c1","compactMetadata":{{"trigger":"auto","preTokens":176000,"postTokens":9000}},"compactUsage":{{"input_tokens":175000,"output_tokens":6000,"cache_creation_input_tokens":0,"cache_read_input_tokens":2000,"credits":17.0,"context_usage_ratio":{ratio}}},"timestamp":"2026-12-17T01:05:00.000Z"}}"#
+            )
+        };
+        let after = fold(&[head, answer, &compaction("0.88")]).finish();
+        assert_eq!(after.runtime.context_used_ratio, Some(0.1), "the answer's");
+        assert_eq!(after.context_left_percent(), Some(90));
+        let t = after
+            .per_model
+            .get("qmodel_latest")
+            .expect("the compaction's tokens");
+        assert_eq!((t.input, t.cache_read, t.output), (173_000, 2_000, 6_000));
+        let alone = fold(&[head, &compaction("0.88")]).finish();
+        assert!(
+            alone.runtime.context_used_ratio.is_none(),
+            "no answer, no share"
+        );
+        assert_eq!(alone.context_left_percent(), None);
+        let without = fold(&[head, answer, &compaction("null")]).finish();
+        assert_eq!(without.per_model, after.per_model, "read alike either way");
     }
 
     /// The Qoder family's assistant records name the ROUTER ("auto"); the model the
