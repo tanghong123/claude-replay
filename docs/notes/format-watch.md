@@ -51,7 +51,12 @@ words decide how a card reads is known the same way, only for the words measured
 (#s968, a call to a tool the session does not have, which reads Failed by its error), since the
 sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
 which the client's bundle names, and any other still report
-(`tool_call_ended_is_known_only_for_its_measured_words`).
+(`tool_call_ended_is_known_only_for_its_measured_words`). Two unread keys of Claude Code 2.1.352
+are known the same way, for the words measured (#s1103): the record key `toolResultWriteKind`
+while `create` or `update` and the same word as its Write result's own `type`, which it restates,
+and the tool-result key `exitMeaning` while `no_match` beside `returnCodeInterpretation`,
+the phrase it restates (`unknown_tool_result_keys`, as `hiddenRunFailure` is gated there;
+`client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`).
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the

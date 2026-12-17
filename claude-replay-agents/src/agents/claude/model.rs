@@ -2252,6 +2252,23 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // new value in the public `--json` stream and so the owner's decision; (2) the key on
             // a record holding more than one result, as REVISIT (2) above.
             TOOL_CALL_ENDED,
+            // #s1103 (client 2.1.352): a string on the user record carrying a Write tool's
+            // result, after `toolUseResult` and just before `sourceToolAssistantUUID`. Measured by
+            // the daily review on diablo, 2026-12-17, keys and value types only: 2 records, both
+            // in one main interactive session, each "create" on a Write create result (its
+            // `toolUseResult.type` "create"). On 2.1.352 lines 2 of 2 Write create results carry
+            // it and 0 of 10 Edit results do. A second look the same day, when #s1103 was built,
+            // keys and words only: that session had grown to 4 such records, 3 "create" and 1
+            // "update", each the result of a Write call and each the same word as its result's
+            // `type` (the "update" a Write overwrite). It restates the result's own `type`, which
+            // the Write card already reads. Unread. Known only for the two words measured, and only
+            // while the record's `toolUseResult.type` is the same word (`record_value_known`), so
+            // any other word, or one its result's type does not repeat, reports under this key's
+            // row. REVISIT: (1) a word other than "create" or "update"; (2) a word that differs
+            // from its record's `toolUseResult.type`; (3) the key on the result of another tool
+            // (an Edit, a Bash that edits a file, NotebookEdit), which the record alone cannot
+            // name, so this is found by a look like this one, not by the sweep.
+            "toolResultWriteKind",
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
             // records on 2026-12-01 (2 in one session and one of its sub-agents, 11 in sub-agents
@@ -3026,7 +3043,7 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
         .filter(|(k, x)| {
             let k = k.as_str();
             !RECORD_KEYS_COMMON.contains(&k)
-                && !(own.contains(&k) && record_value_known(k, x))
+                && !(own.contains(&k) && record_value_known(k, x, v))
                 && !also_known.contains(&k)
         })
         .map(|(k, _)| k.as_str())
@@ -3036,11 +3053,20 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
 /// Whether a known record key's VALUE is one the census knows (#s949), as `usage_value_known` is
 /// for usage keys: only a key whose words decide how a card reads is judged, so a word nobody has
 /// looked at reports under the key's row instead of passing in silence. Every other known key is
-/// known whatever it holds.
-fn record_value_known(k: &str, x: &Value) -> bool {
+/// known whatever it holds. `record` is the whole record, for a word judged against its neighbours.
+fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
     match k {
         TOOL_CALL_ENDED => x.as_str().is_some_and(|w| {
             [STOPPED_BEFORE_RUN, STOPPED_DURING_RUN, TARGET_UNAVAILABLE].contains(&w)
+        }),
+        // #s1103: the two words measured on 2.1.352, each only while it restates the record's own
+        // `toolUseResult.type`.
+        "toolResultWriteKind" => x.as_str().is_some_and(|w| {
+            ["create", "update"].contains(&w)
+                && record
+                    .pointer("/toolUseResult/type")
+                    .and_then(Value::as_str)
+                    == Some(w)
         }),
         _ => true,
     }
@@ -3993,6 +4019,19 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     "durationMs",
     "durationSeconds",
     "error",
+    // #s1103, Bash (client 2.1.352): a string written right after `returnCodeInterpretation` and
+    // before `noOutputExpected`, the machine word for that phrase. Measured by the daily review on
+    // diablo, 2026-12-17, keys and value types only: 1 result, in a sub-agent transcript,
+    // "no_match" beside `returnCodeInterpretation` "No matches found" with no `exitCode`, on a
+    // result not marked `is_error` that reads "(Bash completed with no output)": a search that
+    // exited 1 because nothing matched. 1 of 1 `returnCodeInterpretation` on 2.1.352 carries it.
+    // #s126 decided that a result with that phrase and no `exitCode` leaves the card unchanged, so
+    // the word adds nothing. Unread. Known only as "no_match" beside `returnCodeInterpretation`
+    // (`unknown_tool_result_keys`), so any other word, or the key alone, reports under its row.
+    // REVISIT: (1) a word other than "no_match"; (2) the key without `returnCodeInterpretation`;
+    // (3) the key on an `is_error` result. Whether a card should then say what the exit meant is a
+    // RENDER question for the owner, never decided here.
+    "exitMeaning",
     // #s424, ToolSearch (client 2.1.319; in its output schema since at least 2.1.317): the MCP
     // servers that failed to connect, each `{name, error}`. One result on aries-black,
     // 2026-11-07, three entries, beside an empty `matches`. The result's text names each failed
@@ -5021,11 +5060,17 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
             .any(|(name, shape)| *name == k && obj.keys().all(|key| shape.contains(&key.as_str())))
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
+    // #s1103: `exitMeaning` is known only as "no_match" beside the phrase it restates.
+    let unmet_value = |k: &str| {
+        k == "exitMeaning"
+            && !(tur.get("exitMeaning").and_then(Value::as_str) == Some("no_match")
+                && tur.get("returnCodeInterpretation").is_some())
+    };
     obj.keys()
         .map(String::as_str)
         .filter(|k| {
             (!TOOL_RESULT_READ.contains(k) || unread_value(k))
-                && !TOOL_RESULT_KNOWN_IGNORED.contains(k)
+                && (!TOOL_RESULT_KNOWN_IGNORED.contains(k) || unmet_value(k))
                 && !in_shape(k)
         })
         .collect()
@@ -21427,6 +21472,8 @@ mod tests {
             for k in RECORD_KEYS_COMMON.iter().chain(own.iter()) {
                 let value = match *k {
                     TOOL_CALL_ENDED => Value::from(STOPPED_DURING_RUN),
+                    "toolResultWriteKind" => Value::from("create"),
+                    "toolUseResult" => serde_json::json!({"type": "create"}),
                     _ => Value::Null,
                 };
                 obj.insert((*k).to_string(), value);
