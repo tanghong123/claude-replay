@@ -91,7 +91,8 @@ const CODEX_TOOL_PATTERNS: &[CodexToolPattern] = &[
 /// them from anywhere in it) — which holds only for the transcript's own WHOLE records, so a
 /// COPY of a call (Claude Code's API-call log, #s329), the client's data-flow ledger naming one
 /// (#s652) and the line the window's edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
-/// `tool_use` is itself unresolved in the ROOT tail.
+/// `tool_use` is itself unresolved in the ROOT tail. A `call-started` (#s1101) is the call it
+/// names, which may not be on disk yet while it runs.
 pub fn inflight_tool_in_tail(transcript: &Path) -> bool {
     !inflight_tools_in_tail(transcript).is_empty()
 }
@@ -103,6 +104,10 @@ pub fn inflight_tool_in_tail(transcript: &Path) -> bool {
 pub struct InflightTool {
     pub id: String,
     pub name: String,
+    /// The client wrote that the call STARTED (#s1101: Claude Code 2.1.349's `call-started`),
+    /// which it does only once the call is past the permission gate: it runs, it does not wait
+    /// for a person.
+    pub started: bool,
 }
 
 /// [`inflight_tool_in_tail`], upgraded to say WHICH calls are unresolved — the S2
@@ -150,6 +155,8 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
     // consumer wants to report them; a re-seen id keeps its first name.
     let mut uses: Vec<(String, String)> = Vec::new();
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // #s1101: the calls the client wrote as started.
+    let mut started: std::collections::HashSet<String> = std::collections::HashSet::new();
     fn note_use(uses: &mut Vec<(String, String)>, id: String, name: &str) {
         if !uses.iter().any(|(u, _)| *u == id) {
             uses.push((id, name.to_string()));
@@ -209,6 +216,24 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
         {
             continue;
         }
+        // #s1101: Claude Code 2.1.349 writes `call-started` once a call is past the permission
+        // gate, BEFORE the assistant record that carries the call (1,395 of 1,414 measured on
+        // maunakea, 2026-12-17), so while the call runs it may be the only sign of it here. It is
+        // the call: `toolUseId` its id, `name` its tool, both ahead of `input` on every record
+        // measured, so the first of each is the record's own. Its `input` is the call's, nested
+        // unescaped, so nothing else on the line is read: a tool whose input quotes a call or a
+        // result is neither. Its result closes it as it closes the call's own record.
+        if line.starts_with("{\"type\":\"call-started\"") {
+            if let Some(id) = field_values(line, "toolUseId")
+                .next()
+                .filter(|id| !id.is_empty())
+            {
+                let name = field_values(line, "name").next().unwrap_or("");
+                note_use(&mut uses, id.to_string(), name);
+                started.insert(id.to_string());
+            }
+            continue;
+        }
         if line.contains("\"type\":\"tool_use\"") {
             // The tool's name rides the same record as its id; take the line's first
             // `name` field as the best-effort label for every use on the line.
@@ -238,7 +263,11 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
     }
     uses.retain(|(id, _)| !results.contains(id));
     uses.into_iter()
-        .map(|(id, name)| InflightTool { id, name })
+        .map(|(id, name)| InflightTool {
+            started: started.contains(&id),
+            id,
+            name,
+        })
         .collect()
 }
 
@@ -324,7 +353,8 @@ mod tests {
             pending,
             vec![InflightTool {
                 id: "toolu_new".into(),
-                name: "Read".into()
+                name: "Read".into(),
+                started: false,
             }]
         );
     }
@@ -349,7 +379,8 @@ mod tests {
             inflight_tools_in_tail(&p),
             vec![InflightTool {
                 id: "toolu_run".into(),
-                name: "Bash".into()
+                name: "Bash".into(),
+                started: false,
             }]
         );
     }
@@ -380,6 +411,33 @@ mod tests {
         assert_eq!(running(&p), bash, "with its own record, one call");
         write_tail(&p, &format!("{prompt}\n{started}\n{call}\n{result}\n"));
         assert_eq!(running(&p), vec![], "its result closes it");
+    }
+
+    /// #s1101: a call the client wrote as started is marked so, whether or not its own record is
+    /// in the tail yet; a call with no `call-started` (a Read, or a client before 2.1.349) is not.
+    #[test]
+    fn a_started_call_is_marked_started() {
+        let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.057Z","toolUseId":"toolu_m1","name":"Bash","input":{"command":"cargo build"},"promptUuid":"u1","lastRowUuid":"u0"}"#;
+        let call = r#"{"type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:00:02.000Z","message":{"content":[{"type":"tool_use","id":"toolu_m1","name":"Bash","input":{"command":"cargo build"}}]}}"#;
+        let read = r#"{"type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:00:02.000Z","message":{"content":[{"type":"tool_use","id":"toolu_m2","name":"Read","input":{"file_path":"/x"}}]}}"#;
+        let p = fixture("call-started-mark");
+        write_tail(&p, &format!("{started}\n{call}\n{read}\n"));
+        assert_eq!(
+            inflight_tools_in_tail(&p),
+            vec![
+                InflightTool {
+                    id: "toolu_m1".into(),
+                    name: "Bash".into(),
+                    started: true,
+                },
+                InflightTool {
+                    id: "toolu_m2".into(),
+                    name: "Read".into(),
+                    started: false,
+                },
+            ],
+            "the started Bash, and a Read the client writes no start for"
+        );
     }
 
     /// #s1101: a started call's `input` is the call's input, a JSON object nested unescaped; a tool
@@ -546,7 +604,8 @@ mod tests {
             inflight_tools_in_tail(&p),
             vec![InflightTool {
                 id: "ct-split".into(),
-                name: "Read".into()
+                name: "Read".into(),
+                started: false,
             }]
         );
     }
@@ -593,7 +652,8 @@ mod tests {
             inflight_tools_in_tail(&p),
             vec![InflightTool {
                 id: "toolu_live".into(),
-                name: "Read".into()
+                name: "Read".into(),
+                started: false,
             }]
         );
     }

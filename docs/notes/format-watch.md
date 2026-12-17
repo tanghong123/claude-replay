@@ -81,6 +81,32 @@ Qoder CLI and the QoderWork family, which write Claude's format, are left out (`
 the choice named Claude's calls, and their timestamps were not measured for it. An `Agent`/`Task`
 spawn is a sub-agent card, not a call, and shows no chip.
 
+**A started call is a record of its own** (#s1101). Claude Code 2.1.349 writes
+`{type: "call-started", sessionId, timestamp, toolUseId, name, input, promptUuid, lastRowUuid}`,
+exactly those eight keys and type first, when a tool call really starts: `toolUseId` is the call's
+id (the `tool_use` block's `id`, the result's `tool_use_id`), `name` its tool, `input` its input,
+`promptUuid` the user record that opened the turn. Measured on maunakea on 2026-12-17: 1,414
+records in 5 transcripts, none in a sub-agent's, for Bash, Edit, Write and TaskStop only; on
+hong-devserver a headless run wrote one for each Bash call that ran and none for the four the
+permission layer refused, so it is written past the permission gate. It lands BEFORE the
+assistant records of the message that makes the call (1,395 of 1,414), with a timestamp after
+the call record's (p50 57 ms, max 5.9 s), and every one measured had its result later in the
+file (a call that never gets one, a session killed mid-call, is unmeasured). It is in
+`RECORD_TYPES_KNOWN` and draws nothing (`a_call_started_record_is_known`). How each raw-line reader
+takes it: `turn_ended` and `local_role` pass it by, through `client_log_line`, since `input` nests
+the call's input unescaped and a tool whose input quoted a record would otherwise read as the turn's
+end (`turn_ended_reads_a_call_started_line_as_nothing`); the in-flight scan reads it as the call
+running (`session-list.md`); the activity clock, `first_event_within` and so the growth proof take
+its timestamp as activity (`a_started_call_is_activity`); `continued_in` and `head_entry` look only
+for user records and pass it by (read, not tested). The fold takes its timestamp as any line's, so
+as the line before a thinking record it is the thinking clock's zero, later than the thinking: 590
+of 1,158 thinking records measured lose their duration that way, and 148 more are timed from it in
+the same second. (Where several Claude homes link to one store, as on maunakea, count each
+transcript once, by its real path: listed through every home, these counts came out elevenfold.)
+That is time the page draws, left to the
+owner with the time chip (#s1102); nothing here changes it, so `FOLD_VERSION` and `RECORD_SCHEMA`
+stay where they were.
+
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
 makes the cost a silent lower bound. Each adapter declares the short list its cost and cards read

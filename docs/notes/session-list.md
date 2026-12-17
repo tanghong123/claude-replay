@@ -38,6 +38,22 @@ an idle session an hour and five minutes old dropped out of view; the checkbox r
 last 6 hours") and overlaps Blocked by design (`sessionFilterBuckets`). It replaced the
 Needs attention and Show Hidden controls.
 
+**A started call reads as that tool running** (#s1101). Claude Code 2.1.349 writes a
+`call-started` record when a call starts, past the permission gate, before the assistant record
+that carries the call (`format-watch.md`), so while the call runs it may be the only sign of it in
+the tail. The in-flight scan (`inflight_tools_in_tail` in core's `liveness.rs`) reads it as the
+call, its id from `toolUseId` and its tool from `name`, never anything inside its `input`, until
+the call's result closes it, and marks it `started` (`InflightTool`, then `PendingTool`). The
+derivation then reads `busy · tool · <tool>`: a started call is past its gate, so rule 5's
+inference that a quiet call with no child waits on a permission never fires for it (an Edit or a
+TaskStop runs inside the client's own process); a real prompt still reads from the client's own
+word (#s76), and a dead process with one exited mid-work, as with any call. Before, a prompt
+followed only by a started call read `stalled` after ten quiet minutes
+(`a_started_call_reads_as_that_tool_running` in `state.rs`, `a_started_call_is_inflight_until_its_result`
+and `a_started_call_is_never_read_as_a_permission_wait`). A started call that never gets a result
+reads running until 256 KiB of tail pass it by, as a call record without one does; every one
+measured had its result.
+
 **A quiet turn leaves the card as it was** (#s924, after Hong's choice on #s927 to draw it as a
 quiet note). Claude Code 2.1.339 flags `closesQuietTurn` on the reply that closes a turn it opened
 by itself, mostly for a background job's notice, when the agent had nothing to say ("No response

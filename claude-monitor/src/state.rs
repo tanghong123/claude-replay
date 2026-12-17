@@ -410,6 +410,7 @@ impl StateTracker {
                     interactive: a.tool_is_interactive(&t.name),
                     id: t.id,
                     name: t.name,
+                    started: t.started,
                 })
                 .collect();
             let pulse = tail_pulse(a, &f.path);

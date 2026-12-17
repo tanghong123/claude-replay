@@ -131,6 +131,9 @@ pub struct PendingTool {
     pub id: String,
     pub name: String,
     pub interactive: bool,
+    /// The client wrote that the call started (#s1101), which it does only past the permission
+    /// gate: the call runs, it does not wait on a person.
+    pub started: bool,
 }
 
 /// What the CLIENT itself says a live session is waiting on (#s76), when it says so outside the
@@ -269,7 +272,13 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
     }
     // 5. Quiet with pending non-interactive tools: a live child says a tool is genuinely
     //    running (#82 — a silent build is busy); no child + enough quiet is the shape of
-    //    a permission dialog. Unknown child state stays busy — the safe direction.
+    //    a permission dialog. Unknown child state stays busy — the safe direction. A call the
+    //    client wrote as started (#s1101) is past its permission gate, so it runs whatever the
+    //    child probe says (a quiet Edit or TaskStop runs in the client's own process); a
+    //    permission prompt the client raises is read from its own word (rule 2b).
+    if let Some(t) = s.pending.iter().find(|t| t.started) {
+        return Verdict::observed(Busy, StateReason::Tool, t.name.clone());
+    }
     if let Some(t) = s.pending.first() {
         return match s.tool_children {
             Some(false) if s.quiet_secs >= PERMISSION_QUIET_SECS => Verdict {
@@ -704,6 +713,7 @@ mod tests {
             id: "t1".into(),
             name: name.into(),
             interactive,
+            started: false,
         }
     }
 
@@ -819,6 +829,47 @@ mod tests {
         assert_eq!(derive_state(&s).state, AgentState::Busy);
     }
 
+    /// Rule 5 (#s1101): a call the client wrote as started is past its permission gate, so a
+    /// quiet session with no child is still running it, never inferred to wait on a person; the
+    /// card names the started call's tool. An unstarted call beside it changes nothing.
+    #[test]
+    fn a_started_call_is_never_read_as_a_permission_wait() {
+        let mut s = base();
+        s.quiet_secs = 3600;
+        s.tool_children = Some(false);
+        let started = PendingTool {
+            id: "t2".into(),
+            name: "Edit".into(),
+            interactive: false,
+            started: true,
+        };
+        for pending in [
+            vec![started.clone()],
+            vec![pending("Bash", false), started.clone()],
+        ] {
+            s.pending = pending;
+            let v = derive_state(&s);
+            assert_eq!(
+                (v.state, v.reason, v.detail.as_str(), v.confidence),
+                (
+                    AgentState::Busy,
+                    StateReason::Tool,
+                    "Edit",
+                    Confidence::Observed
+                ),
+                "{:?}",
+                s.pending
+            );
+        }
+        // The client's own word that it waits still answers first (rule 2b).
+        s.client_wait = Some(ClientWait::Permission);
+        assert_eq!(derive_state(&s).reason, StateReason::Permission);
+        // A dead process with a started call exited mid-work, as with any other (rule 1).
+        s.client_wait = None;
+        s.process_alive = false;
+        assert_eq!(derive_state(&s).reason, StateReason::ExitedMidWork);
+    }
+
     /// Rule 6: an ended turn is idle, with the context split three ways.
     #[test]
     fn an_ended_turn_is_idle_with_context() {
@@ -902,6 +953,7 @@ mod tests {
             interactive: true,
             id: "t1".into(),
             name: "AskUserQuestion".into(),
+            started: false,
         }];
         s.process_alive = true;
         assert_eq!(

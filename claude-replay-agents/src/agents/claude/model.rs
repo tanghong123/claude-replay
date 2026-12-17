@@ -1318,6 +1318,34 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     "atis-latch",
     "attachment",
     "bridge-session",
+    // #s1101 (client 2.1.349): `{type, sessionId, timestamp, toolUseId, name, input, promptUuid,
+    // lastRowUuid}`, exactly these eight keys, type first, no uuid, parentUuid, version, cwd or
+    // agentId: a tool call really starting. `toolUseId` is the call's id (the assistant record's
+    // `tool_use` id, the result's `tool_use_id`), `name` its tool, `input` its input (1,400 of
+    // 1,400 parsed-equal), `promptUuid` the user record that opened the turn, `lastRowUuid` an
+    // earlier row, not always the newest. Measured 2026-12-17 on maunakea, 1,414 records in 5
+    // transcripts, never in a sub-agent's: Bash 1,093, Edit 193, Write 126, TaskStop 2, none for
+    // Read, Grep, Glob, Agent, SendMessage, ToolSearch or WebSearch. On hong-devserver a headless
+    // run wrote it for the 12 Bash calls that ran and not the 4 the permission layer refused: it
+    // is written once the permission gate passes. It lands BEFORE the assistant records of the
+    // message that makes the call (1,395 of 1,414; the thinking and text before the call in
+    // between), its timestamp after that record's (p50 57 ms, max 5.9 s); every one measured had
+    // its result later in the file. Nothing drawn: the call is its own card. Its raw readers:
+    // `turn_ended` and `local_role` pass it by (`client_log_line`), since its `input` nests the
+    // call's input unescaped; the in-flight scan in core's `liveness.rs` READS it, as the call
+    // running, named by its tool, until its result (while it runs it may be the only sign of the
+    // call on disk); the activity clock, `first_event_within` and so the growth proof take its
+    // timestamp as activity; `continued_in` and `head_entry` pass it by (no user record).
+    // The fold takes its timestamp as any line's (`LineStart`), so as the line before a thinking
+    // record it is the thinking clock's zero, later than the thinking itself: 590 of 1,158
+    // thinking records measured lose their duration that way, and 148 more are timed from it in
+    // the same second. That is the time the page draws, left to the owner (#s1102), never
+    // decided here.
+    // REVISIT: (1) a key beyond these eight, a uuid or parentUuid (it would join the record
+    // chain); (2) a call-started for an interactive tool (AskUserQuestion, ExitPlanMode); (3) one
+    // that never gets a result (unmeasured: a session killed mid-call and resumed, say): the scan
+    // reads it running until 256 KiB of tail pass it by; (4) one in a sub-agent's transcript.
+    "call-started",
     "continued-in",
     "cost-state",
     "custom-title",
@@ -5428,15 +5456,18 @@ fn thinking_not_returned(blk: &Value) -> bool {
 }
 
 /// A line of the client's own logs, never the conversation: its API-call log (#s134,
-/// `api-request`, `api-request-blob` or `api-request-shape`) and its data-flow ledger (#s652,
-/// `data-flow-records` or `data-flow-incomplete`), each with its type first (all of them on every
-/// transcript measured). A blob holds a whole message as sent, its JSON nested unescaped, so a tool
-/// call's input could carry `"type":"user"` and read, by substring, as the conversation it only
-/// copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's last line.
-/// The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the same lines by.
+/// `api-request`, `api-request-blob` or `api-request-shape`), its data-flow ledger (#s652,
+/// `data-flow-records` or `data-flow-incomplete`) and its note that a call started (#s1101,
+/// `call-started`), each with its type first (all of them on every transcript measured). A blob
+/// holds a whole message as sent, its JSON nested unescaped, and a started call the call's input,
+/// so a tool call's input could carry `"type":"user"` and read, by substring, as the conversation
+/// it only copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's
+/// last line. The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the log and the
+/// ledger by, and reads a started call as the call running.
 fn client_log_line(raw_line: &str) -> bool {
     raw_line.starts_with("{\"type\":\"api-request")
         || raw_line.starts_with("{\"type\":\"data-flow-")
+        || raw_line.starts_with("{\"type\":\"call-started\"")
 }
 
 /// Which of a tail window's raw lines were written BESIDE the conversation (#s68, #s70): a slash
