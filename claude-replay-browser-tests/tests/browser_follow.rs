@@ -18786,6 +18786,214 @@ fn a_tap_beside_a_column_glyph_folds_or_swaps_its_overlay_as_on_the_glyph() {
     );
 }
 
+/// #s1091, R1 of the iPad walk of a71df0b9: a finger 4 to 5px right of the strip, with the overlay
+/// open, presses `#sessionNavigator` there, outside the strip and the overlay, and the press folds
+/// the overlay as a tap outside does. WebKit then moves the tap's click onto the glyph beside it, 70
+/// to 80ms later (11 of 11 such taps on the iPad Simulator). That click is the tap outside's, so the
+/// overlay stays folded: it does not open again on the open glyph's row, nor swap to another glyph's
+/// pane on its row. What is left alone: a real tap on the glyph straight after opens it, and so does
+/// a keyboard's click (no press, `detail` 0) on the glyph just after a press outside whose click never
+/// came. Chrome sends a tap's press and click to the same element, so the case sends them where
+/// WebKit does, the click 75ms after the press, as the walk heard them.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_tap_beside_the_strip_folds_the_column_overlay_though_its_click_lands_on_a_glyph() {
+    let _serial = serial();
+    let (_monitor, _browser, tab) = column_overlay_touch_shell("column-overlay-margin", 9481);
+    let turns = "#outlineRail [data-nav-card-open=\"turns\"]";
+    let tasks = "#outlineRail [data-nav-card-open=\"tasks\"]";
+    let open_turns = |what: &str| {
+        let glyph = point_of(&tab, turns);
+        column_overlay_tap(&tab, glyph.x, glyph.y, &|| {});
+        until_column_overlay(&tab, "turns", "s.open && s.pane === 'Turns'", what);
+    };
+    // The point 4.5px right of the strip, level with `key`'s glyph: what it hits is in the outline's
+    // column, and neither the strip nor the overlay (which starts 8px right of the strip).
+    let margin = |key: &str| -> (f64, f64) {
+        let v = harness::probe(
+            &tab,
+            &format!("(function(){{ var rail = document.getElementById('outlineRail'), g = rail.querySelector('[data-nav-card-open=\"{key}\"]').getBoundingClientRect(); var x = rail.getBoundingClientRect().right + 4.5, y = g.top + g.height / 2, hit = document.elementFromPoint(x, y); var ok = !!hit && document.getElementById('sessionNavigator').contains(hit) && !rail.contains(hit) && !document.getElementById('phonePaneMenu').contains(hit); return ok ? [x, y] : {{ x: x, y: y, hit: hit ? (hit.id || hit.className) : null }}; }})()"),
+        );
+        assert!(
+            v.is_array(),
+            "4.5px right of the strip, level with {key}, lies in the outline's column, outside the strip and the overlay: {v}"
+        );
+        (v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
+    };
+    // The finger's press at (x, y), on what is there, and its click moved onto `click` 75ms later
+    // (none for `None`). Returns whether the press folded the overlay, then, 500ms after the click,
+    // the overlay as read then and whether it was ever shown again from the click on.
+    let tap_margin = |(x, y): (f64, f64), click: Option<&str>| -> serde_json::Value {
+        let to = click.map_or("null".to_string(), |sel| format!("{sel:?}"));
+        let pressed = harness::probe(
+            &tab,
+            &format!("(function(){{ var m = document.getElementById('phonePaneMenu'), hit = document.elementFromPoint({x}, {y}), to = {to}; window.__marginClicked = false; window.__marginShown = false; var o = {{ bubbles: true, cancelable: true, composed: true, clientX: {x}, clientY: {y}, pointerId: 9, pointerType: 'touch', isPrimary: true }}; hit.dispatchEvent(new PointerEvent('pointerdown', o)); var t = window.Touch && window.TouchEvent ? new Touch({{ identifier: 9, target: hit, clientX: {x}, clientY: {y} }}) : null; if (t) hit.dispatchEvent(new TouchEvent('touchstart', {{ bubbles: true, cancelable: true, composed: true, touches: [t], targetTouches: [t], changedTouches: [t] }})); var folded = m.hidden; hit.dispatchEvent(new PointerEvent('pointerup', o)); if (t) hit.dispatchEvent(new TouchEvent('touchend', {{ bubbles: true, cancelable: true, composed: true, touches: [], targetTouches: [], changedTouches: [t] }})); if (to) setTimeout(function () {{ var watch = new MutationObserver(function () {{ if (!m.hidden) window.__marginShown = true; }}); watch.observe(m, {{ attributes: true }}); document.querySelector(to).dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, composed: true, detail: 1, clientX: {x}, clientY: {y} }})); if (!m.hidden) window.__marginShown = true; window.__marginClicked = true; }}, 75); return {{ folded: folded }}; }})()"),
+        );
+        if click.is_some() {
+            harness::until(
+                &tab,
+                "window.__marginClicked === true",
+                "the tap's click, moved onto the glyph",
+                Duration::from_secs(3),
+                "window.__marginClicked",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        serde_json::json!({
+            "pressFolded": pressed["folded"],
+            "shownAgain": harness::probe(&tab, "window.__marginShown"),
+            "after": column_overlay(&tab, ""),
+        })
+    };
+    let stays_folded = |seen: &serde_json::Value, what: &str| {
+        let after = &seen["after"];
+        assert!(
+            seen["pressFolded"] == true
+                && seen["shownAgain"] == false
+                && after["open"] == false
+                && after["expanded"]["turns"] == "false"
+                && after["expanded"]["tasks"] == "false"
+                && after["expanded"]["agents"] == "false",
+            "{what}: {seen}"
+        );
+    };
+
+    open_turns("a tap on Turns to open it");
+    let reopen = tap_margin(margin("turns"), Some(turns));
+    stays_folded(
+        &reopen,
+        "a tap beside the strip on Turns' row folds the overlay, and the click WebKit moves onto Turns does not open it again",
+    );
+
+    open_turns("a real tap on Turns, straight after, to open it");
+    let swap = tap_margin(margin("tasks"), Some(tasks));
+    stays_folded(
+        &swap,
+        "a tap beside the strip on Tasks' row folds the overlay, and the click WebKit moves onto Tasks does not swap it to Tasks",
+    );
+
+    // A press outside whose click never came, then a keyboard's click on Turns (Enter or Space: no
+    // press, `detail` 0): it opens the overlay, as a key does.
+    open_turns("a real tap on Turns to open it a third time");
+    let lost = tap_margin(margin("turns"), None);
+    assert!(
+        lost["pressFolded"] == true && lost["after"]["open"] == false,
+        "a press beside the strip folds the overlay: {lost}"
+    );
+    harness::eval(
+        &tab,
+        "(function(){ document.querySelector('#outlineRail [data-nav-card-open=\"turns\"]').click(); return 1; })()",
+    );
+    until_column_overlay(
+        &tab,
+        "turns",
+        "s.open && s.pane === 'Turns' && s.expanded.turns === 'true'",
+        "a keyboard's click on Turns, after a press outside with no click, to open it",
+    );
+}
+
+/// What the column's overlay or the bar's panel shows of each task's title: the view's arrangement,
+/// and per drawn row its width (`row`), its title column's (`copy`), the title's box (`box`) and the
+/// width its text needs (`need`).
+const PANEL_TASK_TITLES: &str = "(function(){ var v = document.getElementById('sessionView'), m = document.getElementById('phonePaneMenu'); var rows = [].slice.call(m.querySelectorAll('.phone-pane-body .work-task-head')).filter(function (r) { return r.getClientRects().length > 0; }); return { open: !m.hidden, overlay: m.classList.contains('column-overlay'), width: innerWidth, classes: ['pl-phone', 'pl-outline-glyphs', 'pl-outline-bar', 'pl-max-w-760', 'pl-pane-column'].filter(function (c) { return v.classList.contains(c); }), rows: rows.map(function (r) { var s = r.querySelector('.work-copy strong'), c = r.querySelector('.work-copy'); return { text: s.textContent, row: Math.round(r.getBoundingClientRect().width), copy: Math.round(c.getBoundingClientRect().width), box: s.clientWidth, need: s.scrollWidth }; }) }; })()";
+
+/// #s1091, the iPad walk of a71df0b9: the Tasks overlay drew each task's title in a 12px box, cut
+/// to one letter ("R..") in a 262px row, where the expanded outline's Tasks card and the phone's
+/// sheet draw it whole. Out of the outline's card a task row fell back to a four-column grid made
+/// for another list, and its title took the second 12px column (the phone's sheet was given the
+/// card's three columns for the same fall, `production.css`). The panel off the phone is the same
+/// `#phonePaneMenu` in the column's overlay and in the top bar's panel, so the case reads both: the
+/// overlay at the walk's geometry (an iPad held sideways, 1210x702, touch), and the bar's panel at a
+/// width above 760px (the pane open beside the session) and at 520px. A title is drawn whole when
+/// its text needs no more than its box (`need <= box`), and its column is the row's room, not a
+/// narrow box a short title happens to fit (`copy` at least half the row: the state dot and the
+/// number beside it are the row's only other columns).
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn a_task_title_in_the_column_overlay_or_the_bar_panel_is_drawn_whole() {
+    let _serial = serial();
+    let (_monitor, _browser, tab) = column_overlay_touch_shell("column-overlay-titles", 9482);
+    let read = |what: &str| -> serde_json::Value {
+        harness::until(
+            &tab,
+            "!document.getElementById('phonePaneMenu').hidden && document.querySelectorAll('#phonePaneMenu .phone-pane-body .work-task-head').length > 0",
+            what,
+            Duration::from_secs(5),
+            &format!("JSON.stringify({PANEL_TASK_TITLES})"),
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let seen = harness::probe(&tab, PANEL_TASK_TITLES);
+        harness::eval(
+            &tab,
+            "(function(){ document.querySelector('#phonePaneMenu .phone-pane-close').click(); return 1; })()",
+        );
+        harness::until(
+            &tab,
+            "document.getElementById('phonePaneMenu').hidden",
+            "the panel closed",
+            Duration::from_secs(3),
+            "document.getElementById('phonePaneMenu').hidden",
+        );
+        seen
+    };
+    // The view at `width` x `height` with the right pane `open`, its arrangement `want`.
+    let at = |width: f64, height: f64, open: bool, want: &str| {
+        harness::resize(&tab, width, height);
+        harness::eval(
+            &tab,
+            &format!("(function(){{ var v = document.getElementById('sessionView'); if (v.classList.contains('preview-off') === {open}) document.getElementById('previewBtn').click(); return 1; }})()"),
+        );
+        harness::until(
+            &tab,
+            &format!("innerWidth === {width} && document.getElementById('sessionView').classList.contains('{want}') && !document.getElementById('sessionView').classList.contains('pl-phone') && document.getElementById('sessionView').classList.contains('preview-off') === {} && {VIEW_CAUGHT_UP}", !open),
+            &format!("the view at {width}px, the pane {}, in {want}", if open { "open" } else { "shut" }),
+            Duration::from_secs(10),
+            "({ w: innerWidth, cls: document.getElementById('sessionView').className })",
+        );
+        harness::until_preview_parked(&tab);
+    };
+
+    // The walk's geometry: the iPad held sideways, a touch screen, the outline in its glyphs' column.
+    at(1210.0, 702.0, false, "pl-outline-glyphs");
+    let tasks = point_of(&tab, "#outlineRail [data-nav-card-open=\"tasks\"]");
+    column_overlay_tap(&tab, tasks.x, tasks.y, &|| {});
+    let overlay = read("a tap on Tasks to open its overlay");
+
+    // The top bar's panel, with a mouse: the glyphs in the bar, the pane open beside the session. At
+    // 1080px the list folds to its rail (64px), and the view's 1016px holds the session and the pane
+    // as columns (971px) but not the glyphs' column beside them (1039px).
+    harness::touch_screen(&tab, false);
+    at(1080.0, 900.0, true, "pl-outline-bar");
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('phonePane-tasks').click(); return 1; })()",
+    );
+    let bar_wide = read("the bar's Tasks to open its panel, the view wider than 760px");
+    at(520.0, 900.0, false, "pl-outline-bar");
+    harness::eval(
+        &tab,
+        "(function(){ document.getElementById('phonePane-tasks').click(); return 1; })()",
+    );
+    let bar_narrow = read("the bar's Tasks to open its panel at 520px");
+
+    let whole = |seen: &serde_json::Value| {
+        let rows = seen["rows"].as_array().cloned().unwrap_or_default();
+        seen["open"] == true
+            && !rows.is_empty()
+            && rows.iter().all(|r| {
+                let n = |k: &str| r[k].as_f64().unwrap_or(f64::NAN);
+                n("need") <= n("box") && n("copy") * 2.0 >= n("row")
+            })
+    };
+    assert!(
+        overlay["overlay"] == true
+            && whole(&overlay)
+            && whole(&bar_wide)
+            && whole(&bar_narrow),
+        "every task's title is drawn whole, in a column that is the row's room: the column's overlay at 1210x702 {overlay}; the bar's panel above 760px {bar_wide}; the bar's panel at 520px {bar_narrow}"
+    );
+}
+
 /// #s1091 (d): the glyph no longer opens the outline; the overlay's head does, where the window
 /// holds it ("Open in the outline", shown only where `outlineCanOpen`): the outline opens at that
 /// pane, its list back in its drawer. Where the outline cannot open, the button is not offered,
