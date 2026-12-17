@@ -50,7 +50,10 @@ TaskStop runs inside the client's own process); a real prompt still reads from t
 word (#s76), and a dead process with one exited mid-work, as with any call
 (`a_started_call_reads_as_that_tool_running` in `state.rs`, `a_started_call_is_inflight_until_its_result`
 and `a_started_call_is_never_read_as_a_permission_wait`). That rests on the record never being on
-disk while a prompt is up, which #s1104 measured with a person answering (client 2.1.352,
+disk while a prompt is up. That is measured for a message with one call: in a message whose first
+call has started while the next call's prompt is up (unmeasured), the started call would be on disk
+during the prompt, and only rule 2b, the client's status file, would keep the session from reading
+busy. #s1104 measured it with a person answering (client 2.1.352,
 interactive, 2026-12-17: Bash answered Yes twice and No twice, Write answered Yes once, each the
 only call of its message). The call-started was written at the answer, within about 20 ms of the
 key, and a No wrote none. So in those cases a session waiting on a person never read busy from

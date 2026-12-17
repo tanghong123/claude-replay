@@ -1332,7 +1332,9 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // menu's No, then Escape), one Write Yes, each the only call of its message. With the prompt
     // up there was no call-started on disk; it was written at the answer (its timestamp within
     // about 20 ms of the key, 5 to 11 s after the prompt showed), its result 15 to 145 ms after
-    // it. A No wrote none: a `declined-call` record and an error result instead. A Bash call's
+    // it. A No wrote none: a `declined-call` record and an error result instead (`declined-call`
+    // is not yet in this list, #s1106, so `agent-replay --unknown` reports it until then). A
+    // Bash call's
     // assistant record was on disk while the prompt was up, so it preceded the call-started; the
     // one Write's was written only after the answer, after the call-started, as below. Across the
     // stores it lands BEFORE the assistant records of the

@@ -242,9 +242,11 @@ pub fn derive_state(s: &StateSignals) -> Verdict {
         };
         return Verdict::observed(Wait, reason, what);
     }
-    // 2b. The client SAYS it waits on the reader (#s76): its pending call is not in the
-    //     transcript yet, so rules 2 and 5 cannot see it, and without this a session held by a
-    //     question, a permission prompt or a plan reads as Thinking — not Blocked.
+    // 2b. The client SAYS it waits on the reader (#s76): on 2.1.296 its pending call was not in
+    //     the transcript yet, so rules 2 and 5 could not see it. On 2.1.352 (#s1104) a Bash call's
+    //     record is on disk while its prompt is up, and a Write's is not. Either way, without this
+    //     a session held by a question, a permission prompt or a plan reads as Thinking or as a
+    //     tool running — not Blocked.
     if let Some(w) = s.client_wait {
         let (reason, what) = match w {
             ClientWait::Question => (
