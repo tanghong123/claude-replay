@@ -5643,8 +5643,10 @@ var phoneDock, placeDockJump;
   const overlayButton = menu.querySelector(".phone-pane-outline");
   // `overlayKeyed`: opened by a key, so Escape's focus back on its glyph shows a ring; `glyphTap`: the
   // finger's tap the next click on a glyph comes from; `stripPress`: a press on the strip's own box,
-  // between or beside the glyphs, whose click decides (#s750's pill, below).
-  let overlayGlyph = null, overlayOpenTimer = 0, overlayCloseTimer = 0, overlayKeyed = false, glyphTap = null, stripPress = null;
+  // between or beside the glyphs, whose click decides (#s750's pill, below); `foldPress`: a finger's
+  // press outside the overlay's area that folded it, and `foldedClick` that tap's click, which WebKit
+  // may move onto a glyph beside the strip (R1 of the iPad walk, below).
+  let overlayGlyph = null, overlayOpenTimer = 0, overlayCloseTimer = 0, overlayKeyed = false, glyphTap = null, stripPress = null, foldPress = null, foldedClick = null;
   // Each glyph says it opens a dialog, and whether it is open (`showPane`, `leaveColumn`), as the dock's
   // and the bar's glyphs do.
   for (const glyph of stripGlyphs) { glyph.setAttribute("aria-haspopup", "dialog"); glyph.setAttribute("aria-expanded", "false"); }
@@ -5838,6 +5840,9 @@ var phoneDock, placeDockJump;
   }
   pressColumnGlyph = (glyph, event) => {
     if (!stripGlyphs.includes(glyph) || !inColumn()) return false;
+    // The click of a tap outside that folded the overlay, which WebKit moved onto this glyph: it is
+    // that tap, so it opens nothing, and the overlay stays folded.
+    if (event === foldedClick) { foldedClick = null; glyphTap = null; return true; }
     const tap = glyphTap?.glyph === glyph && event.timeStamp - glyphTap.at < 1000;
     glyphTap = null;
     if (tap && overlayGlyph === glyph) { closePane(); return true; }
@@ -5916,8 +5921,19 @@ var phoneDock, placeDockJump;
     // glyph, so the click decides (below). (No apostrophes here: the node contract reads a listener to
     // its closing parenthesis past quotes, and one in a comment opens a string.)
     stripPress = overlayGlyph && event.target === strip ? event.timeStamp : null;
+    // R1 of the iPad walk of a71df0b9: a finger 4 to 5px right of the strip presses the column of the
+    // outline there, outside the strip and the overlay, and folds the overlay; then WebKit moves the
+    // click of that tap onto the glyph beside it, 70 to 80ms later, which opened the overlay again
+    // (or swapped it, on another row). So a press of a finger or a pen that folds the overlay is kept
+    // until its click (`foldPress`), and that click opens nothing on a glyph (`pressColumnGlyph`). The
+    // click is tied to the press as the pill and the strip are: the next click within a second, and
+    // only if no other press came first. A mouse is left out, since its click stays where it pressed.
+    foldPress = null;
     if (overlayGlyph) {
-      if (stripPress == null && !inOverlayArea(event.target)) closePane();
+      if (stripPress == null && !inOverlayArea(event.target)) {
+        if (event.pointerType !== "mouse") foldPress = event.timeStamp;
+        closePane();
+      }
       return;
     }
     // A press on the task card's dim is that card's tap, never one beside the sheet: the dim stays,
@@ -5926,6 +5942,11 @@ var phoneDock, placeDockJump;
     if (!pillPress && openPane && taskPopover.hidden && event.target !== taskScrim && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
   }, { capture: true, signal });
   addEventListener("click", event => {
+    // The click of the tap whose press folded the overlay (`foldPress`, above), which the glyph it
+    // lands on hears as that tap. A click no press came with (Enter or Space on a glyph, detail 0)
+    // is never it.
+    foldedClick = foldPress != null && event.timeStamp - foldPress < 1000 && event.detail > 0 ? event : null;
+    foldPress = null;
     const press = pillPress && event.timeStamp - pillPressAt < 1000;
     pillPress = false;
     if (press && openPane && taskPopover.hidden && !menu.contains(event.target) && !event.target.closest?.("[data-phone-pane], [data-nav-card-open]")) closePane();
@@ -5942,7 +5963,7 @@ var phoneDock, placeDockJump;
     else if (!inOverlayArea(event.target)) closePane();
   }, { capture: true, signal });
   // A press the browser took over (a scroll) gets no click.
-  addEventListener("pointercancel", () => { pillPress = false; stripPress = null; glyphTap = null; }, { capture: true, signal });
+  addEventListener("pointercancel", () => { pillPress = false; stripPress = null; glyphTap = null; foldPress = null; }, { capture: true, signal });
   const lifted = event => {
     if (event.pointerId !== catchingPointer) return;
     catchingPointer = null;
