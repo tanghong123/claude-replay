@@ -90,7 +90,8 @@ const CODEX_TOOL_PATTERNS: &[CodexToolPattern] = &[
 /// can't appear dangling (uses are collected from within the window, results may close
 /// them from anywhere in it) — which holds only for the transcript's own WHOLE records, so a
 /// COPY of a call (Claude Code's API-call log, #s329), the client's data-flow ledger naming one
-/// (#s652) and the line the window's edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
+/// (#s652), the client's note that the person declined a call (#s1106) and the line the window's
+/// edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
 /// `tool_use` is itself unresolved in the ROOT tail. A `call-started` (#s1101) is the call it
 /// names, which may not be on disk yet while it runs.
 pub fn inflight_tool_in_tail(transcript: &Path) -> bool {
@@ -212,7 +213,14 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
         // hong-devserver (14 days, 2026-11-22) came before the call's result (331 before the
         // call's own record, 2 while it ran), and the pairing below ignores order, so each of
         // those calls read as answered until it was. The type comes first there too.
-        if line.starts_with("{\"type\":\"api-request") || line.starts_with("{\"type\":\"data-flow-")
+        // #s1106: nor is the client's note that the person declined a call (2.1.352,
+        // `declined-call`), whose `call.input` nests the call's input unescaped, so a tool whose
+        // input quotes a call or a result read as one. Passed by, not read as closing the call it
+        // names: its error result came right after it (2 of 2 measured on maunakea, 2026-12-17)
+        // and closes it, so the call reads as its own record left it until then.
+        if line.starts_with("{\"type\":\"api-request")
+            || line.starts_with("{\"type\":\"data-flow-")
+            || line.starts_with("{\"type\":\"declined-call\"")
         {
             continue;
         }

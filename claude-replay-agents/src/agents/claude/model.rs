@@ -1333,8 +1333,7 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // up there was no call-started on disk; it was written at the answer (its timestamp within
     // about 20 ms of the key, 5 to 11 s after the prompt showed), its result 15 to 145 ms after
     // it. A No wrote none: a `declined-call` record and an error result instead (`declined-call`
-    // is not yet in this list, #s1106, so `agent-replay --unknown` reports it until then). A
-    // Bash call's
+    // below, #s1106). A Bash call's
     // assistant record was on disk while the prompt was up, so it preceded the call-started; the
     // one Write's was written only after the answer, after the call-started, as below. Across the
     // stores it lands BEFORE the assistant records of the
@@ -1399,6 +1398,37 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // the owner, queued with counts, never decided here.
     "data-flow-incomplete",
     "data-flow-records",
+    // #s1106 (client 2.1.352): `{type, sessionId, call}`, exactly these three keys, type first,
+    // no timestamp, uuid, parentUuid, version or cwd: the person answered No to a call's
+    // permission prompt. `call` is `{id, name, fromHost, madeElsewhere, at, input, message,
+    // markers}` in that order: `id` the call's id (the `tool_use` id, the result's
+    // `tool_use_id`), `name` its tool, `input` its input nested whole (parsed-equal to the
+    // `tool_use` block's, 2 of 2), `at` an ISO time between the call record and the result,
+    // `fromHost` and `madeElsewhere` false, `message` a string equal byte for byte to the error
+    // result's text (2 of 2, the same canned text both times), `markers` an empty array. Measured
+    // 2026-12-17 on maunakea over every Claude store (21 transcripts, the account folders
+    // counted once): 2 records, both in the one interactive transcript #s1104 made by answering
+    // two Bash prompts No (the menu's No, then Escape), each right before the call's error result,
+    // with no call-started for its id; 3 calls answered Yes wrote none. None in a sub-agent's or
+    // a headless transcript, but neither was measured: no store here had a decline in one. The
+    // look that decided it: the card already shows a declined call through its error result, and
+    // `message`, the only text the record holds beyond the call's input, is that result's text,
+    // so the record carries nothing we would render. Unread. Its raw readers: `turn_ended` and
+    // `local_role` pass it by (`client_log_line`), and so does the in-flight scan in core's
+    // `liveness.rs`, since its `input` nests the call's input unescaped; the call it names reads
+    // as its own record left it until the error result closes it. With no `timestamp` it is no
+    // line time to the fold (`line_time`) and no activity of its own to the clock,
+    // `first_event_within` or the growth proof (a timestamp its input quotes reads there as it
+    // already does on the call's own record, which nests the same input); `continued_in` and
+    // `head_entry` parse past it (no user record).
+    // REVISIT: (1) a `message` that differs from the result's text, such as words the person
+    // typed with the No: what they said, a RENDER question for the owner, queued with counts and
+    // client version, never decided here; (2) a non-empty `markers`, or `fromHost` or
+    // `madeElsewhere` true (a call made on another host); (3) a tool other than Bash; (4) one
+    // with no error result after it (the call would then read as waiting on its permission);
+    // (5) a key beyond these, a timestamp, uuid or parentUuid (the clock or the record chain would
+    // then read it); (6) one in a sub-agent's or a headless transcript.
+    "declined-call",
     // #s653 (client 2.1.329; 2.1.330 measured): `{type, v: 1, sessionId, sessions: [{type, id,
     // via}]}`, type first, no timestamp, uuid or version: the sessions this session's context
     // derives from. In the store on hong-devserver (2026-11-22, one day): 40 records in 18 main
@@ -5516,17 +5546,19 @@ fn thinking_not_returned(blk: &Value) -> bool {
 
 /// A line of the client's own logs, never the conversation: its API-call log (#s134,
 /// `api-request`, `api-request-blob` or `api-request-shape`), its data-flow ledger (#s652,
-/// `data-flow-records` or `data-flow-incomplete`) and its note that a call started (#s1101,
-/// `call-started`), each with its type first (all of them on every transcript measured). A blob
-/// holds a whole message as sent, its JSON nested unescaped, and a started call the call's input,
-/// so a tool call's input could carry `"type":"user"` and read, by substring, as the conversation
-/// it only copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's
-/// last line. The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the log and the
-/// ledger by, and reads a started call as the call running.
+/// `data-flow-records` or `data-flow-incomplete`), its note that a call started (#s1101,
+/// `call-started`) and its note that the person declined one (#s1106, `declined-call`), each
+/// with its type first (all of them on every transcript measured). A blob holds a whole message
+/// as sent, its JSON nested unescaped, and a started or declined call the call's input, so a tool
+/// call's input could carry `"type":"user"` and read, by substring, as the conversation it only
+/// copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's last
+/// line. The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the log, the ledger and
+/// a declined call by, and reads a started call as the call running.
 fn client_log_line(raw_line: &str) -> bool {
     raw_line.starts_with("{\"type\":\"api-request")
         || raw_line.starts_with("{\"type\":\"data-flow-")
         || raw_line.starts_with("{\"type\":\"call-started\"")
+        || raw_line.starts_with("{\"type\":\"declined-call\"")
 }
 
 /// Which of a tail window's raw lines were written BESIDE the conversation (#s68, #s70): a slash

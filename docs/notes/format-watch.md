@@ -99,9 +99,7 @@ Yes, two answered No, one by the menu's No and one by Escape, and one Write answ
 only call of its message) no call-started was on disk while the prompt was up. It was written at
 the answer, its timestamp within about 20 ms of the key and 5 to 11 s after the prompt showed, and
 the result followed it by 15 to 145 ms. A No wrote none: the client wrote `declined-call`
-(`{type, sessionId, call}`, no timestamp, its `call` nesting the call's input; not yet in
-`RECORD_TYPES_KNOWN`, which #s1106 takes up, so `agent-replay --unknown` reports it until then)
-and then an error result. A Bash call's assistant record was already on disk while the prompt was
+(below) and then an error result. A Bash call's assistant record was already on disk while the prompt was
 up, so in that case the call-started came after it; the one Write's assistant
 record was written only once the prompt was answered, after the call-started. An Edit or a
 TaskStop, and a message with two calls, are unmeasured with a person answering. Across the
@@ -128,6 +126,27 @@ was), and the time chip and `--json`'s `ms` stay byte for byte
 (`a_call_started_line_is_no_thinking_clock`, `a_call_started_line_changes_nothing_in_the_stream`).
 RECORD_SCHEMA stays: the renderer did not change, and a durable entry is checked against the fold
 version too, so every cached record is rendered again.
+
+**A declined call is a record of its own** (#s1106). When the person answers No to a permission
+prompt (the menu's No, or Escape), Claude Code 2.1.352 writes `{type: "declined-call", sessionId,
+call}`, type first, with no timestamp or uuid, right before the call's error result. `call` is
+`{id, name, fromHost, madeElsewhere, at, input, message, markers}` in that order: the call's id and
+tool, its input nested whole, an ISO time, two booleans (false), a string, and an array. Measured on
+maunakea on 2026-12-17 over every Claude store, each transcript counted once: 2 records, both in
+the one interactive transcript #s1104 made, both Bash, each with no call-started for its id and its
+error result right after it. `message` equalled that result's text byte for byte both times, and
+`markers` was empty, so the record carries nothing the card does not already show through the
+error result. It is in `RECORD_TYPES_KNOWN`, unread, and draws nothing
+(`a_declined_call_record_is_known`). Its raw readers pass it by: `turn_ended` and `local_role`
+through `client_log_line` (`turn_ended_reads_no_declined_call_as_the_conversation`), and the
+in-flight scan by its type, so its input is never a call or a result and the call it names reads as
+its own record left it until the error result closes it
+(`a_declined_call_is_neither_a_call_nor_a_result`). It has no `timestamp`, so it is no line time to
+the fold and no activity of its own to the clocks; FOLD_VERSION and RECORD_SCHEMA stay. What would
+change that: a `message` that differs from the result (words the person typed with the No, a RENDER
+question for the owner), a non-empty `markers`, a call made elsewhere, a tool other than Bash, a
+decline with no result after it, or one in a sub-agent's or a headless transcript, none of which
+has been seen.
 
 **`agent-replay --field-coverage` is the other half** (#363): `--unknown` catches a NEW shape, and
 cannot catch a KNOWN field going empty after a client update — a usage block that stops arriving
