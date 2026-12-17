@@ -16414,7 +16414,11 @@ mod tests {
         let mut measured: Vec<&str> = keys.to_vec();
         measured.sort_unstable();
         assert_eq!(
-            shape["call"].as_object().unwrap().keys().collect::<Vec<_>>(),
+            shape["call"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
             measured,
             "the eight call keys measured"
         );
