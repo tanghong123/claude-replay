@@ -238,9 +238,25 @@ flicks a finger, lifts it about 970px short, and eases the offset onto the end o
 sending each scroll event itself. It asserts the arrival came past the window, then follows the next
 turn. `…_a_fling_that_stops_short_of_the_end_does_not_follow` holds momentum stopping 40px and 400px
 short, and momentum a new finger catches 300px short, which the finger then pushes on to the end. The
-node contract drives each order on the engine. Headless Chrome cannot make iOS's momentum or its
-overshoot past the end, so the walk is the check: the arrival's row should read `glide` true and
-verdict `follow`.
+node contract drives each order on the engine.
+The glide's move is read from the offset the event before it reported (`seen`: `topSeen`, or the
+engine's own write since), never from `P`. The first fix read it from `topBelief()`, which is `P`'s
+offset, and an iPhone walk of it (ac3d5a12, Mobile Safari, upright and sideways) pinned only 19 of
+30 arrivals. On iOS the window update the engine runs about 1ms after each scroll event reads the
+offset already moved to what the next event will report, and re-reads `P` there: over one pass's 911
+moving rows, `glide` was true exactly when the row's offset was above the update before it, and 687
+of them read as no move while the view was still moving. An arrival took the pin only after a
+skipped frame, and slow even glides almost never. The move must also not be one up from `P`
+(`before`): an event down from the one before but below the offset the update read is a clamp up
+onto a shorter page's end, #s1004's, which takes nothing. Over that pass no moving row sat below the
+update's offset, so that half loses no arrival.
+`…_a_fling_read_a_frame_ahead_reaches_the_end_and_follows` (both pages) runs the momentum in iOS's
+order (`install_fling`'s `lead`): each step's offset is set with no event as soon as the step before
+has sent its own, and Chrome's own scroll events are kept from the page while it lasts. It reads the
+order back from the trace (the update before the arrival read the arrival's offset, and so did most
+moving rows) before it asserts the pin; red on ac3d5a12. Headless Chrome cannot make iOS's momentum
+or its overshoot past the end, so the walk is still the check: every moving row of a reader not
+following should read `glide` true, and the arrival's verdict `follow`.
 **Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
 had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
 714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns
