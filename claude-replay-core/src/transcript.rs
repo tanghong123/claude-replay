@@ -362,6 +362,48 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// #s1097: the files a Qoder CLI compaction puts back into the context are several chips on
+    /// ONE line. The downloadable ones are stamped 0, 1 in order, a path-only one between them
+    /// takes no number, and each locator loads its own file's text through the Qoder adapter.
+    #[test]
+    fn a_compactions_restored_files_load_by_their_place_on_the_line() {
+        let head = r#"{"type":"runtime-config","sessionId":"q","model":"qmodel_latest","reasoningEffort":null,"contextWindow":null,"timestamp":1}"#;
+        let restored = r##"{"type":"attachment","timestamp":"2026-12-17T01:05:02.000Z","attachment":{"type":"post_compact_restored_files","files":[{"filePath":"/w/a.rs","displayPath":"a.rs","readResult":{"type":"text","file":{"filePath":"/w/a.rs","content":"fn a() {}","numLines":1,"startLine":1,"totalLines":1}},"truncated":false},{"filePath":"/w/b.rs","displayPath":"b.rs","readResult":{"type":"text","file":{"filePath":"/w/b.rs","content":"fn b","numLines":1,"startLine":1,"totalLines":40}},"truncated":true},{"filePath":"/w/c.md","displayPath":"c.md","readResult":{"type":"text","file":{"filePath":"/w/c.md","content":"# C\nc","numLines":2,"startLine":1,"totalLines":2}},"truncated":false}]}}"##;
+        let path = tmp(&format!("{head}\n{restored}\n"));
+        let at = (head.len() + 1) as u64;
+        let s = crate::parse_session_as(Agent::QODER, &path).unwrap();
+        let blocks = s.blocks();
+        let chips: Vec<_> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((a.name.as_str(), deferred(b))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            chips,
+            vec![
+                ("a.rs", Some((at, 0))),
+                ("b.rs", None),
+                ("c.md", Some((at, 1)))
+            ],
+            "{blocks:?}"
+        );
+        let t = Transcript::open(Agent::QODER, &path);
+        let load = |index| {
+            t.load_attachment(&crate::model::AttachmentContent::Deferred {
+                at,
+                index,
+                span: None,
+            })
+            .unwrap()
+        };
+        assert_eq!(load(0), Some(LoadedAttachment::Text("fn a() {}".into())));
+        assert_eq!(load(1), Some(LoadedAttachment::Text("# C\nc".into())));
+        assert_eq!(load(2), None);
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// `detect` sniffs the agent from the file head, and `parse`/`parse_enriched`/`follow`
     /// on the handle equal the free-function entry points they back.
     #[test]

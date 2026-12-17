@@ -1727,6 +1727,11 @@ const ATTACHMENT_TYPES_KNOWN: &[&str] = &[
     "plan_file_reference",
     "plan_mode",
     "plan_mode_exit",
+    // #s1097 (the Qoder CLI, client 1.1.102-hotfix.6, measured 2026-12-17 on denali: one record):
+    // the files a compaction put back into the model's context, drawn one chip per file
+    // (`restored_files`); listed so a record whose `files` list is empty, drawn as nothing, is
+    // not reported as new.
+    "post_compact_restored_files",
     "prompt_snapshot",
     "queued_command",
     "read_truncation_notice",
@@ -7168,6 +7173,14 @@ fn decode_record(
                     text: note,
                     kind: NoteKind::Plain,
                 });
+            } else if let Some(files) = a.and_then(restored_files) {
+                // #s1097: one chip per file a compaction put back into the context.
+                msgs.extend(
+                    files
+                        .iter()
+                        .filter_map(restored_file)
+                        .map(Message::Attachment),
+                );
             } else if let Some(att) = a.and_then(attachment_from_event) {
                 msgs.push(Message::Attachment(att));
             } else if a.and_then(|a| a.get("type")).and_then(Value::as_str)
@@ -9216,6 +9229,14 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                 } else if let Some(note) = a.and_then(attachment_note) {
                     // #236 mirror: a hook that failed, or one killed for running long.
                     out.push(Block::ToolResult(note));
+                } else if let Some(files) = a.and_then(restored_files) {
+                    // #s1097 mirror: the client's, never given by the person.
+                    out.extend(
+                        files
+                            .iter()
+                            .filter_map(restored_file)
+                            .map(Block::Attachment),
+                    );
                 } else if let Some(mut att) = a.and_then(attachment_from_event) {
                     // A file/plan/edited/compact attachment — surface it so the reader
                     // can download the embedded content or reveal the path (see
@@ -9623,6 +9644,95 @@ fn attachment_from_event(a: &Value) -> Option<Attachment> {
     }
 }
 
+/// The `attachment.type` the Qoder CLI writes when it puts files back into the model's context
+/// after a compaction (#s1097).
+const RESTORED_FILES: &str = "post_compact_restored_files";
+
+/// The entries of a [`RESTORED_FILES`] attachment, each a file the client read back into the
+/// model's context after a compaction (#s1097). Measured on denali, 2026-12-17, by keys and value
+/// types only (client 1.1.102-hotfix.6, one record, written just after the compaction's summary):
+/// `{files: [{filePath, displayPath, readResult: {type: "text", file: {filePath, content,
+/// numLines, startLine, totalLines}}, truncated}], type}`, `readResult` shaped as a Read call's
+/// result. All 4 entries were whole files (`truncated` false, `startLine` 1, `numLines` equal to
+/// `totalLines`), each one the session had read before. Claude Code writes one `file` attachment
+/// per file it restores; this is the family's form of it, so it is drawn the same way.
+fn restored_files(a: &Value) -> Option<&Vec<Value>> {
+    if a.get("type").and_then(Value::as_str) != Some(RESTORED_FILES) {
+        return None;
+    }
+    a.get("files").and_then(Value::as_array)
+}
+
+/// The text a restored entry put back into the context, when it is the whole of what was read:
+/// a `text` read result whose entry does not say `truncated`. A truncated entry (none measured)
+/// and one of another kind (an image's read, say) have none, and draw path-only.
+fn restored_text(entry: &Value) -> Option<&str> {
+    if entry.get("truncated").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let read = entry.get("readResult")?;
+    if read.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    read.pointer("/file/content").and_then(Value::as_str)
+}
+
+/// One restored entry as the `file` arm of [`attachment_from_event`] draws a file: named by its
+/// `displayPath` (else the path's last part), its lines the count put back into the context, its
+/// text downloadable on demand. An entry with no whole text (see [`restored_text`]) draws as
+/// `compact_file_reference` does, a path to reveal: the chip never offers less than the file as
+/// if it were the file. An entry naming no path draws nothing.
+fn restored_file(entry: &Value) -> Option<Attachment> {
+    let file = entry.pointer("/readResult/file");
+    let path = entry
+        .get("filePath")
+        .and_then(Value::as_str)
+        .or_else(|| file?.get("filePath")?.as_str())
+        .filter(|p| !p.is_empty())?;
+    let name = entry
+        .get("displayPath")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path).to_string());
+    Some(if restored_text(entry).is_some() {
+        let lines = file
+            .and_then(|f| f.get("numLines").or_else(|| f.get("totalLines")))
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        Attachment {
+            given: false,
+            lines,
+            kind: AttachmentKind::File,
+            name,
+            path: Some(path.to_string()),
+            content: AttachmentContent::Deferred {
+                at: 0,
+                index: 0,
+                span: None,
+            },
+        }
+    } else {
+        Attachment {
+            given: false,
+            lines: None,
+            kind: AttachmentKind::Ref,
+            name,
+            path: Some(path.to_string()),
+            content: AttachmentContent::None,
+        }
+    })
+}
+
+/// The bytes of a restored entry's chip, for the loader: `Some` exactly where [`restored_file`]
+/// drew a downloadable chip, so the loader counts the same attachments the decoder stamped.
+fn load_restored_file(entry: &Value) -> Option<LoadedAttachment> {
+    restored_file(entry)
+        .filter(|a| matches!(a.content, AttachmentContent::Deferred { .. }))
+        .and(restored_text(entry))
+        .map(|text| LoadedAttachment::Text(text.to_string()))
+}
+
 /// The load-time twin of [`attachment_from_event`]: re-extract the embedded **bytes** for a
 /// content-bearing `attachment` event (`file` / `plan`), as a [`LoadedAttachment`]. Returns
 /// `None` for path-only / bookkeeping types (they carry no bytes). Kept structurally parallel
@@ -9860,6 +9970,16 @@ pub(crate) fn nth_loaded_attachment(line: &str, index: usize) -> Option<LoadedAt
                 let (_, images) = queued_prompt(a.get("prompt")?);
                 for blk in images {
                     if let Some(hit) = take(load_image_attachment(blk)) {
+                        return hit;
+                    }
+                }
+                return None;
+            }
+            // #s1097: the files a compaction put back into the context, one chip each, counted as
+            // the decoder emits them.
+            if let Some(files) = restored_files(a) {
+                for entry in files {
+                    if let Some(hit) = take(load_restored_file(entry)) {
                         return hit;
                     }
                 }
@@ -14861,6 +14981,111 @@ mod tests {
             nth_loaded_attachment(file_line, 0),
             Some(LoadedAttachment::Text("# Backlog\nitem".into()))
         );
+    }
+
+    /// #s1097: the files the Qoder CLI puts back into the context after a compaction draw one
+    /// chip each, as a restored `file` attachment does: named by `displayPath` (else the path's
+    /// last part), its lines the count put back, its text loaded on demand by its place among
+    /// the line's downloadable chips. An entry not whole (`truncated`, or not a text read) is a
+    /// path to reveal and takes no place; one naming no path draws nothing. A record whose list
+    /// is empty draws nothing and is not reported as new.
+    #[test]
+    fn a_qoder_compactions_restored_files_draw_one_chip_each() {
+        let entry = |path: &str, display: Option<&str>, kind: &str, text: &str, truncated: bool| {
+            let mut e = serde_json::json!({
+                "filePath": path,
+                "readResult": {"type": kind, "file": {"filePath": path, "content": text,
+                    "numLines": text.lines().count(), "startLine": 1,
+                    "totalLines": text.lines().count() + usize::from(truncated) * 10}},
+                "truncated": truncated,
+            });
+            if let Some(d) = display {
+                e["displayPath"] = d.into();
+            }
+            e
+        };
+        let files = serde_json::json!([
+            entry(
+                "/w/src/a.rs",
+                Some("src/a.rs"),
+                "text",
+                "fn a() {}\n// a",
+                false
+            ),
+            entry("/w/src/b.rs", Some("src/b.rs"), "text", "fn b() {}", true),
+            entry("/w/notes.md", None, "text", "# notes\none\ntwo", false),
+            entry("/w/shot.png", Some("shot.png"), "image", "", false),
+            serde_json::json!({"displayPath": "nowhere.rs", "truncated": false}),
+        ]);
+        let line = serde_json::json!({
+            "type": "attachment", "version": "1.1.102-hotfix.6", "sessionId": "s-1097",
+            "uuid": "r1", "timestamp": "2026-12-17T01:05:02.000Z",
+            "attachment": {"type": "post_compact_restored_files", "files": files},
+        })
+        .to_string();
+        let blocks = parse(&line);
+        let chips: Vec<_> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Attachment(a) => Some((
+                    a.kind.as_str(),
+                    a.name.as_str(),
+                    a.lines,
+                    matches!(a.content, AttachmentContent::Deferred { .. }),
+                    a.path.as_deref(),
+                    a.given,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            chips,
+            vec![
+                (
+                    "file",
+                    "src/a.rs",
+                    Some(2),
+                    true,
+                    Some("/w/src/a.rs"),
+                    false
+                ),
+                ("ref", "src/b.rs", None, false, Some("/w/src/b.rs"), false),
+                (
+                    "file",
+                    "notes.md",
+                    Some(3),
+                    true,
+                    Some("/w/notes.md"),
+                    false
+                ),
+                ("ref", "shot.png", None, false, Some("/w/shot.png"), false),
+            ],
+            "{blocks:?}"
+        );
+        assert_eq!(blocks.len(), 4, "nothing else is drawn: {blocks:?}");
+        // The loader counts the downloadable chips in the decoder's order.
+        assert_eq!(
+            nth_loaded_attachment(&line, 0),
+            Some(LoadedAttachment::Text("fn a() {}\n// a".into()))
+        );
+        assert_eq!(
+            nth_loaded_attachment(&line, 1),
+            Some(LoadedAttachment::Text("# notes\none\ntwo".into()))
+        );
+        assert_eq!(nth_loaded_attachment(&line, 2), None);
+        // Both decode paths draw it alike.
+        let mut ut = Vec::new();
+        assert_eq!(
+            format!("{:?}", parse_main(std::iter::once(line.as_str()), &mut ut)),
+            format!("{blocks:?}")
+        );
+        let empty = r#"{"type":"attachment","version":"1.1.102-hotfix.6","sessionId":"s-1097e","uuid":"r2","attachment":{"type":"post_compact_restored_files","files":[]}}"#;
+        assert!(parse(empty).is_empty(), "an empty list draws nothing");
+        let seen: Vec<_> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-1097e"))
+            .collect();
+        assert!(seen.is_empty(), "and is not reported as new: {seen:?}");
     }
 
     /// #281: a question that came back WITHOUT an answer says why, in each shape the client

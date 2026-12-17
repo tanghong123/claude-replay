@@ -670,7 +670,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// (`TaskList::heard`, from `TaskOp::TaskqSeen`: a heard record's own time, or a state verb's
 /// call line), which a shared queue's row sets against the queue's `updated_at` before it takes
 /// the queue's status. A v141 fold keeps no such time, so its shared rows never take one.
-pub const FOLD_VERSION: u16 = 142;
+///
+/// v143: #s1097 — the files the Qoder CLI puts back into the context after a compaction
+/// (`attachment.type` `post_compact_restored_files`) fold to one File attachment each, a path to
+/// reveal where the entry holds no whole text. A v142 fold holds nothing for that record.
+pub const FOLD_VERSION: u16 = 143;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
