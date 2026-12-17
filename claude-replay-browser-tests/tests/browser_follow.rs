@@ -41259,16 +41259,20 @@ fn a_phone_search_takes_a_stroke_whose_touchmoves_never_came_for_the_reader_s_ow
 const STROKE_BOUNCE: &str = "(function(){ var p = OUT, r = p.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 100), y = r.top + Math.min(r.height / 2, 20), end = p.scrollWidth - p.clientWidth, s = window.__stroke = { done: false, lift: null, end: end, scrolls: [] }, fake = p.scrollLeft; p.addEventListener('scroll', function(){ s.scrolls.push([Math.round(performance.now()), Math.round(p.scrollLeft)]); }); Object.defineProperty(p, 'scrollLeft', { configurable: true, get: function(){ return fake; } }); var emit = function(v){ fake = v; p.dispatchEvent(new Event('scroll')); }; var touch = function(type, dx){ var t = new Touch({ identifier: 13, target: p, clientX: x + dx, clientY: y }), on = type === 'touchend' ? [] : [t]; p.dispatchEvent(new TouchEvent(type, { touches: on, targetTouches: on, changedTouches: [t], bubbles: true })); }; touch('touchstart', 0); var out = []; for (var v = 7; v <= 82; v += 3) out.push(end + v); var back = []; for (var w = 68; w >= 1; w -= 4) back.push(end + w); back.push(end + 1); var i = 0; var swipe = function(){ if (i % 2 === 0) touch('touchmove', -2 * i); emit(out[i]); i++; if (i < out.length) setTimeout(swipe, 16); else setTimeout(function(){ touch('touchend', -2 * i); s.lift = Math.round(performance.now()); var j = 0; var ret = function(){ emit(back[j]); j++; if (j < back.length) setTimeout(ret, 16); else setTimeout(function(){ delete p.scrollLeft; emit(p.scrollLeft); setTimeout(function(){ s.done = true; }, 150); }, 66); }; setTimeout(ret, 33); }, 384); }; setTimeout(swipe, 18); return 1; })()";
 
 /// #s1083 walk (e): a step the line's end stopped, then a swipe toward the end that only bounces,
-/// is still the step's place. Held sideways, the search leaves the output at `quokka`; the reader
-/// scrolls it back to its start, and Enter steps to the hit again, a move the line's end stops short
-/// of where the step wanted the block, the hit whole. The reader then swipes toward the end: on the
-/// iPhone the rubber band took the block 82px past the end under the finger and, after the lift,
-/// back to the end, every offset of it past the line's end. The fix as walked took those offsets for
-/// the reader's place, a place at the line's end, and the turn upright put the block drawn anew at
-/// the new line's end, the hit out of the box (23-66 against 93-353), where main kept it whole. An
-/// offset past the line's end is the rubber band, not a place: the place stays where the step wanted
-/// the block, and the hit is whole upright. 40px down the turn upright draws the output anew, as it
-/// did on the iPhone.
+/// is still the step's place. Held sideways, the search for `koala` leaves the output at its start,
+/// where the third line's hit is in sight; the current hit is the first line's, far along it. Enter
+/// steps to it, a move the line's end stops short of where the step wanted the block, the hit whole.
+/// The reader then swipes toward the end: on the iPhone the rubber band took the block 82px past the
+/// end under the finger and, after the lift, back to the end, every offset of it past the line's
+/// end. The fix as walked took those offsets for the reader's place, a place at the line's end, and
+/// the turn upright put the block drawn anew at the new line's end, the hit out of the box (23-66
+/// against 93-353), where main kept it whole. An offset past the line's end is the rubber band, not a
+/// place, and nor is the band's return to the end: the place stays where the step wanted the block,
+/// and the hit is whole upright. 40px down the turn upright draws the output anew, as it did on the
+/// iPhone. The search leaves the output at its start so that the case tells the two apart: where it
+/// left the output at the line's end (`quokka`), the return to the end, once the lift lets it in as
+/// the reader's, is the search's own offset and clears the place, and the block drawn anew is brought
+/// to its hit by the search, whole by another road (measured: green with the lift's window alone).
 #[test]
 #[ignore = "needs a local Chrome and a built agent-monitor"]
 fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
@@ -41278,11 +41282,11 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
     open_every_fold(&tab);
     harness::eval(&tab, SIDEWAYS_RECORDER);
     turn_phone(&tab, "sideways, before the search", TURNED_SIDEWAYS);
-    type_search(&tab, "quokka");
+    type_search(&tab, "koala");
     harness::until(
         &tab,
-        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.scrollLeft > 0; }})()"),
-        "the output moved to its hit",
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}; return !!p && p.querySelectorAll('mark.search-mark').length === 2; }})()"),
+        "the output's two hits marked",
         Duration::from_secs(10),
         "document.getElementById('transcriptSearchCount').textContent",
     );
@@ -41290,8 +41294,17 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
         "anything the typing set moving to arrive",
         Duration::from_millis(400),
     );
-    harness::eval(&tab, "window.__sw.phase = 'the reader and the step'; 1");
-    reader_scrolls_output(&tab, 0);
+    let searched = sideways_snapshot(&tab);
+    let current = harness::eval(
+        &tab,
+        &format!("(function(){{ var p = {QUOKKA_OUTPUT}, c = p.querySelector('mark.search-mark.current'); return c ? [...p.querySelectorAll('mark.search-mark')].indexOf(c) : -1; }})()"),
+    );
+    assert!(
+        searched["left"] == 0 && current == 0 && searched["whole"] == false,
+        "the search left the output at its start, its current hit the first line's, out of sight: \
+         {searched}"
+    );
+    harness::eval(&tab, "window.__sw.phase = 'the step'; 1");
     harness::eval(
         &tab,
         "(function(){ var i = document.getElementById('transcriptSearchInput'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()",
@@ -41334,7 +41347,7 @@ fn a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end() {
     let up = turn_phone(&tab, "upright", TURNED_UPRIGHT);
     let log = sideways_log(&tab);
     let record = format!(
-        "stepped {stepped}\nbounced {bounced}\nstroke {played}\nbrought up or down {placed}\nupright {up}\nevents {log}"
+        "searched {searched}\nstepped {stepped}\nbounced {bounced}\nstroke {played}\nbrought up or down {placed}\nupright {up}\nevents {log}"
     );
     eprintln!("#s1083 a step's place through a bounce past the line's end:\n{record}");
 
