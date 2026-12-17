@@ -90,6 +90,15 @@ pub struct ToolExecution {
     /// carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop_timing_unknown: bool,
+    /// How long the call waited before it ran (#s1107, Hong's choice on #s1102): the timestamp of
+    /// Claude Code's `call-started` record for it (2.1.349+, written when a Bash, Edit, Write or
+    /// TaskStop call really starts) minus its call record's, recorded with its time (`duration`,
+    /// which still runs from the call record to its result). `None` for a call with no
+    /// `call-started`, and for one whose wait was not positive. The pages and the TUI note a wait
+    /// of a second or more beside the time (`present::tool_wait_note`); `--json` carries every
+    /// one as `wait_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<ToolDuration>,
 }
 
 /// What a command's output reported that its exit code hid (`ToolExecution::hidden_failure`,

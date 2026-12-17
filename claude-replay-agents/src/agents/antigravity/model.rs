@@ -688,6 +688,7 @@ fn join_result(block: &mut Block, text: &str, tur: &Value, is_error: Option<bool
                 // #s956: a CANCELED step does not say whether it was stopped before it ran or
                 // while it ran, so an edit's card claims neither.
                 stop_timing_unknown: status == ToolStatus::Cancelled,
+                wait: None,
             });
         }
         _ => {}

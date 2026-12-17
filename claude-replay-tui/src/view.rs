@@ -3672,6 +3672,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: Some(h),
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,

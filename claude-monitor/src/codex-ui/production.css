@@ -1362,6 +1362,10 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
 .renderer-change>.sandbox{color:var(--amber);background:var(--amber-bg);font-weight:560}
 /* #s827: what a command's output reported that its exit code hid, in the failure colour. */
 .renderer-change>.hiddenfail{color:var(--red);background:var(--red-bg);font-weight:560}
+/* #s1107 (Hong's choice on #s1102): how long a call waited before it ran, a second or more, as
+   a muted note beside its time: no badge of its own, the state pill's own colour and weight. In
+   the badge column so a phone, which hides the pill, still shows it. */
+.renderer-change>.wait{padding:0 1px;background:none;color:color-mix(in srgb,var(--faint) 80%,transparent);font-weight:450}
 /* #s628 (settled on #s622 under Hong's #s599 ruling, "New word: blocked, reason kept"): a narrow
    view (620px or less: a phone, an iPad upright) hides every call's state word, as the design demo
    does, so a call a hook, a rule or auto mode stopped before it ran, or one the person declined

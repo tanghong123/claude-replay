@@ -107,7 +107,8 @@ stores it lands BEFORE the
 assistant records of the message that makes the call (1,395 of 1,414), with a timestamp after
 the call record's (p50 57 ms, max 5.9 s), and every one measured had its result later in the
 file (a call that never gets one, a session killed mid-call, is unmeasured). It is in
-`RECORD_TYPES_KNOWN` and draws nothing (`a_call_started_record_is_known`). How each raw-line reader
+`RECORD_TYPES_KNOWN` and draws nothing of its own (`a_call_started_record_is_known`); it gives its
+call a wait (#s1107, below). How each raw-line reader
 takes it: `turn_ended` and `local_role` pass it by, through `client_log_line`, since `input` nests
 the call's input unescaped and a tool whose input quoted a record would otherwise read as the turn's
 end (`turn_ended_reads_a_call_started_line_as_nothing`); the in-flight scan reads it as the call
@@ -123,9 +124,34 @@ clock was the only use its time had in the fold; checked one by one, the others 
 time (`call_duration` from the call's record to its result, turn stamps, the task fold's line time,
 an agent's report, a turn's duration) or by every record's (the session span, which stays as it
 was), and the time chip and `--json`'s `ms` stay byte for byte
-(`a_call_started_line_is_no_thinking_clock`, `a_call_started_line_changes_nothing_in_the_stream`).
+(`a_call_started_line_is_no_thinking_clock`, `a_call_started_line_adds_only_wait_ms_to_the_stream`).
 RECORD_SCHEMA stays: the renderer did not change, and a durable entry is checked against the fold
 version too, so every cached record is rendered again.
+
+**A started call says how long it waited** (#s1107, Hong's choice on #s1102). A call's time runs
+from its call record to its result, so a call that waited, on a permission prompt or behind an
+earlier call of its message, read longer than it ran and nothing said why. Its wait is the
+call-started's timestamp minus the call record's: the decoder makes it a message of its own
+(`Message::CallStarted`, the record's time, kept apart from the line time above), and the fold
+keeps the first for each id and records the wait when the call's result joins
+(`ToolExecution::wait`, `record_wait`, shared with the golden reference; FOLD_VERSION 146), in
+whichever order the two records came: before the call record, as across the stores, or after it,
+as a Bash call answered at a prompt writes it. Only a call whose time was recorded gets one, so
+Qoder's calls, which are not timed, and a call with no result have none; a wait that is not
+positive is none too. The fold holds at most 256 call-starts waiting for their results. A resume
+point is where a turn may open, and a call-started sits beside its call's record; should one fall
+between them (a queued prompt picked up there, unmeasured), the resumed fold draws no wait for that
+call, since the meta does not carry them. The pages
+and the TUI note a wait of a second or more beside the call's time, "waited 1.60s" in the time's
+own words (`present::tool_wait_note`; a `wait` chip right after the time chip, RECORD_SCHEMA 41;
+`app-shell.md` says where each page draws it). The time itself is unchanged. `--json` keeps each
+call's `ms` exactly as it was and adds `wait_ms`, whole milliseconds, any wait, present only when
+a call-started gave one (option 1 of #s1102, Hong's choice, the contract change it covers). Measured
+on maunakea, 1,400 calls: wait p50 57 ms, p90 85 ms, 18 at a second or more, the longest 5.9 s.
+Held by `a_call_started_gives_its_call_a_wait` (both orders, line by line too),
+`a_call_started_gives_its_call_wait_ms`, `a_call_that_waited_a_second_wears_a_wait_note`,
+`a_call_that_waited_a_second_says_so_beside_its_time` (the TUI) and the browser cases
+`classic_page_notes_a_call_that_waited` and `app_shell_notes_a_call_that_waited`.
 
 **A declined call is a record of its own** (#s1106). When the person answers No to a permission
 prompt (the menu's No, or Escape), Claude Code 2.1.352 writes `{type: "declined-call", sessionId,

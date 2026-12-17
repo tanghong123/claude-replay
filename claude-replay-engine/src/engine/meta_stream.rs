@@ -684,7 +684,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// lands before is timed from the line before it again. A v144 fold holds those thinking blocks
 /// with no duration (or one timed from the record), and its saved thinking clock may be one, so
 /// it is folded again.
-pub const FOLD_VERSION: u16 = 145;
+///
+/// v146: #s1107 — a call with a `call-started` record carries how long it waited before it ran
+/// (`ToolExecution::wait`, Hong's choice on #s1102), which the pages and the TUI note at a second
+/// or more and `--json` carries as `wait_ms`. A v145 fold holds no wait, so it is folded again.
+pub const FOLD_VERSION: u16 = 146;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

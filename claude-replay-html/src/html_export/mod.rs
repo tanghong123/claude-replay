@@ -22,8 +22,8 @@ use crate::model::{
 };
 use crate::present::{
     compaction_summary, display_name, edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, write_content, NotApplied,
-    WRITE_PREVIEW,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, write_content,
+    NotApplied, WRITE_PREVIEW,
 };
 use crate::{discover, Agent, Transcript};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -2375,6 +2375,13 @@ impl Emitter<'_> {
                                 chip(summary)
                             },
                         );
+                    }
+                    // #s1107 (Hong's choice on #s1102): a wait of a second or more before the call
+                    // ran, right after its time, muted. Classed, so the app shell draws it in its
+                    // badge column, which a phone keeps while it hides the state pill; its word
+                    // keeps it from reading as the call's time (`tool-head.js`).
+                    if let Some(note) = tool_wait_note(execution) {
+                        push_chip(&mut head, chip_class("wait", note));
                     }
                     // #s827: what the command's output reported that its exit code hid. Classed
                     // like the sandbox mark below, so the app shell draws it in its badge column
@@ -5482,6 +5489,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
         let out = stream(&[block], &FoldPolicy::default());
         assert!(out[0]["head"]["chips"]
@@ -5647,6 +5655,7 @@ mod tests {
                 outside_sandbox: outside,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             });
             stream(&[block], &FoldPolicy::default())[0]["head"]["chips"].clone()
         };
@@ -5675,6 +5684,7 @@ mod tests {
                 outside_sandbox: true,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             });
         }
         let run = Block::Thinking {
@@ -5705,6 +5715,7 @@ mod tests {
             outside_sandbox: outside,
             hidden_failure: hidden,
             stop_timing_unknown: false,
+            wait: None,
         };
         let call = |e: Option<ToolExecution>| {
             let mut block = bash("cargo test 2>&1 | tail -5", "test result: FAILED");
@@ -7016,6 +7027,7 @@ mod tests {
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 }),
                 published: None,
                 asked: None,
@@ -7115,6 +7127,7 @@ mod tests {
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 }),
                 published: None,
                 asked: None,
@@ -8189,6 +8202,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,

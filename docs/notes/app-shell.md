@@ -115,6 +115,16 @@ collaboration app styles in its own page** (#s438, where the view sits in a pane
 and it draws no `.hint` (the app's ⌘K hint keeps it) and no `.crumbs`; `ui.rs` refuses the six bare
 names in `session-view.css`, and the contract refuses them in the view's modules.
 
+**A call's head: the pill and the badge column.** The server sends a head's chips with a class
+where one is more than state (`html_export/mod.rs`). The classic page draws every chip as it comes
+(`chips()` in `export.js`, styled `.chip.<class>`). The session view folds the unclassed ones into
+its state pill, which a narrow view (620px or less) hides, and draws the classes in
+`BADGE_CLASSES` (`view-model.js`) in a badge column after the target (`changeBadgeHtml`), which
+every width keeps: a change's counts (#s23), the sandbox mark (#s381), a failure the exit code hid
+(#s827), and since #s1107 the muted `wait` note ("waited 1.60s", a call that waited a second or
+more before it ran), drawn last so it sits beside the pill that shows the call's time, with no
+badge background (`production.css`). Its word keeps `tool-head.js` from reading it as the time.
+
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
 serves each unchanged as an ES module at `/monitor-ui/shared/<name>.js` (`ui::asset()`), and the

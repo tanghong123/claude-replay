@@ -132,6 +132,11 @@ pub enum Message {
         input: Value,
         cwd: String,
     },
+    /// #s1107: a call really started (Claude Code's `call-started` record, 2.1.349+), by the
+    /// call's id, at that record's time. It comes before the call's own record or after it; the
+    /// fold keeps the first for each id and, for a shaping that times calls, gives the call its
+    /// wait (`ToolExecution::wait`) from it when the call's result joins.
+    CallStarted { id: String, at: EpochSeconds },
     /// A `tool_result` to join by id: its text plus the message-level `toolUseResult`
     /// metadata (`Value::Null` when absent).
     ToolResult {

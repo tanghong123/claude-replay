@@ -1092,7 +1092,7 @@ mod tests {
         // family's calls do not, so the blocks are identical but for that one second.
         let claude = format!("{:?}", cl.blocks());
         let untimed = claude.replace(
-            "execution: Some(ToolExecution { status: None, exit_code: None, duration: Some(ToolDuration { secs: 1, nanos: 0 }), outside_sandbox: false, hidden_failure: None, stop_timing_unknown: false })",
+            "execution: Some(ToolExecution { status: None, exit_code: None, duration: Some(ToolDuration { secs: 1, nanos: 0 }), outside_sandbox: false, hidden_failure: None, stop_timing_unknown: false, wait: None })",
             "execution: None",
         );
         assert_ne!(claude, untimed, "Claude's call carries its time");

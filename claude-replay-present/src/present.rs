@@ -359,6 +359,16 @@ pub fn tool_execution_summary(execution: &ToolExecution) -> String {
     parts.join(" · ")
 }
 
+/// The note beside a call's time saying how long it waited before it ran (#s1107, Hong's choice
+/// on #s1102), "waited 1.60s" in the time's own words, for a wait of a second or more; `None`
+/// under a second or with no wait. Shared by the pages and the TUI, so the threshold is one.
+pub fn tool_wait_note(execution: &ToolExecution) -> Option<String> {
+    execution
+        .wait
+        .filter(|w| w.secs >= 1)
+        .map(|w| format!("waited {}", format_tool_duration(w)))
+}
+
 /// Whether the structural outcome should use failure presentation.
 ///
 /// A recorded Completed wins over a non-zero exit (#s126): Qwenwork marks an exit it does not call
@@ -675,6 +685,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             });
         }
         assert_eq!(change_counts(&failed), None, "an edit that changed nothing");
@@ -695,6 +706,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         };
         let failed = ran(ToolStatus::Failed);
         assert_eq!(
@@ -749,6 +761,7 @@ mod tests {
                 // CANCELED) claims only that it was stopped.
                 let unknown = ToolExecution {
                     stop_timing_unknown: true,
+                    wait: None,
                     ..ran(ToolStatus::Cancelled)
                 };
                 assert_eq!(
@@ -814,6 +827,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         };
         assert_eq!(tool_execution_summary(&blocked), "blocked");
         assert!(tool_execution_failed(&blocked));
@@ -831,6 +845,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         };
         assert_eq!(tool_execution_summary(&execution), "exit 7 · 1.23s");
         assert!(tool_execution_failed(&execution));
@@ -848,6 +863,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         };
         let interpreted = ran(Some(ToolStatus::Completed), Some(1));
         assert!(!tool_execution_failed(&interpreted));

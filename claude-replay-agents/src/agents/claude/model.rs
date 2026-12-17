@@ -1348,7 +1348,11 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // The fold took its timestamp as any line's (`LineStart`), so as the line before a thinking
     // record it was the thinking clock's zero, later than the thinking itself: 590 of 1,158
     // thinking records measured lost their duration that way, and 148 more were timed from it in
-    // the same second. It is no line time now (`line_time`, FOLD_VERSION 145).
+    // the same second. It is no line time now (`line_time`, FOLD_VERSION 145). #s1107 (Hong's
+    // choice on #s1102): it gives its call a wait, its timestamp minus the call record's
+    // (`Message::CallStarted`, `record_wait`, FOLD_VERSION 146), which the pages and the TUI note
+    // beside the call's time at a second or more and `--json` carries as `wait_ms`; still nothing
+    // drawn of its own. A call with no result has no time and so no wait.
     // REVISIT: (1) a key beyond these eight, a uuid or parentUuid (it would join the record
     // chain); (2) a call-started for an interactive tool (AskUserQuestion, ExitPlanMode); (3) one
     // that never gets a result (unmeasured: a session killed mid-call and resumed, say): it reads
@@ -6198,6 +6202,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -6229,6 +6234,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -6272,6 +6278,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.exit_code.is_none() {
                     e.exit_code = exit_code;
@@ -6299,6 +6306,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                             outside_sandbox: false,
                             hidden_failure: None,
                             stop_timing_unknown: false,
+                            wait: None,
                         })
                         .hidden_failure = Some(hidden);
                 }
@@ -6527,7 +6535,8 @@ pub(crate) fn decode_line_known(
 /// thinking clock's zero, later than the thinking, and the thinking lost its duration. It makes
 /// no message of its own, so the previous-line clock is the only use its time had: as a line with
 /// no time, like a request-log blob, the clock runs from the line before it. The call's own time
-/// (`call_duration`) runs from the call's own record to its result and never read this line.
+/// (`call_duration`) runs from the call's own record to its result and never read this line; its
+/// wait (#s1107) reads the record's time as its own message, `Message::CallStarted`.
 fn line_time(v: &Value) -> Option<EpochSeconds> {
     if v.get("type").and_then(Value::as_str) == Some("call-started") {
         return None;
@@ -7346,6 +7355,22 @@ fn decode_record(
         Some("derived-from") => {
             for name in derived_from_unknown(v) {
                 note_unknown_shape(v, UnknownAt::RecordType, Some(&name), &[]);
+            }
+        }
+        // #s1107 (Hong's choice on #s1102): when a call really started, which gives the call its
+        // wait (`ToolExecution::wait`). Its time is no line time (`line_time`), and it draws
+        // nothing of its own.
+        Some("call-started") => {
+            let id = v.get("toolUseId").and_then(Value::as_str);
+            let at = v
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .and_then(epoch_secs);
+            if let (Some(id), Some(at)) = (id.filter(|id| !id.is_empty()), at) {
+                msgs.push(Message::CallStarted {
+                    id: id.to_string(),
+                    at,
+                });
             }
         }
         // #264: a top-level record type no arm matched — Claude Code writing a row it did not
@@ -8404,6 +8429,7 @@ fn time_call(block: &mut Block, duration: ToolDuration) {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
         if e.duration.is_none() {
             e.duration = Some(duration);
@@ -8441,6 +8467,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut tool_slot: HashMap<String, BlockIndex> = HashMap::new();
     // #s993 mirror: the time of the line each call was made on, by its id.
     let mut call_ts: HashMap<String, EpochSeconds> = HashMap::new();
+    // #s1107 mirror: when each call really started, by its id, until its result joins.
+    let mut started: HashMap<String, EpochSeconds> = HashMap::new();
     // The session's cwd (from the transcript) — tool targets are shown relative to
     // it. CC records it on every event, so it's set from the first line, before any
     // tool_use; fall back to "" (absolute paths) if a tool_use somehow precedes it.
@@ -8684,6 +8712,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             outside_sandbox: false,
                                             hidden_failure: None,
                                             stop_timing_unknown: false,
+                                            wait: None,
                                         });
                                     }
                                 }
@@ -8691,6 +8720,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts) {
                                     time_call(&mut out[idx], d);
                                 }
+                                // #s1107 mirror: and its wait.
+                                record_wait(
+                                    &mut out[idx],
+                                    call_ts.get(tid).copied(),
+                                    started.remove(tid),
+                                );
                             }
                         }
                         Some("tool_use") => {
@@ -9116,6 +9151,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     {
                                         time_call(&mut out[idx], d);
                                     }
+                                    // #s1107 mirror: and its wait.
+                                    record_wait(
+                                        &mut out[idx],
+                                        call_ts.get(tid).copied(),
+                                        started.remove(tid),
+                                    );
                                     // #s594 mirror: a call refused before it ran.
                                     if let Some(words) =
                                         declined_before_run(&v, &txt, tool_results(arr))
@@ -9146,6 +9187,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                                     outside_sandbox: false,
                                                     hidden_failure: None,
                                                     stop_timing_unknown: false,
+                                                    wait: None,
                                                 })
                                                 .outside_sandbox = true;
                                         }
@@ -9392,6 +9434,17 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         });
                     }
                     out.push(Block::Attachment(att));
+                }
+            }
+            // #s1107 mirror: when a call really started; the first for an id is kept.
+            Some("call-started") => {
+                let id = v.get("toolUseId").and_then(Value::as_str);
+                let at = v
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .and_then(epoch_secs);
+                if let (Some(id), Some(at)) = (id.filter(|id| !id.is_empty()), at) {
+                    started.entry(id.to_string()).or_insert(at);
                 }
             }
             _ => {}
@@ -10998,6 +11051,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             "the recorded failure is a structural fact"
         );
@@ -11218,6 +11272,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
         let cases = [
             ("SendMessage", &sent, true, None, "a delivered send"),
@@ -16360,10 +16415,18 @@ mod tests {
             started.starts_with("{\"type\":\"call-started\"") && at.is_sorted(),
             "type first, the rest in the order measured"
         );
-        let blocks = parse(&[prompt, started, call, result, answer].join("\n"));
+        // #s1107: it gives its call a wait (57 ms here) and draws nothing of its own.
+        let mut blocks =
+            serde_json::to_value(parse(&[prompt, started, call, result, answer].join("\n")))
+                .unwrap();
         assert_eq!(
-            format!("{blocks:?}"),
-            format!("{:?}", parse(&[prompt, call, result, answer].join("\n"))),
+            strip_waits(&mut blocks),
+            vec![serde_json::json!({"secs": 0, "nanos": 57_000_000})],
+            "the call's wait"
+        );
+        assert_eq!(
+            blocks,
+            serde_json::to_value(parse(&[prompt, call, result, answer].join("\n"))).unwrap(),
             "the record draws nothing"
         );
         let _ = parse(future);

@@ -13,7 +13,8 @@
 //!   granularity is impossible to misread as per-block. Blocks before the first turn
 //!   carry `turn: null`.
 //! - [`crate::model::ToolExecution`] facts ride along where the source recorded them (`status`,
-//!   `exit`, `ms`) — failure detection without re-inferring it from output text.
+//!   `exit`, `ms`, and `wait_ms`, how long a Claude call waited before it ran, #s1107) — failure
+//!   detection without re-inferring it from output text.
 //! - This is a SECOND emission of the stream, not a re-render: the text `--dump` bytes
 //!   are untouched (the byte gate holds).
 //!
@@ -284,6 +285,15 @@ fn block_fields(b: &Block, o: &mut Map<String, Value>) {
                     o.insert(
                         "ms".into(),
                         json!(d.secs * 1000 + u64::from(d.nanos) / 1_000_000),
+                    );
+                }
+                // #s1107 (Hong's choice on #s1102, option 1): how long the call waited before
+                // it ran, from its record to its `call-started`; only when one gave it. `ms` is
+                // unchanged and still includes it.
+                if let Some(w) = e.wait {
+                    o.insert(
+                        "wait_ms".into(),
+                        json!(w.secs * 1000 + u64::from(w.nanos) / 1_000_000),
                     );
                 }
             }
@@ -1098,6 +1108,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,
@@ -1152,6 +1163,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: Some(crate::model::HiddenFailure::Tests),
                 stop_timing_unknown: false,
+                wait: None,
             })),
             with(None),
             "--json does not carry it"

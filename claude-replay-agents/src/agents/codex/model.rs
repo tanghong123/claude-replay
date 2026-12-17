@@ -896,6 +896,7 @@ fn command_execution_metadata(item: &Value) -> Option<ToolExecution> {
         outside_sandbox: false,
         hidden_failure: None,
         stop_timing_unknown: false,
+        wait: None,
     })
 }
 
@@ -2454,6 +2455,7 @@ fn rejected_patch_messages(
         outside_sandbox: false,
         hidden_failure: None,
         stop_timing_unknown: false,
+        wait: None,
     };
     let mut messages = vec![Message::LineStart(ts)];
     for (index, patch) in patches.iter().flat_map(|p| patch_files(p)).enumerate() {
