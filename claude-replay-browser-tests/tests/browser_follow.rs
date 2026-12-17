@@ -18820,24 +18820,22 @@ fn a_tap_beside_the_strip_folds_the_column_overlay_though_its_click_lands_on_a_g
         );
         (v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
     };
-    // The finger's press at (x, y), on what is there, and its click moved onto `click` 75ms later
-    // (none for `None`). Returns whether the press folded the overlay, then, 500ms after the click,
-    // the overlay as read then and whether it was ever shown again from the click on.
-    let tap_margin = |(x, y): (f64, f64), click: Option<&str>| -> serde_json::Value {
-        let to = click.map_or("null".to_string(), |sel| format!("{sel:?}"));
+    // The finger's press at (x, y), on what is there, and its click moved onto `click` 75ms later.
+    // Returns whether the press folded the overlay, then, 500ms after the click, the overlay as read
+    // then and whether it was ever shown again from the click on.
+    let tap_margin = |(x, y): (f64, f64), click: &str| -> serde_json::Value {
+        let to = format!("{click:?}");
         let pressed = harness::probe(
             &tab,
             &format!("(function(){{ var m = document.getElementById('phonePaneMenu'), hit = document.elementFromPoint({x}, {y}), to = {to}; window.__marginClicked = false; window.__marginShown = false; var o = {{ bubbles: true, cancelable: true, composed: true, clientX: {x}, clientY: {y}, pointerId: 9, pointerType: 'touch', isPrimary: true }}; hit.dispatchEvent(new PointerEvent('pointerdown', o)); var t = window.Touch && window.TouchEvent ? new Touch({{ identifier: 9, target: hit, clientX: {x}, clientY: {y} }}) : null; if (t) hit.dispatchEvent(new TouchEvent('touchstart', {{ bubbles: true, cancelable: true, composed: true, touches: [t], targetTouches: [t], changedTouches: [t] }})); var folded = m.hidden; hit.dispatchEvent(new PointerEvent('pointerup', o)); if (t) hit.dispatchEvent(new TouchEvent('touchend', {{ bubbles: true, cancelable: true, composed: true, touches: [], targetTouches: [], changedTouches: [t] }})); if (to) setTimeout(function () {{ var watch = new MutationObserver(function () {{ if (!m.hidden) window.__marginShown = true; }}); watch.observe(m, {{ attributes: true }}); document.querySelector(to).dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, composed: true, detail: 1, clientX: {x}, clientY: {y} }})); if (!m.hidden) window.__marginShown = true; window.__marginClicked = true; }}, 75); return {{ folded: folded }}; }})()"),
         );
-        if click.is_some() {
-            harness::until(
-                &tab,
-                "window.__marginClicked === true",
-                "the tap's click, moved onto the glyph",
-                Duration::from_secs(3),
-                "window.__marginClicked",
-            );
-        }
+        harness::until(
+            &tab,
+            "window.__marginClicked === true",
+            "the tap's click, moved onto the glyph",
+            Duration::from_secs(3),
+            "window.__marginClicked",
+        );
         std::thread::sleep(Duration::from_millis(500));
         serde_json::json!({
             "pressFolded": pressed["folded"],
@@ -18859,30 +18857,31 @@ fn a_tap_beside_the_strip_folds_the_column_overlay_though_its_click_lands_on_a_g
     };
 
     open_turns("a tap on Turns to open it");
-    let reopen = tap_margin(margin("turns"), Some(turns));
+    let reopen = tap_margin(margin("turns"), turns);
     stays_folded(
         &reopen,
         "a tap beside the strip on Turns' row folds the overlay, and the click WebKit moves onto Turns does not open it again",
     );
 
     open_turns("a real tap on Turns, straight after, to open it");
-    let swap = tap_margin(margin("tasks"), Some(tasks));
+    let swap = tap_margin(margin("tasks"), tasks);
     stays_folded(
         &swap,
         "a tap beside the strip on Tasks' row folds the overlay, and the click WebKit moves onto Tasks does not swap it to Tasks",
     );
 
     // A press outside whose click never came, then a keyboard's click on Turns (Enter or Space: no
-    // press, `detail` 0): it opens the overlay, as a key does.
+    // press, `detail` 0): it opens the overlay, as a key does. Both in one turn of the page, well
+    // inside the second a press is kept for, so what lets the key through is that it is a key.
     open_turns("a real tap on Turns to open it a third time");
-    let lost = tap_margin(margin("turns"), None);
-    assert!(
-        lost["pressFolded"] == true && lost["after"]["open"] == false,
-        "a press beside the strip folds the overlay: {lost}"
-    );
-    harness::eval(
+    let (x, y) = margin("turns");
+    let lost = harness::probe(
         &tab,
-        "(function(){ document.querySelector('#outlineRail [data-nav-card-open=\"turns\"]').click(); return 1; })()",
+        &format!("(function(){{ var m = document.getElementById('phonePaneMenu'), hit = document.elementFromPoint({x}, {y}); var o = {{ bubbles: true, cancelable: true, composed: true, clientX: {x}, clientY: {y}, pointerId: 9, pointerType: 'touch', isPrimary: true }}; hit.dispatchEvent(new PointerEvent('pointerdown', o)); hit.dispatchEvent(new PointerEvent('pointerup', o)); var folded = m.hidden; document.querySelector('#outlineRail [data-nav-card-open=\"turns\"]').click(); return {{ pressFolded: folded }}; }})()"),
+    );
+    assert!(
+        lost["pressFolded"] == true,
+        "a press beside the strip folds the overlay: {lost}"
     );
     until_column_overlay(
         &tab,
