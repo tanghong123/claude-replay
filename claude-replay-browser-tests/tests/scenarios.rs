@@ -1805,13 +1805,13 @@ fn fling_rows_since(tab: &headless_chrome::Tab, from: i64) -> Vec<serde_json::Va
 /// of the first scroll row not the finger's within the acquire slack of the end, and `update` the top
 /// the window update before it read; `moving` counts the scroll rows not the finger's that moved down
 /// from the scroll row before, and `led` those of them whose offset the update before had already
-/// read (iOS's order); `glided` those read as a glide; `muted` the browser's own scroll events kept
-/// from the page.
+/// read (iOS's order); `glided` those read as a glide, and `unpinned` those made by a reader not
+/// following yet; `muted` the browser's own scroll events kept from the page.
 fn read_ahead_since(tab: &headless_chrome::Tab, from: i64) -> serde_json::Value {
     let js = format!(
         r#"JSON.stringify((function () {{
         var rows = (window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from}; }});
-        var out = {{ arrival: null, update: null, moving: 0, led: 0, glided: 0, muted: (window.__s1089 || {{}}).muted || 0 }};
+        var out = {{ arrival: null, update: null, moving: 0, led: 0, glided: 0, unpinned: 0, muted: (window.__s1089 || {{}}).muted || 0 }};
         var update = null, prev = null;
         rows.forEach(function (e) {{
             if (e.event === 'update') {{ update = e.top; return; }}
@@ -1820,6 +1820,9 @@ fn read_ahead_since(tab: &headless_chrome::Tab, from: i64) -> serde_json::Value 
                 out.moving++;
                 if (update != null && e.top <= update + 0.5) out.led++;
                 if (e.glide) out.glided++;
+                // The row is traced before its verdict is applied: the arrival is one of these, and
+                // the rows after the pin are not.
+                if (e.following === false) out.unpinned++;
             }}
             if (!e.user && out.arrival == null && e.reach <= 2) {{ out.arrival = e.top; out.update = update; }}
             prev = e.top;
@@ -1936,6 +1939,17 @@ fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
                 && led * 2 >= moving,
             "{surface:?}: the momentum ran in iOS's order, each window update reading the offset the \
              next scroll event reports ({ahead})"
+        );
+        // Every frame of the momentum counts as the reader's move, whatever the update read
+        // between them, not only one after a skipped frame (the walk: 687 of 911 read as none).
+        let (glided, unpinned) = (
+            ahead["glided"].as_i64().unwrap_or(-1),
+            ahead["unpinned"].as_i64().unwrap_or(-2),
+        );
+        assert!(
+            unpinned >= 10 && glided == unpinned,
+            "{surface:?}: each moving frame of the momentum, by a reader not following, reads as \
+             the glide ({glided} of {unpinned}; {ahead})"
         );
     }
     // The arrival: the first row within the acquire slack of the end (the rows after it are the
