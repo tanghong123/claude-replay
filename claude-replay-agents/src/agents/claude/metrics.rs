@@ -102,13 +102,13 @@ pub(crate) struct MetricsAcc {
     /// - `no_counts`, a non-empty usage object with no key the cost reads — nothing read. Zero
     ///   occurrences anywhere.
     saw_readable_usage: bool,
-    /// The models that took tokens from a usage block carrying no `credits` key (#s1099). A model
-    /// outside it took tokens only from blocks the agent priced itself, in its own credits (an
-    /// answer's usage or a compaction's `compactUsage`). Where those credits are the session's
-    /// figure, such a model's tokens leave nothing out of it, so they set no lower-bound mark even
-    /// when no catalog prices the model (Hong's choice on #s1098). A Claude block never carries
-    /// `credits`, so for Claude this names every model with tokens, and the mark is what it was.
-    uncredited: std::collections::BTreeSet<String>,
+    /// Whether any tokens came from a usage block carrying no `credits` number (#s1099). Where the
+    /// agent's own credits are the session's figure, tokens from a block that carried them are in
+    /// it, and tokens from any other block are not: the figure is the credits alone, never the
+    /// credits plus an estimate (INV-3). So only a session whose every token came with credits
+    /// can drop its lower-bound mark (Hong's choice on #s1098). A Claude block never carries
+    /// `credits`, so for Claude this is set by the first token, and the mark is what it was.
+    uncredited_tokens: bool,
     span: TimeSpan,
     extra: std::collections::BTreeMap<String, u64>,
     /// The API call the last `usage` belonged to — `message.id`, plus the top-level
@@ -673,9 +673,9 @@ impl MetricsAcc {
     /// reported (#s869), at zero too. Counts above zero mark it whatever the caller says: they
     /// are what a figure is made of, so a future read site that passed `false` still cannot
     /// give a figure without the flag. `credited` says the block carrying them priced itself in
-    /// the agent's own credits ([`carries_credits`]); tokens from any other block name their model
-    /// in [`uncredited`](Self::uncredited) (#s1099). Every caller says, so no read site can leave
-    /// it out.
+    /// the agent's own credits ([`carries_credits`]); tokens from any other block set
+    /// [`uncredited_tokens`](Self::uncredited_tokens) (#s1099). Every caller says, so no read site
+    /// can leave it out.
     fn credit_to(
         &mut self,
         model: &str,
@@ -686,8 +686,8 @@ impl MetricsAcc {
         if reported || tokens != TokenCounts::default() {
             self.usage_reported_for(model);
         }
-        if !credited && tokens != TokenCounts::default() && !self.uncredited.contains(model) {
-            self.uncredited.insert(model.to_string());
+        if !credited && tokens != TokenCounts::default() {
+            self.uncredited_tokens = true;
         }
         let bucket = self.per_model.entry(model.to_string()).or_default();
         *bucket += tokens;
@@ -789,7 +789,7 @@ impl MetricsAcc {
             "last_real_model": self.last_real_model,
             "saw_model_answer": self.saw_model_answer,
             "saw_readable_usage": self.saw_readable_usage,
-            "uncredited": self.uncredited,
+            "uncredited_tokens": self.uncredited_tokens,
             "credited": self.credited,
             "credited_advisors": self.credited_advisors,
             "runtime": self.runtime,
@@ -864,12 +864,10 @@ impl MetricsAcc {
                 self.saw_readable_usage = true;
             }
         }
-        // A cursor parked before #s1099 cannot say which models took tokens without credits, so
-        // `reseed` above left every model with tokens named, which is the mark as it was.
-        if let Some(uncredited) = state.get("uncredited").and_then(|v| {
-            serde_json::from_value::<std::collections::BTreeSet<String>>(v.clone()).ok()
-        }) {
-            self.uncredited = uncredited;
+        // A cursor parked before #s1099 cannot say whether its tokens came with credits, so
+        // `reseed` above counted any tokens as uncredited, which is the mark as it was.
+        if let Some(uncredited) = state.get("uncredited_tokens").and_then(Value::as_bool) {
+            self.uncredited_tokens = uncredited;
         }
         self.last_usage_model = state
             .get("last_usage_model")
@@ -927,13 +925,9 @@ impl MetricsAcc {
         span: Option<(f64, f64)>,
     ) {
         // Totals alone cannot say which tokens came with credits (#s1099), so a reseeded fold
-        // counts every model with tokens as uncredited, which keeps the mark as it was. `restore`
-        // narrows it from the cursor's own record.
-        self.uncredited = tokens
-            .iter()
-            .filter(|(_, c)| **c != TokenCounts::default())
-            .map(|(m, _)| m.clone())
-            .collect();
+        // counts any tokens as uncredited, which keeps the mark as it was. `restore` reads the
+        // cursor's own record over it.
+        self.uncredited_tokens = tokens.values().any(|c| *c != TokenCounts::default());
         self.per_model = tokens;
         self.extra = extra;
         self.span
@@ -955,26 +949,16 @@ impl MetricsAcc {
         // The same holds for an agent that reports its own dollar figure (#s662): it beats the
         // estimate, and credits, a measured deduction, beat it.
         let credits = credits_cost(&self.extra);
-        // Where the credits are the figure, tokens a call priced in its own credits leave nothing
-        // out of it, so only models that took tokens from a block without credits can make it a
-        // lower bound (#s1099, Hong's choice on #s1098). A Qoder session whose compaction wrote
-        // real counts under `qmodel_latest`, which no catalog prices, read `≥` beside a figure
-        // that was already whole. A block without credits still marks its model, so a mixed
-        // session keeps its honest `≥`. With no credits figure the mark is what it was (INV-2):
-        // a session whose every credit was zero or unbillable has no figure to stand for its
-        // tokens, and stays unpriced.
-        let cost_partial = match credits {
-            Some(_) => {
-                let uncredited: std::collections::BTreeMap<String, TokenCounts> = self
-                    .per_model
-                    .iter()
-                    .filter(|(model, _)| self.uncredited.contains(*model))
-                    .map(|(model, counts)| (model.clone(), *counts))
-                    .collect();
-                total_cost(&uncredited).1
-            }
-            None => cost_partial,
-        };
+        // Where the credits are the figure and every token came from a call that priced itself in
+        // them, the tokens leave nothing out of it, so they set no lower-bound mark even under a
+        // model no catalog prices (#s1099, Hong's choice on #s1098). A Qoder session whose
+        // compaction wrote real counts under `qmodel_latest` read `≥` beside a figure that was
+        // already whole. Any token from a block without credits keeps the mark as it was, priced
+        // model or not: the figure is the credits alone (INV-3), so those tokens are not in it,
+        // and a mixed session keeps its honest `≥`. This only ever drops a mark, never adds one.
+        // With no credits figure the mark is what it was (INV-2): a session whose every credit
+        // was zero or unbillable has no figure to stand for its tokens, and stays unpriced.
+        let cost_partial = cost_partial && (credits.is_none() || self.uncredited_tokens);
         let cost_usd = credits.or_else(|| stated_cost(&self.extra)).or(cost_usd);
         // A session that ANSWERED and reported nothing at all is UNPRICED, not a measured zero
         // (#s869, Hong's decision on #s864). A native Qoder or Qwenwork client computes its four
@@ -3820,14 +3804,29 @@ mod answer_tests {
                 false,
                 Some(0.01),
             ),
-            // A priced model's tokens without credits leave nothing out either.
+            // The figure is the credits alone (INV-3), so a priced model's tokens without credits
+            // are not in it: the mark stays (#s1099 review).
             (
                 "a priced model without credits",
                 vec![
                     call("a1", "claude-opus-5-5", bare),
                     call("a2", "qmodel_latest", credited),
                 ],
-                false,
+                true,
+                Some(0.01),
+            ),
+            // An advisor entry inside a credited call is a request of its own, which those
+            // credits did not price.
+            (
+                "an advisor inside a credited call",
+                vec![call(
+                    "a1",
+                    "qmodel_latest",
+                    r#"{"input_tokens":100,"output_tokens":10,"credits":1.0,
+                        "iterations":[{"type":"advisor_message","model":"claude-opus-5-5",
+                        "input_tokens":10,"output_tokens":5}]}"#,
+                )],
+                true,
                 Some(0.01),
             ),
             (
@@ -3937,7 +3936,7 @@ mod answer_tests {
         parked
             .as_object_mut()
             .unwrap()
-            .remove("uncredited")
+            .remove("uncredited_tokens")
             .expect("the key the fallback is about");
         let mut old = MetricsAcc::recording(&["effort", "permission", "client"]);
         old.restore(&parked);

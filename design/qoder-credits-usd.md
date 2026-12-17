@@ -61,8 +61,9 @@ figure the agent *measured* (credits deducted) rather than one we estimate (toke
 - **INV-6** (#s1099, Hong's choice on #s1098): with `credits_micro` present and > 0, tokens a
   call priced in its own credits do not make the figure a lower bound. A usage block (an answer's
   usage or a compaction's `compactUsage`) priced its call when it carries a `credits` number, at
-  zero or under `billable: false` too. `cost_partial` is then true only for a model that took
-  tokens from a block with no `credits` and has no price. Qoder CLI 1.1.102 writes real counts in
+  zero or under `billable: false` too. When every token came from such a block, `cost_partial` is
+  false; any token from a block with no `credits` keeps it what `total_cost` says, priced model
+  or not, since the figure is the credits alone (INV-3). Qoder CLI 1.1.102 writes real counts in
   a compaction's `compactUsage` beside its credits, under an alias no catalog prices
   (`qmodel_latest`): a violation reads such a session `≥$x` beside a figure that is whole. With
   `credits_micro` absent, INV-2 holds unchanged.
@@ -82,12 +83,11 @@ claude_replay_engine::metrics::credits_cost(extra: &BTreeMap<String, u64>) -> Op
 claude_metrics::Acc::finish(self) -> Metrics                             [modified]
   accepts: unchanged.
   returns: unchanged EXCEPT cost_usd = credits_cost(&extra).or(token_total). Where
-           credits_cost is Some, cost_partial is total_cost's flag over only the models that
-           took tokens from a usage block carrying no `credits` number (INV-6, #s1099, Hong's
-           choice on #s1098: "Drop the mark where a call's own credits priced it"). A model
-           whose tokens all came with credits sets no mark, even unpriced; a block without
-           credits still marks its model, so a mixed session keeps its honest `≥` marker.
-           Where credits_cost is None, cost_partial is untouched.
+           credits_cost is Some and every token came from a usage block carrying a `credits`
+           number, cost_partial is false (INV-6, #s1099, Hong's choice on #s1098: "Drop the
+           mark where a call's own credits priced it"). Any token from a block without credits
+           leaves total_cost's flag as it is, so a mixed session keeps its honest `≥` marker.
+           Where credits_cost is None, cost_partial is untouched. It never sets a mark.
   raises:  never (unchanged).
 
 Metrics::credits() / credits_label()                                     [unchanged]
