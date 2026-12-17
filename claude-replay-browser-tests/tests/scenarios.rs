@@ -1737,8 +1737,33 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
         var write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); }};
         var g = window.__s1089 = {{}};
         var mute = function (e) {{ if (e.isTrusted) {{ e.stopImmediatePropagation(); g.muted = (g.muted || 0) + 1; }} }};
-        g.flick = function (short, ms, caught, lead) {{
+        // The clamp (`spacer`): a block of that height below the transcript, which the first
+        // transaction to read the offset once the momentum is within 600px of the end shortens, right
+        // after that read, so the end comes up to halfway between the offset the last event reported
+        // and the one the transaction read. The browser clamps the offset there inside the
+        // transaction, which re-reads `P` at the clamp, and the clamp's own event comes after it.
+        var native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        var disarm = function () {{ if (Object.prototype.hasOwnProperty.call(s, 'scrollTop')) delete s.scrollTop; }};
+        var arm = function (seen) {{
+            Object.defineProperty(s, 'scrollTop', {{ configurable: true,
+                set: function (v) {{ native.set.call(s, v); }},
+                get: function () {{
+                    var v = native.get.call(s);
+                    if (!/transact|updateWindow/.test(new Error().stack || '')) return v;
+                    disarm();
+                    var to = Math.floor((seen + v) / 2), shrink = end() - to;
+                    g.spacer.style.height = (parseFloat(g.spacer.style.height) - shrink) + 'px';
+                    g.clamp = {{ seen: Math.round(seen), read: Math.round(v), end: Math.round(end()), after: Math.round(native.get.call(s)) }};
+                    return v;
+                }} }});
+        }};
+        g.flick = function (short, ms, caught, lead, spacer) {{
             if (!aim()) return missed();
+            g.spacer = null; g.clamp = null; g.clampPending = false;
+            if (spacer) {{
+                g.spacer = document.createElement('div'); g.spacer.style.height = spacer + 'px';
+                (classic ? document.body : s).appendChild(g.spacer); g.clampPending = true;
+            }}
             send('touchstart', touch(y)); send('touchmove', touch(y - 30)); write(s.scrollTop + 30);
             g.moved = performance.now(); send('touchend', touch(y - 30));
             g.lifted = Math.round(end() - s.scrollTop);
@@ -1751,7 +1776,7 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
                 var f = Math.min(1, (now - t0) / ms), to = end() - short;
                 return f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
             }};
-            var finish = function () {{ g.done = true; if (lead) removeEventListener('scroll', mute, true); }};
+            var finish = function () {{ g.done = true; disarm(); if (lead) removeEventListener('scroll', mute, true); }};
             if (lead) addEventListener('scroll', mute, true);
             var step = function () {{
                 var now = performance.now(); g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
@@ -1763,7 +1788,11 @@ fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
                 }}
                 write(at);
                 if (lead ? at >= to : now - t0 >= ms) {{ g.arrived = Math.round(performance.now() - g.moved); finish(); return; }}
-                if (lead) {{ next = eased(now + 16); s.scrollTop = next; }}
+                if (lead) {{
+                    var seen = s.scrollTop;
+                    next = eased(now + 16); s.scrollTop = next;
+                    if (g.clampPending && end() - s.scrollTop < 600 && s.scrollTop - seen >= 4) {{ g.clampPending = false; arm(seen); }}
+                }}
                 setTimeout(step, 16);
             }};
             setTimeout(step, 16);
@@ -1856,6 +1885,19 @@ fn fling(
     caught: Option<i64>,
     lead: bool,
 ) -> i64 {
+    fling_with(tab, surface, short, caught, lead, 0)
+}
+
+/// `fling`, with a block of `spacer` px below the transcript that a transaction shortens once the
+/// momentum nears the end (`install_fling`'s clamp); 0 for none.
+fn fling_with(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    short: i64,
+    caught: Option<i64>,
+    lead: bool,
+    spacer: i64,
+) -> i64 {
     install_fling(tab, surface);
     let caught = match caught {
         Some(c) => c.to_string(),
@@ -1865,7 +1907,7 @@ fn fling(
     // on a slow runner would end the glide before it began.
     let flicked = eval(
         tab,
-        &format!("window.__s1089.flick({short}, 700, {caught}, {lead})"),
+        &format!("window.__s1089.flick({short}, 700, {caught}, {lead}, {spacer})"),
     );
     assert_eq!(flicked.as_str(), Some("ok"), "{surface:?}: the flick");
     let lifted = eval(tab, "window.__s1089.lifted").as_i64().unwrap_or(-1);
@@ -2043,6 +2085,93 @@ fn app_shell_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
         Surface::AppShell,
         &fx,
         true,
+    );
+}
+
+/// #s1089's review of 5f40d687: a clamp onto a shorter page's end mid-glide is not a follow (#s1004).
+/// In iOS's order a reader not following glides down; the window update after an event reads the
+/// offset already a frame ahead, and inside that transaction the page gets shorter (here a block
+/// below the transcript, as units mounted at the end measuring under their estimates would), so the
+/// browser clamps the offset onto the new end, halfway back to the event before. The transaction
+/// re-reads `P` at the clamp, and the clamp's own event comes after it: down from the event before,
+/// level with `P`. It takes nothing, and the next turn leaves the reader where the clamp put them.
+fn scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    fling_from_up_the_page(tab, surface, "a clamp mid-glide");
+    let from = trace_seq(tab);
+    fling_with(tab, surface, 0, None, true, 1500);
+    let clamp = eval(tab, "JSON.stringify(window.__s1089.clamp)");
+    let clamp: serde_json::Value =
+        serde_json::from_str(clamp.as_str().unwrap_or("null")).unwrap_or_default();
+    let (seen, read, end, after) = (
+        clamp["seen"].as_i64().unwrap_or(-1),
+        clamp["read"].as_i64().unwrap_or(-1),
+        clamp["end"].as_i64().unwrap_or(-1),
+        clamp["after"].as_i64().unwrap_or(-1),
+    );
+    // The order the case models: a transaction read the offset ahead of the event before, and the
+    // page got shorter inside it, the offset clamped between the two.
+    assert!(
+        read > seen + 3 && end > seen && end < read && (after - end).abs() <= 1,
+        "{surface:?}: a transaction read the offset ahead and the page got shorter inside it \
+         (clamp {clamp}; trace {})",
+        scroll_trace(tab, 16)
+    );
+    let js = format!(
+        "JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from} && e.event === 'scroll' && !e.user && Math.abs(e.top - {end}) <= 1; }}).map(function (e) {{ return [e.top, e.verdict, e.reach, e.glide == null ? null : e.glide, e.following]; }}))"
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default();
+    assert!(
+        !rows.is_empty(),
+        "{surface:?}: the clamp's own scroll event was heard (clamp {clamp}; trace {})",
+        scroll_trace(tab, 16)
+    );
+    assert!(
+        !is_following(tab, surface) && rows.iter().all(|r| r[1].as_str() != Some("follow")),
+        "{surface:?}: a clamp onto a shorter end mid-glide takes nothing (now {}px above the end, \
+         following {}; clamp {clamp}; its rows [top, verdict, reach, glide, following] {rows:?}): {}",
+        gap_of(tab, surface),
+        is_following(tab, surface),
+        scroll_trace(tab, 16)
+    );
+    let stopped = gap_of(tab, surface);
+    grow_by_a_turn(tab, surface, fx, 1);
+    let gap = gap_of(tab, surface);
+    assert!(
+        !is_following(tab, surface) && gap > stopped + 100,
+        "{surface:?}: the next turn leaves the reader where the clamp put them (was {stopped}px above \
+         the end, now {gap}px; following {})",
+        is_following(tab, surface)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-clamp-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-clamp-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9516, "trace=viewport");
+    scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
     );
 }
 

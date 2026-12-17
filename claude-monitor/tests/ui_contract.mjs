@@ -4704,6 +4704,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // laid out shorter, clamps the offset up onto its end at 3890. Down from the event before, up
     // from the update: the clamp of #s1004, which takes nothing.
     assert.equal(make(3880, end, { position: { at: end + 5, source: "anchor", index: 0 } }).following, false, "a clamp up onto the end below the offset the update read takes nothing, though it is down from the event before (#s1004, #s1089)");
+    // As the page leaves it (the review of 5f40d687): the update read 3895, the page got shorter
+    // inside it, and the transaction re-read `P` at the clamp, 3890. The clamp's event is level with
+    // `P`, down from the event before; only the offset a transaction read since that event
+    // (`furthestRead`) tells it is a move up.
+    assert.equal(make(3880, end, { position: { at: end, source: "anchor", index: 0 }, furthestRead: end + 5 }).following, false, "a clamp onto the end inside a transaction that read the offset further down, `P` re-read at the clamp, takes nothing (#s1004, #s1089)");
+    assert.equal(make(3576, end, { position: { at: end, source: "anchor", index: 0 }, furthestRead: end }).following, true, "…where a glide's arrival the update read already, as iOS's order has it, takes the pin");
+    assert.equal(make(3576, end, { furthestRead: end - 200 }).following, true, "…and one past an offset a transaction read further up");
   }
   {
     // The reader's new touch catches the glide: its input makes the next event theirs, by the clock.
