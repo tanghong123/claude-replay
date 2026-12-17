@@ -20912,6 +20912,81 @@ mod tests {
         }
     }
 
+    /// #s1103 (Claude Code 2.1.352): `toolResultWriteKind` on the record of a Write result is
+    /// known while "create" or "update" and the same word as the result's own `type`, and a Bash
+    /// result's `exitMeaning` while "no_match" beside `returnCodeInterpretation`, the words
+    /// measured; any other word, a word its result's type does not repeat, or `exitMeaning`
+    /// without the phrase it restates, still reports under the key's row.
+    #[test]
+    fn client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words() {
+        let write = |kind: Value, result: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352",
+                "toolUseResult": result,
+                "toolResultWriteKind": kind, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "w1", "content": "File written: /w/new.md"}]}})
+        };
+        let result = |ty: &str| {
+            serde_json::json!({"type": ty, "filePath": "/w/new.md", "content": "x",
+                "structuredPatch": [], "originalFile": null})
+        };
+        for word in ["create", "update"] {
+            assert_eq!(
+                unknown_record_keys(&write(serde_json::json!(word), result(word)), "user", &[]),
+                Vec::<&str>::new(),
+                "{word} on a {word} result is known"
+            );
+        }
+        for (kind, on) in [
+            (serde_json::json!("update"), result("create")),
+            (serde_json::json!("create"), result("update")),
+            (serde_json::json!("text"), result("text")),
+            (serde_json::json!("create"), serde_json::json!("Error: x")),
+            (serde_json::json!("create"), Value::Null),
+            (serde_json::json!(""), result("create")),
+            (serde_json::json!(true), result("create")),
+            (Value::Null, result("create")),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&write(kind.clone(), on.clone()), "user", &[]),
+                ["toolResultWriteKind"],
+                "{kind} beside {on} reports under the key's row"
+            );
+        }
+        let no_match = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false, "returnCodeInterpretation": "No matches found",
+            "exitMeaning": "no_match", "noOutputExpected": false});
+        assert_eq!(
+            unknown_tool_result_keys(&no_match),
+            Vec::<&str>::new(),
+            "\"no_match\" beside returnCodeInterpretation is known: {no_match}"
+        );
+        let mut alone = no_match.clone();
+        alone
+            .as_object_mut()
+            .unwrap()
+            .remove("returnCodeInterpretation");
+        assert_eq!(
+            unknown_tool_result_keys(&alone),
+            vec!["exitMeaning"],
+            "without the phrase it restates it reports: {alone}"
+        );
+        for other in [
+            serde_json::json!("not_found"),
+            serde_json::json!(""),
+            serde_json::json!(1),
+            Value::Null,
+        ] {
+            let mut r = no_match.clone();
+            r["exitMeaning"] = other.clone();
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["exitMeaning"],
+                "{other} reports under the key's row"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
