@@ -182,7 +182,14 @@ counts because one stroke reached the page as a touchstart alone, its 65 scrolls
 touchmove, touchend or touchcancel
 (`a_phone_search_takes_a_stroke_whose_touchmoves_never_came_for_the_reader_s_own`). A tap opens the
 window too, so each write of the page's to a block at its first look ends the reader's input on it,
-as `stepPlace` and `placeAfterWidth` do. A change of the window's width
+as `stepPlace` and `placeAfterWidth` do. No case holds that first-look line, and none can tell it
+apart cheaply: a block the first look writes is one the reader has not touched under this query
+(a new element holds no earlier touch's target, and a kept one was put back only where the search,
+not the reader, left it), and the write lands on the search's own offset, which clears a place, or
+on the reader's place, which sets it again as it was. Only a sideways key, which names no block,
+pressed within 400ms before a redraw that puts a block drawn anew back at a place past its shorter
+line's end could reach it: taken for the reader's, the browser's clamp to the end would become a
+place at the end. `ui_contract.mjs` holds the line. A change of the window's width
 ends it, and so does a change of the block's own width, which can come before the window's `resize`.
 Any other scroll keeps the block's owner. A block with no place of the reader's stays the
 search's, now where the scroll left it, so a query it no longer matches sends it back to its start.
@@ -215,13 +222,32 @@ end, and the turn upright put the block drawn anew at the longer line's end, the
 the box, where main had kept it whole. So a scroll that reads past the line's end (or below 0) sets
 nothing, and nor does the band's return to that edge, the first scroll back within 1px of it
 (`sidewaysBand`): the place stays as it was, here the step's. The one offset past an edge that is a
-place is the first, when the scroll before it was inside the line and short of the edge: the reader
-carried the block to the edge in one frame (a drag on the iPhone read 2175, then 2184 past an end at
-2183), and it reads as the edge
+place is the first, when the scroll before it was the reader's own, inside the line and short of the
+edge: the reader carried the block to the edge in one frame (a drag on the iPhone read 2175, then
+2184 past an end at 2183), and it reads as the edge
 (`a_phone_search_takes_a_stroke_carried_past_the_line_s_end_for_a_place_at_the_end`, held sideways,
 where the stroke's last offset inside the line, 5 short of the end, cuts the hit upright; red with
-every offset past the edge setting nothing). A drag to the end that Chrome reports at the end is
-unchanged.
+every offset past the edge setting nothing). Each scroll records whether it was the reader's
+(`sidewaysRead`). After a scroll of the page's or the browser's, the first offset past the edge is
+the band: a step that wanted 13px short of the line's end, which the end did not stop, then a swipe
+whose first read is past the end, was read as the reader reaching it, a place at the end, the hit out
+of the box upright (#s1083 review of r5,
+`a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce`). Every reach in the
+walk's traces still counts, the 2175 one included: replayed offline under this rule, each of the 50
+traces holds at each turn the place the rule before it held. A search's first look
+of a block forgets both records, so what its scrolls read under an earlier query, the reader's own
+inside the line, makes no reach of a swipe under this one
+(`a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke`), and a band it went
+into then, whose return reached no search, does not make the reader's drag to the end its landing
+(`a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_for_a_place_at_the_end`).
+A drag to the end that Chrome reports at the end is unchanged.
+Known limits, each a frame's race the offsets alone cannot settle: a reader's stroke from where the
+page left a block that crosses the edge in its first frame reads as the band, and so does one from
+an offset of theirs within 1px of the edge, so the place stays where it was (a stroke that reads
+inside the line first counts); and once the band has landed, a second scroll at the edge in the same
+chain reads as the reader's scroll to the end, a place at the end. Apart from the band, a finger
+that rests more than 400ms after it lands and then pans with no touchmove reaching the page is not
+heard as the reader's.
 `a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
 offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
 its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the
