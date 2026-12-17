@@ -171,9 +171,18 @@ again) draws its blocks anew at their lines' start, so where the reader put a bl
 rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
 the block's own scroll events, and the new block is put back there rather than moved to its hit
 again (#s1073). A scroll is the reader's place only when it follows their own input on that block
-(#s1083): a finger's move, a wheel, or a mouse's or pen's press on it (held until it lets go), or a
-sideways key. The first scroll must come within 400ms of the input, and each next one within 400ms
-of the one before, so a glide after the finger lifts stays theirs. A change of the window's width
+(#s1083): a finger landing on it, moving or lifting, a wheel, or a mouse's or pen's press on it
+(held until it lets go), or a sideways key. The first scroll must come within 400ms of the input,
+and each next one within 400ms of the one before, so a glide stays theirs. The lift counts because
+on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
+line's end began 33ms after the lift, past the window the last move had opened: the place stayed
+at the finger's stop and was written back at each turn, the hit cut upright in 11 of 12 runs
+(`a_phone_search_takes_the_glide_after_a_still_finger_lifts_for_the_reader_s_own`). The landing
+counts because one stroke reached the page as a touchstart alone, its 65 scrolls with no
+touchmove, touchend or touchcancel
+(`a_phone_search_takes_a_stroke_whose_touchmoves_never_came_for_the_reader_s_own`). A tap opens the
+window too, so each write of the page's to a block at its first look ends the reader's input on it,
+as `stepPlace` and `placeAfterWidth` do. A change of the window's width
 ends it, and so does a change of the block's own width, which can come before the window's `resize`.
 Any other scroll keeps the block's owner. A block with no place of the reader's stays the
 search's, now where the scroll left it, so a query it no longer matches sends it back to its start.
@@ -197,6 +206,26 @@ stopped at the line's end, was taken for their scroll to the end, and the turn u
 A step's jump draws its unit again and keeps the element only where the markup is unchanged: that
 case opens every fold in the group first (the jump opens the grep's, which `open_every_fold` leaves
 closed) and keeps the group off the transcript's top.
+
+**An offset past a line's edge is WebKit's rubber band, not a place** (#s1083 walk (e)). On the
+iPhone a step stopped at the line's end (it wanted 2210, the end was 2190), the reader swiped toward
+the end, and the band took the block to 2272 under the finger and back to 2190 after the lift; the
+page read every one of those offsets. Taken for the reader's place, they made a place at the line's
+end, and the turn upright put the block drawn anew at the longer line's end, the step's hit out of
+the box, where main had kept it whole. So a scroll that reads past the line's end (or below 0) sets
+nothing, and nor does the band's return to that edge, the first scroll back within 1px of it
+(`sidewaysBand`): the place stays as it was, here the step's. The one offset past an edge that is a
+place is the first, when the scroll before it was inside the line and short of the edge: the reader
+carried the block to the edge in one frame (a drag on the iPhone read 2175, then 2184 past an end at
+2183), and it reads as the edge. A drag to the end that Chrome reports at the end is unchanged.
+`a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
+offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
+its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the
+listener reads only the offset, the line's width and the box's, and the walk's rows show the band
+leaving the line's end and the box's width as they were. It searches `koala`, where the search's own
+offset is the line's start: with `quokka` the search left the block at the line's end, so the band's
+return there, once the lift let it in as the reader's, matched the search's offset and cleared the
+place, and the search brought the block drawn anew to its hit, green with the lift alone.
 
 **After any change of a block's width, each block holding a hit goes where its owner wants it**
 (#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
