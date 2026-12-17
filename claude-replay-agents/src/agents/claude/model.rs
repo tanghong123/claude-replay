@@ -18013,6 +18013,67 @@ mod tests {
         );
     }
 
+    /// #s1096: a Qoder CLI compaction (client 1.1.102-hotfix.6). `modelRequestIds` on the
+    /// boundary, and `isCompactionPrefix` on the continuation summary and on the context
+    /// attachments written again after it, are known to the family's adapters (and the Qoder
+    /// store's) and still new on a Claude Code record. Removing either entry turns this red.
+    #[test]
+    fn a_qoder_compaction_s_prefix_and_request_ids_are_known_to_the_family_but_new_to_claude_code()
+    {
+        use crate::agents::qoderwork::discover::FAMILY_RECORD_KEYS;
+        let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+        let boundary = parse(
+            r#"{"parentUuid":"u-s1096-0","isSidechain":false,"type":"system","subtype":"compact_boundary","isCompactSummary":true,"compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100},"compactUsage":{"input_tokens":500,"output_tokens":50,"credits":2.0,"billable":true},"modelRequestIds":["r-s1096-summary"],"uuid":"b-s1096","timestamp":"2026-12-17T01:00:00Z","sessionId":"s-s1096","version":"1.1.102-hotfix.6"}"#,
+        );
+        let summary = parse(
+            r#"{"parentUuid":"b-s1096","isSidechain":false,"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"isCompactionPrefix":true,"message":{"role":"user","content":[{"type":"text","text":"The nest count so far."},{"type":"text","text":"Carry on from the east ridge."}]},"uuid":"u-s1096-1","timestamp":"2026-12-17T01:00:01Z","sessionId":"s-s1096","version":"1.1.102-hotfix.6"}"#,
+        );
+        assert!(
+            unknown_record_keys(&boundary, "system", FAMILY_RECORD_KEYS).is_empty(),
+            "for the family, the compaction's boundary"
+        );
+        assert!(
+            unknown_record_keys(&boundary, "system", &[]).contains(&"modelRequestIds"),
+            "on a Claude Code boundary the request ids are new"
+        );
+        assert_eq!(
+            unknown_record_keys(&summary, "user", FAMILY_RECORD_KEYS),
+            Vec::<&str>::new(),
+            "for the family, the continuation summary"
+        );
+        assert_eq!(
+            unknown_record_keys(&summary, "user", &[]),
+            vec!["isCompactionPrefix"],
+            "on a Claude Code summary the key is new"
+        );
+        for kind in [
+            "skill_listing",
+            "environment",
+            "mcp_instructions_delta",
+            "mcp_lazy_tools_delta",
+            "agent_listing_delta",
+            "session_context",
+        ] {
+            assert!(
+                ATTACHMENT_TYPES_KNOWN.contains(&kind),
+                "{kind}: a context attachment the decoder knows"
+            );
+            let attachment = parse(&format!(
+                r#"{{"parentUuid":"u-s1096-1","isSidechain":false,"type":"attachment","attachment":{{"type":"{kind}"}},"isCompactionPrefix":true,"uuid":"a-s1096-{kind}","timestamp":"2026-12-17T01:00:02Z","sessionId":"s-s1096","version":"1.1.102-hotfix.6"}}"#
+            ));
+            assert_eq!(
+                unknown_record_keys(&attachment, "attachment", FAMILY_RECORD_KEYS),
+                Vec::<&str>::new(),
+                "{kind}: for the family, a context attachment written again"
+            );
+            assert_eq!(
+                unknown_record_keys(&attachment, "attachment", &[]),
+                vec!["isCompactionPrefix"],
+                "{kind}: on a Claude Code attachment the key is new"
+            );
+        }
+    }
+
     /// #s377: the QoderWork family's `api_retry` folds, for the family's adapters (and the Qoder
     /// store's, #s468) alone, to the one failure note Claude Code's `api_error` folds to, in the
     /// same words; through Claude's own decoder it draws nothing and is still reported as a new
