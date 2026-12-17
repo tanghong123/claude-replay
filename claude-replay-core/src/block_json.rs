@@ -921,11 +921,12 @@ mod tests {
     }
 
     /// #s1101: a `call-started` line (client 2.1.349), written before the thinking of the message
-    /// that makes its call and stamped after the call, is no line time. The stream is the same
-    /// with it as without it, the call's `ms` included, which still runs from the call's own
-    /// record to its result.
+    /// that makes its call and stamped after the call, is no line time. #s1107: it gives its call
+    /// a `wait_ms`, any wait, under a second too. Apart from that the stream is the same with it
+    /// as without it, byte for byte, the call's `ms` included, which still runs from the call's
+    /// own record to its result.
     #[test]
-    fn a_call_started_line_changes_nothing_in_the_stream() {
+    fn a_call_started_line_adds_only_wait_ms_to_the_stream() {
         let prompt = r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"list the notes"}}"#;
         let started = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:05.057Z","toolUseId":"b1","name":"Bash","input":{"command":"ls notes"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
         let lines = [
@@ -961,7 +962,118 @@ mod tests {
             thinking["duration_secs"], 4,
             "the thinking timed from the prompt: {thinking}"
         );
-        assert_eq!(with, without, "the same stream, byte for byte");
+        assert_eq!(
+            bash["wait_ms"], 57,
+            "the call's wait, 01:00:05.000 to 01:00:05.057: {thinking}"
+        );
+        assert_only_wait_ms_differs(&with, &without);
+    }
+
+    /// `with` is `without` byte for byte, but for the lines that carry a `wait_ms`, which are the
+    /// same once it is taken out.
+    fn assert_only_wait_ms_differs(with: &str, without: &str) {
+        fn strip(v: &mut Value) {
+            match v {
+                Value::Object(o) => {
+                    o.remove("wait_ms");
+                    o.values_mut().for_each(strip);
+                }
+                Value::Array(a) => a.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let (a, b): (Vec<&str>, Vec<&str>) = (with.lines().collect(), without.lines().collect());
+        assert_eq!(a.len(), b.len(), "as many lines:\n{with}\n--\n{without}");
+        for (x, y) in a.iter().zip(&b) {
+            if x.contains("\"wait_ms\"") {
+                let mut x = serde_json::from_str::<Value>(x).unwrap();
+                strip(&mut x);
+                assert_eq!(x, serde_json::from_str::<Value>(y).unwrap(), "but the wait");
+            } else {
+                assert_eq!(x, y, "the same line, byte for byte");
+            }
+        }
+    }
+
+    /// #s1107 (Hong's choice on #s1102, option 1): a call with a `call-started` carries `wait_ms`,
+    /// that record's timestamp minus the call record's, whether it comes before the call record
+    /// in the file or after it; one without carries none. `ms` is what it was, from the call's
+    /// record to its result, and the rest of the stream is byte-identical.
+    #[test]
+    fn a_call_started_gives_its_call_wait_ms() {
+        let prompt = r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#;
+        let before = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.600Z","toolUseId":"b1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let call1 = r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Edit","input":{"file_path":"/w/tern.rs","old_string":"a","new_string":"b"}}]}}"#;
+        let result1 = r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"The file /w/tern.rs has been updated."}]}}"#;
+        let call2 = r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Write","input":{"file_path":"/w/skua.md","content":"skua"}}]}}"#;
+        let after = r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:10.600Z","toolUseId":"b2","name":"Write","input":{"file_path":"/w/skua.md","content":"skua"},"promptUuid":"u1","lastRowUuid":"u1"}"#;
+        let result2 = r#"{"type":"user","timestamp":"2026-12-17T01:00:11.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"File created successfully at: /w/skua.md"}]}}"#;
+        let call3 = r#"{"type":"assistant","timestamp":"2026-12-17T01:00:12.000Z","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Edit","input":{"file_path":"/w/petrel.rs","old_string":"c","new_string":"d"}}]}}"#;
+        let result3 = r#"{"type":"user","timestamp":"2026-12-17T01:00:13.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"The file /w/petrel.rs has been updated."}]}}"#;
+        let answer = r#"{"type":"assistant","timestamp":"2026-12-17T01:00:14.000Z","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"Done."}]}}"#;
+        let stream = |name: &str, lines: &[&str]| -> String {
+            let p = tmp(name);
+            std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+            let s = parse_session_as(Agent::CLAUDE, &p).unwrap();
+            let mut buf = Vec::new();
+            write_block_stream(&s, &mut buf).unwrap();
+            let _ = std::fs::remove_file(&p);
+            String::from_utf8(buf).unwrap()
+        };
+        let with = stream(
+            "wait-with.jsonl",
+            &[
+                prompt, before, call1, result1, call2, after, result2, call3, result3, answer,
+            ],
+        );
+        let without = stream(
+            "wait-without.jsonl",
+            &[
+                prompt, call1, result1, call2, result2, call3, result3, answer,
+            ],
+        );
+        fn calls(v: &Value, out: &mut Vec<Value>) {
+            match v {
+                Value::Object(o) => {
+                    if o.get("kind").and_then(Value::as_str) != Some("thinking")
+                        && o.contains_key("ms")
+                    {
+                        out.push(v.clone());
+                    }
+                    o.values().for_each(|x| calls(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| calls(x, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for l in with.lines() {
+            calls(&serde_json::from_str(l).unwrap(), &mut found);
+        }
+        let call = |target: &str| {
+            found
+                .iter()
+                .find(|c| c["target"].as_str().is_some_and(|t| t.contains(target)))
+                .unwrap_or_else(|| panic!("the {target} call: {found:#?}"))
+                .clone()
+        };
+        let (tern, skua, petrel) = (call("tern.rs"), call("skua.md"), call("petrel.rs"));
+        assert_eq!(
+            (&tern["ms"], &tern["wait_ms"]),
+            (&json!(3_250), &json!(1_600)),
+            "a call-started before the call record: {tern}"
+        );
+        assert_eq!(
+            (&skua["ms"], &skua["wait_ms"]),
+            (&json!(2_000), &json!(1_600)),
+            "a call-started after the call record: {skua}"
+        );
+        assert_eq!(petrel["ms"], 1_500, "{petrel}");
+        assert!(
+            petrel.get("wait_ms").is_none(),
+            "no call-started, no wait_ms: {petrel}"
+        );
+        assert_only_wait_ms_differs(&with, &without);
     }
 
     /// The execution facts: `status`/`exit`/`ms` from [`ToolExecution`], names stable and

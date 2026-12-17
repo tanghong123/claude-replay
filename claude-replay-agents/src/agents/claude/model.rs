@@ -16511,17 +16511,144 @@ mod tests {
                 "{label}: the call's time, 01:00:05 to 01:00:08, as before"
             );
         }
-        assert_eq!(
-            format!("{:?}", parse(&with)),
-            format!("{:?}", parse(&without)),
-            "the fold: the same blocks as without the line"
-        );
-        assert_eq!(
-            format!("{:?}", parse_main(with.lines(), &mut Vec::new())),
-            format!("{:?}", parse_main(without.lines(), &mut t_without)),
-            "the reference: the same blocks as without the line"
-        );
+        // #s1107: the line gives its call a wait, 57 ms from the call's record; apart from that
+        // the blocks are the same as without the line.
+        for (with, without, label) in [
+            (parse(&with), parse(&without), "the fold"),
+            (
+                parse_main(with.lines(), &mut Vec::new()),
+                parse_main(without.lines(), &mut t_without),
+                "the reference",
+            ),
+        ] {
+            let mut with = serde_json::to_value(&with).unwrap();
+            let waits = strip_waits(&mut with);
+            assert_eq!(
+                waits,
+                vec![serde_json::json!({"secs": 0, "nanos": 57_000_000})],
+                "{label}: the call's wait, 01:00:05.000 to 01:00:05.057"
+            );
+            assert_eq!(
+                with,
+                serde_json::to_value(&without).unwrap(),
+                "{label}: the same blocks as without the line, but for the wait"
+            );
+        }
         assert_eq!(t_with, t_without, "and the same turn times");
+    }
+
+    /// The `wait` of every call execution in `v` (blocks as JSON), in order, each taken out.
+    fn strip_waits(v: &mut Value) -> Vec<Value> {
+        let mut out = Vec::new();
+        match v {
+            Value::Object(o) => {
+                if o.contains_key("outside_sandbox") || o.contains_key("exit_code") {
+                    if let Some(w) = o.remove("wait") {
+                        out.push(w);
+                    }
+                }
+                for x in o.values_mut() {
+                    out.extend(strip_waits(x));
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    out.extend(strip_waits(x));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// #s1107 (Hong's choice on #s1102): a call's wait is its `call-started` record's timestamp
+    /// minus its call record's, whichever comes first in the file: before it, as across the
+    /// stores, or after it, as a Bash call answered at a permission prompt writes it (#s1104).
+    /// A call with no `call-started` has none. The call's own time, from its record to its
+    /// result, is what it was. The fold and the golden reference agree, line by line too.
+    #[test]
+    fn a_call_started_gives_its_call_a_wait() {
+        let jsonl = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:10.600Z","toolUseId":"b2","name":"Bash","input":{"command":"count-terns --south"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:11.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:12.000Z","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:13.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"3"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:14.000Z","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"Fifty-two."}]}}"#,
+        ];
+        let joined = jsonl.join("\n");
+        fn calls(blocks: &[Block], out: &mut Vec<(String, Value)>) {
+            for b in blocks {
+                match b {
+                    Block::ToolUse {
+                        target, execution, ..
+                    } => out.push((
+                        target.clone(),
+                        serde_json::to_value(execution).unwrap_or(Value::Null),
+                    )),
+                    Block::Thinking { tools, .. } => calls(tools, out),
+                    _ => {}
+                }
+            }
+        }
+        let expect = [
+            ("--north", Some((1, 600_000_000)), (3, 250_000_000)),
+            ("--south", Some((1, 600_000_000)), (2, 0)),
+            ("--west", None, (1, 500_000_000)),
+        ];
+        for (blocks, label) in [
+            (parse(&joined), "the fold"),
+            (parse_main(joined.lines(), &mut Vec::new()), "the reference"),
+        ] {
+            let mut found = Vec::new();
+            calls(&blocks, &mut found);
+            assert_eq!(found.len(), 3, "{label}: three calls: {blocks:?}");
+            for (flag, wait, (secs, nanos)) in expect {
+                let (_, e) = found
+                    .iter()
+                    .find(|(t, _)| t.contains(flag))
+                    .unwrap_or_else(|| panic!("{label}: the {flag} call: {found:?}"));
+                assert_eq!(
+                    e["duration"],
+                    serde_json::json!({"secs": secs, "nanos": nanos}),
+                    "{label}: the {flag} call's time, from its record to its result: {e}"
+                );
+                match wait {
+                    Some((s, n)) => assert_eq!(
+                        e["wait"],
+                        serde_json::json!({"secs": s, "nanos": n}),
+                        "{label}: the {flag} call waited 1.6 s: {e}"
+                    ),
+                    None => assert!(
+                        e.get("wait").is_none(),
+                        "{label}: the {flag} call, with no call-started, has no wait: {e}"
+                    ),
+                }
+            }
+        }
+        // Fed a line at a time, the fold reaches the same blocks at every line as a whole fold.
+        let mut cwd = String::new();
+        let mut r = Replayer::new(&CLAUDE_SHAPING);
+        for i in 0..jsonl.len() {
+            let mut delta = Vec::new();
+            decode_line(jsonl[i], &mut cwd, &mut delta);
+            r.apply(&delta);
+            let (inc, _) = r.snapshot();
+            let whole = replay(
+                &tokenize(jsonl[..=i].iter().copied()),
+                &mut Vec::new(),
+                &CLAUDE_SHAPING,
+            );
+            assert_eq!(
+                format!("{whole:?}"),
+                format!("{inc:?}"),
+                "blocks differ after line {i}"
+            );
+        }
     }
 
     /// #s1101: a `call-started` line says nothing about the turn, and is often a live
@@ -24160,6 +24287,20 @@ mod tests {
 {"type":"user","timestamp":"2026-12-01T01:00:03.000Z","message":{"role":"user","content":"<local-command-stderr>Error: Error during compaction: Login expired</local-command-stderr>"}}
 {"type":"assistant","timestamp":"2026-12-01T01:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}
 {"type":"system","subtype":"local_command","isMeta":false,"level":"info","timestamp":"2026-12-01T01:00:05.000Z","content":"<local-command-stderr>Error: nothing to compact</local-command-stderr>"}
+"##,
+            // #s1107: a call's wait from its call-started, before its call record and after it,
+            // a call-started with no call, and a call with none.
+            r##"
+{"type":"user","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count"}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.600Z","toolUseId":"b1","name":"Bash","input":{"command":"ls"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"assistant","timestamp":"2026-12-17T01:00:01.000Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-12-17T01:00:03.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"out"}]}}
+{"type":"assistant","timestamp":"2026-12-17T01:00:04.000Z","message":{"content":[{"type":"tool_use","id":"b2","name":"Write","input":{"file_path":"/w/a.md","content":"a"}}]}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:04.057Z","toolUseId":"b2","name":"Write","input":{"file_path":"/w/a.md","content":"a"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"user","timestamp":"2026-12-17T01:00:05.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b2","content":"File created"}]}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.000Z","toolUseId":"b9","name":"Bash","input":{"command":"pwd"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"assistant","timestamp":"2026-12-17T01:00:07.000Z","message":{"content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"pwd"}}]}}
+{"type":"user","timestamp":"2026-12-17T01:00:08.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b3","content":"/w"}]}}
 "##,
             // Injected meta / compact-summary are not turns.
             r##"

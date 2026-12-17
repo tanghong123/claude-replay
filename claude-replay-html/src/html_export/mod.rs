@@ -5538,6 +5538,97 @@ mod tests {
         assert!(timed("16m 50s"), "the command's head: {all:#?}");
     }
 
+    /// #s1107 (Hong's choice on #s1102): a call whose `call-started` came a second or more after
+    /// its call record wears a muted note beside its time chip, "waited" and the wait in the
+    /// chip's own words, classed `wait` so the app shell draws it in its badge column, which a
+    /// phone keeps. A wait under a second, or no `call-started`, gives none. The time chip is
+    /// what it was, from the call's record to its result.
+    #[test]
+    fn a_call_that_waited_a_second_wears_a_wait_note() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:10.000Z","toolUseId":"b2","name":"Bash","input":{"command":"count-terns --south"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:10.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:11.900Z","toolUseId":"b3","name":"Bash","input":{"command":"count-terns --east"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:11.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --east"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:13.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"2"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:14.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b4","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:15.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b4","content":"1"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:16.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fifty-two."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1107-html-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = crate::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        fn heads(v: &Value, out: &mut Vec<Value>) {
+            match v {
+                Value::Object(o) => {
+                    if let Some(h) = o.get("head") {
+                        out.push(h.clone());
+                    }
+                    o.values().for_each(|x| heads(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| heads(x, out)),
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        for record in stream(&blocks, &FoldPolicy::default()) {
+            heads(&record, &mut all);
+        }
+        let chips = |flag: &str| -> Vec<Value> {
+            all.iter()
+                .find(|h| h["target"].as_str().is_some_and(|t| t.contains(flag)))
+                .unwrap_or_else(|| panic!("the {flag} call's head: {all:#?}"))["chips"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        };
+        for (flag, time, note, why) in [
+            ("--north", "3.25s", Some("waited 1.60s"), "1.6 s: the note"),
+            (
+                "--south",
+                "1.50s",
+                Some("waited 1s"),
+                "exactly a second, its call-started after its call record: the note",
+            ),
+            ("--east", "2s", None, "0.9 s: no note"),
+            ("--west", "1s", None, "no call-started: no note"),
+        ] {
+            let c = chips(flag);
+            let at = c.iter().position(|c| c == &json!({"x": time}));
+            assert!(at.is_some(), "{flag}: the time chip as it was: {c:?}");
+            let waits: Vec<&Value> = c.iter().filter(|c| c["c"] == "wait").collect();
+            match note {
+                Some(note) => {
+                    assert_eq!(waits, vec![&json!({"c": "wait", "x": note})], "{why}");
+                    assert_eq!(
+                        c.get(at.unwrap() + 1),
+                        Some(&json!({"c": "wait", "x": note})),
+                        "{flag}: right after the time chip: {c:?}"
+                    );
+                }
+                None => assert!(waits.is_empty(), "{why}: {c:?}"),
+            }
+        }
+        // A run's own line carries no note: the wait is the call's.
+        assert!(
+            !all.iter().any(|h| h["target"]
+                .as_str()
+                .is_none_or(|t| !t.contains("count-terns"))
+                && h["chips"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|c| c["c"] == "wait"))),
+            "only a call's head wears the note: {all:#?}"
+        );
+    }
+
     /// #s381: a Bash call that ran outside the sandbox its session ran with carries a classed chip
     /// after its execution summary, which the app shell draws as a badge and the classic page in
     /// its own colour; one that did not carries none.

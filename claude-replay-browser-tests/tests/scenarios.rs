@@ -29014,6 +29014,236 @@ fn app_shell_marks_a_bash_call_outside_the_sandbox() {
     scenario_a_bash_call_outside_the_sandbox_is_marked(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a call that waited a second or more before it ran says so (#s1107)
+
+/// Hong's choice on #s1102: a call's time runs from its call record to its result, so a call that
+/// waited (on a permission prompt, behind an earlier call) read longer than it ran and nothing
+/// said why. Claude Code 2.1.349 writes a `call-started` record when the call really starts; a
+/// call whose one came a second or more after its call record wears a muted note beside its time,
+/// "waited 1.60s" in the chip's own words, and its time is what it was. Under a second, or with no
+/// `call-started`, there is none, and a run's own line carries none. The app shell draws it in
+/// the badge column, which a phone keeps while it hides the state pill, beside the sandbox mark
+/// when the call wears that too.
+fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    let read = "(function(){ \
+           var notes = [...document.querySelectorAll('.chip.wait, .renderer-change > .wait')]; \
+           var shown = notes.filter(function(m){ var r = m.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); \
+           var rows = shown.map(function(m){ \
+             var box = m.closest('.fold, .renderer'); \
+             var head = box && (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || box); \
+             var t = head ? (head.querySelector('.tool-target, .renderer-target') || {}).textContent || '' : ''; \
+             var st = head && head.querySelector(':scope > .renderer-state'); \
+             var time = st ? st.textContent.trim() : [...head.querySelectorAll('.chip')] \
+               .filter(function(c){ return !c.classList.contains('wait') && !c.classList.contains('sandbox'); }) \
+               .map(function(c){ return c.textContent.trim(); }).join(' · '); \
+             var sb = head.querySelector('.chip.sandbox, .renderer-change > .sandbox'); \
+             var mr = m.getBoundingClientRect(), hr = head.getBoundingClientRect(); \
+             var cs = getComputedStyle(m); \
+             return { note: m.textContent.trim(), target: t.trim(), time: time, \
+                      sandbox: !!(sb && sb.getBoundingClientRect().width > 0), \
+                      clipped: m.scrollWidth > m.clientWidth + 1, \
+                      inside: mr.left >= hr.left - 1 && mr.right <= hr.right + 1, \
+                      bg: cs.backgroundColor, weight: Number(cs.fontWeight) }; \
+           }); \
+           return JSON.stringify({ all: notes.length, shown: shown.length, rows: rows, w: innerWidth }); \
+         })()";
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = serde_json::from_str(eval(tab, read).as_str().unwrap_or("null"))
+                .unwrap_or(serde_json::Value::Null);
+            if done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let closed = poll("the run closed, no note shown", &|v| v["shown"] == 0);
+    assert_eq!(
+        closed["shown"], 0,
+        "{surface:?}: a run's line wears no note: {closed}"
+    );
+    // Open the run: the four calls' heads.
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(
+        opened,
+        serde_json::json!(true),
+        "{surface:?}: the run of four commands"
+    );
+    let check = |v: &serde_json::Value, at: &str| {
+        let rows = v["rows"].as_array().cloned().unwrap_or_default();
+        let row = |flag: &str| {
+            rows.iter()
+                .find(|r| r["target"].as_str().is_some_and(|t| t.contains(flag)))
+        };
+        let north = row("--north").unwrap_or_else(|| panic!("{surface:?} {at}: north's note: {v}"));
+        assert_eq!(north["note"], "waited 1.60s", "{surface:?} {at}: {v}");
+        assert!(
+            north["time"].as_str().is_some_and(|t| t.contains("3.25s")),
+            "{surface:?} {at}: north's time as it was: {v}"
+        );
+        assert_eq!(
+            north["sandbox"], true,
+            "{surface:?} {at}: beside the sandbox mark: {v}"
+        );
+        let south = row("--south").unwrap_or_else(|| panic!("{surface:?} {at}: south's note: {v}"));
+        assert_eq!(
+            south["note"], "waited 1s",
+            "{surface:?} {at}: exactly a second: {v}"
+        );
+        assert!(
+            south["time"].as_str().is_some_and(|t| t.contains("1.50s")),
+            "{surface:?} {at}: south's time as it was: {v}"
+        );
+        assert!(
+            row("--east").is_none(),
+            "{surface:?} {at}: 0.9 s, no note: {v}"
+        );
+        assert!(
+            row("--west").is_none(),
+            "{surface:?} {at}: no call-started, no note: {v}"
+        );
+        for r in &rows {
+            assert!(
+                r["inside"] == true && r["clipped"] == false,
+                "{surface:?} {at}: each note whole, inside its head: {v}"
+            );
+            assert!(
+                r["bg"] == "rgba(0, 0, 0, 0)" && r["weight"].as_f64().is_some_and(|w| w < 600.0),
+                "{surface:?} {at}: muted, no badge of its own: {v}"
+            );
+        }
+    };
+    let open = poll("two notes shown once the run is open", &|v| v["shown"] == 2);
+    check(&open, "open");
+    // At a phone's width the badge column stays while the state pill goes.
+    if surface == Surface::AppShell {
+        harness::phone(tab, 390, 844);
+        harness::until(
+            tab,
+            &format!(
+                "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                harness::VIEW_CAUGHT_UP
+            ),
+            "the view to read its phone's box",
+            Duration::from_secs(10),
+            "document.getElementById('sessionView').className",
+        );
+        let phone = poll("the notes still shown at a phone's width", &|v| {
+            v["w"] == 390 && v["shown"] == 2
+        });
+        check(&phone, "at 390px");
+    }
+}
+
+/// Twelve turns in a session run with the Bash sandbox on (tall enough for the classic page to
+/// scroll), then a turn of four Bash calls (#s1107):
+/// north's `call-started` 1.6 s after its call record and before it in the file (as across the
+/// stores), run outside the sandbox; south's exactly 1 s after it and after it in the file (as a
+/// call answered at a permission prompt writes it, #s1104); east's 0.9 s after; west with none.
+fn wait_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let mut transcript = line(serde_json::json!({
+        "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.352",
+        "attachment": {"type": "sandbox_instructions",
+                       "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+    }));
+    transcript += &long_session(12, Shape::default());
+    transcript += &user_at("Count the terns.", &at(60_000));
+    let started = |id: &str, cmd: &str, ms_ago: u64| {
+        line(serde_json::json!({
+            "type": "call-started", "sessionId": SID, "timestamp": at(ms_ago), "toolUseId": id,
+            "name": "Bash", "input": {"command": cmd}, "promptUuid": "u-wait", "lastRowUuid": "u-wait"
+        }))
+    };
+    // (id, command, the call record, its call-started and whether it comes first, its result)
+    for (id, cmd, called, start, result) in [
+        (
+            "toolu_north",
+            "count-terns --north",
+            58_000u64,
+            Some((56_400u64, true)),
+            54_750u64,
+        ),
+        (
+            "toolu_south",
+            "count-terns --south",
+            52_000,
+            Some((51_000, false)),
+            50_500,
+        ),
+        (
+            "toolu_east",
+            "count-terns --east",
+            49_000,
+            Some((48_100, true)),
+            47_000,
+        ),
+        ("toolu_west", "count-terns --west", 46_000, None, 45_000),
+    ] {
+        let outside = id == "toolu_north";
+        let mut input = serde_json::json!({"command": cmd});
+        if outside {
+            input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+        }
+        if let Some((ms, true)) = start {
+            transcript += &started(id, cmd, ms);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}
+        }));
+        if let Some((ms, false)) = start {
+            transcript += &started(id, cmd, ms);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(result), "version": "2.1.352", "sandboxed": !outside,
+            "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
+        }));
+    }
+    transcript += &assistant_at("Fifty-two terns.", &at(40_000));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_notes_a_call_that_waited() {
+    let _serial = serial();
+    let fx = wait_fixture("scenario-wait-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_that_waited_says_so(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_notes_a_call_that_waited() {
+    let _serial = serial();
+    let fx = wait_fixture("scenario-wait-app");
+    let page = open(Surface::AppShell, &fx, 9520);
+    scenario_a_call_that_waited_says_so(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)
 
 /// Claude Code 2.1.334 records `hiddenRunFailure` on a Bash result whose output reports a failure
