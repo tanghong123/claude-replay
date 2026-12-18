@@ -2476,6 +2476,32 @@ mod price_tests {
         }
     }
 
+    /// #s1116: gemini-helium, priced before first use from Google's pricing page (read raw
+    /// 2026-12-18T20:10Z, released that day): Standard paid tier $1.50 input, $0.075 context
+    /// caching, $7.50 output, no cache-write rate, so writes price at input as on every Gemini
+    /// row. The model id and the four thinking levels `agy models` lists all reach it; no other
+    /// spelling does, since lookup is exact.
+    #[test]
+    fn gemini_helium_prices_by_its_api_id_and_each_agy_thinking_level() {
+        let table = PriceTable::new();
+        for model in [
+            "gemini-helium",
+            "gemini-helium-low",
+            "gemini-helium-medium",
+            "gemini-helium-high",
+            "gemini-helium-xhigh",
+        ] {
+            assert_eq!(
+                resolve(&table, model),
+                Some(p("1.5", "1.5", "0.075", "7.5")),
+                "{model}"
+            );
+        }
+        for model in ["gemini-4-helium", "gemini-helium-max"] {
+            assert_eq!(resolve(&table, model), None, "{model}");
+        }
+    }
+
     #[test]
     fn zero_token_model_buckets_have_no_cost_state() {
         let per_model = BTreeMap::from([
