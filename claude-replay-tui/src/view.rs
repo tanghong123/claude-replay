@@ -3510,6 +3510,87 @@ mod tests {
         );
     }
 
+    /// #s1114: a call whose session ended before its result was recorded (`toolCallEnded`
+    /// "end_unknown" beside `toolDenialKind` "interrupted", Claude Code 2.1.352) says cancelled on
+    /// its head, never failed, and an edit so cut off keeps its diff under a note that claims only
+    /// that it was stopped and may be partly applied (its timing unknown), never "Error". Parsed
+    /// through the public path-based entry, drawn on a `TestBackend`.
+    #[test]
+    fn a_call_whose_session_ended_under_it_says_cancelled() {
+        const ENDED: &str = "[Tool call interrupted: the session ended before the result of this call was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
+        let call = |id: &str, name: &str, input: serde_json::Value| {
+            serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let result = |id: &str| {
+            serde_json::json!({"type": "user", "toolUseResult": ENDED,
+                "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": ENDED}]},
+                "toolDenialKind": "interrupted", "toolCallEnded": "end_unknown",
+                "sourceToolAssistantUUID": "a"})
+            .to_string()
+        };
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"build the skua index"}}"#
+                .to_string(),
+            call(
+                "b1",
+                "Bash",
+                serde_json::json!({"command": "make PROBE_S1114_CMD"}),
+            ),
+            result("b1"),
+            call(
+                "e1",
+                "Edit",
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "field_a",
+                "new_string": "PROBE_S1114_EDIT"}),
+            ),
+            result("e1"),
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1114-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        // Folded by default (no answer follows), the run's line counts the edit stopped, not
+        // failed or not applied.
+        let mut folded = View::new(blocks.clone(), "s", false, FoldPolicy::default());
+        let buf = draw(&mut folded, 120, 20);
+        let line: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        assert!(
+            line.iter()
+                .any(|r| r.contains("1 edit stopped") && !r.contains("not applied")),
+            "the run's line counts the edit stopped: {line:#?}"
+        );
+        // Drawn open, each call says how it ended.
+        let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+        let buf = draw(&mut v, 120, 60);
+        let rows: Vec<String> = (0..buf.area.height).map(|y| row(&buf, y)).collect();
+        let has = |s: &str| rows.iter().any(|r| r.contains(s));
+        let head = rows
+            .iter()
+            .find(|r| r.contains("PROBE_S1114_CMD"))
+            .unwrap_or_else(|| panic!("the Bash call's head: {rows:#?}"));
+        assert!(
+            head.contains("cancelled") && !head.contains("failed"),
+            "the Bash call whose session ended under it says cancelled, not failed: {rows:#?}"
+        );
+        assert!(
+            has("Stopped; may be partly applied") && !has("Stopped while it ran"),
+            "the edit claims only that it was stopped and may be partly applied: {rows:#?}"
+        );
+        assert!(
+            has("PROBE_S1114_EDIT"),
+            "the edit keeps its diff: {rows:#?}"
+        );
+        assert!(
+            !has("Error:") && !has("Added"),
+            "nothing claims an error or a change: {rows:#?}"
+        );
+    }
+
     /// The transient flash (#110): `set_flash` takes over the status row on the next draw,
     /// `clear_flash` (what any keystroke calls) hands the row back. This is the surface a
     /// refused mid-session switch reports through, so it must actually reach the screen.

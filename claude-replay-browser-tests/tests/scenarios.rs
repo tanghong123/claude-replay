@@ -14129,7 +14129,8 @@ fn fixture_stopped_mid_run(name: &str) -> Fixture {
 }
 
 /// #s949: a call the person stopped while it ran says `cancelled` where a failed call says it
-/// failed, with failure presentation (it may have run in part), never `failed`.
+/// failed, with failure presentation (it may have run in part), never `failed`. #s1114's fixture
+/// (`fixture_session_ended_mid_run`) holds it to the same for a call whose session ended under it.
 fn scenario_a_call_stopped_while_it_ran_says_cancelled(
     tab: &headless_chrome::Tab,
     surface: Surface,
@@ -14174,7 +14175,7 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
             assert_eq!(
                 last(&stopped),
                 serde_json::json!({ "c": "fail", "x": "cancelled · 1s" }),
-                "a call the person stopped while it ran says cancelled: {stopped:?}"
+                "a call cut off while it may have run (stopped, or its session ended) says cancelled: {stopped:?}"
             );
             assert_eq!(
                 last(&failed),
@@ -14188,7 +14189,7 @@ fn scenario_a_call_stopped_while_it_ran_says_cancelled(
                 stopped["state"] == "failed"
                     && said.ends_with("cancelled · 1s")
                     && !said.contains("failed"),
-                "a call the person stopped while it ran says cancelled, once: {stopped:?}"
+                "a call cut off while it may have run (stopped, or its session ended) says cancelled, once: {stopped:?}"
             );
             assert_eq!(
                 failed["state"].as_str(),
@@ -14218,6 +14219,56 @@ fn app_shell_a_call_stopped_while_it_ran_says_cancelled() {
     let _serial = serial();
     let fx = fixture_stopped_mid_run("scenario-stopped-app");
     let page = open(Surface::AppShell, &fx, 3949);
+    scenario_a_call_stopped_while_it_ran_says_cancelled(&page.tab, Surface::AppShell, &fx);
+}
+
+// ── scenario: a call whose session ended under it says cancelled (#s1114) ─────────────────────
+
+/// `fixture_stopped_mid_run`'s session, its stopped call instead one whose session ended before
+/// its result was recorded, as Claude Code 2.1.352 records it: `toolCallEnded` "end_unknown"
+/// beside `toolDenialKind` "interrupted" on the record carrying its lone `is_error` result, the
+/// client's synthetic sentence both the result and `toolUseResult`. The call that ran and failed
+/// stays, for contrast, so `scenario_a_call_stopped_while_it_ran_says_cancelled` checks it.
+fn fixture_session_ended_mid_run(name: &str) -> Fixture {
+    const ENDED: &str = "[Tool call interrupted: the session ended before the result of this call was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let mut t = long_session(12, Shape::default());
+    t += &harness::user_at("Build it.", &harness::at("59:01"));
+    t += &tool_open_at("b-stop", &harness::at("59:02"));
+    t += &format!(
+        "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"b-stop\",\"is_error\":true,\"content\":\"{ENDED}\"}}]}},\"toolUseResult\":\"{ENDED}\",\"toolDenialKind\":\"interrupted\",\"toolCallEnded\":\"end_unknown\",\"sourceToolAssistantUUID\":\"a-stop\",\"timestamp\":\"{}\"}}\n",
+        harness::at("59:03")
+    );
+    t += &tool_open_at("b-fail", &harness::at("59:04"));
+    t += &harness::error_result_at("b-fail", "exit 1: no such file", &harness::at("59:05"));
+    t += &assistant_at("Stopped.", &harness::at("59:06"));
+    let path = stores.claude_session(SID, &t);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+/// #s1114: a call whose session ended under it says `cancelled` on the classic page, never
+/// `failed`, as a call the person stopped while it ran does (#s949).
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_call_whose_session_ended_under_it_says_cancelled() {
+    let _serial = serial();
+    let fx = fixture_session_ended_mid_run("scenario-ended-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_stopped_while_it_ran_says_cancelled(&page.tab, Surface::Classic, &fx);
+}
+
+/// #s1114: …and in the app shell.
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_call_whose_session_ended_under_it_says_cancelled() {
+    let _serial = serial();
+    let fx = fixture_session_ended_mid_run("scenario-ended-app");
+    let page = open(Surface::AppShell, &fx, 11141);
     scenario_a_call_stopped_while_it_ran_says_cancelled(&page.tab, Surface::AppShell, &fx);
 }
 

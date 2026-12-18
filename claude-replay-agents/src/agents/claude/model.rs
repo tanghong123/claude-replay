@@ -21247,6 +21247,122 @@ mod tests {
         }
     }
 
+    /// #s1114 (Claude Code 2.1.352): a call whose session ended before its result was recorded
+    /// (`toolCallEnded` "end_unknown" beside `toolDenialKind` "interrupted", the client's synthetic
+    /// `is_error` result) reads Cancelled with its timing unknown, never Failed: a Bash call (with
+    /// the `call-started` the measured one had) and an edit, each keeping the client's words. The
+    /// word beside another `toolDenialKind`, or on a record of two results, says nothing, and the
+    /// call reads Failed by its result as before. Both parse paths.
+    #[test]
+    fn a_call_whose_session_ended_under_it_reads_cancelled() {
+        const ENDED: &str = "[Tool call interrupted: the session ended before the result of this call was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
+        let call = |id: &str, name: &str| {
+            let input = if name == "Bash" {
+                serde_json::json!({"command": "cargo build"})
+            } else {
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "alpha", "new_string": "beta"})
+            };
+            serde_json::json!({"type": "assistant", "timestamp": "2026-12-18T08:00:01.000Z",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let started = |id: &str| {
+            serde_json::json!({"type": "call-started", "toolUseId": id,
+                "timestamp": "2026-12-18T08:00:01.061Z"})
+            .to_string()
+        };
+        let result = |ids: &[&str], keys: Value| {
+            let content: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({"type": "tool_result", "tool_use_id": id,
+                    "is_error": true, "content": ENDED})
+                })
+                .collect();
+            let mut record = serde_json::json!({"type": "user", "toolUseResult": ENDED,
+                "timestamp": "2026-12-18T08:00:03.418Z", "message": {"content": content}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record.to_string()
+        };
+        let ended = serde_json::json!({"toolDenialKind": "interrupted",
+            "toolCallEnded": "end_unknown", "sourceToolAssistantUUID": "a"});
+        let jsonl = [
+            // The measured Bash, its call-started first.
+            call("b1", "Bash"),
+            started("b1"),
+            result(&["b1"], ended.clone()),
+            // An edit whose session ended under it.
+            call("e1", "Edit"),
+            result(&["e1"], ended.clone()),
+            // The word beside another `toolDenialKind`: unread.
+            call("b2", "Bash"),
+            result(
+                &["b2"],
+                serde_json::json!({"toolDenialKind": "user-rejected", "toolCallEnded": "end_unknown"}),
+            ),
+            // Two results in one record: the record's word names neither.
+            serde_json::json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make one"}},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "make two"}}]}})
+            .to_string(),
+            result(&["t1", "t2"], ended),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        const IDS: [&str; 5] = ["b1", "e1", "b2", "t1", "t2"];
+        let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools,
+                other => vec![other],
+            })
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    output, execution, ..
+                } => Some((output, execution)),
+                _ => None,
+            })
+            .zip(IDS)
+            .map(|((output, execution), id)| (id, output, execution))
+            .collect();
+        assert_eq!(seen.len(), IDS.len(), "every call is drawn: {seen:?}");
+        let exec = |id: &str| {
+            seen.iter()
+                .find(|s| s.0 == id)
+                .and_then(|s| s.2)
+                .unwrap_or_else(|| panic!("{id} has an execution: {seen:?}"))
+        };
+        let output = |id: &str| seen.iter().find(|s| s.0 == id).and_then(|s| s.1.clone());
+        for id in ["b1", "e1"] {
+            let e = exec(id);
+            assert_eq!(
+                (e.status, e.stop_timing_unknown),
+                (Some(ToolStatus::Cancelled), true),
+                "{id}, whose session ended under it, is Cancelled with its timing unknown, not Failed: {seen:?}"
+            );
+            assert!(
+                output(id).is_some_and(|o| o.contains("its outcome is unknown")),
+                "{id} keeps the client's words: {seen:?}"
+            );
+        }
+        assert!(
+            exec("b1").wait.is_some(),
+            "the measured Bash keeps the wait its call-started gives it: {seen:?}"
+        );
+        for id in ["b2", "t1", "t2"] {
+            let e = exec(id);
+            assert_eq!(
+                (e.status, e.stop_timing_unknown),
+                (Some(ToolStatus::Failed), false),
+                "{id}: the word beside another kind, or on two results, says nothing: {seen:?}"
+            );
+        }
+    }
+
     /// #s949: `toolCallEnded` is known only for the words measured on 2.1.340 (two by #s949,
     /// `target_unavailable` by #s968), so another (the bundle names `left_for_move`) or a value of
     /// another type still reports under its row.
@@ -21278,6 +21394,43 @@ mod tests {
                 unknown_record_keys(&record(other.clone()), "user", &[]),
                 ["toolCallEnded"],
                 "{other} reports under the key's row"
+            );
+        }
+        // #s1114: "end_unknown" is known beside `toolDenialKind` "interrupted" on a record of one
+        // result, as measured on 2.1.352, and reports beside another kind (the record above's) or
+        // none, and on a record of two results, which the reading leaves unread.
+        let ended = |kind: Option<&str>, results: usize| {
+            let content: Vec<Value> = (0..results)
+                .map(|n| {
+                    serde_json::json!({"type": "tool_result", "tool_use_id": format!("t{n}"),
+                    "is_error": true, "content": "ended"})
+                })
+                .collect();
+            let mut r = serde_json::json!({"type": "user", "toolCallEnded": "end_unknown",
+                "sourceToolAssistantUUID": "a", "message": {"role": "user", "content": content}});
+            if let Some(kind) = kind {
+                r["toolDenialKind"] = Value::from(kind);
+            }
+            unknown_record_keys(&r, "user", &[])
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            ended(Some("interrupted"), 1),
+            Vec::<String>::new(),
+            "end_unknown is known beside interrupted on one result"
+        );
+        for (kind, results) in [
+            (Some("user-rejected"), 1),
+            (None, 1),
+            (Some("interrupted"), 2),
+            (Some("interrupted"), 0),
+        ] {
+            assert_eq!(
+                ended(kind, results),
+                ["toolCallEnded"],
+                "end_unknown beside {kind:?} on {results} results reports under the key's row"
             );
         }
     }
