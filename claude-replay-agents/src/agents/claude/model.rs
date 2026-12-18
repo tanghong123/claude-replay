@@ -21544,6 +21544,190 @@ mod tests {
         }
     }
 
+    /// #s1115 (Claude Code 2.1.352): `toolResultParts` on a Grep or Glob result is known only in
+    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the eight words seen,
+    /// whose lengths add up to the result text's length in UTF-16 units, on a record holding one
+    /// result. Another word, key, length, tool or record still reports.
+    #[test]
+    fn client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape() {
+        let record = |tur: Value, content: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": content}})
+        };
+        let one = |text: &str| serde_json::json!([{"type": "tool_result", "tool_use_id": "g1", "content": text}]);
+        let grep = |mode: &str| {
+            serde_json::json!({"mode": mode, "numFiles": 1, "filenames": [],
+                "content": "src/a.rs:1:tern", "numLines": 1, "totalLines": 1})
+        };
+        let glob = serde_json::json!({"filenames": ["/w/a.rs"], "durationMs": 3, "numFiles": 1,
+            "truncated": false, "countIsComplete": true, "totalMatches": 1});
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let hits = "src/a.rs:1:tern";
+        let paged = "src/a.rs:1:tern\n\n[limit: 1]";
+        for (what, r) in [
+            (
+                "a content search",
+                record(grep("content"), one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "hits, the client's wording and its limit note",
+                record(
+                    grep("content"),
+                    one(paged),
+                    parts(&[("hits", 15), ("wording", 2), ("limit", 10)]),
+                ),
+            ),
+            (
+                "a count",
+                record(
+                    grep("count"),
+                    one("a.rs:3\n\nFound 3 total occurrences across 1 file."),
+                    parts(&[
+                        ("counts", 6),
+                        ("wording", 8),
+                        ("total_matches", 1),
+                        ("wording", 26),
+                        ("total_files", 1),
+                        ("wording", 6),
+                    ]),
+                ),
+            ),
+            (
+                "nothing found",
+                record(
+                    grep("content"),
+                    one("No matches found"),
+                    parts(&[("empty", 16)]),
+                ),
+            ),
+            (
+                "a file list",
+                record(
+                    grep("files_with_matches"),
+                    one("Found 1 file\nsrc/a.rs"),
+                    parts(&[("wording", 6), ("wording", 7), ("files", 8)]),
+                ),
+            ),
+            (
+                "a Glob",
+                record(glob.clone(), one("/w/a.rs"), parts(&[("files", 7)])),
+            ),
+            (
+                "a hit outside the Basic Multilingual Plane, counted in UTF-16 units",
+                record(
+                    grep("content"),
+                    one("src/a.rs:1:🐢"),
+                    parts(&[("hits", 13)]),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let bash = serde_json::json!({"stdout": hits, "stderr": "", "interrupted": false,
+            "isImage": false});
+        let two = serde_json::json!([
+            {"type": "tool_result", "tool_use_id": "g1", "content": hits},
+            {"type": "tool_result", "tool_use_id": "g2", "content": hits}]);
+        let blocks = serde_json::json!([{"type": "tool_result", "tool_use_id": "g1",
+            "content": [{"type": "text", "text": hits}]}]);
+        for (what, r) in [
+            (
+                "another kind",
+                record(grep("content"), one(hits), parts(&[("snippet", 15)])),
+            ),
+            (
+                "lengths short of the text",
+                record(grep("content"), one(hits), parts(&[("hits", 14)])),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    grep("content"),
+                    one(hits),
+                    parts(&[("hits", 15), ("wording", 1)]),
+                ),
+            ),
+            (
+                "codepoints, not UTF-16 units",
+                record(
+                    grep("content"),
+                    one("src/a.rs:1:🐢"),
+                    parts(&[("hits", 12)]),
+                ),
+            ),
+            (
+                "a negative length",
+                record(
+                    grep("content"),
+                    one(hits),
+                    parts(&[("hits", 16), ("wording", -1)]),
+                ),
+            ),
+            (
+                "a length as a string",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": "15"}]),
+                ),
+            ),
+            (
+                "another key in a part",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": 15, "start": 0}]),
+                ),
+            ),
+            (
+                "no parts",
+                record(grep("content"), one(hits), serde_json::json!([])),
+            ),
+            (
+                "an object, not a list",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!({"kind": "hits", "length": 15}),
+                ),
+            ),
+            (
+                "a Bash result",
+                record(bash, one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "a Grep mode not seen",
+                record(grep("lines"), one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "two results",
+                record(grep("content"), two, parts(&[("hits", 15)])),
+            ),
+            (
+                "text in blocks",
+                record(grep("content"), blocks, parts(&[("hits", 15)])),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
