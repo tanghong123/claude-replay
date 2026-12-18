@@ -833,9 +833,12 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .chip.wait {
   flex: 1 1 0; min-width: 0; contain: inline-size; display: flex; flex-wrap: wrap;
   height: 18px; overflow: hidden; margin-left: -8px;
-  border: none; background: none; padding: 1px 2px 1px 0; color: var(--faint); white-space: nowrap;
+  border: none; background: none; padding: 1px 0; color: var(--faint); white-space: nowrap;
 }
-.chip.wait::before { content: ""; flex: none; width: 10px; }
+/* The spacer is a whole line tall, so words that wrap fall wholly below the clip (a 0px one let
+   them sit at the box's top, cut at its edge); no side padding, which would count in the head's
+   sizing and take 2px from the command (#s1107's review). */
+.chip.wait::before { content: ""; flex: none; width: 10px; height: 16px; }
 
 .think-body { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--border); padding-left: 12px; }
 

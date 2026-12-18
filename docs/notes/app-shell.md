@@ -127,7 +127,12 @@ more before it ran), drawn last with no badge background (`production.css`). Its
 walk: a Bash call outside the sandbox that waited, the common case since such a call asks first,
 gave its command 0px upright): its box counts for nothing in the head's sizing and takes only the
 leftover the head now gives the badge column, and its words wrap out of its clipped box where that
-leftover is too narrow, so it shows whole beside a whole command or not at all. A narrow view
+leftover is too narrow, so it shows whole beside a whole command or not at all (the spacer that
+holds its first line is a whole line tall: a 0px one let the wrapped words sit at the box's top, cut
+at its edge). A head whose hidden-failure mark sits beside another badge keeps #s827's columns, which
+give the badge column no leftover: there the note shows only where the badges stack, and is hidden
+from about 560px up, even at 1000px (the coordinator's call on #s1107's review: the command and the
+head's height are right, so it stays). A narrow view
 (620px or less) hides it with the pill and the time it qualifies. The classic page does the same
 with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
 0px with the sandbox mark alone, and the note no longer shows beside it. Cases:

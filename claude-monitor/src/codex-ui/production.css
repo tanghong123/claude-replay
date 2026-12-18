@@ -1377,7 +1377,9 @@ pre.turn-raw{margin:0;padding:0;border:0;border-radius:0;background:transparent;
    hidden-failure mark wraps beside another badge (#s827) keeps its own columns, and the note there
    shows only in what its badges' row leaves. */
 .renderer-change>.wait{flex:1 1 0;min-width:0;contain:inline-size;display:flex;flex-wrap:wrap;height:18px;overflow:hidden;margin-left:-4px;padding:0;border-radius:0;background:none;color:color-mix(in srgb,var(--faint) 80%,transparent);font-weight:450}
-.renderer-change>.wait::before{content:"";width:0}
+/* The spacer that holds the first line is a whole line tall, so words that wrap fall wholly below
+   the clip: a 0px one let the second line sit at the box's top, cut at its edge (#s1107's review). */
+.renderer-change>.wait::before{content:"";width:0;height:18px}
 .renderer-change>.wait>span{flex:none;padding:0 1px 0 5px;white-space:nowrap}
 .renderer:not([data-target="full"])>.renderer-head:has(>.renderer-change>.wait){grid-template-columns:11px max-content minmax(0,max-content) minmax(max-content,1fr) max-content}
 /* A note alone has no badge column on main to stand in, so its column's gap is taken back from the
