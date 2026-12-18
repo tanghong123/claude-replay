@@ -122,8 +122,16 @@ its state pill, which a narrow view (620px or less) hides, and draws the classes
 `BADGE_CLASSES` (`view-model.js`) in a badge column after the target (`changeBadgeHtml`), which
 every width keeps: a change's counts (#s23), the sandbox mark (#s381), a failure the exit code hid
 (#s827), and since #s1107 the muted `wait` note ("waited 1.60s", a call that waited a second or
-more before it ran), drawn last so it sits beside the pill that shows the call's time, with no
-badge background (`production.css`). Its word keeps `tool-head.js` from reading it as the time.
+more before it ran), drawn last with no badge background (`production.css`). Its word keeps
+`tool-head.js` from reading it as the time. The note never takes the command's room (the iPhone
+walk: a Bash call outside the sandbox that waited, the common case since such a call asks first,
+gave its command 0px upright): its box counts for nothing in the head's sizing and takes only the
+leftover the head now gives the badge column, and its words wrap out of its clipped box where that
+leftover is too narrow, so it shows whole beside a whole command or not at all. A narrow view
+(620px or less) hides it with the pill and the time it qualifies. The classic page does the same
+with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
+0px with the sandbox mark alone, and the note no longer shows beside it. Cases:
+`*_gives_a_command_room_before_a_wait_note` in `scenarios.rs`.
 
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor

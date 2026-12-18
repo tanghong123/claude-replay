@@ -611,10 +611,14 @@
 
   // The head is read through the shared module (#117, shared/tool-head.js): the display name
   // and the chips are one vocabulary with the app shell's state pill.
+  // #s1107: a wait note last, where it takes only the room the row has left (export.css).
   function chips(head, into) {
+    var waits = [];
     shared.toolHead(head).chips.forEach(function (c) {
-      into.appendChild(el("span", "chip" + (c.c ? " " + c.c : ""), c.x));
+      if (c.c === "wait") waits.push(c);
+      else into.appendChild(el("span", "chip" + (c.c ? " " + c.c : ""), c.x));
     });
+    waits.forEach(function (c) { into.appendChild(el("span", "chip wait", c.x)); });
   }
 
   function renderBlock(b) {

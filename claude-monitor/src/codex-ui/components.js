@@ -260,8 +260,13 @@ function besideHtml(view, h, capability) {
  *  that ride beside them (#s381 outside the sandbox, #s827 a failure the exit code hid). Empty for
  *  a record that has none. A kind it does not know is drawn as a count added. */
 export const changeBadgeHtml = change => change?.length
-  ? `<span class="renderer-change">${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
+  ? `<span class="renderer-change">${change.map(c => c.ids ? failJumpHtml("failcount", c.ids, c.text, "this run") : c.kind === "wait" ? waitNoteHtml(c.text) : `<span class="${BADGE_CLASSES.has(c.kind) ? c.kind : "add"}">${escapeText(c.text)}</span>`).join("")}</span>`
   : "";
+
+/** How long a call waited before it ran (#s1107), last in the badge column: a box that takes only
+ *  the room the head has left, its words inside it, which drop out of sight whole where that room
+ *  is too narrow for them (production.css). The command never gives way to it. */
+const waitNoteHtml = text => `<span class="wait"><span>${escapeText(text)}</span></span>`;
 
 /** A count of failed calls that goes to them (#s1054): `ids` are the calls in document order, and
  *  each press lands the next one, opening whatever folds it (`landOnFailure` in session-view.js).

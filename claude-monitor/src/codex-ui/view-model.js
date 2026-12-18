@@ -378,7 +378,8 @@ export function viewRecord(record) {
 /** The chip classes a head draws in its badge column (components.js `changeBadgeHtml`) rather
  *  than its state pill, which a phone hides: a change's counts (#s23), the sandbox mark (#s381),
  *  a failure its exit code hid (#s827), and how long the call waited before it ran (#s1107), a
- *  muted note drawn last, beside the pill that shows its time. */
+ *  muted note drawn last, in whatever room the head has left once its command has all it would
+ *  have without it, and hidden with the pill and its time at 620px or less. */
 export const BADGE_CLASSES = new Set(["add", "del", "sandbox", "hiddenfail", "wait"]);
 
 /** The failed calls among `views` and every record nested in them (#s1054), in document order:
@@ -418,7 +419,7 @@ function rendererRecord(record, renderer, name) {
   const allChips = Array.isArray(head.chips) ? head.chips : [];
   // #s381: a command that ran outside the sandbox wears its mark in the same badge column, and
   // #s827 one whose output reported a failure its exit code hid.
-  // #s1107: the wait note last, next to the state pill and its time.
+  // #s1107: the wait note last, after the badges, in the room the command leaves.
   const change = allChips.filter(c => c && BADGE_CLASSES.has(c.c)).sort((a, b) => (a.c === "wait") - (b.c === "wait"));
   const th = toolHead(change.length ? { ...head, chips: allChips.filter(c => !change.includes(c)) } : head);
   // #s1054: the calls nested in it that failed, counted on its head ahead of the other badges, so a

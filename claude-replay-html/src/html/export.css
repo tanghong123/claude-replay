@@ -824,9 +824,18 @@ body.selecting #toolmenu, body.selecting #agentmenu {
 .chip.sandbox { font-weight: 600; border: none; background: var(--warnbg); color: var(--warnfg); padding: 1px 7px; }
 /* #s827: what a command's output reported that its exit code hid, in the failure colour. */
 .chip.hiddenfail { font-weight: 600; border: none; background: var(--delbg); color: var(--delfg); padding: 1px 7px; }
-/* #s1107: how long a call waited before it ran, a second or more: a muted note beside its time,
-   no pill of its own. */
-.chip.wait { border: none; background: none; padding: 1px 2px; color: var(--faint); }
+/* #s1107: how long a call waited before it ran, a second or more: a muted note, no pill of its own,
+   last among the chips (`chips()`). It never takes the command's room: its box counts for nothing
+   in the head's sizing (a flex basis of 0, `contain:inline-size`, a margin that takes back the
+   head's gap, which its spacer gives back inside it), so the target shrinks as it would without it
+   and the note takes only what the row has left. Its words wrap onto a second line its box clips
+   where that is too narrow for them: the note shows whole beside a whole command, or not at all. */
+.chip.wait {
+  flex: 1 1 0; min-width: 0; contain: inline-size; display: flex; flex-wrap: wrap;
+  height: 18px; overflow: hidden; margin-left: -8px;
+  border: none; background: none; padding: 1px 2px 1px 0; color: var(--faint); white-space: nowrap;
+}
+.chip.wait::before { content: ""; flex: none; width: 10px; }
 
 .think-body { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--border); padding-left: 12px; }
 
