@@ -469,6 +469,8 @@ class VirtualWindow {
     // The last offset `onScroll` read for its own classification: the engine's belief of where the
     // reader is when nothing else says (`topBelief`) — never a read made for the history.
     this.topSeen = null;
+    // The furthest down a transaction read the offset since the last scroll event (#s1089, `transact`).
+    this.furthestRead = null;
     this.padsWritten = [0, 0];
     // The pads' heights as last written, unrounded (#s755: each is written only where it changes).
     this.padsSet = null;
@@ -2406,6 +2408,9 @@ class VirtualWindow {
     // the reader's in the offset the browser gave it (`laidOut`).
     const shown = this.laidOut(), returning = shown && this.wasHidden;
     if (!shown) this.wasHidden = true;
+    // The furthest down a transaction has read the offset since the last scroll event (#s1089): an
+    // event below it is a move up from there, whatever `P` was re-read at since (`glided`).
+    if (shown && !(this.furthestRead >= startTop)) this.furthestRead = startTop;
     // A smooth write the hide stopped never arrives, nor the event of a move the hide took: both are
     // over, and `P` is placed outright.
     if (returning) { this.forgetWrites(); this.unheard = null; }
@@ -2996,6 +3001,11 @@ class VirtualWindow {
     // smooth write travels (no input forgot it) is read against where it was last seen on its path.
     // With no belief yet (the first scroll after a load) the move is not taken as one up.
     const before = this.wrote && typeof this.wrote === "object" ? this.wrote.last : this.topBelief();
+    // Where the last event the engine heard (or its own write since) left the offset, which no window
+    // update moves: a glide's move is read from here (`glided`, #s1089).
+    const seen = this.wrote == null ? this.topSeen : typeof this.wrote === "object" ? this.wrote.last : this.wrote;
+    // And the furthest down a transaction read it since then (`transact`), which `P` may no longer say.
+    const furthest = this.furthestRead;
     // One read, for the classification, kept as the engine's belief of the offset for the history
     // (`topBelief`): the reader's own scroll is the one move the engine does not make.
     const top = this.frame.scrollTop();
@@ -3023,6 +3033,7 @@ class VirtualWindow {
     }
     this.echoAfterInput = null;
     this.topSeen = top;
+    this.furthestRead = null;
     // The event a transaction's unheard move waited for (`confirmFollow`): whatever wrote since,
     // what it says is classified below, and what waited for it may run.
     const waited = this.unheard;
@@ -3076,13 +3087,36 @@ class VirtualWindow {
     // 1px short of the furthest end on its first scroll. A pinch is the reader zooming, never asking for
     // the end; a follower's pinch is judged by where it leaves the view, within the hold, whichever way
     // it moves (`up`, #s995).
-    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
-    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp) });
+    // #s1089: the momentum of the reader's own fling is their move too. A fling glides on with no
+    // input behind it, so once the intent window has closed its scroll events are no one's by the
+    // clock (`user`), and one that carried a reader not following onto the true end took nothing: the
+    // next turn left them 3,493px above it on an iPhone, where a finger pushing to the end took the pin.
+    // So, for a reader not following only, a move DOWN made while the touch glide lasts is judged as
+    // the reader's: at the true end it takes the pin, anywhere short of it nothing. Only down: a clamp
+    // as the page got shorter pulls the offset up onto the end, and while a glide lasts a move across a
+    // relayout is counted the reader's (`movedByReader`), so the transaction does not take that clamp
+    // as its own (#s1004). Nor a pinch (#s989). A follower's glide is judged as before.
+    // The move is read from the offset the event before reported (`seen`), not from `P`: on iOS the
+    // window update about 1ms after each event reads the offset already moved to what the next event
+    // reports, and re-reads `P` there, so read against `P` most of a glide's frames were no move and
+    // its arrival took the pin only after a skipped frame (19 of 30 on an iPhone). Nor may it be a move
+    // up from the furthest a transaction read the offset since that event (`furthest`), or from `P`
+    // (`before`): a transaction that read the offset a frame ahead and then laid the page out shorter
+    // (units at the end measured under their estimates) had the browser clamp the offset onto the new
+    // end inside it, and re-read `P` there, so the clamp's event, which comes after, is level with `P`
+    // and down from the event before. That is #s1004's clamp, and it takes nothing. In iOS's order
+    // the transaction's read is the next event's offset, so a glide's frames still count.
+    const ceiling = furthest != null && before != null ? Math.max(furthest, before) : before;
+    const glided = !user && !this.following && !this.pinching && this.glides && this.touchGlide && before != null && seen != null && top > seen + 0.5 && top >= ceiling - 0.5;
+    const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
+    this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
       this.following = verdict === "follow";
       this.followChanged();
     }
-    if (user) this.scheduleRemember();
+    // A glided move (down, by a reader not following) is saved as the finger's is (#s1089): the pin it
+    // took is remembered for a reload. A fling up that outlasts the window still saves nothing (#s667).
+    if (user || glided) this.scheduleRemember();
     else if (verdict === "heal") this.convergeBottom();
     // This scroll moved the reader, and that is all it does to `P` (framework I1): the position
     // keeps the offset it was read at, so what they scrolled since is known to the pixel without a

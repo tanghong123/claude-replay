@@ -94,6 +94,31 @@ pub fn call_duration(
     })
 }
 
+/// #s1107 (Hong's choice on #s1102): record how long a call waited before it ran, from its
+/// record's time (`called`) to its `call-started` record's (`started`), as [`call_duration`]
+/// reads an interval. Only on a call whose time was recorded (`ToolExecution::duration`), by a
+/// shaping that times calls, so a wait always sits beside a time; the first kept. Shared with the
+/// full parse, so the two paths cannot disagree.
+#[doc(hidden)]
+pub fn record_wait(block: &mut Block, called: Option<EpochSeconds>, started: Option<EpochSeconds>) {
+    let Some(wait) = call_duration(called, started) else {
+        return;
+    };
+    if let Block::ToolUse {
+        execution: Some(e), ..
+    } = block
+    {
+        if e.duration.is_some() && e.wait.is_none() {
+            e.wait = Some(wait);
+        }
+    }
+}
+
+/// The most `call-started` times the fold holds for calls it has not yet joined a result to
+/// (#s1107). Each is taken when its call's result joins; one whose call never gets a result (a
+/// session killed mid-call) would otherwise stay for the rest of the fold.
+const STARTED_HELD: usize = 256;
+
 /// A notice that joined a turn, until the duration of its own work arrives (#s754).
 #[derive(Debug, Clone, Copy)]
 struct NoticeMark {
@@ -152,6 +177,13 @@ pub struct Replayer<'a> {
     /// #s993: the time of the line each call in `tool_slot` was made on, by its id, for a shaping
     /// that times calls (`Shaping::time_call`). Retired with its slot.
     call_ts: HashMap<String, EpochSeconds>,
+    /// #s1107: the time each call really started (`Message::CallStarted`), by its id, until its
+    /// result joins and gives the call its wait. Kept apart from `call_ts`, which `drain_committed`
+    /// retires by slot: a `call-started` usually comes before its call's record, so before it has
+    /// a slot. At most [`STARTED_HELD`]. It crosses a resume through the meta stream, as
+    /// `refused` does: a resume point can fall between a call-started and its call's record (a
+    /// queued prompt picked up there).
+    started: BTreeMap<String, EpochSeconds>,
     /// Timestamp of the previous event line of ANY kind — CC's thinking clock (#57):
     /// a thinking's duration is `its ts − this` (so a burst right after the turn's own
     /// text measures from that text, not from the last tool result).
@@ -323,6 +355,7 @@ pub fn decline(block: &mut Block, words: Option<&str>) -> bool {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         })
         .status = Some(crate::model::ToolStatus::Declined);
     *output = words.map(str::to_string);
@@ -357,6 +390,7 @@ pub fn mark_blocked(block: &mut Block, reason: Option<&str>) -> bool {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         })
         .status = Some(crate::model::ToolStatus::Blocked);
     if let Some(reason) = reason {
@@ -388,6 +422,7 @@ pub fn mark_stopped(block: &mut Block) -> bool {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         })
         .status = Some(crate::model::ToolStatus::Cancelled);
     true
@@ -420,6 +455,7 @@ impl<'a> Replayer<'a> {
             stamped: 0,
             tool_slot: HashMap::new(),
             call_ts: HashMap::new(),
+            started: BTreeMap::new(),
             prev_ts: None,
             queue: Vec::new(),
             suppress: Vec::new(),
@@ -534,6 +570,14 @@ impl<'a> Replayer<'a> {
                         };
                     }
                 }
+                // #s1107: when a call really started, for its wait once its result joins. The
+                // first for an id is kept; it draws nothing of its own.
+                Message::CallStarted { id, at } => {
+                    if self.started.len() >= STARTED_HELD && !self.started.contains_key(id) {
+                        self.started.clear();
+                    }
+                    self.started.entry(id.clone()).or_insert(*at);
+                }
                 Message::ToolResult {
                     tool_use_id,
                     text,
@@ -552,7 +596,11 @@ impl<'a> Replayer<'a> {
                             if let Some(d) = call_duration(called, self.pending_ts) {
                                 time_call(&mut self.out[rel], d);
                             }
+                            // #s1107: and how long it waited before it ran.
+                            let started = self.started.get(tool_use_id).copied();
+                            record_wait(&mut self.out[rel], called, started);
                         }
+                        self.started.remove(tool_use_id);
                         drop_ended_resumes(&mut self.out[rel], &self.reported, self.pending_ts);
                         note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         // The result may have filled the spawn's `agent_id`; refresh the map so a
@@ -734,6 +782,7 @@ impl<'a> Replayer<'a> {
                                         outside_sandbox: false,
                                         hidden_failure: None,
                                         stop_timing_unknown: false,
+                                        wait: None,
                                     })
                                     .outside_sandbox = true;
                                 note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
@@ -1426,12 +1475,21 @@ impl<'a> Replayer<'a> {
         self.stamped = 0;
         self.out.clear();
         self.durable.clear();
+        // #s1107: the call-starts held as of the resume point, which can fall between one and its
+        // call's record (a queued prompt picked up there).
+        self.started = mm.started.clone();
     }
 
     /// Whether the fold knows the transcript ran with the Bash sandbox on (#s381) — the gauge
     /// the builder captures at each resume point.
     pub(crate) fn sandbox_on(&self) -> bool {
         self.sandbox_on
+    }
+
+    /// The call-starts held for calls whose results have not joined (#s1107) — the state the
+    /// builder captures at each resume point.
+    pub(crate) fn started(&self) -> &BTreeMap<String, EpochSeconds> {
+        &self.started
     }
 
     /// Whether the person gave this file with their prompt (#s836, #s838): it comes right after

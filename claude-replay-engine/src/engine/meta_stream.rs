@@ -684,7 +684,14 @@ pub const COMPACT_AFTER: usize = 256;
 /// lands before is timed from the line before it again. A v144 fold holds those thinking blocks
 /// with no duration (or one timed from the record), and its saved thinking clock may be one, so
 /// it is folded again.
-pub const FOLD_VERSION: u16 = 145;
+///
+/// v146: #s1107 — a call with a `call-started` record carries how long it waited before it ran
+/// (`ToolExecution::wait`, Hong's choice on #s1102), which the pages and the TUI note at a second
+/// or more and `--json` carries as `wait_ms`. A v145 fold holds no wait, so it is folded again.
+/// The call-starts held for calls whose results have not joined ride the stream from here
+/// (`started`), since a resume can begin between a call-started and its call's record; a v145
+/// stream carries none, and is refolded anyway.
+pub const FOLD_VERSION: u16 = 146;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
@@ -797,6 +804,11 @@ pub struct MetaRecord {
     /// reads as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<BTreeMap<String, Option<String>>>,
+    /// The call-starts held for calls whose results had not joined as of this resume point
+    /// (#s1107: call id -> its `call-started` time), written whole when they change. A stream
+    /// from before it reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<BTreeMap<String, EpochSeconds>>,
 
     // ── resumption: presence IS the resume-point indicator ──
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -916,6 +928,9 @@ pub struct MaterializedMeta {
     /// The stopped replies nothing has named yet (#s470).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub refused: BTreeMap<String, Option<String>>,
+    /// The call-starts held for calls whose results have not joined yet (#s1107).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub started: BTreeMap<String, EpochSeconds>,
 }
 
 impl MaterializedMeta {
@@ -1031,6 +1046,9 @@ impl MaterializedMeta {
         }
         if let Some(refused) = &r.refused {
             self.refused = refused.clone();
+        }
+        if let Some(started) = &r.started {
+            self.started = started.clone();
         }
     }
 }

@@ -179,7 +179,9 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // partly applied", so every record holding one is rendered again.
     // v40: #s1097 — a Qoder CLI compaction's restored files draw as file chips after it, where
     // nothing was drawn, so every record of such a session is rendered again.
-    const RECORD_SCHEMA: u16 = 40;
+    // v41: #s1107 — a call that waited a second or more before it ran wears a `wait` chip
+    // ("waited 1.60s") after its time, so every record holding one is rendered again.
+    const RECORD_SCHEMA: u16 = 41;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);

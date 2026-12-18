@@ -1153,6 +1153,19 @@ pub fn now_minus(secs_ago: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
+/// An ISO timestamp with milliseconds, `ms_ago` milliseconds before `anchor`: for records whose
+/// times must differ by a fraction of a second (#s1107's waits). One anchor per fixture keeps
+/// every interval exact, where two `now_minus` calls may straddle a second.
+pub fn ms_before(anchor: std::time::SystemTime, ms_ago: u64) -> String {
+    let t = anchor - Duration::from_millis(ms_ago);
+    let ms = t.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let (secs, milli) = (ms / 1000, ms % 1000);
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let (y, mo, d) = civil_from_days(days as i64);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}.{milli:03}Z")
+}
+
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

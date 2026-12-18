@@ -115,6 +115,29 @@ collaboration app styles in its own page** (#s438, where the view sits in a pane
 and it draws no `.hint` (the app's ⌘K hint keeps it) and no `.crumbs`; `ui.rs` refuses the six bare
 names in `session-view.css`, and the contract refuses them in the view's modules.
 
+**A call's head: the pill and the badge column.** The server sends a head's chips with a class
+where one is more than state (`html_export/mod.rs`). The classic page draws every chip as it comes
+(`chips()` in `export.js`, styled `.chip.<class>`). The session view folds the unclassed ones into
+its state pill, which a narrow view (620px or less) hides, and draws the classes in
+`BADGE_CLASSES` (`view-model.js`) in a badge column after the target (`changeBadgeHtml`), which
+every width keeps: a change's counts (#s23), the sandbox mark (#s381), a failure the exit code hid
+(#s827), and since #s1107 the muted `wait` note ("waited 1.60s", a call that waited a second or
+more before it ran), drawn last with no badge background (`production.css`). Its word keeps
+`tool-head.js` from reading it as the time. The note never takes the command's room (the iPhone
+walk: a Bash call outside the sandbox that waited, the common case since such a call asks first,
+gave its command 0px upright): its box counts for nothing in the head's sizing and takes only the
+leftover the head now gives the badge column, and its words wrap out of its clipped box where that
+leftover is too narrow, so it shows whole beside a whole command or not at all (the spacer that
+holds its first line is a whole line tall: a 0px one let the wrapped words sit at the box's top, cut
+at its edge). A head whose hidden-failure mark sits beside another badge keeps #s827's columns, which
+give the badge column no leftover: there the note shows only where the badges stack, and is hidden
+from about 560px up, even at 1000px (the coordinator's call on #s1107's review: the command and the
+head's height are right, so it stays). A narrow view
+(620px or less) hides it with the pill and the time it qualifies. The classic page does the same
+with its flex row (`.chip.wait`, last among the chips): at a phone's width its command was already
+0px with the sandbox mark alone, and the note no longer shows beside it. Cases:
+`*_gives_a_command_room_before_a_wait_note` in `scenarios.rs`.
+
 **Shared frontend modules live in `claude-replay-html/src/html/shared/`** (seam 0 of
 `design/monitor-shell-duplication.md`, v1.140.0): ONE source, consumed two ways — the monitor
 serves each unchanged as an ES module at `/monitor-ui/shared/<name>.js` (`ui::asset()`), and the

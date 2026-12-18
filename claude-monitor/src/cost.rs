@@ -28,11 +28,35 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Fresh bytes folded per SCAN CYCLE, across all sessions. A cold start on a year of
-/// rollouts must not stall the first `/api/sessions` for seconds; under this budget the
-/// rail paints immediately and costs stream in over the next few polls. Steady-state
-/// appends are a few KiB and never feel the cap.
-pub(crate) const COST_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
+/// Fresh bytes one slice of the index's own pricing folds, across all sessions, with the
+/// index's state locked (#s1111): a read that arrives meanwhile waits for that slice. A slice
+/// may run longer only for a snapshot transcript larger than this, which it begins only as its
+/// first fold ([`Snapshots::Whole`]).
+///
+/// A ledger prices a whole store again after each release that moves the price catalog or
+/// `FOLD_VERSION` ([`ledger_version`]), and a new monitor prices it the first time. Until
+/// #s1111 a READ did it, 256 MB at a time, and only reads moved it on: on diablo the first 21
+/// reads of a cold ledger took 0.8-2.1 s each, against 22-45 ms warm. A read now folds
+/// [`READ_COST_BYTES`] and the index prices on between reads, a slice at a time, until nothing is
+/// left (docs/notes/cost.md).
+pub(crate) const COST_BUDGET_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Fresh bytes one READ's cost pass folds (#s1111): what a growing session appended since the
+/// last read, and a small store's whole first pricing, fit in it; the rest of a store waits for
+/// the index's own slices ([`COST_BUDGET_BYTES`]).
+pub(crate) const READ_COST_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Which snapshot transcripts (an agent's that rewrites its transcript whole, so a cut fold
+/// cannot be resumed) a pass may begin to fold (#s1111). Either way a snapshot that is begun is
+/// folded to its end, since a cut one prices nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Snapshots {
+    /// Only one that fits in what is left of the allowance: a read's pass, which must stay short.
+    Fitting,
+    /// One that fits, or a larger one as the pass's first fold: the index's own slices, so a
+    /// snapshot larger than any allowance is still priced, and a slice holds at most one.
+    Whole,
+}
 
 /// The ledger's own JSON-shape version — bumped when the entry's fields change, and equally
 /// when the same fold starts producing a DIFFERENT `cost` for the same bytes. v2 priced
@@ -180,6 +204,16 @@ pub struct CostLedger {
     /// Stems whose disk entry was already looked for — a missing file must not be
     /// re-stat'ed every cycle.
     probed: std::collections::HashSet<String>,
+    /// Whether a fold was cut or put off for lack of allowance since [`CostLedger::take_left`]
+    /// last asked (#s1111): what tells the index to price on.
+    left: bool,
+    /// Whether this pass has read any fresh bytes yet, so a slice begins a snapshot larger than
+    /// what it has left only as its first fold (#s1111). [`CostLedger::take_left`] ends a pass.
+    pass_read: bool,
+    /// Snapshot transcripts folded whole at this length and modification time that came out torn
+    /// (#s1111): folded again unchanged, they would tear the same way, so they wait for a change
+    /// rather than costing every pass a whole fold.
+    torn: HashMap<String, (u64, Option<u64>)>,
 }
 
 impl CostLedger {
@@ -188,16 +222,43 @@ impl CostLedger {
             dir: cache_root.join("costs"),
             entries: HashMap::new(),
             probed: std::collections::HashSet::new(),
+            left: false,
+            pass_read: false,
+            torn: HashMap::new(),
         }
+    }
+
+    /// Ends a pass, and says whether a fold was cut or put off for lack of allowance in it
+    /// (#s1111): a pass that ends with this `true` left a transcript only partly priced. A fold
+    /// that stopped at a line it could not read is not counted, nor is a snapshot that tore or
+    /// changed under its fold: another pass would not get further.
+    pub(crate) fn take_left(&mut self) -> bool {
+        self.pass_read = false;
+        std::mem::take(&mut self.left)
+    }
+
+    /// [`CostLedger::cost_with`] as a read's pass asks it: a snapshot transcript is begun only
+    /// when it fits in what is left ([`Snapshots::Fitting`]).
+    #[cfg(test)]
+    pub(crate) fn cost(&mut self, agent: Agent, path: &Path, budget: &mut u64) -> CostUpdate {
+        self.cost_with(agent, path, budget, Snapshots::Fitting)
     }
 
     /// The equivalent-API cost of the transcript at `path`, folded incrementally. A returned
     /// summary may have no known dollar subtotal when every token-bearing model was unpriced.
     /// `Replace(None)` is the distinct, authoritative usage-free state; `Keep` means no fresh or
-    /// cached answer is available yet. `budget` is the cycle's remaining fresh-byte allowance: a
-    /// fold that would read more than is left is deferred, and a later cycle picks it up. One fold
-    /// may overshoot the remainder rather than starve forever behind one huge file.
-    pub(crate) fn cost(&mut self, agent: Agent, path: &Path, budget: &mut u64) -> CostUpdate {
+    /// cached answer is available yet. `budget` is the pass's remaining fresh-byte allowance: a
+    /// fold that would read more than is left is cut at a line or put off, and a later pass picks
+    /// it up ([`CostLedger::take_left`] says so). One fold may overshoot the remainder rather than
+    /// starve forever behind one huge file. `snapshots` says which snapshot transcripts the pass
+    /// may begin; one that is begun is folded to its end.
+    pub(crate) fn cost_with(
+        &mut self,
+        agent: Agent,
+        path: &Path,
+        budget: &mut u64,
+        snapshots: Snapshots,
+    ) -> CostUpdate {
         let stem = stem_of(path);
         let snapshot = adapter(agent).rewrites_transcript();
         if !self.entries.contains_key(&stem) && self.probed.insert(stem.clone()) {
@@ -219,8 +280,19 @@ impl CostLedger {
                 return CostUpdate::Replace(e.summary());
             }
         }
+        if snapshot && self.torn.get(&stem) == Some(&(len, mtime)) {
+            // Folded whole at this very length and time, and torn: it waits for a change.
+            return CostUpdate::Keep;
+        }
         let cached = self.entries.get(&stem);
-        if *budget == 0 {
+        // A snapshot is folded whole or not at all (#s1111): a cut one prices nothing and its
+        // cursor cannot be resumed, so a read's pass, which must stay short, begins only one that
+        // fits in what it has left, and the index's own slices begin a larger one too, as a
+        // slice's first fold, so a slice holds at most one of those.
+        let room = *budget > 0
+            && (!snapshot || *budget >= len || (snapshots == Snapshots::Whole && !self.pass_read));
+        if !room {
+            self.left = true;
             if snapshot {
                 // An exact refresh needs a complete pass. Leave the existing row in place
                 // until this session receives its turn in the fresh-byte budget.
@@ -266,25 +338,44 @@ impl CostLedger {
         // The rule this replaces asked whether the whole remaining file fit in the allowance
         // and answered "no" forever for a file bigger than the budget itself: a 319 MB session
         // went permanently unpriced the moment a `LEDGER_SHAPE` bump discarded its entry.
+        //
+        // A snapshot, once begun, runs to its end (#s1111): cut, it would price nothing.
         let from = fold.offset();
-        let stop_at = from.saturating_add(*budget);
+        let stop_at = if snapshot {
+            u64::MAX
+        } else {
+            from.saturating_add(*budget)
+        };
+        let mut cut = false;
         while let Ok(Some(_)) = fold.next_event() {
             if fold.offset() >= stop_at {
+                cut = true;
                 break;
             }
         }
         let read = fold.offset();
         *budget = budget.saturating_sub(read.saturating_sub(from));
+        self.pass_read |= read > from;
         let m = fold.metrics();
         let complete = read >= len;
+        // Cut short of the end for lack of allowance: a later pass folds the rest. A fold that
+        // ended at a line it could not read, or at a line still being written, is not.
+        self.left |= cut && !complete;
         if snapshot
             && (!complete
                 || std::fs::metadata(path).ok().is_none_or(|after| {
                     after.len() != meta.len() || after.modified().ok() != meta.modified().ok()
                 }))
         {
-            // A torn or changing snapshot cannot supersede a previously complete view.
+            // A torn or changing snapshot cannot supersede a previously complete view. Nor is it
+            // work left for the index's slices: a session rewriting its snapshot as it goes would
+            // keep them going for as long as it runs. A changed one is tried again by the next
+            // pass that has room; a torn one only once it changes.
+            self.torn.insert(stem, (len, mtime));
             return CostUpdate::Keep;
+        }
+        if snapshot {
+            self.torn.remove(&stem);
         }
         // `len` records HOW FAR THIS FILE IS FOLDED — the file's own length whenever the fold
         // reached EOF, which is the complete case and was every case before chunking. A
@@ -452,6 +543,194 @@ mod tests {
             ledger.cost(Agent::ANTIGRAVITY, &path, &mut budget),
             CostUpdate::Replace(None)
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #s1111: a snapshot is folded whole or not at all. A read's pass does not begin one larger
+    /// than what it has left, spends nothing on it and says work is left, so the index prices on;
+    /// the index's own slice begins it with any allowance at all and folds it to its end. Before,
+    /// a pass folded such a snapshot up to its allowance and threw the fold away, every pass:
+    /// one larger than the allowance was never priced.
+    #[test]
+    fn a_snapshot_is_folded_whole_or_not_at_all() {
+        let dir = scratch("agy-whole");
+        let path = dir.join("transcript.jsonl");
+        let body: String = (1..=20)
+            .map(|i| {
+                format!(
+                    "{{\"step_index\":{i},\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"status\":\"DONE\",\"created_at\":\"2026-10-07T10:00:00Z\",\"model\":\"gemini-local\",\"input_tokens\":7}}\n"
+                )
+            })
+            .collect();
+        std::fs::write(&path, &body).unwrap();
+        let len = body.len() as u64;
+        let mut ledger = CostLedger::new(&dir.join("cache"));
+
+        let mut read = len - 1;
+        assert_eq!(
+            ledger.cost(Agent::ANTIGRAVITY, &path, &mut read),
+            CostUpdate::Keep
+        );
+        assert_eq!(
+            read,
+            len - 1,
+            "a read spends nothing on a snapshot it cannot finish"
+        );
+        assert!(ledger.take_left(), "and says work is left");
+
+        let mut slice = 1;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &path, &mut slice, Snapshots::Whole),
+            CostUpdate::Replace(Some(CostSummary {
+                known_usd: None,
+                partial: true
+            })),
+            "a slice folds it whole on any allowance"
+        );
+        assert_eq!(slice, 0);
+        assert!(!ledger.take_left(), "nothing is left of it");
+
+        let mut none = 0;
+        assert_eq!(
+            ledger.cost(Agent::ANTIGRAVITY, &path, &mut none),
+            CostUpdate::Replace(Some(CostSummary {
+                known_usd: None,
+                partial: true
+            })),
+            "priced, it costs a stat"
+        );
+        assert!(!ledger.take_left());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #s1111: a slice holds at most one snapshot larger than what it has left, begun as its first
+    /// fold; and a snapshot that tore when folded whole waits for a change rather than costing
+    /// every pass a whole fold and starting the index's pricing each time.
+    #[test]
+    fn a_slice_begins_a_large_snapshot_first_and_a_torn_one_waits_for_a_change() {
+        let dir = scratch("agy-first");
+        let step = |i: u32| {
+            format!(
+                "{{\"step_index\":{i},\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"status\":\"DONE\",\"created_at\":\"2026-10-07T10:00:00Z\",\"model\":\"gemini-local\",\"input_tokens\":7}}\n"
+            )
+        };
+        let body: String = (1..=20).map(step).collect();
+        let (a, b) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+        std::fs::write(&a, &body).unwrap();
+        std::fs::write(&b, &body).unwrap();
+        let len = body.len() as u64;
+        let mut ledger = CostLedger::new(&dir.join("cache"));
+        let whole = CostUpdate::Replace(Some(CostSummary {
+            known_usd: None,
+            partial: true,
+        }));
+
+        let mut slice = len + len / 2;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &a, &mut slice, Snapshots::Whole),
+            whole
+        );
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &b, &mut slice, Snapshots::Whole),
+            CostUpdate::Keep,
+            "the slice has read; it does not begin a second one larger than what it has left"
+        );
+        assert!(ledger.take_left(), "it is left for the next slice");
+        let mut slice = 1;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &b, &mut slice, Snapshots::Whole),
+            whole,
+            "the next slice begins it first"
+        );
+        assert!(!ledger.take_left());
+
+        // Torn: its last line is half written. A slice folds it whole once, and keeps the price.
+        std::fs::write(&a, format!("{body}{}", &step(21)[..40])).unwrap();
+        let mut slice = 1;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &a, &mut slice, Snapshots::Whole),
+            CostUpdate::Keep
+        );
+        assert_eq!(slice, 0, "the whole fold was read");
+        assert!(!ledger.take_left(), "a torn snapshot is no work left");
+        let mut more = 1;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &a, &mut more, Snapshots::Whole),
+            CostUpdate::Keep
+        );
+        assert_eq!(more, 1, "unchanged, it is not folded again");
+        let mut read = 0;
+        assert_eq!(
+            ledger.cost(Agent::ANTIGRAVITY, &a, &mut read),
+            CostUpdate::Keep
+        );
+        assert!(
+            !ledger.take_left(),
+            "nor does a read with no room for it say work is left"
+        );
+
+        // Its line is finished: changed, it is folded again.
+        std::fs::write(&a, format!("{body}{}", step(21))).unwrap();
+        let mut slice = 1;
+        assert_eq!(
+            ledger.cost_with(Agent::ANTIGRAVITY, &a, &mut slice, Snapshots::Whole),
+            whole
+        );
+        assert!(!ledger.take_left());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #s1111: what tells the index to price on. A fold the allowance cuts, or one it puts off,
+    /// leaves work; a fold that reaches the end, the fast path, and a fold that stops at a line
+    /// still being written do not.
+    #[test]
+    fn a_pass_says_when_its_allowance_left_a_transcript_partly_priced() {
+        let dir = scratch("left");
+        let path = dir.join("rollout.jsonl");
+        let mut body = turn_context("gpt-5.6");
+        for i in 1..=20u64 {
+            body.push_str(&token_count("2026-08-12T01:00:01Z", i * 1000, 0, i * 10));
+        }
+        std::fs::write(&path, &body).unwrap();
+        let mut ledger = CostLedger::new(&dir.join("cache"));
+
+        let mut small = 512;
+        let (_, partial) = priced(ledger.cost(Agent::CODEX, &path, &mut small));
+        assert!(partial, "cut at its allowance, the price is a lower bound");
+        assert!(ledger.take_left(), "a cut fold leaves work");
+        assert!(!ledger.take_left(), "asked once");
+
+        let mut none = 0;
+        let _ = ledger.cost(Agent::CODEX, &path, &mut none);
+        assert!(
+            ledger.take_left(),
+            "a fold put off for no allowance leaves work"
+        );
+
+        let mut plenty = COST_BUDGET_BYTES;
+        let (_, partial) = priced(ledger.cost(Agent::CODEX, &path, &mut plenty));
+        assert!(!partial);
+        assert!(
+            !ledger.take_left(),
+            "a fold that reaches the end leaves none"
+        );
+        let _ = ledger.cost(Agent::CODEX, &path, &mut none);
+        assert!(
+            !ledger.take_left(),
+            "nor does the fast path, with no allowance"
+        );
+
+        // A line still being written: the fold stops before it, short of the end, with allowance
+        // to spare. Another pass would stop there too, so it is no work for the index's slices.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        f.write_all(br#"{"timestamp":"2026-08-12T01:00:02Z","type":"event_msg","pay"#)
+            .unwrap();
+        drop(f);
+        let _ = ledger.cost(Agent::CODEX, &path, &mut plenty);
+        assert!(!ledger.take_left(), "a torn last line is not work left");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

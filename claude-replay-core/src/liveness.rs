@@ -90,7 +90,8 @@ const CODEX_TOOL_PATTERNS: &[CodexToolPattern] = &[
 /// can't appear dangling (uses are collected from within the window, results may close
 /// them from anywhere in it) — which holds only for the transcript's own WHOLE records, so a
 /// COPY of a call (Claude Code's API-call log, #s329), the client's data-flow ledger naming one
-/// (#s652) and the line the window's edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
+/// (#s652), the client's note that the person declined a call (#s1106) and the line the window's
+/// edge cuts (#s365) are never read. Covers sub-agent work too: while a child runs, the parent's spawning
 /// `tool_use` is itself unresolved in the ROOT tail. A `call-started` (#s1101) is the call it
 /// names, which may not be on disk yet while it runs.
 pub fn inflight_tool_in_tail(transcript: &Path) -> bool {
@@ -212,7 +213,14 @@ pub fn inflight_tools_in_tail(transcript: &Path) -> Vec<InflightTool> {
         // hong-devserver (14 days, 2026-11-22) came before the call's result (331 before the
         // call's own record, 2 while it ran), and the pairing below ignores order, so each of
         // those calls read as answered until it was. The type comes first there too.
-        if line.starts_with("{\"type\":\"api-request") || line.starts_with("{\"type\":\"data-flow-")
+        // #s1106: nor is the client's note that the person declined a call (2.1.352,
+        // `declined-call`), whose `call.input` nests the call's input unescaped, so a tool whose
+        // input quotes a call or a result read as one. Passed by, not read as closing the call it
+        // names: its error result came right after it (2 of 2 measured on maunakea, 2026-12-17)
+        // and closes it, so the call reads as its own record left it until then.
+        if line.starts_with("{\"type\":\"api-request")
+            || line.starts_with("{\"type\":\"data-flow-")
+            || line.starts_with("{\"type\":\"declined-call\"")
         {
             continue;
         }
@@ -516,6 +524,36 @@ mod tests {
             running(&p),
             vec![("toolu_cs2".to_string(), "mcp__notes__post".to_string())]
         );
+    }
+
+    /// #s1106: client 2.1.352 writes `declined-call` when the person answers No to a permission
+    /// prompt, right before the call's error result. Its `call.input` nests the declined call's
+    /// input unescaped, so a tool whose input quotes a call or a result is neither: alone in the
+    /// tail, the line names nothing running. The scan passes it by, and so the call it names
+    /// stays as its own record left it, waiting, until the error result closes it (2 of 2
+    /// measured followed at once).
+    #[test]
+    fn a_declined_call_is_neither_a_call_nor_a_result() {
+        let quoting = r#"{"type":"declined-call","sessionId":"s","call":{"id":"toolu_dc2","name":"mcp__notes__post","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"quoted":[{"type":"tool_use","id":"toolu_quoted","name":"Quoted"},{"type":"tool_result","tool_use_id":"toolu_dc2"}]},"message":"The person declined this call.","markers":[]}}"#;
+        let p = fixture("declined-call-input");
+        write_tail(&p, &format!("{quoting}\n"));
+        assert_eq!(running(&p), Vec::new(), "the quoted call is no call");
+        let call = r#"{"type":"assistant","sessionId":"s","timestamp":"2026-12-17T01:00:02.000Z","message":{"content":[{"type":"tool_use","id":"toolu_dc","name":"Bash","input":{"command":"rm -r build","description":"Remove the build"}}],"stop_reason":"tool_use"}}"#;
+        let declined = r#"{"type":"declined-call","sessionId":"s","call":{"id":"toolu_dc","name":"Bash","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"command":"rm -r build","description":"Remove the build"},"message":"The person declined this call.","markers":[]}}"#;
+        let result = r#"{"type":"user","sessionId":"s","timestamp":"2026-12-17T01:00:07.010Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_dc","content":"The person declined this call.","is_error":true}]}}"#;
+        let p = fixture("declined-call");
+        write_tail(&p, &format!("{call}\n{declined}\n"));
+        assert_eq!(
+            inflight_tools_in_tail(&p),
+            vec![InflightTool {
+                id: "toolu_dc".into(),
+                name: "Bash".into(),
+                started: false,
+            }],
+            "the call as its own record left it"
+        );
+        write_tail(&p, &format!("{call}\n{declined}\n{result}\n"));
+        assert_eq!(running(&p), Vec::new(), "its error result closes it");
     }
 
     #[test]

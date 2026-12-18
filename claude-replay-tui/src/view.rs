@@ -3299,6 +3299,60 @@ mod tests {
         );
     }
 
+    /// #s1107 (Hong's choice on #s1102): a call whose `call-started` came a second or more after
+    /// its call record says so beside its time, dim, as the pages draw it; under a second, or
+    /// with no `call-started`, the head ends with its time as before, and the time is unchanged.
+    #[test]
+    fn a_call_that_waited_a_second_says_so_beside_its_time() {
+        let lines = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:09.900Z","toolUseId":"b3","name":"Bash","input":{"command":"count-terns --east"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --east"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:11.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"2"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:12.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"b4","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:13.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b4","content":"1"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:14.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fifty-two."}]}}"#,
+        ];
+        let path = std::env::temp_dir().join(format!("cr-s1107-{}.jsonl", std::process::id()));
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let blocks = claude_replay_core::parse_session_as(crate::Agent::CLAUDE, &path)
+            .unwrap()
+            .blocks();
+        let _ = std::fs::remove_file(&path);
+        let mut v = View::new(blocks, "s", false, FoldPolicy::none());
+        let buf = draw(&mut v, 120, 40);
+        let open: Vec<String> = (0..buf.area.height)
+            .map(|y| row(&buf, y).trim_end().to_string())
+            .collect();
+        let head = |flag: &str| {
+            open.iter()
+                .find(|r| r.contains(flag))
+                .unwrap_or_else(|| panic!("the {flag} call's head: {open:#?}"))
+                .clone()
+        };
+        assert!(
+            head("--north").ends_with("3.25s  waited 1.60s"),
+            "1.6 s: the note beside the time: {open:#?}"
+        );
+        assert!(
+            head("--east").ends_with("2s"),
+            "0.9 s: the time alone: {open:#?}"
+        );
+        assert!(
+            head("--west").ends_with("1s"),
+            "no call-started: the time alone: {open:#?}"
+        );
+        assert!(
+            !open
+                .iter()
+                .any(|r| r.contains("waited") && !r.contains("--north")),
+            "one note: {open:#?}"
+        );
+    }
+
     /// #s954: an edit the person stopped WHILE it ran (`toolCallEnded` "stopped_during_run",
     /// Claude Code 2.1.340, Cancelled since #s949) may have run in part: it keeps its diff under a
     /// note saying so, never "Error: not applied", and claims no `Added N lines`. A fresh write
@@ -3618,6 +3672,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: Some(h),
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,

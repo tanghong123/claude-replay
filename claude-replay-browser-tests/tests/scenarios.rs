@@ -1703,6 +1703,572 @@ fn app_shell_a_scroll_up_heard_late_leaves_the_end() {
     scenario_a_scroll_up_heard_late_leaves_the_end(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: a fling whose momentum reaches the end takes the pin (#s1089) ─────────────────────
+
+/// A finger on the transcript and the momentum after its lift (`window.__s1089`), as iOS runs a
+/// fling: `flick` lands a finger mid-screen, moves it 30px up (the view 30px down) and lifts it, the
+/// last input there is. `glide(short, ms, caught)` is the momentum: no input, the offset written and
+/// its scroll event sent every 16ms on a timer (a headless tab delivers scroll events lazily, #204),
+/// easing out over `ms` to `short` px above the end. With `caught`, a new finger lands once the view
+/// is within that many px of the end, and the momentum stops there. `push` is a finger of its own
+/// moving the view to the end. Each touch lands on what is under the finger then.
+///
+/// With `lead`, the momentum runs as iOS's does (the walk of ac3d5a12): each step's offset is set,
+/// with no event, as soon as the step before has sent its own, so the window update the engine runs
+/// after that event reads the offset the next event will report. The browser's own scroll events
+/// for those writes are kept from the page while the momentum lasts: iOS sends one per frame, the
+/// momentum's, and Chrome's, heard before the update, would tell the engine of the move first.
+fn install_fling(tab: &headless_chrome::Tab, surface: Surface) {
+    let classic = matches!(surface, Surface::Classic);
+    let s = surface.scroller();
+    let ok = eval(
+        tab,
+        &format!(
+            r#"(function(){{
+        var classic = {classic}, s = {s}, ev = classic ? window : s;
+        var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+        var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+        var on = classic ? document.getElementById('stream') : s, target = null;
+        var aim = function () {{ target = document.elementFromPoint(x, y); return !!target && on.contains(target); }};
+        var missed = function () {{ return 'the finger is not on the transcript: ' + (target ? target.tagName + '.' + target.className : null); }};
+        var touch = function (cy) {{ return new Touch({{ identifier: 9, target: target, clientX: x, clientY: cy }}); }};
+        var send = function (type, t) {{ var down = type === 'touchend' ? [] : [t]; target.dispatchEvent(new TouchEvent(type, {{ touches: down, targetTouches: down, changedTouches: [t], bubbles: true }})); }};
+        var end = function () {{ return s.scrollHeight - s.clientHeight; }};
+        var write = function (to) {{ s.scrollTop = to; ev.dispatchEvent(new Event('scroll')); }};
+        var g = window.__s1089 = {{}};
+        var mute = function (e) {{ if (e.isTrusted) {{ e.stopImmediatePropagation(); g.muted = (g.muted || 0) + 1; }} }};
+        // The clamp (`spacer`): a block of that height below the transcript, which the first
+        // transaction to read the offset once the momentum is within 600px of the end shortens, right
+        // after that read, so the end comes up to halfway between the offset the last event reported
+        // and the one the transaction read. The browser clamps the offset there inside the
+        // transaction, which re-reads `P` at the clamp, and the clamp's own event comes after it.
+        var native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        var disarm = function () {{ if (Object.prototype.hasOwnProperty.call(s, 'scrollTop')) delete s.scrollTop; }};
+        var arm = function (seen) {{
+            Object.defineProperty(s, 'scrollTop', {{ configurable: true,
+                set: function (v) {{ native.set.call(s, v); }},
+                get: function () {{
+                    var v = native.get.call(s);
+                    if (!/transact|updateWindow/.test(new Error().stack || '')) return v;
+                    disarm();
+                    var to = Math.round(v - Math.max(2, (v - seen) / 4)), shrink = end() - to;
+                    var trace = window.__viewportTrace || [];
+                    g.spacer.style.height = (parseFloat(g.spacer.style.height) - shrink) + 'px';
+                    g.clamp = {{ seen: Math.round(seen), read: Math.round(v), end: Math.round(end()), after: Math.round(native.get.call(s)), seq: trace.length ? trace[trace.length - 1].seq : 0 }};
+                    return v;
+                }} }});
+        }};
+        g.flick = function (short, ms, caught, lead, spacer) {{
+            if (!aim()) return missed();
+            g.spacer = null; g.clamp = null; g.clampPending = false;
+            if (spacer) {{
+                g.spacer = document.createElement('div'); g.spacer.style.height = spacer + 'px';
+                (classic ? document.body : s).appendChild(g.spacer); g.clampPending = true;
+            }}
+            send('touchstart', touch(y)); send('touchmove', touch(y - 30)); write(s.scrollTop + 30);
+            g.moved = performance.now(); send('touchend', touch(y - 30));
+            g.lifted = Math.round(end() - s.scrollTop);
+            return g.glide(short, ms, caught, lead);
+        }};
+        g.glide = function (short, ms, caught, lead) {{
+            g.done = false; g.arrived = null; g.caught = null; g.pause = 0; g.muted = 0;
+            var from = s.scrollTop, t0 = performance.now(), last = g.moved, next = null;
+            var eased = function (now) {{
+                var f = Math.min(1, (now - t0) / ms), to = end() - short;
+                return f >= 1 ? to : Math.min(to, from + (to - from) * (1 - (1 - f) * (1 - f)));
+            }};
+            var finish = function () {{ g.done = true; disarm(); if (lead) removeEventListener('scroll', mute, true); }};
+            if (lead) addEventListener('scroll', mute, true);
+            var step = function () {{
+                var now = performance.now(); g.pause = Math.max(g.pause, Math.round(now - last)); last = now;
+                var to = end() - short;
+                var at = next != null ? next : eased(now);
+                if (caught != null && end() - at <= caught) {{
+                    if (aim()) {{ send('touchstart', touch(y)); send('touchend', touch(y)); }}
+                    g.caught = Math.round(end() - s.scrollTop); finish(); return;
+                }}
+                write(at);
+                if (lead ? at >= to : now - t0 >= ms) {{ g.arrived = Math.round(performance.now() - g.moved); finish(); return; }}
+                if (lead) {{
+                    var seen = s.scrollTop;
+                    next = eased(now + 16); s.scrollTop = next;
+                    if (g.clampPending && end() - s.scrollTop < 600 && s.scrollTop - seen >= 4) {{ g.clampPending = false; arm(seen); }}
+                }}
+                setTimeout(step, 16);
+            }};
+            setTimeout(step, 16);
+            return 'ok';
+        }};
+        g.push = function () {{
+            if (!aim()) return missed();
+            send('touchstart', touch(y)); send('touchmove', touch(y - 200)); write(end()); send('touchend', touch(y - 200));
+            return 'ok';
+        }};
+        return 'ok';
+    }})()"#
+        ),
+    );
+    assert_eq!(ok.as_str(), Some("ok"), "{surface:?}: the fling installed");
+}
+
+/// The view's gap to the end.
+fn gap_of(tab: &headless_chrome::Tab, surface: Surface) -> i64 {
+    eval(
+        tab,
+        &format!(
+            "(function(){{ var s = {}; return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); }})()",
+            surface.scroller()
+        ),
+    )
+    .as_i64()
+    .unwrap_or(-1)
+}
+
+/// The viewport trace's last eight `scroll` rows after `from` (a `seq`), each
+/// `[user, verdict, reach, lag, glide]`: the momentum's arrival and what came just before it.
+fn fling_rows_since(tab: &headless_chrome::Tab, from: i64) -> Vec<serde_json::Value> {
+    let js = format!("JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from} && e.event === 'scroll'; }}).slice(-8).map(function (e) {{ return [e.user, e.verdict, e.reach, e.lag, e.glide == null ? null : e.glide]; }}))");
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default()
+}
+
+/// The momentum's order, read from the viewport trace after `from` (a `seq`): `arrival` is the top
+/// of the first scroll row not the finger's within the acquire slack of the end, and `update` the top
+/// the window update before it read; `moving` counts the scroll rows not the finger's that moved down
+/// from the scroll row before, and `led` those of them whose offset the update before had already
+/// read (iOS's order); `glided` those read as a glide, and `unpinned` those made by a reader not
+/// following yet; `muted` the browser's own scroll events kept from the page.
+fn read_ahead_since(tab: &headless_chrome::Tab, from: i64) -> serde_json::Value {
+    let js = format!(
+        r#"JSON.stringify((function () {{
+        var rows = (window.__viewportTrace || []).filter(function (e) {{ return e.seq > {from}; }});
+        var out = {{ arrival: null, update: null, moving: 0, led: 0, glided: 0, unpinned: 0, muted: (window.__s1089 || {{}}).muted || 0 }};
+        var update = null, prev = null;
+        rows.forEach(function (e) {{
+            if (e.event === 'update') {{ update = e.top; return; }}
+            if (e.event !== 'scroll') return;
+            if (!e.user && prev != null && e.top > prev + 0.5) {{
+                out.moving++;
+                if (update != null && e.top <= update + 0.5) out.led++;
+                if (e.glide) out.glided++;
+                // The row is traced before its verdict is applied: the arrival is one of these, and
+                // the rows after the pin are not.
+                if (e.following === false) out.unpinned++;
+            }}
+            if (!e.user && out.arrival == null && e.reach <= 2) {{ out.arrival = e.top; out.update = update; }}
+            prev = e.top;
+        }});
+        return out;
+    }})())"#
+    );
+    serde_json::from_str(eval(tab, &js).as_str().unwrap_or("{}")).unwrap_or_default()
+}
+
+/// The reader, not following, well up from the end: by their own scroll up, past its intent window.
+fn fling_from_up_the_page(tab: &headless_chrome::Tab, surface: Surface, what: &str) {
+    scroll_by(tab, surface, -1000);
+    settle();
+    std::thread::sleep(Duration::from_millis(500));
+    settle();
+    let gap = gap_of(tab, surface);
+    assert!(
+        !is_following(tab, surface) && gap >= 600,
+        "{surface:?}, {what}: setup, the reader's scroll up lets go of the end (following {}, {gap}px above it)",
+        is_following(tab, surface)
+    );
+}
+
+/// A flick and its momentum (`install_fling`), then a wait for the view to be still. `lead` runs the
+/// momentum in iOS's order.
+fn fling(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    short: i64,
+    caught: Option<i64>,
+    lead: bool,
+) -> i64 {
+    fling_with(tab, surface, short, caught, lead, 0)
+}
+
+/// `fling`, with a block of `spacer` px below the transcript that a transaction shortens once the
+/// momentum nears the end (`install_fling`'s clamp); 0 for none.
+fn fling_with(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    short: i64,
+    caught: Option<i64>,
+    lead: bool,
+    spacer: i64,
+) -> i64 {
+    install_fling(tab, surface);
+    let caught = match caught {
+        Some(c) => c.to_string(),
+        None => "null".to_string(),
+    };
+    // The momentum starts in the flick's own call: a round trip between the lift and its first step
+    // on a slow runner would end the glide before it began.
+    let flicked = eval(
+        tab,
+        &format!("window.__s1089.flick({short}, 700, {caught}, {lead}, {spacer})"),
+    );
+    assert_eq!(flicked.as_str(), Some("ok"), "{surface:?}: the flick");
+    let lifted = eval(tab, "window.__s1089.lifted").as_i64().unwrap_or(-1);
+    assert!(
+        lifted >= 300,
+        "{surface:?}: the finger lifts well short of the end ({lifted}px above it)"
+    );
+    until(
+        tab,
+        "window.__s1089.done",
+        "the momentum to come to rest",
+        Duration::from_secs(10),
+        "JSON.stringify(window.__s1089)",
+    );
+    // The momentum is one glide only while no pause between its steps reaches `GLIDE_STILL_MS`
+    // (200ms): a longer one, on a slow runner, ends the glide, and the case tests something else.
+    let pause = eval(tab, "window.__s1089.pause").as_i64().unwrap_or(-1);
+    assert!(
+        (0..150).contains(&pause),
+        "{surface:?}: the momentum's steps came without a pause that ends a glide (the longest {pause}ms)"
+    );
+    // The glide ends once the view is still (`GLIDE_STILL_MS`, two reads `GLIDE_STILL_READ_MS` apart).
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    lifted
+}
+
+/// #s1089, an iPhone walk (the Home Screen app, upright and sideways, 3 of 3): a reader who has
+/// scrolled up flings back down, the finger lifts short of the end, and the momentum carries the view
+/// to the end (gap 314 to 0). The page stayed not following, so the next turn of the live session left
+/// it 3,493px above the end; a finger that pushed to the end took the pin every time. A glide the
+/// reader started that lands at the true end is the reader's move there, and takes the pin as the
+/// finger does (the decision on #s1089). The momentum reaches the end more than the 300ms intent
+/// window after the finger's last move, which the trace's `lag` holds; then the session grows by a
+/// turn, and the view follows it.
+fn scenario_a_fling_whose_momentum_reaches_the_end_follows(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+    lead: bool,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: the open follows the end"
+    );
+    fling_from_up_the_page(tab, surface, "the fling to the end");
+    let from = trace_seq(tab);
+    let lifted = fling(tab, surface, 0, None, lead);
+    let arrived = eval(tab, "window.__s1089.arrived").as_i64().unwrap_or(-1);
+    let rows = fling_rows_since(tab, from);
+    if lead {
+        // The order the case models, read back from the trace: the window update before the
+        // arrival's scroll event already read the arrival's offset, and so did most of the
+        // momentum's. Otherwise the case tests the old order, and passes whatever the engine does.
+        let ahead = read_ahead_since(tab, from);
+        let arrival_top = ahead["arrival"].as_i64();
+        let update_top = ahead["update"].as_i64();
+        let (moving, led) = (
+            ahead["moving"].as_i64().unwrap_or(0),
+            ahead["led"].as_i64().unwrap_or(0),
+        );
+        eprintln!("{surface:?} #s1089 iOS order: {ahead}");
+        assert!(
+            arrival_top.is_some()
+                && update_top.is_some_and(|u| (u - arrival_top.unwrap_or(-9)).abs() <= 1)
+                && moving >= 10
+                && led * 2 >= moving,
+            "{surface:?}: the momentum ran in iOS's order, each window update reading the offset the \
+             next scroll event reports ({ahead})"
+        );
+        // Every frame of the momentum counts as the reader's move, whatever the update read
+        // between them, not only one after a skipped frame (the walk: 687 of 911 read as none).
+        let (glided, unpinned) = (
+            ahead["glided"].as_i64().unwrap_or(-1),
+            ahead["unpinned"].as_i64().unwrap_or(-2),
+        );
+        assert!(
+            unpinned >= 10 && glided == unpinned,
+            "{surface:?}: each moving frame of the momentum, by a reader not following, reads as \
+             the glide ({glided} of {unpinned}; {ahead})"
+        );
+    }
+    // The arrival: the first row within the acquire slack of the end (the rows after it are the
+    // events at the end that follow it).
+    let arrival = rows
+        .iter()
+        .find(|r| r[2].as_i64().is_some_and(|reach| reach <= 2))
+        .cloned();
+    let lag = arrival.as_ref().and_then(|r| r[3].as_i64()).unwrap_or(-1);
+    assert!(
+        arrived >= 300 && lag >= 300,
+        "{surface:?}: the momentum reaches the end after the intent window ({arrived}ms after the \
+         finger's last move, its scroll row {lag}ms after the input; rows [user, verdict, reach, lag, \
+         glide] {rows:?})"
+    );
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: a fling whose momentum reaches the end takes the pin (lifted {lifted}px above \
+         the end, arrived {arrived}ms after the last move, now {}px above it; the arrival's row \
+         {arrival:?}; rows [user, verdict, reach, lag, glide] {rows:?}): {}",
+        gap_of(tab, surface),
+        scroll_trace(tab, 12)
+    );
+    eprintln!(
+        "{surface:?} #s1089: lifted {lifted}px above the end, arrived {arrived}ms after the last \
+         move; the arrival's row [user, verdict, reach, lag, glide] {arrival:?}"
+    );
+    grow_by_a_turn(tab, surface, fx, 1);
+    let gap = gap_of(tab, surface);
+    eprintln!("{surface:?} #s1089: after the next turn, {gap}px above the end");
+    assert!(
+        gap <= 2 && is_following(tab, surface),
+        "{surface:?}: the next turn of the session is followed (now {gap}px above the end, following {}): {}",
+        is_following(tab, surface),
+        scroll_trace(tab, 12)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_whose_momentum_reaches_the_end_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-end-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::Classic,
+        &fx,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_whose_momentum_reaches_the_end_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-end-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9513, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        false,
+    );
+}
+
+/// #s1089, the iPhone walk of the first fix (ac3d5a12, Mobile Safari, upright and sideways): a
+/// fling's momentum onto the end took the pin in 19 of 30 arrivals. On iOS the window update the
+/// engine runs about 1ms after each scroll event reads the offset already moved to what the next
+/// event will report, and the glide test read its move from `P`, which that update re-reads: most
+/// of a glide's frames read as no move, and an arrival took the pin only after a skipped frame. The
+/// same fling, its momentum run in that order (`install_fling`'s `lead`), takes the pin, and the
+/// next turn is followed.
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-ahead-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(&page.tab, Surface::Classic, &fx, true);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_read_a_frame_ahead_reaches_the_end_and_follows() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-ahead-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9515, "trace=viewport");
+    scenario_a_fling_whose_momentum_reaches_the_end_follows(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+        true,
+    );
+}
+
+/// #s1089's review of 5f40d687: a clamp onto a shorter page's end mid-glide is not a follow (#s1004).
+/// In iOS's order a reader not following glides down; the window update after an event reads the
+/// offset already a frame ahead, and inside that transaction the page gets shorter (here a block
+/// below the transcript, as units mounted at the end measuring under their estimates would), so the
+/// browser clamps the offset onto the new end, a quarter of the way back to the event before. The
+/// transaction's own correction for the clamp (the top pad, while the glide lasts) moves the end up
+/// as much again, and it re-reads `P` there. The clamp's own event comes after it: down from the
+/// event before, level with `P`, up from what the transaction read. It takes nothing, and the next
+/// turn leaves the reader where the clamp put them.
+fn scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    fling_from_up_the_page(tab, surface, "a clamp mid-glide");
+    let from = trace_seq(tab);
+    fling_with(tab, surface, 0, None, true, 1500);
+    let clamp = eval(tab, "JSON.stringify(window.__s1089.clamp)");
+    let clamp: serde_json::Value =
+        serde_json::from_str(clamp.as_str().unwrap_or("null")).unwrap_or_default();
+    let (seen, read, end, after, at) = (
+        clamp["seen"].as_i64().unwrap_or(-1),
+        clamp["read"].as_i64().unwrap_or(-1),
+        clamp["end"].as_i64().unwrap_or(-1),
+        clamp["after"].as_i64().unwrap_or(-1),
+        clamp["seq"].as_i64().unwrap_or(from),
+    );
+    // The order the case models: a transaction read the offset ahead of the event before, and the
+    // page got shorter inside it, the offset clamped between the two.
+    assert!(
+        read > seen + 3 && end > seen && end < read && (after - end).abs() <= 1,
+        "{surface:?}: a transaction read the offset ahead and the page got shorter inside it \
+         (clamp {clamp}; trace {})",
+        scroll_trace(tab, 16)
+    );
+    // The clamp's own event, the first scroll row after it: at the end, down from the event before
+    // and up from what the transaction read. The transaction's own correction (the top pad, while
+    // the glide lasts) moves the end once more; an event left at or above the event before would be
+    // a move up, which no test of a glide takes, and the case would test nothing.
+    let js = format!(
+        "JSON.stringify((window.__viewportTrace || []).filter(function (e) {{ return e.seq > {at} && e.event === 'scroll' && !e.user; }}).slice(0, 1).map(function (e) {{ return [e.top, e.verdict, e.reach, e.glide == null ? null : e.glide, e.following]; }}))"
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("[]")).unwrap_or_default();
+    let event = rows.first().and_then(|r| r[0].as_i64()).unwrap_or(-1);
+    let reach = rows.first().and_then(|r| r[2].as_i64()).unwrap_or(-1);
+    assert!(
+        event > seen && event < read && (0..=2).contains(&reach),
+        "{surface:?}: the clamp's own event is at the end, down from the event before and up from \
+         the transaction's read (clamp {clamp}; its row [top, verdict, reach, glide, following] \
+         {rows:?}; trace {})",
+        scroll_trace(tab, 16)
+    );
+    assert!(
+        !is_following(tab, surface) && rows.iter().all(|r| r[1].as_str() != Some("follow")),
+        "{surface:?}: a clamp onto a shorter end mid-glide takes nothing (now {}px above the end, \
+         following {}; clamp {clamp}; its rows [top, verdict, reach, glide, following] {rows:?}): {}",
+        gap_of(tab, surface),
+        is_following(tab, surface),
+        scroll_trace(tab, 16)
+    );
+    let stopped = gap_of(tab, surface);
+    grow_by_a_turn(tab, surface, fx, 1);
+    let gap = gap_of(tab, surface);
+    assert!(
+        !is_following(tab, surface) && gap > stopped + 100,
+        "{surface:?}: the next turn leaves the reader where the clamp put them (was {stopped}px above \
+         the end, now {gap}px; following {})",
+        is_following(tab, surface)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-clamp-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-clamp-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9516, "trace=viewport");
+    scenario_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow(
+        &page.tab,
+        Surface::AppShell,
+        &fx,
+    );
+}
+
+/// #s1089's counter-cases: momentum that stops short of the end takes no pin, within the hold slack
+/// (40px) or well beyond it (400px), and the next turn leaves the view where it stopped. A fling the
+/// reader catches with a new finger 300px short of the end stops there, not following, as before; the
+/// same reader's finger pushing on to the end then takes the pin, as it always did.
+fn scenario_a_fling_that_stops_short_of_the_end_does_not_follow(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    fx: &Fixture,
+) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    std::thread::sleep(Duration::from_millis(400));
+    for (k, short) in [(1u64, 40i64), (2, 400)] {
+        let what = format!("momentum stopping {short}px short");
+        fling_from_up_the_page(tab, surface, &what);
+        let from = trace_seq(tab);
+        fling(tab, surface, short, None, false);
+        let rows = fling_rows_since(tab, from);
+        let stopped = gap_of(tab, surface);
+        assert!(
+            !is_following(tab, surface) && (stopped - short).abs() <= 2,
+            "{surface:?}: {what} takes no pin (now {stopped}px above the end, following {}; rows \
+             [user, verdict, reach, lag, glide] {rows:?}): {}",
+            is_following(tab, surface),
+            scroll_trace(tab, 12)
+        );
+        grow_by_a_turn(tab, surface, fx, k);
+        let gap = gap_of(tab, surface);
+        assert!(
+            !is_following(tab, surface) && gap > stopped + 100,
+            "{surface:?}: {what}, the next turn leaves the view where it stopped (was {stopped}px \
+             above the end, now {gap}px; following {})",
+            is_following(tab, surface)
+        );
+    }
+    fling_from_up_the_page(tab, surface, "momentum caught by a new finger");
+    let from = trace_seq(tab);
+    fling(tab, surface, 0, Some(300), false);
+    let caught = eval(tab, "window.__s1089.caught").as_i64().unwrap_or(-1);
+    let rows = fling_rows_since(tab, from);
+    assert!(
+        caught > 100 && !is_following(tab, surface) && (gap_of(tab, surface) - caught).abs() <= 2,
+        "{surface:?}: momentum caught by a new finger stops where it was caught, not following \
+         (caught {caught}px above the end, now {}px; following {}; rows [user, verdict, reach, lag, \
+         glide] {rows:?}): {}",
+        gap_of(tab, surface),
+        is_following(tab, surface),
+        scroll_trace(tab, 12)
+    );
+    let pushed = eval(tab, "window.__s1089.push()");
+    assert_eq!(pushed.as_str(), Some("ok"), "{surface:?}: the push");
+    settle();
+    std::thread::sleep(Duration::from_millis(600));
+    settle();
+    assert!(
+        is_following(tab, surface),
+        "{surface:?}: that finger pushing on to the end takes the pin, as it always did (now {}px \
+         above the end): {}",
+        gap_of(tab, surface),
+        scroll_trace(tab, 12)
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_fling_that_stops_short_of_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-short-classic", 20);
+    let page = open_phone(Surface::Classic, &fx, 0, "trace=viewport");
+    scenario_a_fling_that_stops_short_of_the_end_does_not_follow(&page.tab, Surface::Classic, &fx);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_fling_that_stops_short_of_the_end_does_not_follow() {
+    let _serial = serial();
+    let fx = fixture("scenario-fling-short-app", 20);
+    let page = open_phone(Surface::AppShell, &fx, 9514, "trace=viewport");
+    scenario_a_fling_that_stops_short_of_the_end_does_not_follow(&page.tab, Surface::AppShell, &fx);
+}
+
 // ── scenario: a search hit at the end of a live session stays where it landed (#s762) ────
 
 /// Forty turns, a hit seven exchanges from the end and the last one in the session's last answer.
@@ -29012,6 +29578,750 @@ fn app_shell_marks_a_bash_call_outside_the_sandbox() {
     let fx = sandbox_fixture("scenario-sandbox-app");
     let page = open(Surface::AppShell, &fx, 3101);
     scenario_a_bash_call_outside_the_sandbox_is_marked(&page.tab, Surface::AppShell);
+}
+
+// ── scenario: a call that waited a second or more before it ran says so (#s1107)
+
+/// Hong's choice on #s1102: a call's time runs from its call record to its result, so a call that
+/// waited (on a permission prompt, behind an earlier call) read longer than it ran and nothing
+/// said why. Claude Code 2.1.349 writes a `call-started` record when the call really starts; a
+/// call whose one came a second or more after its call record wears a muted note beside its time,
+/// "waited 1.60s" in the chip's own words, and its time is what it was. Under a second, or with no
+/// `call-started`, there is none, and a run's own line carries none. The app shell draws it after
+/// the badge column, beside the sandbox mark when the call wears that too, and at a phone's width,
+/// where the state pill and its time go, the note goes with them.
+fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    settle();
+    // A note is shown when any of its words' pixels fall inside its box's clip; a shown note must
+    // be whole (`WAIT_NOTE`, #s1107's review).
+    let read = "(function(){ \
+           var notes = [...document.querySelectorAll('.chip.wait, .renderer-change > .wait')]; \
+           var shown = notes.filter(function(m){ return (".to_owned()
+        + WAIT_NOTE
+        + ")(m).visible; }); \
+           var rows = shown.map(function(m){ \
+             var box = m.closest('.fold, .renderer'); \
+             var head = box && (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || box); \
+             var t = head ? (head.querySelector('.tool-target, .renderer-target') || {}).textContent || '' : ''; \
+             var st = head && head.querySelector(':scope > .renderer-state'); \
+             var time = st ? st.textContent.trim() : [...head.querySelectorAll('.chip')] \
+               .filter(function(c){ return !c.classList.contains('wait') && !c.classList.contains('sandbox'); }) \
+               .map(function(c){ return c.textContent.trim(); }).join(' · '); \
+             var sb = head.querySelector('.chip.sandbox, .renderer-change > .sandbox'); \
+             var mr = m.getBoundingClientRect(), hr = head.getBoundingClientRect(); \
+             var cs = getComputedStyle(m); \
+             return { note: m.textContent.trim(), target: t.trim(), time: time, \
+                      sandbox: !!(sb && sb.getBoundingClientRect().width > 0), \
+                      clipped: !("
+        + WAIT_NOTE
+        + ")(m).whole, \
+                      inside: mr.left >= hr.left - 1 && mr.right <= hr.right + 1, \
+                      bg: cs.backgroundColor, weight: Number(cs.fontWeight) }; \
+           }); \
+           return JSON.stringify({ all: notes.length, shown: shown.length, rows: rows, w: innerWidth }); \
+         })()";
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = serde_json::from_str(eval(tab, &read).as_str().unwrap_or("null"))
+                .unwrap_or(serde_json::Value::Null);
+            if done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let closed = poll("the run closed, no note shown", &|v| v["shown"] == 0);
+    assert_eq!(
+        closed["shown"], 0,
+        "{surface:?}: a run's line wears no note: {closed}"
+    );
+    // Open the run: the four calls' heads.
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(
+        opened,
+        serde_json::json!(true),
+        "{surface:?}: the run of four commands"
+    );
+    let check = |v: &serde_json::Value, at: &str| {
+        let rows = v["rows"].as_array().cloned().unwrap_or_default();
+        let row = |flag: &str| {
+            rows.iter()
+                .find(|r| r["target"].as_str().is_some_and(|t| t.contains(flag)))
+        };
+        let north = row("--north").unwrap_or_else(|| panic!("{surface:?} {at}: north's note: {v}"));
+        assert_eq!(north["note"], "waited 1.60s", "{surface:?} {at}: {v}");
+        assert!(
+            north["time"].as_str().is_some_and(|t| t.contains("3.25s")),
+            "{surface:?} {at}: north's time as it was: {v}"
+        );
+        assert_eq!(
+            north["sandbox"], true,
+            "{surface:?} {at}: beside the sandbox mark: {v}"
+        );
+        let south = row("--south").unwrap_or_else(|| panic!("{surface:?} {at}: south's note: {v}"));
+        assert_eq!(
+            south["note"], "waited 1s",
+            "{surface:?} {at}: exactly a second: {v}"
+        );
+        assert!(
+            south["time"].as_str().is_some_and(|t| t.contains("1.50s")),
+            "{surface:?} {at}: south's time as it was: {v}"
+        );
+        assert!(
+            row("--east").is_none(),
+            "{surface:?} {at}: 0.9 s, no note: {v}"
+        );
+        assert!(
+            row("--west").is_none(),
+            "{surface:?} {at}: no call-started, no note: {v}"
+        );
+        for r in &rows {
+            assert!(
+                r["inside"] == true && r["clipped"] == false,
+                "{surface:?} {at}: each note whole, inside its head: {v}"
+            );
+            assert!(
+                r["bg"] == "rgba(0, 0, 0, 0)" && r["weight"].as_f64().is_some_and(|w| w < 600.0),
+                "{surface:?} {at}: muted, no badge of its own: {v}"
+            );
+        }
+    };
+    let open = poll("two notes shown once the run is open", &|v| v["shown"] == 2);
+    check(&open, "open");
+    // At a phone's width (620px or less) the note goes with the state pill and its time, which it
+    // qualifies (the coordinator's ruling after the iPhone walk).
+    if surface == Surface::AppShell {
+        harness::phone(tab, 390, 844);
+        harness::until(
+            tab,
+            &format!(
+                "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                harness::VIEW_CAUGHT_UP
+            ),
+            "the view to read its phone's box",
+            Duration::from_secs(10),
+            "document.getElementById('sessionView').className",
+        );
+        let phone = poll("no note at a phone's width, where no time shows", &|v| {
+            v["w"] == 390 && v["all"].as_u64().is_some_and(|n| n >= 2) && v["shown"] == 0
+        });
+        assert_eq!(phone["shown"], 0, "{surface:?} at 390px: {phone}");
+    }
+}
+
+/// How a wait note `m` is drawn (a JS function of it, #s1107's review): `visible` when any pixel
+/// of its words falls inside its box, which clips them; `whole` when all of them do, inside its
+/// head too. A note may be hidden or whole, never visible and cut.
+const WAIT_NOTE: &str = "function(m){ \
+       var head = m.closest('.fold-h, .renderer-head'); \
+       var r = document.createRange(); r.selectNodeContents(m); \
+       var tr = r.getBoundingClientRect(), mr = m.getBoundingClientRect(); \
+       var hr = head ? head.getBoundingClientRect() : mr; \
+       var w = Math.min(tr.right, mr.right) - Math.max(tr.left, mr.left); \
+       var h = Math.min(tr.bottom, mr.bottom) - Math.max(tr.top, mr.top); \
+       var visible = getComputedStyle(m).display !== 'none' && tr.width > 0 && w > 0.5 && h > 0.5; \
+       var whole = tr.width > 0 && tr.left >= mr.left - 0.5 && tr.right <= mr.right + 0.5 \
+         && tr.top >= mr.top - 0.5 && tr.bottom <= mr.bottom + 0.5 \
+         && tr.left >= hr.left - 0.5 && tr.right <= hr.right + 0.5; \
+       return { visible: visible, whole: whole }; }";
+
+// ── scenario: a wait note gives way before the command (#s1107, the iPhone walk)
+
+/// The iPhone walk of #s1107: a Bash call outside the sandbox that waited wore the sandbox mark and
+/// the note, and upright its command got 0px ("Bash · outside the sandbox · waited 1.20s"), 70.6px
+/// without the note; sideways 28.5px against 110.3px. A call outside the sandbox usually asks, so it
+/// usually waits. The coordinator's ruling: at 620px or less the app shell's note goes with the
+/// state pill; wider, the note gives way whole before the command. Here a run of three pairs of
+/// twins, each pair the same call and the same time, one of the two waited 1.2 s: a Bash call
+/// outside the sandbox, one whose output reported a failure its exit code hid, and an Edit with its
+/// counts. At every width the waiting call's command is exactly as wide as its twin's, its note is
+/// whole or hidden, never cut (#s1107's review: a note that did not fit was drawn cut at its box's
+/// edge), and shows only beside a whole command; on a desktop, where all fit, every note shows. The
+/// heads are measured at the widths the review found notes cut at, then on a phone either way up.
+fn scenario_a_wait_note_gives_way_to_the_command(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    harness::resize(tab, 1600.0, 900.0);
+    settle();
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(
+        opened,
+        serde_json::json!(true),
+        "{surface:?}: the run of twins"
+    );
+    // `width` (px) set on each twin's head first, and `full` its command shown whole (#129), when
+    // given; `null` reads the heads as the page lays them out.
+    let read = |width: Option<u32>, full: bool| -> serde_json::Value {
+        let js = format!(
+            "(function(){{ \
+               var note = {WAIT_NOTE}; \
+               var pairs = {{}}; \
+               {PAIRS:?}.forEach(function(needle){{ \
+                 var heads = [...document.querySelectorAll('.fold-h, .renderer-head')].filter(function(h){{ \
+                   var t = h.querySelector('.tool-target, .tool-path, .renderer-target'); \
+                   return t && t.textContent.indexOf(needle) >= 0; }}); \
+                 heads.forEach(function(h){{ \
+                   h.style.width = {w}; \
+                   var r = h.closest('.renderer'); \
+                   if (r) {{ if ({full}) r.setAttribute('data-target', 'full'); else r.removeAttribute('data-target'); }} \
+                 }}); \
+                 pairs[needle] = heads.map(function(h){{ \
+                   var t = h.querySelector('.tool-target, .tool-path, .renderer-target'); \
+                   var m = h.querySelector('.chip.wait, .renderer-change > .wait'); \
+                   var n = m ? note(m) : {{ visible: false, whole: false }}; \
+                   return {{ head: Math.round(h.getBoundingClientRect().width), \
+                            target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                            whole: t.scrollWidth <= t.clientWidth + 1, \
+                            note: m ? m.textContent.trim() : '', visible: n.visible, noteWhole: n.whole, \
+                            sandbox: !!h.querySelector('.chip.sandbox, .renderer-change > .sandbox') }}; }}); \
+               }}); \
+               return JSON.stringify({{ w: innerWidth, pairs: pairs }}); \
+             }})()",
+            w = width.map_or("''".to_string(), |w| format!("'{w}px'")),
+        );
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let check = |v: &serde_json::Value, at: &str| {
+        for needle in PAIRS {
+            let pair = &v["pairs"][needle];
+            let (waited, twin) = (&pair[0], &pair[1]);
+            assert_eq!(
+                waited["note"], "waited 1.20s",
+                "{surface:?} {at} {needle}: the first call waited: {v}"
+            );
+            assert_eq!(
+                twin["note"], "",
+                "{surface:?} {at} {needle}: its twin did not: {v}"
+            );
+            if needle == SQUEEZED {
+                assert!(
+                    waited["sandbox"] == true && twin["sandbox"] == true,
+                    "{surface:?} {at}: both outside the sandbox: {v}"
+                );
+            }
+            let (a, b) = (
+                waited["target"].as_f64().unwrap_or(-1.0),
+                twin["target"].as_f64().unwrap_or(-2.0),
+            );
+            assert!(
+                (a - b).abs() <= 0.5,
+                "{surface:?} {at} {needle}: the waiting call's command keeps the room its twin's has ({a} against {b}): {v}"
+            );
+            if waited["visible"] == true {
+                assert_eq!(
+                    waited["noteWhole"], true,
+                    "{surface:?} {at} {needle}: a note shows whole or not at all: {v}"
+                );
+                assert_eq!(
+                    waited["whole"], true,
+                    "{surface:?} {at} {needle}: a note shows only beside a whole command: {v}"
+                );
+            }
+            if twin["whole"] == false {
+                assert_eq!(
+                    waited["visible"], false,
+                    "{surface:?} {at} {needle}: the note gives way to a clipped command: {v}"
+                );
+            }
+        }
+    };
+    let arrived = |v: &serde_json::Value| {
+        PAIRS
+            .iter()
+            .all(|n| v["pairs"][n].as_array().is_some_and(|h| h.len() == 2))
+    };
+    let poll = |what: &str, width: u64| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = read(None, false);
+            // The classic page, which sets no viewport of its own, lays a phone out wider than its
+            // screen (466px at 390), so there it need only be near its screen's.
+            let at = last["w"].as_u64().unwrap_or(0);
+            let here = if surface == Surface::Classic && width < 1600 {
+                at >= width && at < width + 200
+            } else {
+                at == width
+            };
+            if here && arrived(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let desk = poll("the twins at a desktop's width", 1600);
+    check(&desk, "at 1600px");
+    for needle in PAIRS {
+        assert_eq!(
+            desk["pairs"][needle][1]["whole"], true,
+            "{surface:?} {needle}: the twin's command whole on a desktop (the case's premise): {desk}"
+        );
+        assert_eq!(
+            desk["pairs"][needle][0]["visible"], true,
+            "{surface:?} {needle}: on a desktop the note shows: {desk}"
+        );
+    }
+    // Narrower heads in a desktop's window (a pane open beside the session, the classic page in a
+    // narrow window): where the review found notes cut, and a command cut but not to nothing.
+    for width in [340u32, 420, 447, 520, 540, 560, 640] {
+        let v = read(Some(width), false);
+        assert!(arrived(&v), "{surface:?}: the twins at head {width}: {v}");
+        check(&v, &format!("at head {width}"));
+    }
+    // The app shell's command shown whole, with the badges on a line of their own under it.
+    if surface == Surface::AppShell {
+        for width in [309u32, 447] {
+            let v = read(Some(width), true);
+            check(&v, &format!("shown whole at head {width}"));
+        }
+    }
+    read(None, false);
+    // A phone held sideways (#s702's 874x402), then upright.
+    for (w, h, angle) in [(874u32, 402u32, Some(90)), (390, 844, None)] {
+        harness::phone_turned(tab, w, h, angle);
+        if surface == Surface::AppShell {
+            harness::until(
+                tab,
+                &format!(
+                    "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                    harness::VIEW_CAUGHT_UP
+                ),
+                "the view to read its phone's box",
+                Duration::from_secs(10),
+                "document.getElementById('sessionView').className",
+            );
+        }
+        settle();
+        let v = poll("the twins at a phone's width", u64::from(w));
+        check(&v, &format!("at {w}x{h}"));
+        // The app shell's sideways head (447px in the walk) and every upright one clip the command
+        // even without a note; the classic page's sideways head holds it whole.
+        if w == 390 || surface == Surface::AppShell {
+            assert_eq!(
+                v["pairs"][SQUEEZED][1]["whole"], false,
+                "{surface:?} at {w}px: the twin's command clipped (the case's premise): {v}"
+            );
+        }
+        if w == 390 && surface == Surface::AppShell {
+            for needle in PAIRS {
+                assert_eq!(
+                    v["pairs"][needle][0]["visible"], false,
+                    "{surface:?} at 390px {needle}: no note where no time shows: {v}"
+                );
+            }
+        }
+    }
+}
+
+/// The long command [`squeeze_fixture`]'s Bash twins outside the sandbox run: whole on a desktop
+/// beside the note, clipped on a phone either way up.
+const SQUEEZED: &str = "count-terns --colony skua-point";
+/// The command its twins whose output reported a failure the exit code hid run.
+const HIDDEN: &str = "count-eggs --colony skua-point | tail -3";
+/// The file its Edit twins change, +2 −1.
+const EDITED: &str = "skua-point.md";
+/// Each pair's needle, found in its heads' targets.
+const PAIRS: [&str; 3] = [SQUEEZED, HIDDEN, EDITED];
+
+/// Twelve turns in a session run with the Bash sandbox on, then a turn of three pairs of twins
+/// (#s1107), each pair the same call and both 3 s long, the first of the two with a `call-started`
+/// 1.2 s after its call record and before it in the file, the second with none: a Bash call outside
+/// the sandbox, a Bash call whose output reported a failure the exit code hid (`hiddenRunFailure`,
+/// #s827), and an Edit (+2 −1).
+fn squeeze_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let mut transcript = line(serde_json::json!({
+        "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.352",
+        "attachment": {"type": "sandbox_instructions",
+                       "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+    }));
+    transcript += &long_session(12, Shape::default());
+    transcript += &user_at("Count the colony twice.", &at(90_000));
+    let edit_path = format!("/r/colony/{EDITED}");
+    let mut ms = 88_000u64;
+    for (kind, waited) in [
+        ("sandbox", true),
+        ("sandbox", false),
+        ("hidden", true),
+        ("hidden", false),
+        ("edit", true),
+        ("edit", false),
+    ] {
+        let id = format!("toolu_sq_{kind}_{}", if waited { "waited" } else { "twin" });
+        let (name, input, result, text) = match kind {
+            "sandbox" => (
+                "Bash",
+                serde_json::json!({"command": SQUEEZED, "dangerouslyDisableSandbox": true}),
+                serde_json::json!({"stdout": "42", "stderr": "", "interrupted": false}),
+                "42",
+            ),
+            "hidden" => (
+                "Bash",
+                serde_json::json!({"command": HIDDEN}),
+                serde_json::json!({"stdout": "error: 3 eggs missing", "stderr": "", "interrupted": false,
+                                   "isImage": false, "noOutputExpected": false, "hiddenRunFailure": "other"}),
+                "error: 3 eggs missing",
+            ),
+            _ => (
+                "Edit",
+                serde_json::json!({"file_path": edit_path, "old_string": "terns: 40", "new_string": "terns: 42\nskuas: 7"}),
+                serde_json::json!({"filePath": edit_path, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
+                                   "lines": ["-terns: 40", "+terns: 42", "+skuas: 7"]}]}),
+                "The file has been updated.",
+            ),
+        };
+        if waited {
+            transcript += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms - 1_200), "toolUseId": id,
+                "name": name, "input": input, "promptUuid": "u-sq", "lastRowUuid": "u-sq"
+            }));
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(ms), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}
+        }));
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(ms - 3_000), "version": "2.1.352",
+            "sandboxed": kind != "sandbox",
+            "toolUseResult": result,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}
+        }));
+        ms -= 6_000;
+    }
+    transcript += &assistant_at("Forty-two both times.", &at(40_000));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_gives_a_command_room_before_a_wait_note() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-squeeze-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_gives_a_command_room_before_a_wait_note() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-squeeze-app");
+    let page = open(Surface::AppShell, &fx, 9521);
+    scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::AppShell);
+}
+
+// ── scenario: the classic page's sandbox-marked head keeps its command room on a phone (#s1108)
+
+/// The least the classic page gives a sandbox-marked Bash call's command on an upright phone: the
+/// app shell's 70.6px for the same call at 390px (#s1107's iPhone walk), to the pixel below.
+const PHONE_COMMAND_FLOOR: f64 = 70.0;
+
+/// #s1108: on the classic page at an iPhone's 390px (laid out 466px wide), a Bash call wearing
+/// "outside the sandbox" drew its head with the command 0px wide, with a wait note or without:
+/// the name, the mark, the time and the line count took the whole row. There the chips that do not
+/// fit beside the command take a line of their own under it, so the command keeps at least
+/// [`PHONE_COMMAND_FLOOR`], every chip is drawn whole inside its head, and a note still shows only
+/// beside a whole command. On a desktop, where all fit, each head is one line as it was. Measured on
+/// [`squeeze_fixture`]'s twins outside the sandbox, the one that waited and the one that did not,
+/// and on its twins whose output reported a failure the exit code hid, whose 143px mark squeezed
+/// the command the same way; upright as headless Chrome lays the page out (484px), and with each
+/// head 18px narrower, the 466px an iPhone lays it out at.
+fn scenario_a_sandbox_head_keeps_its_command_on_a_phone(tab: &headless_chrome::Tab) {
+    let surface = Surface::Classic;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    harness::resize(tab, 1600.0, 900.0);
+    settle();
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h')] \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(opened, serde_json::json!(true), "the run of twins");
+    // Each pair's two heads, the one that waited first; `narrow` draws each head 18px narrower than
+    // the page lays it out, and `null` as the page lays it out.
+    let read = |narrow: bool| -> serde_json::Value {
+        let js = format!(
+            "(function(){{ \
+               var note = {WAIT_NOTE}; \
+               var pairs = {{}}; \
+               [{SQUEEZED:?}, {HIDDEN:?}].forEach(function(needle){{ \
+                 var heads = [...document.querySelectorAll('.fold-h')].filter(function(h){{ \
+                   var t = h.querySelector(':scope > .tool-target'); \
+                   return t && t.textContent.indexOf(needle) >= 0; }}); \
+                 heads.forEach(function(h){{ h.style.width = {narrow} ? 'calc(100% - 18px)' : ''; }}); \
+                 pairs[needle] = heads.map(function(h){{ \
+                   var hr = h.getBoundingClientRect(), t = h.querySelector(':scope > .tool-target'); \
+                   var m = h.querySelector(':scope > .chip.wait'); \
+                   var tr = t.getBoundingClientRect(); \
+                   var chips = [...h.querySelectorAll(':scope > .chip:not(.wait)')].map(function(c){{ \
+                     var r = c.getBoundingClientRect(); \
+                     return {{ x: c.textContent.trim(), k: c.className, w: Math.round(r.width * 10) / 10, top: Math.round(r.top - hr.top), \
+                              whole: r.width > 0 && c.scrollWidth <= c.clientWidth + 1 \
+                                && r.left >= hr.left - 0.5 && r.right <= hr.right + 0.5 }}; }}); \
+                   return {{ head: Math.round(hr.width), height: Math.round(hr.height), \
+                            target: Math.round(tr.width * 10) / 10, targetTop: Math.round(tr.top - hr.top), \
+                            whole: t.scrollWidth <= t.clientWidth + 1, chips: chips, \
+                            note: m ? m.textContent.trim() : '', noteShown: m ? note(m).visible : false }}; }}); \
+               }}); \
+               return JSON.stringify({{ w: innerWidth, pairs: pairs }}); \
+             }})()"
+        );
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let arrived = |v: &serde_json::Value| {
+        [SQUEEZED, HIDDEN]
+            .iter()
+            .all(|n| v["pairs"][n].as_array().is_some_and(|h| h.len() == 2))
+    };
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = read(false);
+            if arrived(&last) && done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{what}: {last}");
+    };
+    let heads = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+        [SQUEEZED, HIDDEN]
+            .iter()
+            .flat_map(|n| v["pairs"][n].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let premise = |v: &serde_json::Value, at: &str| {
+        for (needle, mark) in [(SQUEEZED, "chip sandbox"), (HIDDEN, "chip hiddenfail")] {
+            let pair = &v["pairs"][needle];
+            for h in pair.as_array().unwrap() {
+                assert!(
+                    h["chips"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(|c| c["k"] == mark)),
+                    "{at} {needle}: both twins wear {mark:?} (the case's premise): {v}"
+                );
+            }
+            assert_eq!(pair[0]["note"], "waited 1.20s", "{at} {needle}: {v}");
+            assert_eq!(pair[1]["note"], "", "{at} {needle}: {v}");
+        }
+    };
+    // A desktop: every head one line, its command whole, as before.
+    let desk = poll("the twins at a desktop's width", &|v| v["w"] == 1600);
+    premise(&desk, "at 1600px");
+    for h in heads(&desk) {
+        assert_eq!(h["whole"], true, "at 1600px: the command whole: {desk}");
+        let chips = h["chips"].as_array().unwrap();
+        assert!(
+            chips
+                .iter()
+                .all(|c| c["whole"] == true && c["top"] == chips[0]["top"]),
+            "at 1600px: the head one line, every chip whole: {desk}"
+        );
+        assert_eq!(
+            h["noteShown"],
+            h["note"] != "",
+            "at 1600px: the note shows: {desk}"
+        );
+    }
+    let phone = |v: &serde_json::Value, at: &str| {
+        premise(v, at);
+        for head in heads(v) {
+            let target = head["target"].as_f64().unwrap_or(-1.0);
+            assert!(
+                target >= PHONE_COMMAND_FLOOR || head["whole"] == true,
+                "{at}: the command keeps {PHONE_COMMAND_FLOOR}px or is whole ({target}px): {v}"
+            );
+            assert!(
+                head["chips"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|c| c["whole"] == true),
+                "{at}: every chip drawn whole, inside its head: {v}"
+            );
+            if head["noteShown"] == true {
+                assert_eq!(
+                    head["whole"], true,
+                    "{at}: a note shows only beside a whole command: {v}"
+                );
+            }
+        }
+        for needle in [SQUEEZED, HIDDEN] {
+            let (a, b) = (
+                v["pairs"][needle][0]["target"].as_f64().unwrap_or(-1.0),
+                v["pairs"][needle][1]["target"].as_f64().unwrap_or(-2.0),
+            );
+            assert!(
+                (a - b).abs() <= 0.5,
+                "{at} {needle}: the waiting call's command as wide as its twin's ({a} against {b}): {v}"
+            );
+        }
+    };
+    // A phone upright, as laid out and as an iPhone lays it out, then sideways (#s702's 874x402),
+    // where the commands are whole and the note shows, as before.
+    for (w, h, angle) in [(390u32, 844u32, None), (874, 402, Some(90))] {
+        harness::phone_turned(tab, w, h, angle);
+        settle();
+        let v = poll("the twins at a phone's width", &|v| {
+            v["w"]
+                .as_u64()
+                .is_some_and(|at| at >= u64::from(w) && at < u64::from(w) + 200)
+        });
+        let at = format!("at {w}x{h}");
+        phone(&v, &at);
+        if w == 390 {
+            let narrowed = read(true);
+            phone(&narrowed, &format!("{at}, each head 18px narrower"));
+            read(false);
+        } else {
+            for head in heads(&v) {
+                assert_eq!(head["whole"], true, "{at}: the command whole: {v}");
+                assert_eq!(
+                    head["noteShown"],
+                    head["note"] != "",
+                    "{at}: the note shows: {v}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_keeps_a_sandbox_heads_command_on_a_phone() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-sandbox-head-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_sandbox_head_keeps_its_command_on_a_phone(&page.tab);
+}
+
+/// Twelve turns in a session run with the Bash sandbox on (tall enough for the classic page to
+/// scroll), then a turn of four Bash calls (#s1107):
+/// north's `call-started` 1.6 s after its call record and before it in the file (as across the
+/// stores), run outside the sandbox; south's exactly 1 s after it and after it in the file (as a
+/// call answered at a permission prompt writes it, #s1104); east's 0.9 s after; west with none.
+fn wait_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let mut transcript = line(serde_json::json!({
+        "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.352",
+        "attachment": {"type": "sandbox_instructions",
+                       "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+    }));
+    transcript += &long_session(12, Shape::default());
+    transcript += &user_at("Count the terns.", &at(60_000));
+    let started = |id: &str, cmd: &str, ms_ago: u64| {
+        line(serde_json::json!({
+            "type": "call-started", "sessionId": SID, "timestamp": at(ms_ago), "toolUseId": id,
+            "name": "Bash", "input": {"command": cmd}, "promptUuid": "u-wait", "lastRowUuid": "u-wait"
+        }))
+    };
+    // (id, command, the call record, its call-started and whether it comes first, its result)
+    for (id, cmd, called, start, result) in [
+        (
+            "toolu_north",
+            "count-terns --north",
+            58_000u64,
+            Some((56_400u64, true)),
+            54_750u64,
+        ),
+        (
+            "toolu_south",
+            "count-terns --south",
+            52_000,
+            Some((51_000, false)),
+            50_500,
+        ),
+        (
+            "toolu_east",
+            "count-terns --east",
+            49_000,
+            Some((48_100, true)),
+            47_000,
+        ),
+        ("toolu_west", "count-terns --west", 46_000, None, 45_000),
+    ] {
+        let outside = id == "toolu_north";
+        let mut input = serde_json::json!({"command": cmd});
+        if outside {
+            input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+        }
+        if let Some((ms, true)) = start {
+            transcript += &started(id, cmd, ms);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": input}]}
+        }));
+        if let Some((ms, false)) = start {
+            transcript += &started(id, cmd, ms);
+        }
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(result), "version": "2.1.352", "sandboxed": !outside,
+            "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
+        }));
+    }
+    transcript += &assistant_at("Fifty-two terns.", &at(40_000));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_notes_a_call_that_waited() {
+    let _serial = serial();
+    let fx = wait_fixture("scenario-wait-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_call_that_waited_says_so(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_notes_a_call_that_waited() {
+    let _serial = serial();
+    let fx = wait_fixture("scenario-wait-app");
+    let page = open(Surface::AppShell, &fx, 9520);
+    scenario_a_call_that_waited_says_so(&page.tab, Surface::AppShell);
 }
 
 // ── scenario: a Bash call whose output reports a failure its exit code hid is marked (#s827)

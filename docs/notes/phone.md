@@ -252,7 +252,8 @@ does for a tap — touch, then the compatibility mouse events and a click — on
 Chrome's synthesized tap stops at `touchend` (#366: two cases were red on every CI run for it).
 
 **The classic page on a phone** (`export.js`, `agent-replay --html`; #s957, walked on an iPhone 17 Pro
-upright): its phone layout is this side list and its top bar (below), and nothing else. Under
+upright): its phone layout is this side list, its top bar, its jump to the bottom and its tool heads
+(below), and nothing else. Under
 `PHONE_QUERY` its 240px side list is no column (upright it left the transcript 114px, three
 characters of a diff a line): the transcript
 takes the width, and the list opens from the top bar's ☰ (`#btn-turns`, first in the second row) as
@@ -275,6 +276,21 @@ parent sat wrong. Chrome does the same once the rows outnumber the room (2364px 
 page. On a touch screen a prompt's `{}` is drawn without a hover: shown only under a hovering
 pointer, it made WebKit spend a tap on a prompt beside the open list on the hover, with no click, so
 the list stayed open.
+
+**The classic page's tool heads on a phone** (#s1108): a head keeps its command at least 72px.
+Upright at 390px a Bash call outside the sandbox drew its command 0px wide, with a wait note or
+without: inside a run its head is about 300px, and the name, the line count, the time and "outside
+the sandbox" (134px) took all of it and ran past its end; "reported a failure" (128px) did the
+same. The app shell kept 70.6px there, since it hides the state pill on a phone. Under `PHONE_QUERY`
+a head with a `.tool-target` or `.tool-path` wraps: the command's flex basis is 72px and its grow
+factor dwarfs every other, up to `max-width: max-content`, so the chips that do not fit beside the
+floor take a line of their own under it and the command takes the rest of its row (124px in
+headless Chrome's 484px layout). A head whose command already had 72px lays out as it did, and a
+desktop is untouched. The wait note (#s1107) is ordered after the command and ahead of the chips,
+as wide as its words, so it stays on the command's row and still shows only where that row has room
+once the command is whole, never on the chips' line beside a cut command. Held by
+`classic_page_keeps_a_sandbox_heads_command_on_a_phone` (floor 70px, upright as laid out and 18px
+narrower, sideways whole with the note shown, a desktop one line).
 
 **The classic page's top bar on a phone** (#s963): it keeps its two rows and its 78px, since the
 sticky turn bar and the page's `GOTO_Y`/`STICKY_Y` hang off that height. The search box moves to the

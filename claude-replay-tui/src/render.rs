@@ -6,8 +6,8 @@ use crate::highlight::{self, Hl};
 use crate::model::{AssistantPhase, Attachment, AttachmentKind, Block, Inbox, Notice, Relay};
 use crate::present::{
     display_name, edit_summary, file_edit_summary, not_applied, run_changes, spawn_chip,
-    thinking_summary, tool_execution_failed, tool_execution_summary, turn_summary, write_content,
-    NotApplied, WRITE_PREVIEW,
+    thinking_summary, tool_execution_failed, tool_execution_summary, tool_wait_note, turn_summary,
+    write_content, NotApplied, WRITE_PREVIEW,
 };
 use crate::tui::{markdown, theme};
 use ratatui::style::{Color, Modifier, Style};
@@ -1143,6 +1143,11 @@ fn with_execution(
             theme::dim()
         };
         line.spans.push(Span::styled(summary, patch(style)));
+    }
+    // #s1107: a wait of a second or more before the call ran, dim, right after its time.
+    if let Some(note) = tool_wait_note(execution) {
+        line.spans.push(Span::styled("  ", patch(Style::default())));
+        line.spans.push(Span::styled(note, patch(theme::dim())));
     }
     // #s827: what the command's output reported that its exit code hid, in the failure style.
     if let Some(hidden) = execution.hidden_failure {
@@ -2324,6 +2329,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,
@@ -2589,6 +2595,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
 
         let collapsed = texts(&render_collapsed(&block)).join("\n");
@@ -2612,6 +2619,7 @@ mod tests {
                 outside_sandbox: true,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             };
             let line = with_execution(tool_header("Bash", "curl x", None), Some(&execution), None);
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -2646,6 +2654,7 @@ mod tests {
                 outside_sandbox: outside,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             published: None,
             asked: None,
@@ -2690,6 +2699,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             };
             let line = with_execution(tool_header("Bash", "rg x", None), Some(&execution), None);
             let last = line.spans.last().expect("a summary span").clone();
@@ -2718,6 +2728,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             };
             let line = with_execution(
                 tool_header("Bash", "make deploy", None),

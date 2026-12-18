@@ -368,6 +368,7 @@ mod tests {
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
             }
             b
@@ -401,6 +402,7 @@ mod tests {
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
             }
             b
@@ -445,6 +447,7 @@ mod tests {
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
             }
             b

@@ -1327,7 +1327,16 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // transcripts, never in a sub-agent's: Bash 1,093, Edit 193, Write 126, TaskStop 2, none for
     // Read, Grep, Glob, Agent, SendMessage, ToolSearch or WebSearch. On hong-devserver a headless
     // run wrote it for the 12 Bash calls that ran and not the 4 the permission layer refused: it
-    // is written once the permission gate passes. It lands BEFORE the assistant records of the
+    // is written once the permission gate passes. #s1104 measured it with a person answering
+    // the prompt (2.1.352, interactive, maunakea, 2026-12-17): two Bash Yes, two Bash No (the
+    // menu's No, then Escape), one Write Yes, each the only call of its message. With the prompt
+    // up there was no call-started on disk; it was written at the answer (its timestamp within
+    // about 20 ms of the key, 5 to 11 s after the prompt showed), its result 15 to 145 ms after
+    // it. A No wrote none: a `declined-call` record and an error result instead (`declined-call`
+    // below, #s1106). A Bash call's
+    // assistant record was on disk while the prompt was up, so it preceded the call-started; the
+    // one Write's was written only after the answer, after the call-started, as below. Across the
+    // stores it lands BEFORE the assistant records of the
     // message that makes the call (1,395 of 1,414; the thinking and text before the call in
     // between), its timestamp after that record's (p50 57 ms, max 5.9 s); every one measured had
     // its result later in the file. Nothing drawn: the call is its own card. Its raw readers:
@@ -1339,14 +1348,20 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // The fold took its timestamp as any line's (`LineStart`), so as the line before a thinking
     // record it was the thinking clock's zero, later than the thinking itself: 590 of 1,158
     // thinking records measured lost their duration that way, and 148 more were timed from it in
-    // the same second. It is no line time now (`line_time`, FOLD_VERSION 145).
+    // the same second. It is no line time now (`line_time`, FOLD_VERSION 145). #s1107 (Hong's
+    // choice on #s1102): it gives its call a wait, its timestamp minus the call record's
+    // (`Message::CallStarted`, `record_wait`, FOLD_VERSION 146), which the pages and the TUI note
+    // beside the call's time at a second or more and `--json` carries as `wait_ms`; still nothing
+    // drawn of its own. A call with no result has no time and so no wait.
     // REVISIT: (1) a key beyond these eight, a uuid or parentUuid (it would join the record
     // chain); (2) a call-started for an interactive tool (AskUserQuestion, ExitPlanMode); (3) one
     // that never gets a result (unmeasured: a session killed mid-call and resumed, say): it reads
     // running only until a turn end follows it (the in-flight scan closes it) or it has sat quiet
     // for the stall window with no child (the state reads as the stall rule does), and the scan
     // drops it once 256 KiB of tail pass it by; measure how often that happens if a session is
-    // ever seen stalled on one; (4) one in a sub-agent's transcript.
+    // ever seen stalled on one; (4) one in a sub-agent's transcript; (5) with a person answering
+    // (#s1104), still unmeasured: an Edit or a TaskStop, and a message with two calls, one started
+    // and the next one's prompt up.
     "call-started",
     "continued-in",
     "cost-state",
@@ -1387,6 +1402,37 @@ const RECORD_TYPES_KNOWN: &[&str] = &[
     // the owner, queued with counts, never decided here.
     "data-flow-incomplete",
     "data-flow-records",
+    // #s1106 (client 2.1.352): `{type, sessionId, call}`, exactly these three keys, type first,
+    // no timestamp, uuid, parentUuid, version or cwd: the person answered No to a call's
+    // permission prompt. `call` is `{id, name, fromHost, madeElsewhere, at, input, message,
+    // markers}` in that order: `id` the call's id (the `tool_use` id, the result's
+    // `tool_use_id`), `name` its tool, `input` its input nested whole (parsed-equal to the
+    // `tool_use` block's, 2 of 2), `at` an ISO time between the call record and the result,
+    // `fromHost` and `madeElsewhere` false, `message` a string equal byte for byte to the error
+    // result's text (2 of 2, the same canned text both times), `markers` an empty array. Measured
+    // 2026-12-17 on maunakea over every Claude store (21 transcripts, the account folders
+    // counted once): 2 records, both in the one interactive transcript #s1104 made by answering
+    // two Bash prompts No (the menu's No, then Escape), each right before the call's error result,
+    // with no call-started for its id; 3 calls answered Yes wrote none. None in a sub-agent's or
+    // a headless transcript, but neither was measured: no store here had a decline in one. The
+    // look that decided it: the card already shows a declined call through its error result, and
+    // `message`, the only text the record holds beyond the call's input, is that result's text,
+    // so the record carries nothing we would render. Unread. Its raw readers: `turn_ended` and
+    // `local_role` pass it by (`client_log_line`), and so does the in-flight scan in core's
+    // `liveness.rs`, since its `input` nests the call's input unescaped; the call it names reads
+    // as its own record left it until the error result closes it. With no `timestamp` it is no
+    // line time to the fold (`line_time`) and no activity of its own to the clock,
+    // `first_event_within` or the growth proof (a timestamp its input quotes reads there as it
+    // already does on the call's own record, which nests the same input); `continued_in` and
+    // `head_entry` parse past it (no user record).
+    // REVISIT: (1) a `message` that differs from the result's text, such as words the person
+    // typed with the No: what they said, a RENDER question for the owner, queued with counts and
+    // client version, never decided here; (2) a non-empty `markers`, or `fromHost` or
+    // `madeElsewhere` true (a call made on another host); (3) a tool other than Bash; (4) one
+    // with no error result after it (the call would then read as waiting on its permission);
+    // (5) a key beyond these, a timestamp, uuid or parentUuid (the clock or the record chain would
+    // then read it); (6) one in a sub-agent's or a headless transcript.
+    "declined-call",
     // #s653 (client 2.1.329; 2.1.330 measured): `{type, v: 1, sessionId, sessions: [{type, id,
     // via}]}`, type first, no timestamp, uuid or version: the sessions this session's context
     // derives from. In the store on hong-devserver (2026-11-22, one day): 40 records in 18 main
@@ -5504,17 +5550,19 @@ fn thinking_not_returned(blk: &Value) -> bool {
 
 /// A line of the client's own logs, never the conversation: its API-call log (#s134,
 /// `api-request`, `api-request-blob` or `api-request-shape`), its data-flow ledger (#s652,
-/// `data-flow-records` or `data-flow-incomplete`) and its note that a call started (#s1101,
-/// `call-started`), each with its type first (all of them on every transcript measured). A blob
-/// holds a whole message as sent, its JSON nested unescaped, and a started call the call's input,
-/// so a tool call's input could carry `"type":"user"` and read, by substring, as the conversation
-/// it only copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's
-/// last line. The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the log and the
-/// ledger by, and reads a started call as the call running.
+/// `data-flow-records` or `data-flow-incomplete`), its note that a call started (#s1101,
+/// `call-started`) and its note that the person declined one (#s1106, `declined-call`), each
+/// with its type first (all of them on every transcript measured). A blob holds a whole message
+/// as sent, its JSON nested unescaped, and a started or declined call the call's input, so a tool
+/// call's input could carry `"type":"user"` and read, by substring, as the conversation it only
+/// copies; a ledger entry names a call by its `tool_use_id`, often as a live transcript's last
+/// line. The in-flight scan in `claude-replay-core`'s `liveness.rs` passes the log, the ledger and
+/// a declined call by, and reads a started call as the call running.
 fn client_log_line(raw_line: &str) -> bool {
     raw_line.starts_with("{\"type\":\"api-request")
         || raw_line.starts_with("{\"type\":\"data-flow-")
         || raw_line.starts_with("{\"type\":\"call-started\"")
+        || raw_line.starts_with("{\"type\":\"declined-call\"")
 }
 
 /// Which of a tail window's raw lines were written BESIDE the conversation (#s68, #s70): a slash
@@ -6154,6 +6202,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -6185,6 +6234,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.status.is_none() {
                     e.status = Some(ToolStatus::Failed);
@@ -6228,6 +6278,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                     outside_sandbox: false,
                     hidden_failure: None,
                     stop_timing_unknown: false,
+                    wait: None,
                 });
                 if e.exit_code.is_none() {
                     e.exit_code = exit_code;
@@ -6255,6 +6306,7 @@ fn apply_result(block: &mut Block, txt: &str, tur: &Value, is_error: Option<bool
                             outside_sandbox: false,
                             hidden_failure: None,
                             stop_timing_unknown: false,
+                            wait: None,
                         })
                         .hidden_failure = Some(hidden);
                 }
@@ -6483,7 +6535,8 @@ pub(crate) fn decode_line_known(
 /// thinking clock's zero, later than the thinking, and the thinking lost its duration. It makes
 /// no message of its own, so the previous-line clock is the only use its time had: as a line with
 /// no time, like a request-log blob, the clock runs from the line before it. The call's own time
-/// (`call_duration`) runs from the call's own record to its result and never read this line.
+/// (`call_duration`) runs from the call's own record to its result and never read this line; its
+/// wait (#s1107) reads the record's time as its own message, `Message::CallStarted`.
 fn line_time(v: &Value) -> Option<EpochSeconds> {
     if v.get("type").and_then(Value::as_str) == Some("call-started") {
         return None;
@@ -7302,6 +7355,22 @@ fn decode_record(
         Some("derived-from") => {
             for name in derived_from_unknown(v) {
                 note_unknown_shape(v, UnknownAt::RecordType, Some(&name), &[]);
+            }
+        }
+        // #s1107 (Hong's choice on #s1102): when a call really started, which gives the call its
+        // wait (`ToolExecution::wait`). Its time is no line time (`line_time`), and it draws
+        // nothing of its own.
+        Some("call-started") => {
+            let id = v.get("toolUseId").and_then(Value::as_str);
+            let at = v
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .and_then(epoch_secs);
+            if let (Some(id), Some(at)) = (id.filter(|id| !id.is_empty()), at) {
+                msgs.push(Message::CallStarted {
+                    id: id.to_string(),
+                    at,
+                });
             }
         }
         // #264: a top-level record type no arm matched — Claude Code writing a row it did not
@@ -8360,6 +8429,7 @@ fn time_call(block: &mut Block, duration: ToolDuration) {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
         if e.duration.is_none() {
             e.duration = Some(duration);
@@ -8397,6 +8467,8 @@ pub(crate) fn parse_main<S: AsRef<str>>(
     let mut tool_slot: HashMap<String, BlockIndex> = HashMap::new();
     // #s993 mirror: the time of the line each call was made on, by its id.
     let mut call_ts: HashMap<String, EpochSeconds> = HashMap::new();
+    // #s1107 mirror: when each call really started, by its id, until its result joins.
+    let mut started: HashMap<String, EpochSeconds> = HashMap::new();
     // The session's cwd (from the transcript) — tool targets are shown relative to
     // it. CC records it on every event, so it's set from the first line, before any
     // tool_use; fall back to "" (absolute paths) if a tool_use somehow precedes it.
@@ -8640,6 +8712,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                             outside_sandbox: false,
                                             hidden_failure: None,
                                             stop_timing_unknown: false,
+                                            wait: None,
                                         });
                                     }
                                 }
@@ -8647,6 +8720,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 if let Some(d) = call_duration(call_ts.get(tid).copied(), ev_ts) {
                                     time_call(&mut out[idx], d);
                                 }
+                                // #s1107 mirror: and its wait.
+                                record_wait(
+                                    &mut out[idx],
+                                    call_ts.get(tid).copied(),
+                                    started.remove(tid),
+                                );
                             }
                         }
                         Some("tool_use") => {
@@ -9072,6 +9151,12 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     {
                                         time_call(&mut out[idx], d);
                                     }
+                                    // #s1107 mirror: and its wait.
+                                    record_wait(
+                                        &mut out[idx],
+                                        call_ts.get(tid).copied(),
+                                        started.remove(tid),
+                                    );
                                     // #s594 mirror: a call refused before it ran.
                                     if let Some(words) =
                                         declined_before_run(&v, &txt, tool_results(arr))
@@ -9102,6 +9187,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                                     outside_sandbox: false,
                                                     hidden_failure: None,
                                                     stop_timing_unknown: false,
+                                                    wait: None,
                                                 })
                                                 .outside_sandbox = true;
                                         }
@@ -9348,6 +9434,17 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                         });
                     }
                     out.push(Block::Attachment(att));
+                }
+            }
+            // #s1107 mirror: when a call really started; the first for an id is kept.
+            Some("call-started") => {
+                let id = v.get("toolUseId").and_then(Value::as_str);
+                let at = v
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .and_then(epoch_secs);
+                if let (Some(id), Some(at)) = (id.filter(|id| !id.is_empty()), at) {
+                    started.entry(id.to_string()).or_insert(at);
                 }
             }
             _ => {}
@@ -10954,6 +11051,7 @@ mod tests {
                 outside_sandbox: false,
                 hidden_failure: None,
                 stop_timing_unknown: false,
+                wait: None,
             }),
             "the recorded failure is a structural fact"
         );
@@ -11174,6 +11272,7 @@ mod tests {
             outside_sandbox: false,
             hidden_failure: None,
             stop_timing_unknown: false,
+            wait: None,
         });
         let cases = [
             ("SendMessage", &sent, true, None, "a delivered send"),
@@ -16316,10 +16415,18 @@ mod tests {
             started.starts_with("{\"type\":\"call-started\"") && at.is_sorted(),
             "type first, the rest in the order measured"
         );
-        let blocks = parse(&[prompt, started, call, result, answer].join("\n"));
+        // #s1107: it gives its call a wait (57 ms here) and draws nothing of its own.
+        let mut blocks =
+            serde_json::to_value(parse(&[prompt, started, call, result, answer].join("\n")))
+                .unwrap();
         assert_eq!(
-            format!("{blocks:?}"),
-            format!("{:?}", parse(&[prompt, call, result, answer].join("\n"))),
+            strip_waits(&mut blocks),
+            vec![serde_json::json!({"secs": 0, "nanos": 57_000_000})],
+            "the call's wait"
+        );
+        assert_eq!(
+            blocks,
+            serde_json::to_value(parse(&[prompt, call, result, answer].join("\n"))).unwrap(),
             "the record draws nothing"
         );
         let _ = parse(future);
@@ -16332,6 +16439,97 @@ mod tests {
             seen,
             vec!["a-record-type-nobody-has-met-s1101".to_string()],
             "call-started is known; a type nobody has met is still reported"
+        );
+    }
+
+    /// #s1106: client 2.1.352's `declined-call`, written when the person answers No to a
+    /// permission prompt (the menu's No, or Escape), right before the call's error result, in the
+    /// shape #s1104 measured: `{type, sessionId, call}`, type first, no timestamp or uuid, `call`
+    /// holding `{id, name, fromHost, madeElsewhere, at, input, message, markers}` in that order,
+    /// `input` the call's input nested whole and `message` the error result's own text. It is
+    /// known, and the transcript folds to the same blocks with it as without (the card shows the
+    /// declined call through its error result), while a record type nobody has met beside it is
+    /// still reported. The ids and texts are made up.
+    #[test]
+    fn a_declined_call_record_is_known() {
+        unknown_watch_keys(true);
+        let prompt = r#"{"type":"user","version":"2.1.352","sessionId":"s-s1106","uuid":"u1","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"clear the build"}}"#;
+        let call = r#"{"type":"assistant","version":"2.1.352","sessionId":"s-s1106","uuid":"a1","parentUuid":"u1","timestamp":"2026-12-17T01:00:02.000Z","requestId":"r1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_s1106","name":"Bash","input":{"command":"rm -r build","description":"Remove the build"}}],"stop_reason":"tool_use"}}"#;
+        let declined = r#"{"type":"declined-call","sessionId":"s-s1106","call":{"id":"toolu_s1106","name":"Bash","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"command":"rm -r build","description":"Remove the build"},"message":"The person declined this call.","markers":[]}}"#;
+        let result = r#"{"type":"user","version":"2.1.352","sessionId":"s-s1106","uuid":"u2","parentUuid":"a1","timestamp":"2026-12-17T01:00:07.010Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1106","content":"The person declined this call.","is_error":true}]}}"#;
+        let future = r#"{"type":"a-record-type-nobody-has-met-s1106","sessionId":"s-s1106"}"#;
+        let shape: Value = serde_json::from_str(declined).unwrap();
+        assert_eq!(
+            shape.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["call", "sessionId", "type"],
+            "the three keys measured"
+        );
+        let keys = [
+            "id",
+            "name",
+            "fromHost",
+            "madeElsewhere",
+            "at",
+            "input",
+            "message",
+            "markers",
+        ];
+        let mut measured: Vec<&str> = keys.to_vec();
+        measured.sort_unstable();
+        assert_eq!(
+            shape["call"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            measured,
+            "the eight call keys measured"
+        );
+        let at: Vec<usize> = keys
+            .iter()
+            .map(|k| declined.find(&format!("\"{k}\":")).unwrap())
+            .collect();
+        assert!(
+            declined.starts_with("{\"type\":\"declined-call\",\"sessionId\":\"")
+                && at.is_sorted()
+                && !declined.contains("\"timestamp\""),
+            "type first, the call's keys in the order measured, no timestamp"
+        );
+        let blocks = parse(&[prompt, call, declined, result].join("\n"));
+        assert_eq!(
+            format!("{blocks:?}"),
+            format!("{:?}", parse(&[prompt, call, result].join("\n"))),
+            "the record draws nothing"
+        );
+        let _ = parse(future);
+        let seen: Vec<String> = unknown_shapes()
+            .into_iter()
+            .filter(|s| s.example.as_deref() == Some("s-s1106"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            seen,
+            vec!["a-record-type-nobody-has-met-s1106".to_string()],
+            "declined-call is known; a type nobody has met is still reported"
+        );
+    }
+
+    /// #s1106: a `declined-call` is never the conversation to the monitor's raw-line reads. Its
+    /// `call.input` nests the declined call's input unescaped, so a tool whose input quotes a
+    /// record (an MCP tool's may; the two measured were Bash, whose input is strings) read, by
+    /// substring, as an answer that ended the turn and as a word between a command and its
+    /// output. Without `client_log_line` passing it by, both answers below are wrong.
+    #[test]
+    fn turn_ended_reads_no_declined_call_as_the_conversation() {
+        let declined = r#"{"type":"declined-call","sessionId":"s","call":{"id":"toolu_d1106","name":"mcp__notes__post","fromHost":false,"madeElsewhere":false,"at":"2026-12-17T01:00:07.000Z","input":{"quoted":{"type":"assistant","message":{"stop_reason":"end_turn"},"to":{"type":"user","id":"u"}}},"message":"The person declined this call.","markers":[]}}"#;
+        assert!(client_log_line(declined), "{declined}");
+        assert_eq!(turn_ended(declined), None, "{declined}");
+        let command = r#"{"type":"user","sessionId":"s","uuid":"c1","message":{"role":"user","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>"}}"#;
+        let output = r#"{"type":"user","sessionId":"s","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Compacted</local-command-stdout>"}}"#;
+        assert_eq!(
+            turn_aside(&[command, declined, output]),
+            vec![true, false, true],
+            "the client's own command is still answered by its output across a declined call"
         );
     }
 
@@ -16376,17 +16574,144 @@ mod tests {
                 "{label}: the call's time, 01:00:05 to 01:00:08, as before"
             );
         }
-        assert_eq!(
-            format!("{:?}", parse(&with)),
-            format!("{:?}", parse(&without)),
-            "the fold: the same blocks as without the line"
-        );
-        assert_eq!(
-            format!("{:?}", parse_main(with.lines(), &mut Vec::new())),
-            format!("{:?}", parse_main(without.lines(), &mut t_without)),
-            "the reference: the same blocks as without the line"
-        );
+        // #s1107: the line gives its call a wait, 57 ms from the call's record; apart from that
+        // the blocks are the same as without the line.
+        for (with, without, label) in [
+            (parse(&with), parse(&without), "the fold"),
+            (
+                parse_main(with.lines(), &mut Vec::new()),
+                parse_main(without.lines(), &mut t_without),
+                "the reference",
+            ),
+        ] {
+            let mut with = serde_json::to_value(&with).unwrap();
+            let waits = strip_waits(&mut with);
+            assert_eq!(
+                waits,
+                vec![serde_json::json!({"secs": 0, "nanos": 57_000_000})],
+                "{label}: the call's wait, 01:00:05.000 to 01:00:05.057"
+            );
+            assert_eq!(
+                with,
+                serde_json::to_value(&without).unwrap(),
+                "{label}: the same blocks as without the line, but for the wait"
+            );
+        }
         assert_eq!(t_with, t_without, "and the same turn times");
+    }
+
+    /// The `wait` of every call execution in `v` (blocks as JSON), in order, each taken out.
+    fn strip_waits(v: &mut Value) -> Vec<Value> {
+        let mut out = Vec::new();
+        match v {
+            Value::Object(o) => {
+                if o.contains_key("outside_sandbox") || o.contains_key("exit_code") {
+                    if let Some(w) = o.remove("wait") {
+                        out.push(w);
+                    }
+                }
+                for x in o.values_mut() {
+                    out.extend(strip_waits(x));
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    out.extend(strip_waits(x));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// #s1107 (Hong's choice on #s1102): a call's wait is its `call-started` record's timestamp
+    /// minus its call record's, whichever comes first in the file: before it, as across the
+    /// stores, or after it, as a Bash call answered at a permission prompt writes it (#s1104).
+    /// A call with no `call-started` has none. The call's own time, from its record to its
+    /// result, is what it was. The fold and the golden reference agree, line by line too.
+    #[test]
+    fn a_call_started_gives_its_call_a_wait() {
+        let jsonl = [
+            r#"{"type":"user","cwd":"/w","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count the terns"}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.600Z","toolUseId":"b1","name":"Bash","input":{"command":"count-terns --north"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:05.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"count-terns --north"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:08.250Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"42"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:09.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"count-terns --south"}}]}}"#,
+            r#"{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:10.600Z","toolUseId":"b2","name":"Bash","input":{"command":"count-terns --south"},"promptUuid":"u1","lastRowUuid":"u1"}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:11.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"7"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:12.000Z","message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"count-terns --west"}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-17T01:00:13.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"3"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-17T01:00:14.000Z","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"Fifty-two."}]}}"#,
+        ];
+        let joined = jsonl.join("\n");
+        fn calls(blocks: &[Block], out: &mut Vec<(String, Value)>) {
+            for b in blocks {
+                match b {
+                    Block::ToolUse {
+                        target, execution, ..
+                    } => out.push((
+                        target.clone(),
+                        serde_json::to_value(execution).unwrap_or(Value::Null),
+                    )),
+                    Block::Thinking { tools, .. } => calls(tools, out),
+                    _ => {}
+                }
+            }
+        }
+        let expect = [
+            ("--north", Some((1, 600_000_000)), (3, 250_000_000)),
+            ("--south", Some((1, 600_000_000)), (2, 0)),
+            ("--west", None, (1, 500_000_000)),
+        ];
+        for (blocks, label) in [
+            (parse(&joined), "the fold"),
+            (parse_main(joined.lines(), &mut Vec::new()), "the reference"),
+        ] {
+            let mut found = Vec::new();
+            calls(&blocks, &mut found);
+            assert_eq!(found.len(), 3, "{label}: three calls: {blocks:?}");
+            for (flag, wait, (secs, nanos)) in expect {
+                let (_, e) = found
+                    .iter()
+                    .find(|(t, _)| t.contains(flag))
+                    .unwrap_or_else(|| panic!("{label}: the {flag} call: {found:?}"));
+                assert_eq!(
+                    e["duration"],
+                    serde_json::json!({"secs": secs, "nanos": nanos}),
+                    "{label}: the {flag} call's time, from its record to its result: {e}"
+                );
+                match wait {
+                    Some((s, n)) => assert_eq!(
+                        e["wait"],
+                        serde_json::json!({"secs": s, "nanos": n}),
+                        "{label}: the {flag} call waited 1.6 s: {e}"
+                    ),
+                    None => assert!(
+                        e.get("wait").is_none(),
+                        "{label}: the {flag} call, with no call-started, has no wait: {e}"
+                    ),
+                }
+            }
+        }
+        // Fed a line at a time, the fold reaches the same blocks at every line as a whole fold.
+        let mut cwd = String::new();
+        let mut r = Replayer::new(&CLAUDE_SHAPING);
+        for i in 0..jsonl.len() {
+            let mut delta = Vec::new();
+            decode_line(jsonl[i], &mut cwd, &mut delta);
+            r.apply(&delta);
+            let (inc, _) = r.snapshot();
+            let whole = replay(
+                &tokenize(jsonl[..=i].iter().copied()),
+                &mut Vec::new(),
+                &CLAUDE_SHAPING,
+            );
+            assert_eq!(
+                format!("{whole:?}"),
+                format!("{inc:?}"),
+                "blocks differ after line {i}"
+            );
+        }
     }
 
     /// #s1101: a `call-started` line says nothing about the turn, and is often a live
@@ -24025,6 +24350,20 @@ mod tests {
 {"type":"user","timestamp":"2026-12-01T01:00:03.000Z","message":{"role":"user","content":"<local-command-stderr>Error: Error during compaction: Login expired</local-command-stderr>"}}
 {"type":"assistant","timestamp":"2026-12-01T01:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}
 {"type":"system","subtype":"local_command","isMeta":false,"level":"info","timestamp":"2026-12-01T01:00:05.000Z","content":"<local-command-stderr>Error: nothing to compact</local-command-stderr>"}
+"##,
+            // #s1107: a call's wait from its call-started, before its call record and after it,
+            // a call-started with no call, and a call with none.
+            r##"
+{"type":"user","timestamp":"2026-12-17T01:00:00.000Z","message":{"role":"user","content":"count"}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:02.600Z","toolUseId":"b1","name":"Bash","input":{"command":"ls"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"assistant","timestamp":"2026-12-17T01:00:01.000Z","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-12-17T01:00:03.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"out"}]}}
+{"type":"assistant","timestamp":"2026-12-17T01:00:04.000Z","message":{"content":[{"type":"tool_use","id":"b2","name":"Write","input":{"file_path":"/w/a.md","content":"a"}}]}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:04.057Z","toolUseId":"b2","name":"Write","input":{"file_path":"/w/a.md","content":"a"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"user","timestamp":"2026-12-17T01:00:05.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b2","content":"File created"}]}}
+{"type":"call-started","sessionId":"s","timestamp":"2026-12-17T01:00:06.000Z","toolUseId":"b9","name":"Bash","input":{"command":"pwd"},"promptUuid":"u1","lastRowUuid":"u1"}
+{"type":"assistant","timestamp":"2026-12-17T01:00:07.000Z","message":{"content":[{"type":"tool_use","id":"b3","name":"Bash","input":{"command":"pwd"}}]}}
+{"type":"user","timestamp":"2026-12-17T01:00:08.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b3","content":"/w"}]}}
 "##,
             // Injected meta / compact-summary are not turns.
             r##"
