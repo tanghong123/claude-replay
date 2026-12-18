@@ -21357,6 +21357,123 @@ mod tests {
         }
     }
 
+    /// #s1113 (Claude Code 2.1.352): a Bash result's `exitMeaning` is known only as the word for
+    /// the phrase beside it ("no_match" with "No matches found", "files_differ" with "Files
+    /// differ"), so a word that disagrees with its phrase still reports; and the Stop hook
+    /// feedback record's `hookFeedback` is known only in the shape measured: exactly `event` and
+    /// `text_at`, event "Stop", `text_at` the UTF-16 length of the heading the content opens with,
+    /// on a `rowSource` "hook" record. Any other event, offset, key or record still reports.
+    #[test]
+    fn client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes() {
+        let bash = |word: &str, phrase: &str| {
+            serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+                "isImage": false, "returnCodeInterpretation": phrase,
+                "exitMeaning": word, "noOutputExpected": false})
+        };
+        for (word, phrase) in [
+            ("no_match", "No matches found"),
+            ("files_differ", "Files differ"),
+        ] {
+            let r = bash(word, phrase);
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                Vec::<&str>::new(),
+                "{word} beside its own phrase is known: {r}"
+            );
+        }
+        for (word, phrase) in [
+            ("files_differ", "No matches found"),
+            ("no_match", "Files differ"),
+            ("files_differ", "Files differ."),
+            ("condition_false", "Condition false"),
+        ] {
+            let r = bash(word, phrase);
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["exitMeaning"],
+                "a word that is not its phrase's reports: {r}"
+            );
+        }
+        let mut alone = bash("files_differ", "Files differ");
+        alone
+            .as_object_mut()
+            .unwrap()
+            .remove("returnCodeInterpretation");
+        assert_eq!(
+            unknown_tool_result_keys(&alone),
+            vec!["exitMeaning"],
+            "without its phrase it reports: {alone}"
+        );
+
+        let note = |row_source: &str, content: Value, feedback: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "isMeta": true,
+                "rowSource": row_source, "hookKinds": ["PluginHookText local"], "hookText": true,
+                "hookTextLead": "The text below is the output of a hook that the user, their organization or this environment set up.",
+                "hookFeedback": feedback,
+                "message": {"role": "user", "content": content}})
+        };
+        let stop = serde_json::json!("Stop hook feedback:\n[command hook]: log the tern count");
+        let measured = note(
+            "hook",
+            stop.clone(),
+            serde_json::json!({"event": "Stop", "text_at": 20}),
+        );
+        assert_eq!(
+            unknown_record_keys(&measured, "user", &[]),
+            Vec::<&str>::new(),
+            "the measured shape is known: {measured}"
+        );
+        for (row_source, content, feedback) in [
+            // Another event, even with its own heading and offset: only Stop was measured.
+            (
+                "hook",
+                serde_json::json!("SubagentStop hook feedback:\nkeep going"),
+                serde_json::json!({"event": "SubagentStop", "text_at": 28}),
+            ),
+            (
+                "hook",
+                stop.clone(),
+                serde_json::json!({"event": "Stop", "text_at": 19}),
+            ),
+            (
+                "hook",
+                stop.clone(),
+                serde_json::json!({"event": "Stop", "text_at": "20"}),
+            ),
+            ("hook", stop.clone(), serde_json::json!({"event": "Stop"})),
+            (
+                "hook",
+                stop.clone(),
+                serde_json::json!({"event": "Stop", "text_at": 20, "source": "plugin"}),
+            ),
+            ("hook", stop.clone(), Value::Null),
+            // The content does not open with the heading the offset counts.
+            (
+                "hook",
+                serde_json::json!("Stop hook feedback: [command hook]: log the tern count"),
+                serde_json::json!({"event": "Stop", "text_at": 20}),
+            ),
+            (
+                "hook",
+                serde_json::json!([{"type": "text", "text": "Stop hook feedback:\nx"}]),
+                serde_json::json!({"event": "Stop", "text_at": 20}),
+            ),
+            // The key on a record that is not the hook's.
+            (
+                "harness",
+                stop.clone(),
+                serde_json::json!({"event": "Stop", "text_at": 20}),
+            ),
+        ] {
+            let r = note(row_source, content, feedback);
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["hookFeedback"],
+                "reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
