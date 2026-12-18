@@ -1,7 +1,8 @@
 //! #s594: a call the client refused before it ran reads Declined, keeping the person's reason, and
 //! that has to hold across a durable resume as well as a cold fold: a resume after the refusal's
 //! turn committed restores the Declined block from the cache's bytes rather than folding it again.
-//! #s949: so does a call the person stopped while it ran, which reads Cancelled.
+//! #s949: so does a call the person stopped while it ran, which reads Cancelled, and (#s1114) one
+//! whose session ended under it, which reads Cancelled with its timing unknown.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::{
     adapter::TranscriptAdapter,
@@ -219,5 +220,51 @@ fn a_call_stopped_while_it_ran_is_cancelled_across_every_resume_point() {
     assert!(
         resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
         "the test must resume after the first stopped call committed: {resumed:?}"
+    );
+}
+
+/// #s1114: a call whose session ended before its result was recorded (`toolCallEnded`
+/// "end_unknown" beside `toolDenialKind` "interrupted", Claude Code 2.1.352) reads Cancelled with
+/// its timing unknown from a cold fold and from every resume point, never Failed.
+#[test]
+fn a_call_whose_session_ended_under_it_is_cancelled_across_every_resume_point() {
+    let ended = "[Tool call interrupted: the session ended before the result of this call was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
+    let keys = json!({"toolDenialKind": "interrupted", "toolCallEnded": "end_unknown"});
+    let [a1, a2] = refused("b1", 2, ended, ended, keys.clone());
+    let [b1, b2] = refused("b2", 5, ended, ended, keys);
+    let lines = vec![
+        prompt("deploy it", 1),
+        a1,
+        a2,
+        reply(3),
+        prompt("try again", 4),
+        b1,
+        b2,
+        reply(6),
+    ];
+    let (expected, resumed) = fold_across_resumes(&lines);
+    let statuses: Vec<_> = calls(&expected).into_iter().map(|c| c.0).collect();
+    assert_eq!(
+        statuses,
+        [Some(ToolStatus::Cancelled), Some(ToolStatus::Cancelled)],
+        "{expected:#?}"
+    );
+    fn timing_unknown(blocks: &[Block], out: &mut Vec<bool>) {
+        for b in blocks {
+            match b {
+                Block::ToolUse { execution, .. } => {
+                    out.push(execution.is_some_and(|e| e.stop_timing_unknown))
+                }
+                Block::Thinking { tools, .. } => timing_unknown(tools, out),
+                _ => {}
+            }
+        }
+    }
+    let mut unknown = Vec::new();
+    timing_unknown(&expected, &mut unknown);
+    assert_eq!(unknown, [true, true], "{expected:#?}");
+    assert!(
+        resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
+        "the test must resume after the first ended call committed: {resumed:?}"
     );
 }

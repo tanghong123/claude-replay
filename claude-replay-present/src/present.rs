@@ -112,8 +112,9 @@ impl NotApplied {
 pub const STOPPED_WHILE_IT_RAN: &str = "Stopped while it ran; may be partly applied";
 
 /// What a stopped edit says when its record does not say whether it was stopped before it ran or
-/// while it ran (`ToolExecution::stop_timing_unknown`, #s956: Antigravity's CANCELED step). It
-/// may have run in part, and it claims no more than that.
+/// while it ran (`ToolExecution::stop_timing_unknown`, #s956: Antigravity's CANCELED step; #s1114:
+/// a Claude Code call whose session ended before its result was recorded). It may have run in
+/// part, and it claims no more than that.
 pub const STOPPED_MAYBE_PARTLY: &str = "Stopped; may be partly applied";
 
 /// What a file-changing call says in place of its summary when it changed nothing, or may not

@@ -691,7 +691,12 @@ pub const COMPACT_AFTER: usize = 256;
 /// The call-starts held for calls whose results have not joined ride the stream from here
 /// (`started`), since a resume can begin between a call-started and its call's record; a v145
 /// stream carries none, and is refolded anyway.
-pub const FOLD_VERSION: u16 = 146;
+///
+/// v147: #s1114 — a Claude Code call whose session ended before its result was recorded
+/// (`toolCallEnded` "end_unknown" beside `toolDenialKind` "interrupted", 2.1.352) reads Cancelled
+/// with its timing unknown (`ToolExecution::stop_timing_unknown`) where it read Failed. A v146 fold
+/// holds it Failed, so it is folded again.
+pub const FOLD_VERSION: u16 = 147;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).

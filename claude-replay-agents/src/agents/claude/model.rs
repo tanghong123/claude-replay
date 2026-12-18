@@ -2297,6 +2297,26 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // judge then whether it reads Failed or wants a status of its own, which would be a
             // new value in the public `--json` stream and so the owner's decision; (2) the key on
             // a record holding more than one result, as REVISIT (2) above.
+            //
+            // #s1114 (client 2.1.352): "end_unknown", on a call whose session ended before its
+            // result was recorded. Measured by the daily review on hong-devserver, 2026-12-18,
+            // keys, value types and the client's constant words only: 1 record in its whole Claude
+            // store, in one headless main session (entrypoint sdk-cli), the lone result of a Bash
+            // call, `is_error` true, `toolUseResult` a plain string equal to the result text, then
+            // `toolDenialKind` "interrupted", this key and `sourceToolAssistantUUID`. The text is a
+            // client constant (in the 2.1.352 bundle) saying the call was interrupted, its outcome
+            // unknown, and asking that it be checked before it is relied on or run again. The call
+            // had a `call-started` record, so it had begun. On that box "interrupted" is on 34
+            // result records from 2.1.296 to 2.1.352; only the one 2.1.352 record carries this
+            // key, 1 of 1 there. READ (`session_ended_under_call`): Cancelled, never Failed, with
+            // its timing unknown (`stop_timing_unknown`: the record does not say whether it ran),
+            // so an edit says it was stopped and may be partly applied; its time is left as it
+            // is, running to the synthetic result. Known only beside `toolDenialKind`
+            // "interrupted" on a record of one result (`record_value_known`), the only one read,
+            // so REVISIT (1) and (2) report when met. REVISIT: (1) the word beside another
+            // `toolDenialKind` or none; (2) on a record holding more than one result; (3) on a
+            // sub-agent's record; (4) the 33 older "interrupted" results without this key, which
+            // REVISIT (1) of the `refusalRetry` comment (#s829) already holds.
             TOOL_CALL_ENDED,
             // #s1103 (client 2.1.352): a string on the user record carrying a Write tool's
             // result, after `toolUseResult` and just before `sourceToolAssistantUUID`. Measured by
@@ -3102,8 +3122,17 @@ fn unknown_record_keys<'a>(v: &'a Value, ty: &str, also_known: &[&str]) -> Vec<&
 /// known whatever it holds. `record` is the whole record, for a word judged against its neighbours.
 fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
     match k {
+        // #s1114: "end_unknown" only as measured, beside `toolDenialKind` "interrupted" on a
+        // record of one result, the only one `session_ended_under_call` reads: on a record of
+        // several it reports, so its REVISIT (2) can be met by the sweep.
         TOOL_CALL_ENDED => x.as_str().is_some_and(|w| {
             [STOPPED_BEFORE_RUN, STOPPED_DURING_RUN, TARGET_UNAVAILABLE].contains(&w)
+                || (w == END_UNKNOWN
+                    && record.get("toolDenialKind").and_then(Value::as_str) == Some(INTERRUPTED)
+                    && record
+                        .pointer("/message/content")
+                        .and_then(Value::as_array)
+                        .is_some_and(|c| tool_results(c) == 1))
         }),
         // #s1103: the two words measured on 2.1.352, each only while it restates the record's own
         // `toolUseResult.type`.
@@ -7079,6 +7108,7 @@ fn decode_record(
                             let declined = declined_before_run(v, &txt, tool_results(arr));
                             let blocked = blocked_before_run(v, &txt, &tur, tool_results(arr));
                             let stopped = stopped_during_run(v, tool_results(arr));
+                            let ended = session_ended_under_call(v, tool_results(arr));
                             msgs.push(Message::ToolResult {
                                 tool_use_id: tid.to_string(),
                                 text: txt,
@@ -7122,10 +7152,12 @@ fn decode_record(
                                     reason,
                                 });
                             }
-                            // #s949: one the person stopped while it ran reads Cancelled.
-                            if stopped {
+                            // #s949: one the person stopped while it ran reads Cancelled; so does
+                            // one whose session ended under it, its timing unknown (#s1114).
+                            if stopped || ended {
                                 msgs.push(Message::ToolStopped {
                                     tool_use_id: tid.to_string(),
+                                    timing_unknown: ended,
                                 });
                             }
                             if let Some(items) = blk.get("content").and_then(|c| c.as_array()) {
@@ -8086,6 +8118,11 @@ const STOPPED_DURING_RUN: &str = "stopped_during_run";
 /// #s968: a call that named a tool the session does not have. Known to the census and read by
 /// nothing: the call reads Failed by its `is_error` result, which carries the client's error.
 const TARGET_UNAVAILABLE: &str = "target_unavailable";
+/// #s1114 (Claude Code 2.1.352): a call whose session ended before its result was recorded, its
+/// outcome unknown, beside `toolDenialKind` [`INTERRUPTED`]. Read by [`session_ended_under_call`].
+const END_UNKNOWN: &str = "end_unknown";
+/// The `toolDenialKind` measured beside [`END_UNKNOWN`] (#s1114).
+const INTERRUPTED: &str = "interrupted";
 
 /// #s949: whether the record carrying a call's result says the person stopped the call WHILE it
 /// ran, by the client's own word (`toolCallEnded` "stopped_during_run", Claude Code 2.1.340): it
@@ -8093,6 +8130,20 @@ const TARGET_UNAVAILABLE: &str = "target_unavailable";
 /// Declined. Only a record holding one result says it of that one (`results`, the record's count).
 fn stopped_during_run(v: &Value, results: usize) -> bool {
     results == 1 && v.get(TOOL_CALL_ENDED).and_then(Value::as_str) == Some(STOPPED_DURING_RUN)
+}
+
+/// #s1114: whether the record carrying a call's result says the session ended before the call's
+/// result was recorded, by the client's own words (`toolCallEnded` "end_unknown" beside
+/// `toolDenialKind` "interrupted", Claude Code 2.1.352). Its result is the client's synthetic
+/// `is_error` one, but the client says the outcome is unknown: it may have run whole, in part or
+/// not at all. So it reads Cancelled, never Failed, with its timing unknown
+/// (`ToolExecution::stop_timing_unknown`), since the record does not say whether it ran. Read
+/// from the keys, never from the result's sentence. Only a record holding one result says it of
+/// that one (`results`, the record's count).
+fn session_ended_under_call(v: &Value, results: usize) -> bool {
+    results == 1
+        && v.get(TOOL_CALL_ENDED).and_then(Value::as_str) == Some(END_UNKNOWN)
+        && v.get("toolDenialKind").and_then(Value::as_str) == Some(INTERRUPTED)
 }
 
 /// #s600: whether the record carrying a call's result says something stopped the call before it
@@ -9169,9 +9220,11 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     {
                                         mark_blocked(&mut out[idx], reason.as_deref());
                                     }
-                                    // #s949 mirror: a call the person stopped while it ran.
-                                    if stopped_during_run(&v, tool_results(arr)) {
-                                        mark_stopped(&mut out[idx]);
+                                    // #s949 mirror: a call the person stopped while it ran, and
+                                    // #s1114's, one whose session ended under it.
+                                    let ended = session_ended_under_call(&v, tool_results(arr));
+                                    if ended || stopped_during_run(&v, tool_results(arr)) {
+                                        mark_stopped(&mut out[idx], ended);
                                     }
                                     // #s381 mirror: where the command ran.
                                     if sandbox_on
@@ -21247,6 +21300,122 @@ mod tests {
         }
     }
 
+    /// #s1114 (Claude Code 2.1.352): a call whose session ended before its result was recorded
+    /// (`toolCallEnded` "end_unknown" beside `toolDenialKind` "interrupted", the client's synthetic
+    /// `is_error` result) reads Cancelled with its timing unknown, never Failed: a Bash call (with
+    /// the `call-started` the measured one had) and an edit, each keeping the client's words. The
+    /// word beside another `toolDenialKind`, or on a record of two results, says nothing, and the
+    /// call reads Failed by its result as before. Both parse paths.
+    #[test]
+    fn a_call_whose_session_ended_under_it_reads_cancelled() {
+        const ENDED: &str = "[Tool call interrupted: the session ended before the result of this call was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
+        let call = |id: &str, name: &str| {
+            let input = if name == "Bash" {
+                serde_json::json!({"command": "cargo build"})
+            } else {
+                serde_json::json!({"file_path": "/w/x.rs", "old_string": "alpha", "new_string": "beta"})
+            };
+            serde_json::json!({"type": "assistant", "timestamp": "2026-12-18T08:00:01.000Z",
+                "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            .to_string()
+        };
+        let started = |id: &str| {
+            serde_json::json!({"type": "call-started", "toolUseId": id,
+                "timestamp": "2026-12-18T08:00:01.061Z"})
+            .to_string()
+        };
+        let result = |ids: &[&str], keys: Value| {
+            let content: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({"type": "tool_result", "tool_use_id": id,
+                    "is_error": true, "content": ENDED})
+                })
+                .collect();
+            let mut record = serde_json::json!({"type": "user", "toolUseResult": ENDED,
+                "timestamp": "2026-12-18T08:00:03.418Z", "message": {"content": content}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record.to_string()
+        };
+        let ended = serde_json::json!({"toolDenialKind": "interrupted",
+            "toolCallEnded": "end_unknown", "sourceToolAssistantUUID": "a"});
+        let jsonl = [
+            // The measured Bash, its call-started first.
+            call("b1", "Bash"),
+            started("b1"),
+            result(&["b1"], ended.clone()),
+            // An edit whose session ended under it.
+            call("e1", "Edit"),
+            result(&["e1"], ended.clone()),
+            // The word beside another `toolDenialKind`: unread.
+            call("b2", "Bash"),
+            result(
+                &["b2"],
+                serde_json::json!({"toolDenialKind": "user-rejected", "toolCallEnded": "end_unknown"}),
+            ),
+            // Two results in one record: the record's word names neither.
+            serde_json::json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make one"}},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "make two"}}]}})
+            .to_string(),
+            result(&["t1", "t2"], ended),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        const IDS: [&str; 5] = ["b1", "e1", "b2", "t1", "t2"];
+        let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools,
+                other => vec![other],
+            })
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    output, execution, ..
+                } => Some((output, execution)),
+                _ => None,
+            })
+            .zip(IDS)
+            .map(|((output, execution), id)| (id, output, execution))
+            .collect();
+        assert_eq!(seen.len(), IDS.len(), "every call is drawn: {seen:?}");
+        let exec = |id: &str| {
+            seen.iter()
+                .find(|s| s.0 == id)
+                .and_then(|s| s.2)
+                .unwrap_or_else(|| panic!("{id} has an execution: {seen:?}"))
+        };
+        let output = |id: &str| seen.iter().find(|s| s.0 == id).and_then(|s| s.1.clone());
+        for id in ["b1", "e1"] {
+            let e = exec(id);
+            assert_eq!(
+                (e.status, e.stop_timing_unknown),
+                (Some(ToolStatus::Cancelled), true),
+                "{id}, whose session ended under it, is Cancelled with its timing unknown, not Failed: {seen:?}"
+            );
+            assert!(
+                output(id).is_some_and(|o| o.contains("its outcome is unknown")),
+                "{id} keeps the client's words: {seen:?}"
+            );
+        }
+        assert!(
+            exec("b1").wait.is_some(),
+            "the measured Bash keeps the wait its call-started gives it: {seen:?}"
+        );
+        for id in ["b2", "t1", "t2"] {
+            let e = exec(id);
+            assert_eq!(
+                (e.status, e.stop_timing_unknown),
+                (Some(ToolStatus::Failed), false),
+                "{id}: the word beside another kind, or on two results, says nothing: {seen:?}"
+            );
+        }
+    }
+
     /// #s949: `toolCallEnded` is known only for the words measured on 2.1.340 (two by #s949,
     /// `target_unavailable` by #s968), so another (the bundle names `left_for_move`) or a value of
     /// another type still reports under its row.
@@ -21278,6 +21447,43 @@ mod tests {
                 unknown_record_keys(&record(other.clone()), "user", &[]),
                 ["toolCallEnded"],
                 "{other} reports under the key's row"
+            );
+        }
+        // #s1114: "end_unknown" is known beside `toolDenialKind` "interrupted" on a record of one
+        // result, as measured on 2.1.352, and reports beside another kind (the record above's) or
+        // none, and on a record of two results, which the reading leaves unread.
+        let ended = |kind: Option<&str>, results: usize| {
+            let content: Vec<Value> = (0..results)
+                .map(|n| {
+                    serde_json::json!({"type": "tool_result", "tool_use_id": format!("t{n}"),
+                    "is_error": true, "content": "ended"})
+                })
+                .collect();
+            let mut r = serde_json::json!({"type": "user", "toolCallEnded": "end_unknown",
+                "sourceToolAssistantUUID": "a", "message": {"role": "user", "content": content}});
+            if let Some(kind) = kind {
+                r["toolDenialKind"] = Value::from(kind);
+            }
+            unknown_record_keys(&r, "user", &[])
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            ended(Some("interrupted"), 1),
+            Vec::<String>::new(),
+            "end_unknown is known beside interrupted on one result"
+        );
+        for (kind, results) in [
+            (Some("user-rejected"), 1),
+            (None, 1),
+            (Some("interrupted"), 2),
+            (Some("interrupted"), 0),
+        ] {
+            assert_eq!(
+                ended(kind, results),
+                ["toolCallEnded"],
+                "end_unknown beside {kind:?} on {results} results reports under the key's row"
             );
         }
     }
