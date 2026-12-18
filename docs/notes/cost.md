@@ -1,6 +1,35 @@
 # What a session costs: the special cases
 
-The data-residency surcharge, and native Qoder and Qwenwork sessions that report no usage. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+The data-residency surcharge, native Qoder and Qwenwork sessions that report no usage, and how the monitor prices a store again without slowing its reads. Split out of CLAUDE.md on 2026-12-08 (#s910); keep it current when you change this area. `#s…` is a task in this repository's shared queue (`taskq get`), a bare `#…` an earlier task or issue.
+
+**The monitor prices a store again between reads, not in them** (#s1111). The cost ledger
+(`claude-monitor/src/cost.rs`) keeps each transcript's price and fold cursor under
+`<cache>/costs/`, versioned by the price catalog's fingerprint and `FOLD_VERSION`, so a release
+that moves either makes every box price its whole store again (in the month to 2026-12-18,
+`pricing.json` changed in 25 commits and `FOLD_VERSION` in 65). Until #s1111 a read of
+`/api/sessions` did that work, 256 MB at a time, under the index's lock, and only reads moved it
+on: on diablo a cold ledger made each of its first 21 reads take 0.8 to 1.7 s at a load of 10,
+against 22 to 36 ms warm, and hong-devserver's reads took 1.2 to 3.2 s with the facts job timing
+out at 4 s. Now:
+- A read's pass folds at most `READ_COST_BYTES` (8 MB), enough for what growing sessions appended
+  and for a small store's whole first pricing.
+- When that leaves a transcript partly priced (`CostLedger::take_left`), the index starts its
+  pricing (`Index::price_on`, one thread per index): a `COST_BUDGET_BYTES` (32 MB) slice with the
+  state locked, then 100 ms with it free, until a slice leaves nothing. Each slice makes the next
+  read assemble its answer again. The thread holds the state weakly, so a dropped index takes it
+  along.
+- A snapshot transcript (Antigravity, which rewrites its file) is folded whole or not at all,
+  since a cut one prices nothing: a read begins only one that fits in what it has left, a slice
+  begins any. Before, a snapshot larger than the allowance was folded up to it and thrown away on
+  every read, and never priced.
+- A fold that stops at a line still being written is not work left: another pass would stop there
+  too. Nor is a snapshot that changed under its fold: the next read tries again.
+
+The cases: `a_ledger_pricing_a_store_again_goes_on_without_another_read`,
+`the_pricing_between_reads_ends_when_done_and_goes_with_its_index`,
+`a_snapshot_is_folded_whole_or_not_at_all` and
+`a_pass_says_when_its_allowance_left_a_transcript_partly_priced`. The process probe (four `ps`
+and one `lsof`, about 0.25 s on diablo) still runs inside a read, once every 10 s.
 
 **A US-only answer pays the
 data-residency surcharge** (#s883): Anthropic bills `inference_geo` "us" at 1.1x on every token

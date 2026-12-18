@@ -9,6 +9,7 @@
 //! durable entry — because cost gated on visits under-reported a project 20× (measured:
 //! $121 shown of $2,421 real).
 
+use crate::cost::Snapshots;
 use anyhow::Result;
 use claude_replay_core::claude_registry::Identity;
 use claude_replay_core::engine::meta_stream::{MaterializedMeta, FOLD_VERSION};
@@ -452,14 +453,51 @@ pub struct Index {
     /// `agent-monitor relay` scans beside a live monitor that owns that root, so its index
     /// writes none of them ([`Index::without_writes`]).
     writes: bool,
-    /// How many transcript bytes one scan's cost pass may fold (#s1111).
-    cost_allowance: u64,
+    /// How much transcript the cost ledger folds at a time, in a read and between reads (#s1111).
+    pricing: Pricing,
     /// How far the scan running now, or the last one, has got (#s939): read by `/api/scan` and the
     /// first scan's heartbeat while the scan holds `state`, so it is kept outside that lock.
     progress: ScanCount,
     /// Where and when the first scan says how far it has got ([`Index::with_scan_heartbeat`]).
     heartbeat: Heartbeat,
-    state: std::sync::Mutex<State>,
+    /// Shared with the pricing that goes on between reads (#s1111), which holds it weakly: an
+    /// index that is dropped takes its state, and so its pricing, with it.
+    state: std::sync::Arc<std::sync::Mutex<State>>,
+}
+
+/// How much transcript the cost ledger folds at a time (#s1111). A read's scan folds `read`, and
+/// when that leaves a transcript partly priced the index goes on between reads on a thread of its
+/// own: a `slice` at a time with the state locked, then a `pause` with it free, so a read waits for
+/// at most one slice. Before, only reads priced, 256 MB each: a store priced again after a release
+/// made every read slow until enough of them had come.
+#[derive(Clone, Copy, Debug)]
+struct Pricing {
+    read: u64,
+    slice: u64,
+    pause: Duration,
+}
+
+impl Default for Pricing {
+    fn default() -> Self {
+        Self {
+            read: crate::cost::READ_COST_BYTES,
+            slice: crate::cost::COST_BUDGET_BYTES,
+            pause: PRICING_PAUSE,
+        }
+    }
+}
+
+/// How long the pricing between reads leaves the state free after each slice (#s1111): long enough
+/// for the reads waiting on the lock to take it, short enough that a store is priced in minutes.
+const PRICING_PAUSE: Duration = Duration::from_millis(100);
+
+/// What a cost pass reads besides the state (#s1111): owned, so the pricing thread carries its own.
+#[derive(Clone)]
+struct CostScope {
+    cache_root: PathBuf,
+    only: Vec<Agent>,
+    /// The index lists chosen stores (#s426), so sub-agents are not banked.
+    chosen_stores: bool,
 }
 
 /// When the first scan's heartbeat starts writing (#s939): a scan quicker than this says nothing.
@@ -735,6 +773,8 @@ struct State {
     /// its cost is real — measured 95% of one project's total. The summary retains partial state so
     /// an unpriced child cannot make the parent's subtotal look exact.
     sub_costs: HashMap<String, crate::cost::CostSummary>,
+    /// Whether the pricing between reads is running (#s1111), so a scan starts at most one.
+    pricing: bool,
     /// The agent-state pass (#194): hysteresis staging + the events/current dump.
     state_tracker: crate::state::StateTracker,
     /// Per-session attributed link from the last scan (#133): the live pid (if any), the
@@ -920,6 +960,77 @@ fn aggregate_sub_costs(
             .or_insert(*summary);
     }
     totals
+}
+
+/// One cost pass (§14, cost.rs) over the rows the last scan found, folding at most `allowance`
+/// bytes across all of them: a read's scan runs one with a small allowance, the pricing between
+/// reads one per slice (#s1111). A fold the allowance cuts keeps the row's previous price and is
+/// picked up by the next pass. Returns whether the pass left a transcript partly priced for lack
+/// of allowance.
+fn cost_pass(st: &mut State, scope: &CostScope, allowance: u64, snapshots: Snapshots) -> bool {
+    let mut budget = allowance;
+    let ledger = st
+        .ledger
+        .get_or_insert_with(|| crate::cost::CostLedger::new(&scope.cache_root));
+    for row in st.rows.values_mut() {
+        match ledger.cost_with(row.agent, &row.path, &mut budget, snapshots) {
+            crate::cost::CostUpdate::Keep => {}
+            crate::cost::CostUpdate::Invalidate => row.cost = None,
+            crate::cost::CostUpdate::Replace(cost) => row.cost = cost,
+        }
+    }
+    // Sub-agent roll-up (§14): price every sub-agent rollout and bank it on the MAIN
+    // row that (transitively) spawned it. Rows are keyed by file STEM while a rollout
+    // names its parent by bare uuid, so the uuid embedded in each stem is the bridge;
+    // and a parent may itself be a sub-agent, so the chain is chased — with the same
+    // 64-hop cap as `family_root` — until it lands on a row.
+    let mut root_of: HashMap<String, String> = HashMap::new();
+    for sid in st.rows.keys() {
+        if let Some(u) = trailing_uuid(sid) {
+            root_of.insert(u, sid.clone());
+        }
+    }
+    let mut seen_sub_costs = HashSet::new();
+    for a in adapters() {
+        if !scope.only.is_empty() && !scope.only.contains(&a.agent()) {
+            continue;
+        }
+        // The adapters list sub-agents machine-wide only, so an index over chosen stores
+        // (#s426) banks none: it would read this machine's own stores, not the host's. Its
+        // rows' cost leaves out their sub-agents' spend.
+        if scope.chosen_stores {
+            continue;
+        }
+        let subs = a.store_subagent_transcripts();
+        let parent: HashMap<&str, &str> = subs
+            .iter()
+            .map(|(_, own, up)| (own.as_str(), up.as_str()))
+            .collect();
+        for (path, _own, first_up) in &subs {
+            let mut cur = first_up.as_str();
+            let mut root = None;
+            for _ in 0..64 {
+                if let Some(stem) = root_of.get(cur) {
+                    root = Some(stem.clone());
+                    break;
+                }
+                match parent.get(cur) {
+                    Some(&next) if next != cur => cur = next,
+                    _ => break, // dangling lineage: its spend has no row to land on
+                }
+            }
+            let Some(root) = root else { continue };
+            seen_sub_costs.insert(path.clone());
+            let update = ledger.cost_with(a.agent(), path, &mut budget, snapshots);
+            apply_sub_cost_update(&mut st.sub_cost_entries, path, root, update);
+        }
+    }
+    // Presence and lineage come from this scan. Deleted or now-dangling child transcripts must
+    // disappear, while an extant child's `Keep` result retains its last authoritative summary.
+    st.sub_cost_entries
+        .retain(|path, _| seen_sub_costs.contains(path));
+    st.sub_costs = aggregate_sub_costs(&st.sub_cost_entries);
+    ledger.take_left()
 }
 
 #[derive(Clone)]
@@ -1427,14 +1538,14 @@ impl Index {
             stores: None,
             probes: true,
             writes: true,
-            cost_allowance: crate::cost::COST_BUDGET_BYTES,
+            pricing: Pricing::default(),
             progress: ScanCount::new(),
             heartbeat: Heartbeat::default(),
-            state: std::sync::Mutex::new(State {
+            state: std::sync::Arc::new(std::sync::Mutex::new(State {
                 ignored,
                 started_by_edges,
                 ..Default::default()
-            }),
+            })),
         }
     }
 
@@ -1467,7 +1578,16 @@ impl Index {
     /// is far smaller than the real allowance.
     #[cfg(test)]
     fn with_cost_allowance(mut self, bytes: u64) -> Self {
-        self.cost_allowance = bytes;
+        self.pricing.read = bytes;
+        self
+    }
+
+    /// The pricing between reads folds `slice` bytes at a time and leaves the state free for
+    /// `pause` after each (#s1111), for a test whose store is far smaller than a real slice.
+    #[cfg(test)]
+    fn with_pricing_slices(mut self, slice: u64, pause: Duration) -> Self {
+        self.pricing.slice = slice;
+        self.pricing.pause = pause;
         self
     }
 
@@ -1476,6 +1596,18 @@ impl Index {
     fn row_cost(&self, sid: &str) -> Option<crate::cost::CostSummary> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.rows.get(sid).and_then(|row| row.cost)
+    }
+
+    /// Whether the pricing between reads is running (#s1111), read without a scan.
+    #[cfg(test)]
+    fn pricing(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pricing
+    }
+
+    /// This index's state, held weakly as the pricing between reads holds it (#s1111).
+    #[cfg(test)]
+    fn state_weak(&self) -> std::sync::Weak<std::sync::Mutex<State>> {
+        std::sync::Arc::downgrade(&self.state)
     }
 
     /// Where and when the first scan says how far it has got (#s939): once it has run `after`, a
@@ -1941,9 +2073,13 @@ impl Index {
         st.rows.retain(|sid, _| seen.contains(sid));
 
         // #s819: the cost pass persists its cursors under the cache root, so an index that may
-        // not write there prices nothing.
+        // not write there prices nothing. A read folds a small allowance (#s1111); what it leaves
+        // is priced between reads.
         if self.writes {
-            self.cost_pass(st);
+            let scope = self.cost_scope();
+            if cost_pass(st, &scope, self.pricing.read, Snapshots::Fitting) {
+                self.price_on(st, scope);
+            }
         }
 
         self.prove_by_growth(st);
@@ -1980,74 +2116,43 @@ impl Index {
         st.snapshot = snapshot.to_string();
     }
 
-    /// The cost pass of a scan (§14, cost.rs).
-    fn cost_pass(&self, st: &mut State) {
-        // ── The cost pass (§14, cost.rs) ─────────────────────────────────────────────
-        // Budgeted per CYCLE across all files: a cold start streams prices in over a few
-        // polls instead of stalling the first paint; steady-state appends are a few KiB
-        // and never feel the cap. A deferred fold keeps the row's previous price.
-        let mut budget = self.cost_allowance;
-        let ledger = st
-            .ledger
-            .get_or_insert_with(|| crate::cost::CostLedger::new(&self.cache_root));
-        for row in st.rows.values_mut() {
-            match ledger.cost(row.agent, &row.path, &mut budget) {
-                crate::cost::CostUpdate::Keep => {}
-                crate::cost::CostUpdate::Invalidate => row.cost = None,
-                crate::cost::CostUpdate::Replace(cost) => row.cost = cost,
-            }
+    /// What the cost pass reads besides the state (#s1111).
+    fn cost_scope(&self) -> CostScope {
+        CostScope {
+            cache_root: self.cache_root.clone(),
+            only: self.only.clone(),
+            chosen_stores: self.stores.is_some(),
         }
-        // Sub-agent roll-up (§14): price every sub-agent rollout and bank it on the MAIN
-        // row that (transitively) spawned it. Rows are keyed by file STEM while a rollout
-        // names its parent by bare uuid, so the uuid embedded in each stem is the bridge;
-        // and a parent may itself be a sub-agent, so the chain is chased — with the same
-        // 64-hop cap as `family_root` — until it lands on a row.
-        let mut root_of: HashMap<String, String> = HashMap::new();
-        for sid in st.rows.keys() {
-            if let Some(u) = trailing_uuid(sid) {
-                root_of.insert(u, sid.clone());
-            }
+    }
+
+    /// Price on between reads what a read's cost pass left (#s1111): a thread of its own, at most
+    /// one per index, that takes the state for a slice, leaves it free for a pause, and ends when a
+    /// slice leaves nothing or the index has gone. Each slice makes the next read assemble its answer
+    /// again, so what it priced is in that answer.
+    fn price_on(&self, st: &mut State, scope: CostScope) {
+        if st.pricing {
+            return;
         }
-        let mut seen_sub_costs = HashSet::new();
-        for a in adapters() {
-            if !self.only.is_empty() && !self.only.contains(&a.agent()) {
-                continue;
-            }
-            // The adapters list sub-agents machine-wide only, so an index over chosen stores
-            // (#s426) banks none: it would read this machine's own stores, not the host's. Its
-            // rows' cost leaves out their sub-agents' spend.
-            if self.stores.is_some() {
-                continue;
-            }
-            let subs = a.store_subagent_transcripts();
-            let parent: HashMap<&str, &str> = subs
-                .iter()
-                .map(|(_, own, up)| (own.as_str(), up.as_str()))
-                .collect();
-            for (path, _own, first_up) in &subs {
-                let mut cur = first_up.as_str();
-                let mut root = None;
-                for _ in 0..64 {
-                    if let Some(stem) = root_of.get(cur) {
-                        root = Some(stem.clone());
-                        break;
-                    }
-                    match parent.get(cur) {
-                        Some(&next) if next != cur => cur = next,
-                        _ => break, // dangling lineage: its spend has no row to land on
-                    }
+        let state = std::sync::Arc::downgrade(&self.state);
+        let Pricing { slice, pause, .. } = self.pricing;
+        // Builder, not `spawn`: at the thread ceiling it returns Err rather than panicking under the
+        // state lock, and the next read's pass, which leaves the same work, tries again.
+        st.pricing = std::thread::Builder::new()
+            .name("cost-pricing".into())
+            .spawn(move || loop {
+                std::thread::sleep(pause);
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                let left = cost_pass(&mut st, &scope, slice, Snapshots::Whole);
+                st.scanned_at = None;
+                if !left {
+                    st.pricing = false;
+                    return;
                 }
-                let Some(root) = root else { continue };
-                seen_sub_costs.insert(path.clone());
-                let update = ledger.cost(a.agent(), path, &mut budget);
-                apply_sub_cost_update(&mut st.sub_cost_entries, path, root, update);
-            }
-        }
-        // Presence and lineage come from this scan. Deleted or now-dangling child transcripts must
-        // disappear, while an extant child's `Keep` result retains its last authoritative summary.
-        st.sub_cost_entries
-            .retain(|path, _| seen_sub_costs.contains(path));
-        st.sub_costs = aggregate_sub_costs(&st.sub_cost_entries);
+            })
+            .is_ok();
     }
 
     /// Bank the pairing that GROWTH proves (#146).
@@ -5126,6 +5231,89 @@ mod tests {
         );
         assert!(row.get("costPartial").is_none(), "{row}");
         drop((whole, small));
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A Codex sessions dir holding one rollout of `readings` cumulative usage readings on a
+    /// priced model, and the rollout's row id (#s1111).
+    fn usage_rollout(scratch: &Path, readings: u64) -> (PathBuf, String) {
+        let sessions = scratch.join("codex/sessions");
+        let day = sessions.join("2026/10/01");
+        std::fs::create_dir_all(&day).unwrap();
+        let id = "0193a5c0-0000-7000-8000-000000s1111b";
+        let sid = format!("rollout-2026-10-01T09-00-00-{id}");
+        let mut body = format!(
+            "{}\n{}\n",
+            json!({"timestamp":"2026-10-01T09:00:00.000Z","type":"session_meta",
+                "payload":{"id":id,"cwd":scratch.join("project"),"originator":"codex_cli_rs","source":"cli"}}),
+            json!({"timestamp":"2026-10-01T09:00:01.000Z","type":"turn_context",
+                "payload":{"cwd":scratch.join("project"),"model":"gpt-5.6"}})
+        );
+        for i in 1..=readings {
+            let usage = json!({"timestamp":"2026-10-01T09:00:02.000Z","type":"event_msg",
+                "payload":{"type":"token_count","info":{"total_token_usage":
+                    {"input_tokens":i * 1000,"cached_input_tokens":0,"output_tokens":i * 10}}}});
+            body.push_str(&format!("{usage}\n"));
+        }
+        std::fs::write(day.join(format!("{sid}.jsonl")), body).unwrap();
+        (sessions, sid)
+    }
+
+    /// #s1111: the pricing between reads goes a slice at a time until a slice leaves nothing, then
+    /// ends; and it does not keep a dropped index's state alive, so an index takes its pricing with
+    /// it (tests build many).
+    #[test]
+    fn the_pricing_between_reads_ends_when_done_and_goes_with_its_index() {
+        let scratch = std::env::temp_dir().join(format!("cm-s1111-ends-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let _state_env = StateEnv::set(scratch.join("state"));
+        let (sessions, sid) = usage_rollout(&scratch, 400);
+        let index = |cache: &str, slice: u64, pause: Duration| {
+            Index::new(
+                scratch.join(cache),
+                scratch.join("state"),
+                vec![Agent::CODEX],
+            )
+            .with_stores(vec![(Agent::CODEX, sessions.clone())])
+            .without_process_probes()
+            .with_cost_allowance(1024)
+            .with_pricing_slices(slice, pause)
+        };
+
+        // About 70 KB in 2 KB slices: some thirty-five of them, then the pricing ends.
+        let sliced = index("cache-sliced", 2 * 1024, Duration::from_millis(1));
+        sliced.sessions_json(|_| {});
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline && sliced.pricing() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !sliced.pricing(),
+            "the pricing ends once a slice leaves nothing"
+        );
+        let cost = sliced.row_cost(&sid);
+        assert!(
+            cost.is_some_and(|cost| !cost.partial && cost.known_usd.is_some()),
+            "priced whole: {cost:?}"
+        );
+
+        // A long pause: the pricing is still waiting for its first slice when the index goes.
+        let dropped = index("cache-dropped", 1024, Duration::from_secs(1));
+        dropped.sessions_json(|_| {});
+        assert!(
+            dropped.pricing(),
+            "a read that left work starts the pricing"
+        );
+        let state = dropped.state_weak();
+        drop(dropped);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && state.upgrade().is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            state.upgrade().is_none(),
+            "the pricing holds the state only for a slice"
+        );
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
