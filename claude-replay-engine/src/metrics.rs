@@ -2405,7 +2405,15 @@ mod price_tests {
             "gemini-4-argon-low",
             "gemini-4-carbon-xhigh",
             // #s739, unpriced by decision. Gemini 3.7 Flash has no published price (Google's
-            // pricing page and model list name no 3.7 model). Orchestrator pairs a planner with
+            // pricing page and model list name no 3.7 model). The deprecations page (read raw
+            // 2026-12-18T03:04Z, #s1110) does list gemini-3.7-flash: released August 13, 2026, no
+            // longer in AI Studio, its endpoint routing API requests to gemini-3.8-flash. Routing
+            // without a stated rate does not settle the price: the same page names the rate a
+            // routed request bills at where it means one (gemini-4-argon at Gemini 4 Carbon rates,
+            // gemini-2.5-pro at Gemini 3.8 Flash rates, gemini-2.5-flash at Gemini 3.5 Flash-Lite
+            // rates) and names none for gemini-3.7-flash, nor for gemini-3.5-flash, which it routes
+            // to gemini-3.6-flash the same way, so a lower bound stays more honest than a guess.
+            // Orchestrator pairs a planner with
             // an executor inside one response (Antigravity's models page), so no single rate is
             // right, and no transcript yet shows what a step under it records. The two -low ids
             // are in the CLI's binary, not in `agy models`, as Argon's -low is.
