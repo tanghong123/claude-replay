@@ -402,9 +402,11 @@ pub fn mark_blocked(block: &mut Block, reason: Option<&str>) -> bool {
 /// #s949: mark a call the person stopped while it ran ([`Message::ToolStopped`]): Cancelled in
 /// place of the Failed its error made it, or the Declined an edit's refusal text made it, as a
 /// killed command already reads. Its output stays as the result left it. A question (`asked`) is
-/// left to its own reading (#281). Whether it changed the block. Shared with the full parse.
+/// left to its own reading (#281). `timing_unknown` (#s1114: a call whose session ended before its
+/// result was recorded) also marks it `stop_timing_unknown`: its record does not say whether it ran.
+/// Whether it changed the block. Shared with the full parse.
 #[doc(hidden)]
-pub fn mark_stopped(block: &mut Block) -> bool {
+pub fn mark_stopped(block: &mut Block, timing_unknown: bool) -> bool {
     let Block::ToolUse {
         execution, asked, ..
     } = block
@@ -414,17 +416,19 @@ pub fn mark_stopped(block: &mut Block) -> bool {
     if asked.is_some() {
         return false;
     }
-    execution
-        .get_or_insert(crate::model::ToolExecution {
-            status: None,
-            exit_code: None,
-            duration: None,
-            outside_sandbox: false,
-            hidden_failure: None,
-            stop_timing_unknown: false,
-            wait: None,
-        })
-        .status = Some(crate::model::ToolStatus::Cancelled);
+    let e = execution.get_or_insert(crate::model::ToolExecution {
+        status: None,
+        exit_code: None,
+        duration: None,
+        outside_sandbox: false,
+        hidden_failure: None,
+        stop_timing_unknown: false,
+        wait: None,
+    });
+    e.status = Some(crate::model::ToolStatus::Cancelled);
+    if timing_unknown {
+        e.stop_timing_unknown = true;
+    }
     true
 }
 
@@ -809,10 +813,14 @@ impl<'a> Replayer<'a> {
                         }
                     }
                 }
-                // #s949: a call the person stopped while it ran reads Cancelled, not Failed.
-                Message::ToolStopped { tool_use_id } => {
+                // #s949: a call the person stopped while it ran reads Cancelled, not Failed; so
+                // does one whose session ended under it (#s1114), its timing unknown.
+                Message::ToolStopped {
+                    tool_use_id,
+                    timing_unknown,
+                } => {
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
-                        if mark_stopped(&mut self.out[rel]) {
+                        if mark_stopped(&mut self.out[rel], *timing_unknown) {
                             note_patch(&mut patch_floor, self.base + rel, emitted_frontier);
                         }
                     }

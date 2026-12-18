@@ -285,8 +285,15 @@ pub enum Message {
     /// `toolCallEnded` "stopped_during_run", 2.1.340), its result already joined. The fold marks
     /// the call Cancelled in place of the Failed its error made it (or the Declined an edit's
     /// refusal text made it): it was stopped, and may have run in part. Its output stays as the
-    /// result left it. A question is left to its own reading (#281).
-    ToolStopped { tool_use_id: String },
+    /// result left it. A question is left to its own reading (#281). `timing_unknown` when the
+    /// record does not say whether the call ran at all (#s1114: Claude Code's `toolCallEnded`
+    /// "end_unknown", 2.1.352, the session ended before its result was recorded): the fold then
+    /// sets `ToolExecution::stop_timing_unknown` as well, so an edit claims no more than that it
+    /// was stopped and may be partly applied.
+    ToolStopped {
+        tool_use_id: String,
+        timing_unknown: bool,
+    },
     /// A loaded skill's instruction body (L1-detected). The fold nests it into the most
     /// recent `Skill` tool block; if there is none, it falls back to `fallback` as a
     /// `SystemNote`-style result block. Only L1 knows the raw format; the fold only places it.

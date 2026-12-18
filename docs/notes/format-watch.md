@@ -48,7 +48,10 @@ answer as the credits are, and a client that stops writing it shows as a drop. A
 words decide how a card reads is known the same way, only for the words measured
 (`record_value_known`):
 `toolCallEnded` (#s949) while `stopped_during_run` or `stopped_before_run`, or `target_unavailable`
-(#s968, a call to a tool the session does not have, which reads Failed by its error), since the
+(#s968, a call to a tool the session does not have, which reads Failed by its error), or
+`end_unknown` beside `toolDenialKind` `interrupted` (#s1114, Claude Code 2.1.352: the session
+ended before the call's result was recorded, so it reads Cancelled with its timing unknown, never
+Failed; FOLD_VERSION 147), since the
 sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
 which the client's bundle names, and any other still report
 (`tool_call_ended_is_known_only_for_its_measured_words`). Two unread keys of Claude Code 2.1.352

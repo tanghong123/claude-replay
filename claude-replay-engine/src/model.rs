@@ -84,10 +84,11 @@ pub struct ToolExecution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_failure: Option<HiddenFailure>,
     /// A Cancelled call whose record does not say whether it was stopped before it ran or while
-    /// it ran (#s956): Antigravity's `CANCELED` step. Claude Code says which (`toolCallEnded`,
-    /// #s949), and a Cancelled call without this was stopped while it ran. The pages and the TUI
-    /// say of such an edit only that it was stopped and may be partly applied; `--json` does not
-    /// carry it.
+    /// it ran (#s956): Antigravity's `CANCELED` step, and a Claude Code call whose session ended
+    /// before its result was recorded (#s1114, `toolCallEnded` "end_unknown", 2.1.352). Claude
+    /// Code otherwise says which (`toolCallEnded`, #s949), and a Cancelled call without this was
+    /// stopped while it ran. The pages and the TUI say of such an edit only that it was stopped and
+    /// may be partly applied; `--json` does not carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop_timing_unknown: bool,
     /// How long the call waited before it ran (#s1107, Hong's choice on #s1102): the timestamp of
