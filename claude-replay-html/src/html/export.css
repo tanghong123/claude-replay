@@ -1206,6 +1206,22 @@ hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   /* The following-live chip shares the corner, but the control is on only while the page does not
      follow, when the chip draws nothing (#s983: never both in 656 frames of appends while
      following and scrolls to the top healed), so no rule hides it. */
+  /* #s1108: a tool head keeps its command at least 72px. Upright on an iPhone a Bash call outside
+     the sandbox drew its command 0px wide: its head is about 300px inside a run, and the name, the
+     line count, the time and "outside the sandbox" (134px) took all of it and ran past its end; a
+     call whose output reported a failure its exit code hid (128px) the same. Here the command's
+     basis is that floor and it grows back to its own width before anything else does, so the chips
+     that do not fit beside the floor go to a line of their own under it and the command takes the
+     row they leave. A head where the command already had 72px or more lays out as it did: every
+     chip fits beside the floor there, and the command grows to the width it had. A short command is
+     no wider than its words. The wait note (#s1107) stays on the command's row, after it and ahead
+     of the chips, so it still shows only in what that row has left once the command is whole, never
+     on a line of its own beside a cut one; there it is as wide as its words, so the chips sit right
+     after it. */
+  .fold-h:has(> .tool-target, > .tool-path) { flex-wrap: wrap; row-gap: 2px; }
+  .fold-h > :is(.tool-target, .tool-path) { flex: 1000000 1 72px; max-width: max-content; }
+  .fold-h > :is(.tool-target, .tool-path) ~ * { order: 2; }
+  .fold-h > :is(.tool-target, .tool-path) ~ .chip.wait { order: 1; contain: none; max-width: max-content; }
 }
 @media (hover:none) {
   /* A prompt's `{}` is drawn already: WebKit spends a tap on a hover that shows something and
