@@ -243,6 +243,9 @@ export interface SessionListOptions {
 }
 
 export interface SessionListHandle {
+  /** Draw the list again. While a finger is down on the page, this draw and every other the list
+   *  makes waits until the tap's click, or at most 2 s; the reads (`selected()`, `row()`, `rows()`)
+   *  still answer at once. */
   redraw(): void;
   /** Read the index now. */
   refresh(): unknown;
@@ -255,7 +258,9 @@ export interface SessionListHandle {
   workers(id: string): SessionRow[];
   /** The selected session ("" for none). */
   selected(): string;
-  /** A selection the host made: the list takes it, marks it read and draws it, and says nothing. */
+  /** A selection the host made: the list takes it, marks it read and draws it, and says nothing.
+   *  `selected()` answers it at once; while a finger is down, the draw waits until the tap's click,
+   *  or at most 2 s. */
   select(id: string): void;
   setTheme(theme: Theme): void;
   /** Take the list away; every other member then does nothing. */

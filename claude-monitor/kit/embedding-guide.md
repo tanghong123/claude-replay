@@ -211,6 +211,11 @@ remembers the reader's folds, filter and read marks.
 The list hands you the reader's choice (`onOpen`) and moves its selection only when you call
 `select(id)`, so you can keep the reader where they are.
 
+While a finger is down anywhere on the page, the list does not draw: a draw (`redraw()`,
+`select(id)`, a filter, the index's next rows) waits until the tap's click, or at most 2 s. On an
+iPad, a list rewritten just after a tap cost that tap its click. The reads (`selected()`, `row(id)`,
+`rows()`) still answer at once.
+
 ### One list over several machines
 
 To show the sessions of several machines in one list (every Mac a reader has paired, say), give
