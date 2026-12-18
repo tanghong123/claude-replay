@@ -775,6 +775,10 @@ struct State {
     sub_costs: HashMap<String, crate::cost::CostSummary>,
     /// Whether the pricing between reads is running (#s1111), so a scan starts at most one.
     pricing: bool,
+    /// A slice of that pricing changed rows' costs since the snapshot was assembled (#s1111): a
+    /// read inside the scan floor assembles it again rather than scanning, so the floor, and the
+    /// state pass's one tick per scan, hold while a store is priced.
+    costs_moved: bool,
     /// The agent-state pass (#194): hysteresis staging + the events/current dump.
     state_tracker: crate::state::StateTracker,
     /// Per-session attributed link from the last scan (#133): the live pid (if any), the
@@ -1610,6 +1614,14 @@ impl Index {
         std::sync::Arc::downgrade(&self.state)
     }
 
+    /// When the last scan ran, and whether the pricing has moved costs since the snapshot was
+    /// assembled (#s1111), read without a scan.
+    #[cfg(test)]
+    fn scan_and_moved(&self) -> (Option<Instant>, bool) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (st.scanned_at, st.costs_moved)
+    }
+
     /// Where and when the first scan says how far it has got (#s939): once it has run `after`, a
     /// line every `every`, and a closing line if it said anything. By default stderr, after
     /// [`SCAN_HEARTBEAT_AFTER`], every [`SCAN_HEARTBEAT_EVERY`].
@@ -1726,15 +1738,24 @@ impl Index {
             // rescan needed — hiding is a view filter, not a discovery change). The
             // state pass does not re-run: hiding changes the view, not any state.
             if st.scanned_at.is_some() {
-                // …finished the SAME way the scan finishes it. Re-deriving the raw snapshot here
-                // and skipping the state annotation is how hiding one session silently stripped
-                // `agentState*` from every row until the next scan.
-                let mut snap = self.assemble(&st, &mut Vec::new());
-                annotate_agent_state(&mut snap, &st.state_tracker);
-                st.snapshot = snap.to_string();
+                self.reassemble(&mut st);
             }
         }
         json!({ "ok": true, "ignored": st.ignored.len() }).to_string()
+    }
+
+    /// Assemble the snapshot again from the rows as they stand, with no scan: after a hide (#113)
+    /// or a slice of the pricing between reads (#s1111). Finished the SAME way the scan finishes
+    /// it, from the links and states that scan left: re-deriving the raw snapshot and skipping the
+    /// state annotation is how hiding one session silently stripped `agentState*` from every row
+    /// until the next scan. A hide skipped the send blocks too, and dropped a live row's
+    /// `sendBlock` until the next scan.
+    fn reassemble(&self, st: &mut State) {
+        let mut snap = self.assemble(st, &mut Vec::new());
+        annotate_send_blocks(&mut snap, st);
+        annotate_agent_state(&mut snap, &st.state_tracker);
+        st.snapshot = snap.to_string();
+        st.costs_moved = false;
     }
 
     /// Identify a stored session without interpreting process liveness as writer
@@ -1818,13 +1839,17 @@ impl Index {
 
     /// The `/api/sessions` body: a cached snapshot, re-scanned on a ~2 s floor (§8) so any
     /// number of open tabs cost one scan. `register` is called for every session the scan
-    /// finds, so a click on any row can be served.
+    /// finds, so a click on any row can be served. Inside the floor, costs the pricing between
+    /// reads has moved since are assembled in without a scan (#s1111).
     pub fn sessions_json(&self, register: impl Fn(&Path)) -> String {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st
             .scanned_at
             .is_some_and(|t| t.elapsed() < SCAN_FLOOR && !st.snapshot.is_empty())
         {
+            if st.costs_moved {
+                self.reassemble(&mut st);
+            }
             return st.snapshot.clone();
         }
         self.scan(&mut st, &register);
@@ -2114,6 +2139,7 @@ impl Index {
         }
         annotate_agent_state(&mut snapshot, &st.state_tracker);
         st.snapshot = snapshot.to_string();
+        st.costs_moved = false;
     }
 
     /// What the cost pass reads besides the state (#s1111).
@@ -2127,8 +2153,8 @@ impl Index {
 
     /// Price on between reads what a read's cost pass left (#s1111): a thread of its own, at most
     /// one per index, that takes the state for a slice, leaves it free for a pause, and ends when a
-    /// slice leaves nothing or the index has gone. Each slice makes the next read assemble its answer
-    /// again, so what it priced is in that answer.
+    /// slice leaves nothing or the index has gone. A slice marks the costs moved, so the next read
+    /// puts them in its answer, assembling it again inside the scan floor rather than scanning.
     fn price_on(&self, st: &mut State, scope: CostScope) {
         if st.pricing {
             return;
@@ -2145,9 +2171,13 @@ impl Index {
                     return;
                 };
                 let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                let left = cost_pass(&mut st, &scope, slice, Snapshots::Whole);
-                st.scanned_at = None;
-                if !left {
+                // A panic in a slice ends this thread but not the pricing: the next read that
+                // leaves work starts it again. Caught here, under the lock, it poisons nothing.
+                let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    cost_pass(&mut st, &scope, slice, Snapshots::Whole)
+                }));
+                st.costs_moved = true;
+                if !matches!(left, Ok(true)) {
                     st.pricing = false;
                     return;
                 }
@@ -5191,13 +5221,25 @@ mod tests {
         assert!(!expected.partial, "{expected:?}");
         let expected = expected.known_usd.expect("gpt-5.6 is priced");
 
-        // A read whose allowance is a small part of the rollout.
+        let row_of = |answer: String| -> Value {
+            let listed: Value = serde_json::from_str(&answer).unwrap();
+            listed["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["rows"].as_array().unwrap().clone())
+                .find(|row| row["id"] == sid.as_str())
+                .expect("the row")
+        };
+
+        // A read whose allowance is a small part of the rollout. Its own answer, assembled under
+        // the lock before any pricing slice can run, is what the read priced.
         let small = index("cache-small").with_cost_allowance(4 * 1024);
-        small.sessions_json(|_| {});
-        let first = small.row_cost(&sid).expect("the first read prices a part");
+        let first = row_of(small.sessions_json(|_| {}));
         assert!(
-            first.partial && first.known_usd.is_some_and(|usd| usd < expected),
-            "the first read folds no more than its allowance: {first:?} of {expected}"
+            first["costPartial"] == true
+                && first["cost"].as_f64().is_some_and(|usd| usd < expected),
+            "the first read folds no more than its allowance: {first} of {expected}"
         );
 
         // No read from here on: the pricing goes on by itself.
@@ -5214,15 +5256,9 @@ mod tests {
             "priced whole without another read: {priced:?}, expected {expected}"
         );
 
-        // And the next read says so.
-        let listed: Value = serde_json::from_str(&small.sessions_json(|_| {})).unwrap();
-        let row = listed["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|g| g["rows"].as_array().unwrap().clone())
-            .find(|row| row["id"] == sid.as_str())
-            .expect("the row");
+        // And the next read says so, whether it scans or, inside the scan floor, assembles the
+        // answer again from the costs the slices moved.
+        let row = row_of(small.sessions_json(|_| {}));
         assert!(
             row["cost"]
                 .as_f64()
@@ -5283,6 +5319,7 @@ mod tests {
         // About 70 KB in 2 KB slices: some thirty-five of them, then the pricing ends.
         let sliced = index("cache-sliced", 2 * 1024, Duration::from_millis(1));
         sliced.sessions_json(|_| {});
+        let (scanned, _) = sliced.scan_and_moved();
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline && sliced.pricing() {
             std::thread::sleep(Duration::from_millis(20));
@@ -5290,6 +5327,13 @@ mod tests {
         assert!(
             !sliced.pricing(),
             "the pricing ends once a slice leaves nothing"
+        );
+        // The slices leave the scan floor alone, so readers inside it share one scan and the state
+        // pass ticks once per scan as before; they mark the costs moved for the next answer.
+        assert_eq!(
+            sliced.scan_and_moved(),
+            (scanned, true),
+            "a slice neither scans nor clears the scan's time"
         );
         let cost = sliced.row_cost(&sid);
         assert!(
