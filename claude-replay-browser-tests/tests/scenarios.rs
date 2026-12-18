@@ -29021,16 +29021,20 @@ fn app_shell_marks_a_bash_call_outside_the_sandbox() {
 /// said why. Claude Code 2.1.349 writes a `call-started` record when the call really starts; a
 /// call whose one came a second or more after its call record wears a muted note beside its time,
 /// "waited 1.60s" in the chip's own words, and its time is what it was. Under a second, or with no
-/// `call-started`, there is none, and a run's own line carries none. The app shell draws it in
-/// the badge column, which a phone keeps while it hides the state pill, beside the sandbox mark
-/// when the call wears that too.
+/// `call-started`, there is none, and a run's own line carries none. The app shell draws it after
+/// the badge column, beside the sandbox mark when the call wears that too, and at a phone's width,
+/// where the state pill and its time go, the note goes with them.
 fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surface) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
+    // A note is shown when its words are drawn whole inside its own box and its head: a note that
+    // gives way is not drawn, or its words fall outside its box (#s1107's walk).
     let read = "(function(){ \
            var notes = [...document.querySelectorAll('.chip.wait, .renderer-change > .wait')]; \
-           var shown = notes.filter(function(m){ var r = m.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); \
+           var shown = notes.filter(function(m){ return (".to_owned()
+        + WAIT_NOTE_SHOWN
+        + ")(m); }); \
            var rows = shown.map(function(m){ \
              var box = m.closest('.fold, .renderer'); \
              var head = box && (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || box); \
@@ -29053,7 +29057,7 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
     let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
         let mut last = serde_json::Value::Null;
         for _ in 0..40 {
-            last = serde_json::from_str(eval(tab, read).as_str().unwrap_or("null"))
+            last = serde_json::from_str(eval(tab, &read).as_str().unwrap_or("null"))
                 .unwrap_or(serde_json::Value::Null);
             if done(&last) {
                 return last;
@@ -29126,7 +29130,8 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
     };
     let open = poll("two notes shown once the run is open", &|v| v["shown"] == 2);
     check(&open, "open");
-    // At a phone's width the badge column stays while the state pill goes.
+    // At a phone's width (620px or less) the note goes with the state pill and its time, which it
+    // qualifies (the coordinator's ruling after the iPhone walk).
     if surface == Surface::AppShell {
         harness::phone(tab, 390, 844);
         harness::until(
@@ -29139,11 +29144,225 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
             Duration::from_secs(10),
             "document.getElementById('sessionView').className",
         );
-        let phone = poll("the notes still shown at a phone's width", &|v| {
-            v["w"] == 390 && v["shown"] == 2
+        let phone = poll("no note at a phone's width, where no time shows", &|v| {
+            v["w"] == 390 && v["all"].as_u64().is_some_and(|n| n >= 2) && v["shown"] == 0
         });
-        check(&phone, "at 390px");
+        assert_eq!(phone["shown"], 0, "{surface:?} at 390px: {phone}");
     }
+}
+
+/// Whether a wait note `m` is shown (a JS function of it): its words are drawn, whole inside its
+/// own box and inside its head. A note that gives way is not drawn, or its words fall outside its
+/// box.
+const WAIT_NOTE_SHOWN: &str = "function(m){ \
+       var head = m.closest('.fold-h, .renderer-head'); \
+       var r = document.createRange(); r.selectNodeContents(m); \
+       var tr = r.getBoundingClientRect(), mr = m.getBoundingClientRect(); \
+       var hr = head ? head.getBoundingClientRect() : mr; \
+       return tr.width > 0 && mr.width > 0 && tr.left >= mr.left - 1 && tr.right <= mr.right + 1 \
+         && tr.top >= mr.top - 1 && tr.bottom <= mr.bottom + 1 \
+         && tr.left >= hr.left - 1 && tr.right <= hr.right + 1; }";
+
+// ── scenario: a wait note gives way before the command (#s1107, the iPhone walk)
+
+/// The iPhone walk of #s1107: a Bash call outside the sandbox that waited wore the sandbox mark and
+/// the note, and upright its command got 0px ("Bash · outside the sandbox · waited 1.20s"), 70.6px
+/// without the note; sideways 28.5px against 110.3px. A call outside the sandbox usually asks, so it
+/// usually waits. The coordinator's ruling: at 620px or less the app shell's note goes with the
+/// state pill; wider, the note gives way whole before the command. Here a run of two calls with the
+/// same long command, both outside the sandbox, the same time, one waited 1.2 s: at every width the
+/// waiting call's command is exactly as wide as its twin's, and on a desktop, where the command and
+/// the note both fit, the note shows.
+fn scenario_a_wait_note_gives_way_to_the_command(tab: &headless_chrome::Tab, surface: Surface) {
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    harness::resize(tab, 1600.0, 900.0);
+    settle();
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
+             .filter(function(h){ return /2 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(
+        opened,
+        serde_json::json!(true),
+        "{surface:?}: the run of two commands"
+    );
+    let read = format!(
+        "(function(){{ \
+           var shown = {WAIT_NOTE_SHOWN}; \
+           var heads = [...document.querySelectorAll('.fold-h, .renderer-head')].filter(function(h){{ \
+             var t = h.querySelector('.tool-target, .renderer-target'); \
+             return t && t.textContent.trim() === '{SQUEEZED}'; }}); \
+           return JSON.stringify({{ w: innerWidth, heads: heads.map(function(h){{ \
+             var t = h.querySelector('.tool-target, .renderer-target'); \
+             var m = h.querySelector('.chip.wait, .renderer-change > .wait'); \
+             return {{ target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                      whole: t.scrollWidth <= t.clientWidth + 1, \
+                      note: m ? m.textContent.trim() : '', shown: !!m && shown(m), \
+                      sandbox: !!h.querySelector('.chip.sandbox, .renderer-change > .sandbox') }}; }}) }}); \
+         }})()"
+    );
+    let poll = |what: &str, width: u64| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = serde_json::from_str(eval(tab, &read).as_str().unwrap_or("null"))
+                .unwrap_or(serde_json::Value::Null);
+            // The classic page, which sets no viewport of its own, lays a phone out wider than its
+            // screen (466px at 390), so there it need only be near its screen's.
+            let at = last["w"].as_u64().unwrap_or(0);
+            let arrived = if surface == Surface::Classic && width < 1600 {
+                at >= width && at < width + 200
+            } else {
+                at == width
+            };
+            if arrived && last["heads"].as_array().is_some_and(|h| h.len() == 2) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{surface:?}: {what}: {last}");
+    };
+    let check = |v: &serde_json::Value, at: &str| {
+        let (waited, twin) = (&v["heads"][0], &v["heads"][1]);
+        assert_eq!(
+            waited["note"], "waited 1.20s",
+            "{surface:?} {at}: the first call waited: {v}"
+        );
+        assert_eq!(twin["note"], "", "{surface:?} {at}: its twin did not: {v}");
+        assert!(
+            waited["sandbox"] == true && twin["sandbox"] == true,
+            "{surface:?} {at}: both outside the sandbox: {v}"
+        );
+        let (a, b) = (
+            waited["target"].as_f64().unwrap_or(-1.0),
+            twin["target"].as_f64().unwrap_or(-2.0),
+        );
+        assert!(
+            (a - b).abs() <= 0.5,
+            "{surface:?} {at}: the waiting call's command keeps the room its twin's has ({a} against {b}): {v}"
+        );
+        if waited["shown"] == true {
+            assert_eq!(
+                waited["whole"], true,
+                "{surface:?} {at}: a note shows only beside a whole command: {v}"
+            );
+        }
+    };
+    let desk = poll("the two heads at a desktop's width", 1600);
+    check(&desk, "at 1600px");
+    assert_eq!(
+        desk["heads"][1]["whole"], true,
+        "{surface:?}: the twin's command whole on a desktop (the case's premise): {desk}"
+    );
+    assert_eq!(
+        desk["heads"][0]["shown"], true,
+        "{surface:?}: on a desktop the note shows: {desk}"
+    );
+    // A phone held sideways (#s702's 874x402), then upright.
+    for (w, h, angle) in [(874u32, 402u32, Some(90)), (390, 844, None)] {
+        harness::phone_turned(tab, w, h, angle);
+        if surface == Surface::AppShell {
+            harness::until(
+                tab,
+                &format!(
+                    "{} && document.getElementById('sessionView').classList.contains('pl-phone')",
+                    harness::VIEW_CAUGHT_UP
+                ),
+                "the view to read its phone's box",
+                Duration::from_secs(10),
+                "document.getElementById('sessionView').className",
+            );
+        }
+        settle();
+        let v = poll("the two heads at a phone's width", u64::from(w));
+        check(&v, &format!("at {w}x{h}"));
+        // The app shell's sideways head (447px in the walk) and every upright one clip the command
+        // even without a note; the classic page's sideways head holds it whole.
+        if w == 390 || surface == Surface::AppShell {
+            assert_eq!(
+                v["heads"][1]["whole"], false,
+                "{surface:?} at {w}px: the twin's command clipped (the case's premise): {v}"
+            );
+        }
+        if v["heads"][1]["whole"] == false {
+            assert_eq!(
+                v["heads"][0]["shown"], false,
+                "{surface:?} at {w}px: the note gives way to a clipped command: {v}"
+            );
+        }
+    }
+}
+
+/// The long command [`squeeze_fixture`]'s two calls run: whole on a desktop beside the note,
+/// clipped on a phone either way up.
+const SQUEEZED: &str = "count-terns --colony skua-point";
+
+/// Twelve turns in a session run with the Bash sandbox on, then a turn of two Bash calls with the
+/// same command, both outside the sandbox and both 3 s long (#s1107): the first's `call-started`
+/// 1.2 s after its call record and before it in the file, the second with none.
+fn squeeze_fixture(name: &str) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let line = |v: serde_json::Value| format!("{v}\n");
+    let t0 = std::time::SystemTime::now();
+    let at = |ms_ago: u64| harness::ms_before(t0, ms_ago);
+    let mut transcript = line(serde_json::json!({
+        "type": "attachment", "cwd": "/r", "timestamp": now_minus(3600), "version": "2.1.352",
+        "attachment": {"type": "sandbox_instructions",
+                       "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
+    }));
+    transcript += &long_session(12, Shape::default());
+    transcript += &user_at("Count the colony twice.", &at(60_000));
+    for (id, called, start, result) in [
+        ("toolu_sq_waited", 58_000u64, Some(56_800u64), 55_000u64),
+        ("toolu_sq_twin", 50_000, None, 47_000),
+    ] {
+        if let Some(ms) = start {
+            transcript += &line(serde_json::json!({
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms), "toolUseId": id,
+                "name": "Bash", "input": {"command": SQUEEZED}, "promptUuid": "u-sq", "lastRowUuid": "u-sq"
+            }));
+        }
+        transcript += &line(serde_json::json!({
+            "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.352",
+            "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
+                        "content": [{"type": "tool_use", "id": id, "name": "Bash",
+                                     "input": {"command": SQUEEZED, "dangerouslyDisableSandbox": true}}]}
+        }));
+        transcript += &line(serde_json::json!({
+            "type": "user", "cwd": "/r", "timestamp": at(result), "version": "2.1.352", "sandboxed": false,
+            "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
+        }));
+    }
+    transcript += &assistant_at("Forty-two both times.", &at(40_000));
+    let path = stores.claude_session(SID, &transcript);
+    Fixture {
+        base,
+        path,
+        turns: 13,
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_gives_a_command_room_before_a_wait_note() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-squeeze-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_gives_a_command_room_before_a_wait_note() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-squeeze-app");
+    let page = open(Surface::AppShell, &fx, 9521);
+    scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::AppShell);
 }
 
 /// Twelve turns in a session run with the Bash sandbox on (tall enough for the classic page to
