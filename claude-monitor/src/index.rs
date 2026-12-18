@@ -452,6 +452,8 @@ pub struct Index {
     /// `agent-monitor relay` scans beside a live monitor that owns that root, so its index
     /// writes none of them ([`Index::without_writes`]).
     writes: bool,
+    /// How many transcript bytes one scan's cost pass may fold (#s1111).
+    cost_allowance: u64,
     /// How far the scan running now, or the last one, has got (#s939): read by `/api/scan` and the
     /// first scan's heartbeat while the scan holds `state`, so it is kept outside that lock.
     progress: ScanCount,
@@ -1425,6 +1427,7 @@ impl Index {
             stores: None,
             probes: true,
             writes: true,
+            cost_allowance: crate::cost::COST_BUDGET_BYTES,
             progress: ScanCount::new(),
             heartbeat: Heartbeat::default(),
             state: std::sync::Mutex::new(State {
@@ -1458,6 +1461,21 @@ impl Index {
     pub fn without_writes(mut self) -> Self {
         self.writes = false;
         self
+    }
+
+    /// A scan's cost pass folds at most `bytes` of transcript (#s1111), for a test whose store
+    /// is far smaller than the real allowance.
+    #[cfg(test)]
+    fn with_cost_allowance(mut self, bytes: u64) -> Self {
+        self.cost_allowance = bytes;
+        self
+    }
+
+    /// A row's cost as the ledger last left it, read without a scan (#s1111).
+    #[cfg(test)]
+    fn row_cost(&self, sid: &str) -> Option<crate::cost::CostSummary> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.rows.get(sid).and_then(|row| row.cost)
     }
 
     /// Where and when the first scan says how far it has got (#s939): once it has run `after`, a
@@ -1968,7 +1986,7 @@ impl Index {
         // Budgeted per CYCLE across all files: a cold start streams prices in over a few
         // polls instead of stalling the first paint; steady-state appends are a few KiB
         // and never feel the cap. A deferred fold keeps the row's previous price.
-        let mut budget = crate::cost::COST_BUDGET_BYTES;
+        let mut budget = self.cost_allowance;
         let ledger = st
             .ledger
             .get_or_insert_with(|| crate::cost::CostLedger::new(&self.cache_root));
@@ -5016,6 +5034,99 @@ mod tests {
         );
         assert!(!entries.contains_key(&p2));
         assert!(aggregate_sub_costs(&entries).is_empty());
+    }
+
+    /// #s1111: a ledger that has to price a store again (each release that moves the price
+    /// catalog or `FOLD_VERSION` makes it) goes on pricing without another read. A read folds
+    /// only its allowance; before, only reads moved the pricing on, so on a box with a large store
+    /// and few readers every read folded a whole allowance (256 MB, 1-3 s under load) for hours.
+    /// Here the store is a Codex rollout many times the read's allowance: the first read answers
+    /// with its row priced in part, and the row is then priced whole with no read at all.
+    #[test]
+    fn a_ledger_pricing_a_store_again_goes_on_without_another_read() {
+        let scratch = std::env::temp_dir().join(format!("cm-s1111-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let _state_env = StateEnv::set(scratch.join("state"));
+        let sessions = scratch.join("codex/sessions");
+        let day = sessions.join("2026/10/01");
+        std::fs::create_dir_all(&day).unwrap();
+        let id = "0193a5c0-0000-7000-8000-000000s1111a";
+        let sid = format!("rollout-2026-10-01T09-00-00-{id}");
+        let mut body = String::new();
+        for line in [
+            json!({"timestamp":"2026-10-01T09:00:00.000Z","type":"session_meta",
+                "payload":{"id":id,"cwd":scratch.join("project"),"originator":"codex_cli_rs","source":"cli"}}),
+            json!({"timestamp":"2026-10-01T09:00:01.000Z","type":"turn_context",
+                "payload":{"cwd":scratch.join("project"),"model":"gpt-5.6"}}),
+        ] {
+            body.push_str(&format!("{line}\n"));
+        }
+        // 400 usage readings, cumulative as Codex writes them: about 70 KB in all.
+        for i in 1..=400u64 {
+            let usage = json!({"timestamp":"2026-10-01T09:00:02.000Z","type":"event_msg",
+                "payload":{"type":"token_count","info":{"total_token_usage":
+                    {"input_tokens":i * 1000,"cached_input_tokens":0,"output_tokens":i * 10}}}});
+            body.push_str(&format!("{usage}\n"));
+        }
+        std::fs::write(day.join(format!("{sid}.jsonl")), &body).unwrap();
+        let index = |cache: &str| {
+            Index::new(
+                scratch.join(cache),
+                scratch.join("state"),
+                vec![Agent::CODEX],
+            )
+            .with_stores(vec![(Agent::CODEX, sessions.clone())])
+            .without_process_probes()
+        };
+
+        // What the rollout costs, priced in one read.
+        let whole = index("cache-whole");
+        whole.sessions_json(|_| {});
+        let expected = whole.row_cost(&sid).expect("priced in one read");
+        assert!(!expected.partial, "{expected:?}");
+        let expected = expected.known_usd.expect("gpt-5.6 is priced");
+
+        // A read whose allowance is a small part of the rollout.
+        let small = index("cache-small").with_cost_allowance(4 * 1024);
+        small.sessions_json(|_| {});
+        let first = small.row_cost(&sid).expect("the first read prices a part");
+        assert!(
+            first.partial && first.known_usd.is_some_and(|usd| usd < expected),
+            "the first read folds no more than its allowance: {first:?} of {expected}"
+        );
+
+        // No read from here on: the pricing goes on by itself.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline && !small.row_cost(&sid).is_some_and(|cost| !cost.partial) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let priced = small.row_cost(&sid);
+        assert!(
+            priced.is_some_and(|cost| !cost.partial
+                && cost
+                    .known_usd
+                    .is_some_and(|usd| (usd - expected).abs() < 1e-9)),
+            "priced whole without another read: {priced:?}, expected {expected}"
+        );
+
+        // And the next read says so.
+        let listed: Value = serde_json::from_str(&small.sessions_json(|_| {})).unwrap();
+        let row = listed["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["rows"].as_array().unwrap().clone())
+            .find(|row| row["id"] == sid.as_str())
+            .expect("the row");
+        assert!(
+            row["cost"]
+                .as_f64()
+                .is_some_and(|usd| (usd - expected).abs() < 1e-9),
+            "{row}"
+        );
+        assert!(row.get("costPartial").is_none(), "{row}");
+        drop((whole, small));
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     /// The rename migration rule (owner, 2026-08-22): an existing `claude-monitor` dir
