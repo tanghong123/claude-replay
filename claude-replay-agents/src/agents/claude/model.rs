@@ -3179,9 +3179,9 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
 
 /// Whether a `toolResultParts` value is in the shape measured (#s1115, Claude Code 2.1.352): a
 /// list of one or more objects of exactly `kind` and `length`, each kind a word
-/// `TOOL_RESULT_PART_KINDS` lists and each length a whole number of 1 or more, adding up to the UTF-16 length
-/// of the record's one tool result, a string, on a Grep result (its `mode` content, count or
-/// files_with_matches) or a Glob result (`filenames` and no `mode`).
+/// `TOOL_RESULT_PART_KINDS` lists and each length a whole number of 1 or more, adding up to the
+/// UTF-16 length of the record's one tool result, a string, on a Grep result (its `mode`
+/// content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`).
 fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
     let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
         return false;
@@ -3210,7 +3210,9 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         Some(mode) => mode
             .as_str()
             .is_some_and(|m| ["content", "count", "files_with_matches"].contains(&m)),
-        None => tur.and_then(|t| t.get("filenames")).is_some(),
+        None => tur
+            .and_then(|t| t.get("filenames"))
+            .is_some_and(Value::is_array),
     };
     let text = match record.pointer("/message/content").and_then(Value::as_array) {
         Some(blocks) if blocks.len() == 1 => blocks[0]
@@ -21636,7 +21638,10 @@ mod tests {
                 "toolResultParts": parts, "sourceToolAssistantUUID": "a",
                 "message": {"role": "user", "content": content}})
         };
-        let one = |text: &str| serde_json::json!([{"type": "tool_result", "tool_use_id": "g1", "content": text}]);
+        let one = |text: &str| {
+            serde_json::json!([{"type": "tool_result", "tool_use_id": "g1",
+                "content": text}])
+        };
         let grep = |mode: &str| {
             serde_json::json!({"mode": mode, "numFiles": 1, "filenames": [],
                 "content": "src/a.rs:1:tern", "numLines": 1, "totalLines": 1})
@@ -21799,6 +21804,30 @@ mod tests {
             (
                 "a Grep mode not seen",
                 record(grep("lines"), one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "a mode of null",
+                record(
+                    serde_json::json!({"mode": null, "filenames": []}),
+                    one(hits),
+                    parts(&[("hits", 15)]),
+                ),
+            ),
+            (
+                "no mode, and filenames not a list",
+                record(
+                    serde_json::json!({"filenames": null, "numFiles": 0}),
+                    one(hits),
+                    parts(&[("hits", 15)]),
+                ),
+            ),
+            (
+                "a length with a fraction",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": 15.0}]),
+                ),
             ),
             (
                 "two results",
