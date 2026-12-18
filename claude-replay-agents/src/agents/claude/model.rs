@@ -2042,6 +2042,26 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // structural signal for (3) above, whether such a note is labelled a hook's and now
             // whose hook: the owner's question, not decided here.
             "hookKinds",
+            // #s1113 (client 2.1.352): on the same Stop hook feedback, `{"event": "Stop",
+            // "text_at": 20}`: the hook event the heading names, and where the hook's text begins
+            // in the content (20 is the UTF-16 length of the heading "Stop hook feedback:" and
+            // its newline). Measured by the daily review on hong-devserver, 2026-12-18, keys,
+            // value types and the client's constant words only: 2 records, in one main session,
+            // the 2 of its 9 Stop hook feedback records that 2.1.352 wrote (the 7 from older
+            // clients lack it), each with `rowSource` "hook", `hookKinds` ["PluginHookText
+            // local"] and `hookText` true. The 2.1.352 bundle documents it as written only on the
+            // message the client itself writes to send the model back with what a blocking hook
+            // said, absent where a plugin changed the row. The note already shows the heading and
+            // the text, so the key restates both in structure. Unread. Known only in that shape
+            // (`record_value_known`): exactly `event` and `text_at`, event "Stop", `text_at` the
+            // UTF-16 length of the heading the content opens with, on a `rowSource` "hook" record.
+            // REVISIT: (1) another event (a SubagentStop or a PreToolUse block); (2) a `text_at`
+            // anywhere but the heading's end, or content that does not open with the heading;
+            // (3) another key in the object; (4) the key on a record that is not the hook's.
+            // For (3) above, whether such a note is drawn as a hook's and whose: this key is now
+            // its cleanest structural signal, the event and the exact start of the hook's text,
+            // so a later RENDER reads the key, never the heading's words.
+            HOOK_FEEDBACK,
             "permissionMode",
             "turnOrigin",
             "serverClassifierContext",
@@ -3114,8 +3134,35 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
                     .and_then(Value::as_str)
                     == Some(w)
         }),
+        HOOK_FEEDBACK => hook_feedback_as_measured(x, record),
         _ => true,
     }
+}
+
+/// The Stop hook feedback record's `hookFeedback` (#s1113).
+const HOOK_FEEDBACK: &str = "hookFeedback";
+
+/// Whether a `hookFeedback` value is in the one shape measured (#s1113, Claude Code 2.1.352):
+/// exactly `event` and `text_at`, the event "Stop", on a `rowSource` "hook" record whose string
+/// content opens with that event's heading, and `text_at` the heading's length in UTF-16 code
+/// units, which is how the client counts it.
+fn hook_feedback_as_measured(x: &Value, record: &Value) -> bool {
+    let Some(obj) = x.as_object() else {
+        return false;
+    };
+    let event = obj.get("event").and_then(Value::as_str);
+    let at = obj.get("text_at").and_then(Value::as_u64);
+    let (Some(event @ "Stop"), Some(at)) = (event, at) else {
+        return false;
+    };
+    let heading = format!("{event} hook feedback:\n");
+    obj.len() == 2
+        && record.get("rowSource").and_then(Value::as_str) == Some("hook")
+        && record
+            .pointer("/message/content")
+            .and_then(Value::as_str)
+            .is_some_and(|content| content.starts_with(&heading))
+        && usize::try_from(at).is_ok_and(|at| at == heading.encode_utf16().count())
 }
 
 /// The entry types of `message.usage.iterations` the cost accounts for (#s361): `message` is the
@@ -4072,11 +4119,20 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // result not marked `is_error` that reads "(Bash completed with no output)": a search that
     // exited 1 because nothing matched. 1 of 1 `returnCodeInterpretation` on 2.1.352 carries it.
     // #s126 decided that a result with that phrase and no `exitCode` leaves the card unchanged, so
-    // the word adds nothing. Unread. Known only as "no_match" beside `returnCodeInterpretation`
-    // (`unknown_tool_result_keys`), so any other word, or the key alone, reports under its row.
-    // REVISIT: (1) a word other than "no_match"; (2) the key without `returnCodeInterpretation`;
+    // the word adds nothing. Unread. Known only as the word for the phrase beside it
+    // (`EXIT_MEANINGS`, `unknown_tool_result_keys`), so any other word, a word beside another
+    // phrase, or the key alone, reports under its row.
+    // REVISIT: (1) a word other than these; (2) the key without `returnCodeInterpretation`;
     // (3) the key on an `is_error` result. Whether a card should then say what the exit meant is a
     // RENDER question for the owner, never decided here.
+    // (1) FIRED (#s1113, the daily review on hong-devserver, 2026-12-18): "files_differ" beside
+    // "Files differ", on 2 Bash results not marked `is_error`, with no `exitCode`, each in a
+    // sub-agent transcript: a diff or cmp style command that exited 1 because its inputs differ.
+    // There every `exitMeaning` on 2.1.352 sits right after `returnCodeInterpretation`: 48
+    // "no_match" beside "No matches found" and these 2. The same phrase, the same #s126 reading,
+    // so the word joins the table. The 2.1.352 bundle holds "files_differ" near "condition_false"
+    // in its string table, so the client likely writes more words; each reports until a
+    // transcript shows it. (1) now reads: a word `EXIT_MEANINGS` does not pair with its phrase.
     "exitMeaning",
     // #s424, ToolSearch (client 2.1.319; in its output schema since at least 2.1.317): the MCP
     // servers that failed to connect, each `{name, error}`. One result on aries-black,
@@ -5092,6 +5148,14 @@ const TOOL_RESULT_KNOWN_IN_SHAPE: &[(&str, &[&str])] = &[
     ("bytesWritten", QWENWORK_FILE_EDIT_SHAPE),
 ];
 
+/// The words a Bash result's `exitMeaning` is known as, each with the `returnCodeInterpretation`
+/// phrase it restates (#s1103, #s1113; Claude Code 2.1.352). The word is known only beside its
+/// own phrase, so one that disagrees with the phrase it sits beside still reports.
+const EXIT_MEANINGS: &[(&str, &str)] = &[
+    ("no_match", "No matches found"),
+    ("files_differ", "Files differ"),
+];
+
 /// The `toolUseResult` keys this adapter neither reads nor has already met (#264), in the
 /// order the result carries them. A key read only for some of its values is reported with any
 /// other value (#s827: `hiddenRunFailure` beyond `tests` and `other`), by its name alone, since
@@ -5106,11 +5170,15 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
             .any(|(name, shape)| *name == k && obj.keys().all(|key| shape.contains(&key.as_str())))
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
-    // #s1103: `exitMeaning` is known only as "no_match" beside the phrase it restates.
+    // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it.
     let unmet_value = |k: &str| {
-        k == "exitMeaning"
-            && !(tur.get("exitMeaning").and_then(Value::as_str) == Some("no_match")
-                && tur.get("returnCodeInterpretation").is_some())
+        k == "exitMeaning" && {
+            let word = tur.get("exitMeaning").and_then(Value::as_str);
+            let phrase = tur.get("returnCodeInterpretation").and_then(Value::as_str);
+            !EXIT_MEANINGS
+                .iter()
+                .any(|&(w, p)| word == Some(w) && phrase == Some(p))
+        }
     };
     obj.keys()
         .map(String::as_str)
@@ -21916,6 +21984,10 @@ mod tests {
                     TOOL_CALL_ENDED => Value::from(STOPPED_DURING_RUN),
                     "toolResultWriteKind" => Value::from("create"),
                     "toolUseResult" => serde_json::json!({"type": "create"}),
+                    // #s1113: `hookFeedback` is known on the Stop hook feedback record only.
+                    HOOK_FEEDBACK => serde_json::json!({"event": "Stop", "text_at": 20}),
+                    "rowSource" => Value::from("hook"),
+                    "message" => serde_json::json!({"content": "Stop hook feedback:\nx"}),
                     _ => Value::Null,
                 };
                 obj.insert((*k).to_string(), value);

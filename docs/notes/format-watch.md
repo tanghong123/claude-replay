@@ -51,12 +51,23 @@ words decide how a card reads is known the same way, only for the words measured
 (#s968, a call to a tool the session does not have, which reads Failed by its error), since the
 sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
 which the client's bundle names, and any other still report
-(`tool_call_ended_is_known_only_for_its_measured_words`). Two unread keys of Claude Code 2.1.352
-are known the same way, for the words measured (#s1103): the record key `toolResultWriteKind`
-while `create` or `update` and the same word as its Write result's own `type`, which it restates,
-and the tool-result key `exitMeaning` while `no_match` beside `returnCodeInterpretation`,
-the phrase it restates (`unknown_tool_result_keys`, as `hiddenRunFailure` is gated there;
-`client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`).
+(`tool_call_ended_is_known_only_for_its_measured_words`). Three unread keys of Claude Code
+2.1.352 are known the same way, for the words or the shape measured:
+- the record key `toolResultWriteKind` while `create` or `update` and the same word as its Write
+  result's own `type`, which it restates (#s1103);
+- the tool-result key `exitMeaning` only as the word for the `returnCodeInterpretation` phrase
+  beside it, which it restates, by the table `EXIT_MEANINGS`: `no_match` with "No matches found"
+  (#s1103) and `files_differ` with "Files differ" (#s1113). A word beside another phrase reports,
+  as does any word not in the table (`unknown_tool_result_keys`, as `hiddenRunFailure` is gated
+  there);
+- the record key `hookFeedback` on the Stop hook feedback record (#s1113), only as
+  `{event: "Stop", text_at}` with `text_at` the UTF-16 length of the heading the content opens
+  with, on a `rowSource` "hook" record (`hook_feedback_as_measured`). Another event, offset, key
+  or record reports. It is the cleanest signal for the open question of whether such a note is
+  drawn as a hook's, which is the owner's.
+
+The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`
+and `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the
