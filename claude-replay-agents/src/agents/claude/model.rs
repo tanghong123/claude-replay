@@ -2049,18 +2049,20 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // value types and the client's constant words only: 2 records, in one main session,
             // the 2 of its 9 Stop hook feedback records that 2.1.352 wrote (the 7 from older
             // clients lack it), each with `rowSource` "hook", `hookKinds` ["PluginHookText
-            // local"] and `hookText` true. The 2.1.352 bundle documents it as written only on the
-            // message the client itself writes to send the model back with what a blocking hook
-            // said, absent where a plugin changed the row. The note already shows the heading and
-            // the text, so the key restates both in structure. Unread. Known only in that shape
-            // (`record_value_known`): exactly `event` and `text_at`, event "Stop", `text_at` the
-            // UTF-16 length of the heading the content opens with, on a `rowSource` "hook" record.
+            // local"] and `hookText` true. On diablo the same day, 63 of 63 in that shape. The
+            // 2.1.352 bundle documents it as written only on the message the client itself writes
+            // to send the model back with what a blocking hook said, absent where a plugin changed
+            // the row. The note already shows the heading and the text, so the key restates both
+            // in structure. Unread. Known only in that shape (`record_value_known`): exactly
+            // `event` and `text_at`, event "Stop", `text_at` the UTF-16 length of the heading the
+            // content opens with, on a `rowSource` "hook" record.
             // REVISIT: (1) another event (a SubagentStop or a PreToolUse block); (2) a `text_at`
             // anywhere but the heading's end, or content that does not open with the heading;
             // (3) another key in the object; (4) the key on a record that is not the hook's.
-            // For (3) above, whether such a note is drawn as a hook's and whose: this key is now
-            // its cleanest structural signal, the event and the exact start of the hook's text,
-            // so a later RENDER reads the key, never the heading's words.
+            // For `hookText`'s open question (3), whether such a note is drawn as a hook's and
+            // whose (the owner's): this key is now its cleanest structural signal, the event and
+            // the exact start of the hook's text, which a later RENDER can read rather than the
+            // heading's words.
             HOOK_FEEDBACK,
             "permissionMode",
             "turnOrigin",
