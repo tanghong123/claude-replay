@@ -29471,6 +29471,195 @@ fn app_shell_gives_a_command_room_before_a_wait_note() {
     scenario_a_wait_note_gives_way_to_the_command(&page.tab, Surface::AppShell);
 }
 
+// ── scenario: the classic page's sandbox-marked head keeps its command room on a phone (#s1108)
+
+/// The least the classic page gives a sandbox-marked Bash call's command on an upright phone: the
+/// app shell's 70.6px for the same call at 390px (#s1107's iPhone walk), to the pixel below.
+const PHONE_COMMAND_FLOOR: f64 = 70.0;
+
+/// #s1108: on the classic page at an iPhone's 390px (laid out 466px wide), a Bash call wearing
+/// "outside the sandbox" drew its head with the command 0px wide, with a wait note or without:
+/// the name, the mark, the time and the line count took the whole row. There the chips that do not
+/// fit beside the command take a line of their own under it, so the command keeps at least
+/// [`PHONE_COMMAND_FLOOR`], every chip is drawn whole inside its head, and a note still shows only
+/// beside a whole command. On a desktop, where all fit, each head is one line as it was. Measured on
+/// [`squeeze_fixture`]'s twins outside the sandbox, the one that waited and the one that did not,
+/// and on its twins whose output reported a failure the exit code hid, whose 143px mark squeezed
+/// the command the same way; upright as headless Chrome lays the page out (484px), and with each
+/// head 18px narrower, the 466px an iPhone lays it out at.
+fn scenario_a_sandbox_head_keeps_its_command_on_a_phone(tab: &headless_chrome::Tab) {
+    let surface = Surface::Classic;
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "a fresh open to land at the tail");
+    harness::resize(tab, 1600.0, 900.0);
+    settle();
+    let opened = eval(
+        tab,
+        "(function(){ \
+           var hs = [...document.querySelectorAll('.fold-h')] \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
+           if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
+    );
+    assert_eq!(opened, serde_json::json!(true), "the run of twins");
+    // Each pair's two heads, the one that waited first; `narrow` draws each head 18px narrower than
+    // the page lays it out, and `null` as the page lays it out.
+    let read = |narrow: bool| -> serde_json::Value {
+        let js = format!(
+            "(function(){{ \
+               var note = {WAIT_NOTE}; \
+               var pairs = {{}}; \
+               [{SQUEEZED:?}, {HIDDEN:?}].forEach(function(needle){{ \
+                 var heads = [...document.querySelectorAll('.fold-h')].filter(function(h){{ \
+                   var t = h.querySelector(':scope > .tool-target'); \
+                   return t && t.textContent.indexOf(needle) >= 0; }}); \
+                 heads.forEach(function(h){{ h.style.width = {narrow} ? 'calc(100% - 18px)' : ''; }}); \
+                 pairs[needle] = heads.map(function(h){{ \
+                   var hr = h.getBoundingClientRect(), t = h.querySelector(':scope > .tool-target'); \
+                   var m = h.querySelector(':scope > .chip.wait'); \
+                   var tr = t.getBoundingClientRect(); \
+                   var chips = [...h.querySelectorAll(':scope > .chip:not(.wait)')].map(function(c){{ \
+                     var r = c.getBoundingClientRect(); \
+                     return {{ x: c.textContent.trim(), k: c.className, w: Math.round(r.width * 10) / 10, top: Math.round(r.top - hr.top), \
+                              whole: r.width > 0 && c.scrollWidth <= c.clientWidth + 1 \
+                                && r.left >= hr.left - 0.5 && r.right <= hr.right + 0.5 }}; }}); \
+                   return {{ head: Math.round(hr.width), height: Math.round(hr.height), \
+                            target: Math.round(tr.width * 10) / 10, targetTop: Math.round(tr.top - hr.top), \
+                            whole: t.scrollWidth <= t.clientWidth + 1, chips: chips, \
+                            note: m ? m.textContent.trim() : '', noteShown: m ? note(m).visible : false }}; }}); \
+               }}); \
+               return JSON.stringify({{ w: innerWidth, pairs: pairs }}); \
+             }})()"
+        );
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let arrived = |v: &serde_json::Value| {
+        [SQUEEZED, HIDDEN]
+            .iter()
+            .all(|n| v["pairs"][n].as_array().is_some_and(|h| h.len() == 2))
+    };
+    let poll = |what: &str, done: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..40 {
+            last = read(false);
+            if arrived(&last) && done(&last) {
+                return last;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("{what}: {last}");
+    };
+    let heads = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+        [SQUEEZED, HIDDEN]
+            .iter()
+            .flat_map(|n| v["pairs"][n].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let premise = |v: &serde_json::Value, at: &str| {
+        for (needle, mark) in [(SQUEEZED, "chip sandbox"), (HIDDEN, "chip hiddenfail")] {
+            let pair = &v["pairs"][needle];
+            for h in pair.as_array().unwrap() {
+                assert!(
+                    h["chips"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(|c| c["k"] == mark)),
+                    "{at} {needle}: both twins wear {mark:?} (the case's premise): {v}"
+                );
+            }
+            assert_eq!(pair[0]["note"], "waited 1.20s", "{at} {needle}: {v}");
+            assert_eq!(pair[1]["note"], "", "{at} {needle}: {v}");
+        }
+    };
+    // A desktop: every head one line, its command whole, as before.
+    let desk = poll("the twins at a desktop's width", &|v| v["w"] == 1600);
+    premise(&desk, "at 1600px");
+    for h in heads(&desk) {
+        assert_eq!(h["whole"], true, "at 1600px: the command whole: {desk}");
+        let chips = h["chips"].as_array().unwrap();
+        assert!(
+            chips
+                .iter()
+                .all(|c| c["whole"] == true && c["top"] == chips[0]["top"]),
+            "at 1600px: the head one line, every chip whole: {desk}"
+        );
+        assert_eq!(
+            h["noteShown"],
+            h["note"] != "",
+            "at 1600px: the note shows: {desk}"
+        );
+    }
+    let phone = |v: &serde_json::Value, at: &str| {
+        premise(v, at);
+        for head in heads(v) {
+            let target = head["target"].as_f64().unwrap_or(-1.0);
+            assert!(
+                target >= PHONE_COMMAND_FLOOR || head["whole"] == true,
+                "{at}: the command keeps {PHONE_COMMAND_FLOOR}px or is whole ({target}px): {v}"
+            );
+            assert!(
+                head["chips"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|c| c["whole"] == true),
+                "{at}: every chip drawn whole, inside its head: {v}"
+            );
+            if head["noteShown"] == true {
+                assert_eq!(
+                    head["whole"], true,
+                    "{at}: a note shows only beside a whole command: {v}"
+                );
+            }
+        }
+        for needle in [SQUEEZED, HIDDEN] {
+            let (a, b) = (
+                v["pairs"][needle][0]["target"].as_f64().unwrap_or(-1.0),
+                v["pairs"][needle][1]["target"].as_f64().unwrap_or(-2.0),
+            );
+            assert!(
+                (a - b).abs() <= 0.5,
+                "{at} {needle}: the waiting call's command as wide as its twin's ({a} against {b}): {v}"
+            );
+        }
+    };
+    // A phone upright, as laid out and as an iPhone lays it out, then sideways (#s702's 874x402),
+    // where the commands are whole and the note shows, as before.
+    for (w, h, angle) in [(390u32, 844u32, None), (874, 402, Some(90))] {
+        harness::phone_turned(tab, w, h, angle);
+        settle();
+        let v = poll("the twins at a phone's width", &|v| {
+            v["w"]
+                .as_u64()
+                .is_some_and(|at| at >= u64::from(w) && at < u64::from(w) + 200)
+        });
+        let at = format!("at {w}x{h}");
+        phone(&v, &at);
+        if w == 390 {
+            let narrowed = read(true);
+            phone(&narrowed, &format!("{at}, each head 18px narrower"));
+            read(false);
+        } else {
+            for head in heads(&v) {
+                assert_eq!(head["whole"], true, "{at}: the command whole: {v}");
+                assert_eq!(
+                    head["noteShown"],
+                    head["note"] != "",
+                    "{at}: the note shows: {v}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_keeps_a_sandbox_heads_command_on_a_phone() {
+    let _serial = serial();
+    let fx = squeeze_fixture("scenario-sandbox-head-classic");
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_sandbox_head_keeps_its_command_on_a_phone(&page.tab);
+}
+
 /// Twelve turns in a session run with the Bash sandbox on (tall enough for the classic page to
 /// scroll), then a turn of four Bash calls (#s1107):
 /// north's `call-started` 1.6 s after its call record and before it in the file (as across the
