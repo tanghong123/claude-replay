@@ -22350,10 +22350,12 @@ fn a_finger_on_the_page_holds_the_session_list_until_its_click() {
     );
 
     // A tap: the lift, and its click 30ms on, sent from the page (a CDP round trip on a loaded
-    // runner can take longer than the 400ms after the lift).
+    // runner can take longer than the 400ms after the lift). A handler of the click's own, in its
+    // bubble, reads whether the list was drawn before the click's handlers ran: the stamps cannot
+    // tell, since the whole dispatch is over before the tree's observer is told of a write in it.
     let tapped_sid = "f1105002-0000-4000-8000-000000001105";
     hold_a_listing(&tab, &stores, tapped_sid);
-    harness::eval(&tab, "addEventListener('touchend', function (e) { e.preventDefault(); }, { capture: true, passive: false, once: true }); addEventListener('pointerup', function (e) { if (e.pointerType === 'touch') setTimeout(function () { document.getElementById('underFinger').click(); }, 30); }, { capture: true, once: true }); 'ok'");
+    harness::eval(&tab, &format!("window.__drawnAtHandlers = null; document.getElementById('underFinger').addEventListener('click', function () {{ window.__drawnAtHandlers = document.getElementById('tree').innerHTML.indexOf('{tapped_sid}') >= 0; }}, {{ once: true }}); addEventListener('touchend', function (e) {{ e.preventDefault(); }}, {{ capture: true, passive: false, once: true }}); addEventListener('pointerup', function (e) {{ if (e.pointerType === 'touch') setTimeout(function () {{ document.getElementById('underFinger').click(); }}, 30); }}, {{ capture: true, once: true }}); 'ok'"));
     list_finger(&tab, Some(point));
     assert_eq!(harness::eval(&tab, "window.__handOver()").as_i64(), Some(1));
     std::thread::sleep(Duration::from_millis(450));
@@ -22383,6 +22385,11 @@ fn a_finger_on_the_page_holds_the_session_list_until_its_click() {
     assert!(
         first >= click && first - lift < 350.0 && click - lift < 300.0,
         "nothing is written to the tree before the tap's click, and the list goes in right after it: {tapped}"
+    );
+    assert_eq!(
+        harness::eval(&tab, "window.__drawnAtHandlers"),
+        false,
+        "the click's handlers act on the list the reader tapped: what waited is drawn after them"
     );
 
     // A mouse's press and a pen's hold nothing: what comes while either is down is drawn at once.
