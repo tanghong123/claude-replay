@@ -2480,7 +2480,7 @@ mod price_tests {
     /// 2026-12-18T20:10Z, released that day): Standard paid tier $1.50 input, $0.075 context
     /// caching, $7.50 output, no cache-write rate, so writes price at input as on every Gemini
     /// row. The model id and the four thinking levels `agy models` lists all reach it; no other
-    /// spelling does, since lookup is exact.
+    /// name does, since lookup is normalized but exact (`lookup_is_normalized_but_exact`).
     #[test]
     fn gemini_helium_prices_by_its_api_id_and_each_agy_thinking_level() {
         let table = PriceTable::new();
