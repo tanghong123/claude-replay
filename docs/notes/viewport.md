@@ -221,6 +221,57 @@ event's own stamp is still what is read against the window (#156: a scroll handl
 and the window now opens where the engine's other tests of the reader's hand (`inputOwnsPosition`,
 so `confirmFollow`) already read the input.
 `a_scroll_up_heard_late_leaves_the_end` (both pages) stamps its touch 600ms old through CDP.
+**A fling's momentum onto the end takes the pin (#s1089).** On an iPhone a reader up the page flung
+back down, the finger lifted 314px short of the end, and the momentum carried the view onto it. The
+page stayed not following, so the next turn left the view 3,493px above the end. A finger pushing to
+the end took the pin every time. The momentum runs on with no input behind it, so once the intent
+window (the classic page's 300ms, the app shell's 320ms) had closed its scroll events were no
+one's: the arrival's `scroll` row read `user` false, verdict `none`, reach 0, `lag` over 900ms. The
+touch glide was still on at the arrival; only the scroll handler did not count it. Now, for a reader
+not following, a move down made while the touch glide lasts is judged as the reader's (`glided`, the
+row's `glide`): at the true end it takes the pin, anywhere short of it nothing, and the place is
+saved as a finger's move saves it. Only a move down counts. A clamp as the page gets shorter pulls
+the offset up onto the end, and while a glide lasts the transaction counts a move across a relayout
+as the reader's, so it does not take that clamp as its own (#s1004). A pinch still takes nothing, and a
+follower's glide is judged as before. `…_a_fling_whose_momentum_reaches_the_end_follows` (both pages)
+flicks a finger, lifts it about 970px short, and eases the offset onto the end over 700ms on a timer,
+sending each scroll event itself. It asserts the arrival came past the window, then follows the next
+turn. `…_a_fling_that_stops_short_of_the_end_does_not_follow` holds momentum stopping 40px and 400px
+short, and momentum a new finger catches 300px short, which the finger then pushes on to the end. The
+node contract drives each order on the engine.
+The glide's move is read from the offset the event before it reported (`seen`: `topSeen`, or the
+engine's own write since), never from `P`. The first fix read it from `topBelief()`, which is `P`'s
+offset, and an iPhone walk of it (ac3d5a12, Mobile Safari, upright and sideways) pinned only 19 of
+30 arrivals. On iOS the window update the engine runs about 1ms after each scroll event reads the
+offset already moved to what the next event will report, and re-reads `P` there: over one pass's 911
+moving rows, `glide` was true exactly when the row's offset was above the update before it, and 687
+of them read as no move while the view was still moving. An arrival took the pin only after a
+skipped frame, and slow even glides almost never. The move must also not be one up from the
+furthest a transaction read the offset since the event before (`furthestRead`, kept by `transact`
+from its `startTop` and cleared by each event heard), nor from `P` (`before`). A review of
+5f40d687 found that `P` alone refuses nothing in the page's real order: a transaction that read the
+offset a frame ahead and then laid the page out shorter (units at the end measured under their
+estimates) has the browser clamp the offset onto the new end inside it, and
+re-reads `P` at the clamp. The clamp's event comes after it, level with `P` and down from the event
+before, so it took the pin. Read against what the transaction read, it is a move up: #s1004's clamp,
+which takes nothing. In iOS's order the transaction's read is the next event's own offset, so a
+glide's frames still count; over the walk's pass no moving row sat below the update's offset.
+`…_a_clamp_onto_a_shorter_end_mid_glide_does_not_follow` (both pages) runs that order: in the
+`lead` momentum, the first transaction to read the offset near the end shortens a block below the
+transcript right after its read, the transaction's own correction for the clamp (the top pad,
+while the glide lasts) moves the end again, and the clamp's event lands between the event before
+and the read. Red on 5f40d687: the event read `glide` true and verdict `follow`.
+One order is still taken as a glide: a clamp that comes before any transaction has read the offset
+since the event before (a phone turned mid-glide, whose relayout clamps first) has no read to be
+measured against, so its move down from the event before counts. No case drives it, and the iPhone
+walk of 432e5754 (a turn landing mid-glide, upright and sideways) saw no false pin from it.
+`…_a_fling_read_a_frame_ahead_reaches_the_end_and_follows` (both pages) runs the momentum in iOS's
+order (`install_fling`'s `lead`): each step's offset is set with no event as soon as the step before
+has sent its own, and Chrome's own scroll events are kept from the page while it lasts. It reads the
+order back from the trace (the update before the arrival read the arrival's offset, and so did most
+moving rows) before it asserts the pin; red on ac3d5a12. Headless Chrome cannot make iOS's momentum
+or its overshoot past the end, so the walk is still the check: every moving row of a reader not
+following should read `glide` true, and the arrival's verdict `follow`.
 **Zoomed in, a follower is kept at the furthest end (#s995).** The same walk (case b, run fz3-p1)
 had a reader drag to the document's end at 3.714, the visual viewport 203 tall against the box's
 714, and acquire the end there, 511px past the box's end. The tail wrote the box's end, so two turns

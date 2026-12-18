@@ -3127,7 +3127,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /this\.syncPosition\(placed === "placed" && !drift && !smooth \? p0 : null\);/, "…and only for a placement with no drift of the reader's in it");
   assert.match(src, /const PLACE_EPSILON = 0\.5;/, "a placement writes any correction a whole-pixel offset can make (#s291)");
   assert.match(src, /if \(child\.top < seenFrom - 1 && this\.placeholderAt\(Number\(child\.element\.dataset\.unitIndex\)\)\) \{/, "a placeholder straddling the top (of what is in sight, #s986) is no anchor while the unit after it begins on screen (#s291)");
-  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*let drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
+  assert.match(src, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;\n(?:\s*\/\/.*\n)*\s*if \(returning\) \{ this\.forgetWrites\(\); this\.unheard = null; \}\n\s*if \(shown && !returning\) this\.confirmFollow\(startTop\);\n(?:\s*\/\/.*\n)*\s*if \(returning && !options\.range\) options = [^\n]*\n\s*const following0 = this\.following;\n\s*try \{\n\s*(?:const|let) p0 = this\.positionFor\(options\);\n(?:\s*\/\/.*\n)*\s*const moved = p0 && p0\.at != null && !p0\.commanded && !this\.inFlight\(\) && !returning \? startTop - p0\.at : 0;\n\s*const across = shown && !!moved && p0 === this\.position && this\.relaidSince\(p0, options\);\n\s*let drift = across && !this\.movedByReader\(p0\) \? 0 : moved;/, "the placement adds what the reader scrolled since `P` was read, computed once at the transaction's start (and not while a smooth write travels, #196 stage 4), and not a move across a relayout with no input of theirs since (#s886)");
   assert.match(src, /place\(position, drift = 0, smooth = false\) \{\n(?:.*\n){0,6}?    const want = base \+ drift;/, "…so a clamp inside the transaction or the engine's own write is never counted as theirs (measured: 1,882px of clamp placed twice)");
   assert.match(src, /transact\("update", \{ range: p0 => this\.keepLeadingEdge\(this\.rangeFor\(p0\)\), tail: false/, "the deferred window update is one transaction, ranged around `P` (framework I11), and leaves the tail alone on the reader's own scroll batch");
   // #s961: during a touch glide it keeps the edge the reader heads toward, which a measure at that
@@ -4188,7 +4188,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), clamp: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and so is the offset from before a clamp the engine took as its own (#s1013); any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), and a reader not following acquires only the furthest end, and never by a pinch (#s989)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const ceiling = furthest != null && before != null \? Math\.max\(furthest, before\) : before;\n\s*const glided = !user && !this\.following && !this\.pinching && this\.glides && this\.touchGlide && before != null && seen != null && top > seen \+ 0\.5 && top >= ceiling - 0\.5;\n\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user \|\| glided, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), a reader not following acquires only the furthest end, never by a pinch (#s989), and by their own glide's move down there (#s1089)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4646,6 +4646,83 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     assert.match(engine, /this\.trace\("scroll", \{ user, up, spring, pinch: this\.pinching, verdict, gap: Math\.round\(gap\), reach: Math\.round\(reach\),/, "…and each scroll's trace row says whether it was a pinch and the reach it was judged by, for the next walk (#s989)");
   }
   console.log("#s989 a spread at the end acquires nothing cases passed");
+}
+
+// #s1089: the momentum of the reader's own fling is their move. An iPhone walk: a reader not following
+// flicks down, the finger lifts 314px short of the end, and the glide carries the view onto it with no
+// input behind it, long past the 300ms intent window; the page stayed not following and the next turn
+// left it 3,493px above the end. Each order on the engine itself: a scroll event 1000ms after the last
+// input, the touch glide on or off, the offset before it (`topSeen`) and after.
+{
+  const end = 3890;
+  const make = (before, top, fields) => {
+    const at = { top };
+    const vw = Object.assign(Object.create(VirtualWindow.prototype), {
+      laidOut: () => true,
+      frame: { scrollTop: () => at.top, maxTop: () => end },
+      gapToBottom: () => end - at.top,
+      slacks: { acquire: 2, hold: 80, heal: 80 }, following: false, position: null, dragging: false, pinching: false,
+      unheard: null, latestHeard: false, userIntentMs: 300, pendingScroll: true,
+      lastInputStamp: performance.now() - 1000, lastUserInput: performance.now() - 1000,
+      wrote: null, recentWrites: [], topSeen: before, glides: true, touchGlide: true,
+      trace: () => {}, followChanged: () => {}, afterScroll: () => {},
+      viewportMounted: () => true,
+    }, fields);
+    vw.healed = 0;
+    vw.saved = 0;
+    vw.convergeBottom = () => { vw.healed++; };
+    vw.scheduleRemember = () => { vw.saved++; };
+    vw.onScroll({ timeStamp: performance.now() });
+    return vw;
+  };
+  assert.equal(make(3576, end).following, true, "a glide that carries a reader not following onto the true end takes the pin, its input long past (#s1089)");
+  assert.equal(make(3576, end).saved, 1, "…and the place is saved, as a finger's move is (#s1089)");
+  assert.equal(make(3576, end, { touchGlide: false }).saved, 0, "…where a move with no glide and no input saves nothing, as before");
+  assert.equal(make(3800, end + 40).following, true, "…and so does one that overshoots past the end, as iOS's momentum does");
+  assert.equal(make(3576, end - 1).following, true, "…within the acquire slack of it");
+  assert.equal(make(3576, end - 40).following, false, "a glide that stops 40px short of the end, within the hold, takes nothing (#s1089)");
+  assert.equal(make(3000, end - 400).following, false, "…nor one that stops 400px short");
+  assert.equal(make(3576, end, { touchGlide: false }).following, false, "a move onto the end with no glide and no input is the browser's, and takes nothing, as before");
+  assert.equal(make(3576, end, { glides: false }).following, false, "…nor on a page that asked for no glide");
+  assert.equal(make(3950, end).following, false, "a clamp pulling the offset up onto the end while a glide lasts takes nothing: a glide's move to the end is a move down (#s1004)");
+  assert.equal(make(3576, end, { pinching: true }).following, false, "a pinch while a glide lasts takes nothing, as before (#s989)");
+  {
+    const follower = make(end, end - 190, { following: true });
+    assert.deepEqual([follower.following, follower.healed], [true, 1], "a follower's glide is judged as before: a move up with no input behind it, past the heal slack, is healed");
+  }
+  {
+    // iOS's order (the walk of ac3d5a12): the window update that runs about 1ms after a glide's scroll
+    // event reads the offset already moved to what the next event reports, and re-reads `P` there.
+    // The next event then sits at `P`'s offset. Read against `P`, it was no move, and the arrival
+    // took the pin only after a skipped frame (19 of 30). It is read against the offset the event
+    // before it reported (`topSeen`).
+    const led = make(3576, end, { position: { at: end, source: "anchor", index: 0 } });
+    assert.equal(led.following, true, "a glide's arrival whose offset the window update had already read takes the pin, read against the event before it (#s1089)");
+    assert.equal(led.saved, 1, "…and the place is saved");
+    assert.equal(make(3576, end - 40, { position: { at: end - 40, source: "anchor", index: 0 } }).following, false, "…where one 40px short, in the same order, takes nothing");
+    // A clamp after such an update: the event before at 3880, the update read 3895, and the page,
+    // laid out shorter, clamps the offset up onto its end at 3890. Down from the event before, up
+    // from the update: the clamp of #s1004, which takes nothing.
+    assert.equal(make(3880, end, { position: { at: end + 5, source: "anchor", index: 0 } }).following, false, "a clamp up onto the end below the offset the update read takes nothing, though it is down from the event before (#s1004, #s1089)");
+    // As the page leaves it (the review of 5f40d687): the update read 3895, the page got shorter
+    // inside it, and the transaction re-read `P` at the clamp, 3890. The clamp's event is level with
+    // `P`, down from the event before; only the offset a transaction read since that event
+    // (`furthestRead`) tells it is a move up.
+    assert.equal(make(3880, end, { position: { at: end, source: "anchor", index: 0 }, furthestRead: end + 5 }).following, false, "a clamp onto the end inside a transaction that read the offset further down, `P` re-read at the clamp, takes nothing (#s1004, #s1089)");
+    assert.equal(make(3576, end, { position: { at: end, source: "anchor", index: 0 }, furthestRead: end }).following, true, "…where a glide's arrival the update read already, as iOS's order has it, takes the pin");
+    assert.equal(make(3576, end, { furthestRead: end - 200 }).following, true, "…and one past an offset a transaction read further up");
+    assert.equal(make(3576, end, { furthestRead: end + 5 }).furthestRead, null, "…and each event heard starts the reads afresh");
+    const engineSrc = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
+    assert.match(engineSrc, /const startTop = this\.readTop\(\);\n(?:\s*\/\/.*\n)*\s*const shown = this\.laidOut\(\), returning = shown && this\.wasHidden;\n\s*if \(!shown\) this\.wasHidden = true;\n(?:\s*\/\/.*\n)*\s*if \(shown && !\(this\.furthestRead >= startTop\)\) this\.furthestRead = startTop;/, "…where every transaction shown keeps the furthest it read the offset at its start (#s1089)");
+  }
+  {
+    // The reader's new touch catches the glide: its input makes the next event theirs, by the clock.
+    const caught = make(3576, end, { lastInputStamp: performance.now() - 10, lastUserInput: performance.now() - 10 });
+    assert.equal(caught.following, true, "an event inside a new touch's intent window is the reader's at the end, as before");
+  }
+  const engine = readFileSync(new URL("../../claude-replay-html/src/html/shared/virtual-window.js", import.meta.url), "utf8");
+  assert.match(engine, /lag: Math\.round\(at - this\.lastInputStamp\), glide: glided \}\);/, "…and each scroll's trace row says whether a glide's move was judged the reader's, for the next walk (#s1089)");
+  console.log("#s1089 a glide onto the end takes the pin cases passed");
 }
 
 // #s767: no write goes past the end, instant or smooth. A search step onto a live session's last hit
@@ -5765,7 +5842,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /if \(last && last\.until != null && last\.kind === kind && \(last\.key == null \? null : last\.key\) === key && t - last\.until <= HISTORY_COALESCE_MS\) \{/, "…coalesced per gesture");
   assert.match(engine, /const key = kind === "key" \? \(event\.key === " " \? "Space" : String\(event\.key\)\.length > 1 \? String\(event\.key\) : "char"\) : null;/, "a key is named only when it is not a character — the history carries no content");
   assert.match(engine, /if \(event\.type === "keydown" && event\.target && \(\/\^\(INPUT\|TEXTAREA\)\$\/\.test\(event\.target\.tagName\) \|\| event\.target\.isContentEditable\)\) return;/, "…and a key in a field or an editable element is not the reader's input at all");
-  assert.match(engine, /const top = this\.frame\.scrollTop\(\);\n(?:\s*\/\/.*\n)*\s*if \(this\.echoOf\(top, [^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.echoesAfterInput\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;\n(?:\s*\/\/.*\n)*\s*const waited = this\.unheard;\n\s*if \(this\.unheard\) \{ this\.unheard = null; if \(this\.pendingTail \|\| this\.estimatesPending\) this\.armRest\(\); \}\n(?:\s*\/\/.*\n)*\s*if \(!\(waited && waited\.held\) && this\.ownScroll\(top\)\) \{/, "the scroll handler's one read is kept as the engine's belief of the offset, and every event it hears ends a wait for a late one before the own-write test (#s481), which the event a held follower waited for skips: it is the move's, at the offset the hold wrote (#s431)");
+  assert.match(engine, /const top = this\.frame\.scrollTop\(\);\n(?:\s*\/\/.*\n)*\s*if \(this\.echoOf\(top, [^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.echoesAfterInput\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\([^\n]*\n[^\n]*\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;\n\s*this\.furthestRead = null;\n(?:\s*\/\/.*\n)*\s*const waited = this\.unheard;\n\s*if \(this\.unheard\) \{ this\.unheard = null; if \(this\.pendingTail \|\| this\.estimatesPending\) this\.armRest\(\); \}\n(?:\s*\/\/.*\n)*\s*if \(!\(waited && waited\.held\) && this\.ownScroll\(top\)\) \{/, "the scroll handler's one read is kept as the engine's belief of the offset, and every event it hears ends a wait for a late one before the own-write test (#s481), which the event a held follower waited for skips: it is the move's, at the offset the hold wrote (#s431)");
   assert.match(engine, /if \(p && p\.at != null\) return Math\.round\(p\.at\);\n\s*if \(typeof this\.wrote === "number"\) return Math\.round\(this\.wrote\);/, "…after P's own offset and what the engine last wrote");
   assert.match(engine, /if \(options\.intent\) this\.markIntent\(\);\n(?:\s*\/\/.*\n)*\s*this\.record\("actions", \{ kind: cause, index:/, "a commanded move is an action with its target");
   assert.match(engine, /this\.record\("actions", \{ kind: "follow", intent: !!options\.intent \}\);/, "…and so is the end");
