@@ -170,34 +170,190 @@ A unit the engine draws as a new element (a live turn that grows, a phone turned
 again) draws its blocks anew at their lines' start, so where the reader put a block is kept for the
 rest of the query by what the block holds, its text's length and ends (`readerPlaces`), read from
 the block's own scroll events, and the new block is put back there rather than moved to its hit
-again (#s1073). When the window widens, the browser lowers an offset that no longer fits the line to
-the line's end; a block left past its end and now sitting at it keeps its owner: where the search
-left it stays the search's, not a place the reader set, and a place the reader set stays theirs.
-Any other scroll is the reader's, also once where the search left the block no longer fits: a drag
-after the widening, or the write that puts a block drawn anew back at the reader's place (a check
-that asked only whether the search's offset still fitted lost both). A step's own sideways move
-(`revealSideways`) is read the same way, so the block stays where the step put it for the rest of
-the query. What a block holds is its tag, its text's length and its first and last 96 characters:
-two blocks alike in those share one place (two log lines that differ only in their middle do), and
-a block whose own text grows (a running output) loses it. A unit mounted again after it left the window rests on the same mechanism, with no case of
-its own; Chrome keeps a unit's element when a phone turns (measured), so the turn on WebKit, where
-the review saw the place lost, is the Simulator walk's. A card head's command is always put back
-once a query no longer matches it, since the reader cannot scroll it: an offset the search did not
-leave there is the browser's, which lowers it when the window widens, and it was read as the
-reader's, leaving an ellipsis before blank space.
-A
-block that fits its line at the first look, or has no size yet, is looked for again at the next
-render, so a narrower width that makes it overflow still brings its hit into sight once. Only scroll
-offsets are written: a head's command holding a hit is clipped rather than ellipsed by the
-stylesheet (`.renderer-target:has(mark.search-mark)`, since Chrome and WebKit paint no glyph past an
-ellipsis however far the box scrolls), because a class written on a mounted head made its unit
-differ from the one a redraw draws, the engine replaced it (#s755) and the reader's sideways place
-in it was lost. The cases are `a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it`
-and its desktop twin (`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the
-viewport history. A new element is a call appended to the session's last agent process
-(`a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew` and its desktop twin), and
-a head widened under the search is `a_phone_search_puts_a_card_head_back_after_the_window_widened`;
-an output widened under it, then drawn anew, is `a_phone_search_takes_no_widening_for_a_place_the_reader_set`.
-A place the reader set before a widening holds through a new element and a cleared query
+again (#s1073). A scroll is the reader's place only when it follows their own input on that block
+(#s1083): a finger landing on it, moving or lifting, a wheel, or a mouse's or pen's press on it
+(held until it lets go), or a sideways key. The first scroll must come within 400ms of the input,
+and each next one within 400ms of the one before, so a glide stays theirs. The lift counts because
+on the iPhone (iOS 27.2) a finger held still 400ms before it lifted, and WebKit's glide to the
+line's end began 33ms after the lift, past the window the last move had opened: the place stayed
+at the finger's stop and was written back at each turn, the hit cut upright in 11 of 12 runs
+(`a_phone_search_takes_the_glide_after_a_still_finger_lifts_for_the_reader_s_own`). The landing
+counts because one stroke reached the page as a touchstart alone, its 65 scrolls with no
+touchmove, touchend or touchcancel
+(`a_phone_search_takes_a_stroke_whose_touchmoves_never_came_for_the_reader_s_own`). A tap opens the
+window too, so each write of the page's to a block at its first look ends the reader's input on it,
+as `stepPlace` and `placeAfterWidth` do. No case holds that first-look line, and none can tell it
+apart cheaply: a block the first look writes is one the reader has not touched under this query
+(a new element holds no earlier touch's target, and a kept one was put back only where the search,
+not the reader, left it), and the write lands on the search's own offset, which clears a place, or
+on the reader's place, which sets it again as it was. Only a sideways key, which names no block,
+pressed within 400ms before a redraw that puts a block drawn anew back at a place within 1px of the
+new line's end could reach it: taken for the reader's, that put-back would set the place again
+with its end flag on. A put-back past the line's end, clamped there, is read as the browser lowering
+it, where a key does not count. `ui_contract.mjs` holds the line. A change of the window's width
+ends it, and so does a change of the block's own width, which can come before the window's `resize`.
+Any other scroll keeps the block's owner. A block with no place of the reader's stays the
+search's, now where the scroll left it, so a query it no longer matches sends it back to its start.
+A place the reader set stays as they set it. Those other scrolls are the page's own writes (the
+search's, the write that puts a block drawn anew back at the reader's place) and the browser's. A
+step's sideways move (`revealSideways`) is written as a place of the reader's (`stepPlace`), since
+the reader asked for it: a block drawn anew is put back there, where another hit in sight at its
+line's start would otherwise keep it, the current hit out of sight
+(`a_phone_search_keeps_where_a_step_moved_a_block_when_its_unit_is_drawn_anew`). It is written as a
+place rather than let in as input, because a step held for its records lands when they arrive
+(`landHeldJump`), not when the reader acts, and an input window opened then would let the browser's
+next scroll of that block pass for the reader's. The place is where the step wanted the block, the
+offset that shows its hit, never the line's end that stopped the move: taken for a place at the end,
+the turn upright took the block to the longer line's end and cut the hit (#s1083 review). At any
+width the block goes to `min(place, end)`, so the hit is whole at both
+(`a_phone_search_shows_a_step_stopped_at_the_line_s_end_after_a_turn_that_draws_its_block_anew`,
+`…_after_turns_that_keep_its_block`). The step also ends the reader's input on the block, so its own
+scroll is not taken for theirs: a step 60ms after the reader's touch scrolled the same kept block,
+stopped at the line's end, was taken for their scroll to the end, and the turn upright cut the hit
+(`a_phone_search_shows_a_step_stopped_at_the_line_s_end_right_after_the_reader_scrolls_its_block`).
+A step's jump draws its unit again and keeps the element only where the markup is unchanged: that
+case opens every fold in the group first (the jump opens the grep's, which `open_every_fold` leaves
+closed) and keeps the group off the transcript's top.
+
+**An offset past a line's edge is WebKit's rubber band, not a place** (#s1083 walk (e)). On the
+iPhone a step stopped at the line's end (it wanted 2210, the end was 2190), the reader swiped toward
+the end, and the band took the block to 2272 under the finger and back to 2190 after the lift; the
+page read every one of those offsets. Taken for the reader's place, they made a place at the line's
+end, and the turn upright put the block drawn anew at the longer line's end, the step's hit out of
+the box, where main had kept it whole. So a scroll that reads past the line's end (or below 0) sets
+nothing, and nor does the band's return to that edge, the first scroll back within 1px of it
+(`sidewaysBand`): the place stays as it was, here the step's. The one offset past an edge that is a
+place is the first, when the scroll before it was the reader's own, inside the line and short of the
+edge: the reader carried the block to the edge in one frame (a drag on the iPhone read 2175, then
+2184 past an end at 2183), and it reads as the edge
+(`a_phone_search_takes_a_stroke_carried_past_the_line_s_end_for_a_place_at_the_end`, held sideways,
+where the stroke's last offset inside the line, 5 short of the end, cuts the hit upright; red with
+every offset past the edge setting nothing). Each scroll records whether it was the reader's
+(`sidewaysRead`). After a scroll of the page's or the browser's, the first offset past the edge is
+the band: a step that wanted 16px short of the line's end, which the end did not stop, then a swipe
+whose first read is past the end, was read as the reader reaching it, a place at the end, the hit out
+of the box upright (#s1083 review of r5,
+`a_phone_search_keeps_a_step_s_place_short_of_the_line_s_end_through_a_bounce`). Every reach in the
+walk's traces still counts, the 2175 one included: replayed offline under this rule, each of the 50
+traces holds at each turn the place the rule before it held. A search's first look
+of a block forgets both records, so what its scrolls read under an earlier query, the reader's own
+inside the line, makes no reach of a swipe under this one
+(`a_phone_search_takes_no_scroll_from_before_its_query_for_the_reader_s_stroke`), and a band it went
+into then, whose return reached no search, does not make the reader's drag to the end its landing
+(`a_phone_search_takes_a_drag_to_the_line_s_end_after_an_earlier_query_s_band_for_a_place_at_the_end`).
+A drag to the end that Chrome reports at the end is unchanged.
+Known limits, each a frame's race the offsets alone cannot settle: a reader's stroke from where the
+page left a block that crosses the edge in its first frame reads as the band, and so does one from
+an offset of theirs within 1px of the edge, so the place stays where it was (a stroke that reads
+inside the line first counts); and once the band has landed, a second scroll at the edge in the same
+chain reads as the reader's scroll to the end, a place at the end. Apart from the band, a finger
+that rests more than 400ms after it lands and then pans with no touchmove reaching the page is not
+heard as the reader's.
+`a_phone_search_keeps_a_step_s_place_through_a_bounce_past_the_line_s_end` feeds the band's
+offsets, since Chrome cannot scroll past a line's end: a getter on the output's own element shadows
+its `scrollLeft`, and a `scroll` event is dispatched for each offset. That is faithful because the
+listener reads only the offset, the line's width and the box's, and the walk's rows show the band
+leaving the line's end and the box's width as they were. It searches `koala`, where the search's own
+offset is the line's start: with `quokka` the search left the block at the line's end, so the band's
+return there, once the lift let it in as the reader's, matched the search's offset and cleared the
+place, and the search brought the block drawn anew to its hit, green with the lift alone.
+
+**After any change of a block's width, each block holding a hit goes where its owner wants it**
+(#s1083), whether the engine kept its element or drew it anew. The search's block shows a hit: left
+alone if one is in sight, else brought to its current hit or its first. A block the reader moved goes
+back to the offset they set. A place they set at the line's end goes to the new line's end, unless
+that end would cut the current hit they had in sight there: then the hit wins (`endPlaceLeft`). The
+iPhone walk of r6 (`stepshortslow`) showed why. A slow swipe took a block to its line's end held
+sideways, 2190, the hit in sight. Upright the line's end was 2328, which left numbat 316px from the
+end in a box 260px wide: the block at that end cut the hit, 3 of 3, where main kept the offset 2190
+and the hit whole. The same rule had cut koala in the walk's (d) `dend`. So the place goes to the
+new line's end unless the block's current hit was whole at the reader's place and is not whole at
+the new end. The place was the old line's end, so the hit was whole there when it starts at or
+after the place's offset. Then the block goes to the offset nearest the new end that shows the
+current hit whole: the hit's start at the box's left edge
+(`a_phone_search_keeps_the_hit_whole_for_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block`,
+`…_that_draws_its_block_anew`, red on the rule before with the block at the new end and the hit
+cut). It is the current hit that decides, not any hit of the block: a second hit whole at the new
+end left the current one cut (#s1083 review of r7,
+`a_phone_search_keeps_the_current_hit_whole_for_a_place_at_the_line_s_end_where_another_hit_fits_the_end`).
+Only a block that holds no current hit keeps the end where any of its hits is whole there, and is
+otherwise decided by the hit nearest the end. A reader who swiped past the hit to read the line's
+end, the hit out of sight there, goes to the new end
+(`a_phone_search_takes_a_place_at_the_line_s_end_past_its_hit_to_the_new_end`, red where the rule
+of r7 pulled the block back to the hit). The place itself stays the reader's at the end, so a
+wider box takes it back to its line's end. Where the hit is whole at the new end, nothing changes
+(`a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block`,
+`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`). Each
+block the search looks at is watched by a `ResizeObserver` from its first look, and each remembers
+the width it was placed at; when the observer reads a different width, `placeAfterWidth` places it
+again, after layout and before the frame is painted. A block drawn anew is placed at its first look,
+by the same rules. A scroll that arrives while a block's width is not the one it was placed at sets
+and moves nothing: it is the browser lowering the offset as the width moves, often to a width from
+mid-turn (Chrome 954 where the line's end settles at 1258; Safari 1931, which is 2581 less 650). The
+observer's own writes are no input of the reader's either, so a place is never overwritten by the
+offset a narrower line allowed. When the window
+widens, the browser lowers an offset that no longer fits the line to the line's end, and that is
+the browser's. Only a scroll that follows the reader's own input on that block (a key names none)
+and lands at the line's end, where their place lay past it, sets a place at the line's end
+(`a_phone_search_takes_a_drag_to_the_line_s_end_past_a_shorter_line_for_a_place_at_the_end`). Its
+hit stays whole at the longer line's end, so it goes there. Where the longer line's end would cut
+a current hit the reader had in sight at the end, the hit wins, as above.
+On the iPhone, WebKit scrolled a block twice as the phone turned sideways: to the narrower line's
+end, then 8px short of it. That second scroll was taken for the reader's place, and the block drawn
+anew when the phone turned back was put there, its hit cut at the box's edge. Chrome makes one of
+its own on the turn (measured: one scroll to 954 where the line's end settles at 1258, the element
+kept), and
+`a_phone_search_keeps_a_block_at_its_line_s_end_through_a_turn_s_settle_scroll` then makes WebKit's
+from the page, turns back and grows the unit;
+`a_phone_search_takes_no_settle_scroll_for_a_place_the_reader_set` grows it while sideways and then
+clears the query. A place the reader set mid-line holds through a turn and its settle scroll, and
+the block drawn anew is put back there
+(`a_phone_search_keeps_a_place_the_reader_set_through_a_turn_s_settle_scroll`). A turn takes one of
+two paths, and walk38 found Safari takes both: the engine keeps the block's element through it, or
+draws it anew. A turn redraws every mounted unit and keeps one whose markup is unchanged (#s755),
+and `updateStickyHeaders` marks a process group across the transcript's top `data-prod-sticky`,
+which a unit drawn afresh lacks: so a unit whose group was stuck at the top as the turn began is
+drawn anew, any other kept (in Chrome, measured: the output 120px down, drawn anew; 300px down,
+kept). Kept, Chrome lowers the offset to 954 sideways, short of the line's end at 1258, and makes no
+scroll at all when the phone turns back; the block's observer then brings the hit back into the box
+(1258 sideways, 1408 upright). Before the observer nothing did, and the hit stayed cut. Drawn anew,
+the new block is brought to its hit, or put back at a place the reader set.
+`a_phone_search_shows_a_hit_at_its_line_s_end_after_a_turn_that_keeps_its_block`,
+`…_after_a_turn_that_draws_its_block_anew` and `…_that_keeps_its_block_then_draws_it_anew` hold the
+paths, the element's identity asserted and every scroll event and page write recorded. The kept one
+was red on v1.665.0, on main and on #s1083's input gate alone, so that path predates #s1073. The
+mixed one (kept sideways, the group then brought across the top, drawn anew upright) was red on main
+only: main took the 954 for the reader's place and put the new block there. A place the reader set
+holds through turns that keep the block, by the same observer:
+`a_phone_search_keeps_a_place_short_of_the_line_s_end_through_a_turn_that_keeps_its_block` (set at
+1348 upright, at the line's end 1258 sideways, 1348 again upright; the gate alone left it at 954) and
+`a_phone_search_keeps_a_place_at_the_line_s_end_through_a_turn_that_keeps_its_block` (set at the
+line's end 1258 sideways, at the new end 1408 upright, at 1258 sideways again; the gate alone left it
+at 1258 upright, the last characters out of sight). The reader's moves in these cases carry input:
+a real wheel in the three path cases and the two of `sideways_settle_of_a_turn`, and elsewhere
+`reader_scrolls_output`, a touch or wheel event on the block before the write. A bare write from
+the page stands for the browser's scroll, not the reader's. What a block holds is its tag, its text's length and its first
+and last 96 characters: two blocks alike in those share one place (two log lines that differ only
+in their middle do), and a block whose own text grows (a running output) loses it. A unit mounted
+again after it left the window rests on the same mechanism, with no case of its own; Chrome keeps a
+unit's element when a phone turns (measured), so the turn on WebKit, where the review saw the place
+lost, is the Simulator walk's. A card head's command is always put back once a query no longer
+matches it, since the reader cannot scroll it: an offset the search did not leave there is the
+browser's, which lowers it when the window widens, and it was read as the reader's, leaving an
+ellipsis before blank space. A block that fits its line at the first look, or has no size yet, is
+looked for again at the next render, so a narrower width that makes it overflow still brings its
+hit into sight once. Only scroll offsets are written: a head's command holding a hit is clipped
+rather than ellipsed by the stylesheet (`.renderer-target:has(mark.search-mark)`, since Chrome and
+WebKit paint no glyph past an ellipsis however far the box scrolls), because a class written on a
+mounted head made its unit differ from the one a redraw draws, the engine replaced it (#s755) and
+the reader's sideways place in it was lost. The cases are
+`a_phone_search_brings_each_hit_far_along_a_line_into_sight_as_it_marks_it` and its desktop twin
+(`browser_follow.rs`): a redraw is a width change, read as a `remeasure` in the viewport history. A
+new element is a call appended to the session's last agent process
+(`a_phone_search_keeps_a_place_the_reader_set_when_its_unit_is_drawn_anew` and its desktop twin),
+and a head widened under the search is
+`a_phone_search_puts_a_card_head_back_after_the_window_widened`; an output widened under it, then
+drawn anew, is `a_phone_search_takes_no_widening_for_a_place_the_reader_set`. A place the reader set
+before a widening holds through a new element and a cleared query
 (`a_phone_search_keeps_a_place_the_reader_set_through_a_widening_and_a_new_element`), and so does a
 drag after it (`a_phone_search_takes_a_drag_after_a_widening_for_the_reader_s_place`).
