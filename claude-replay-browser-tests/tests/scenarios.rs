@@ -29028,13 +29028,13 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
     settle();
-    // A note is shown when its words are drawn whole inside its own box and its head: a note that
-    // gives way is not drawn, or its words fall outside its box (#s1107's walk).
+    // A note is shown when any of its words' pixels fall inside its box's clip; a shown note must
+    // be whole (`WAIT_NOTE`, #s1107's review).
     let read = "(function(){ \
            var notes = [...document.querySelectorAll('.chip.wait, .renderer-change > .wait')]; \
            var shown = notes.filter(function(m){ return (".to_owned()
-        + WAIT_NOTE_SHOWN
-        + ")(m); }); \
+        + WAIT_NOTE
+        + ")(m).visible; }); \
            var rows = shown.map(function(m){ \
              var box = m.closest('.fold, .renderer'); \
              var head = box && (box.querySelector(':scope > .fold-h, :scope > .renderer-head') || box); \
@@ -29048,7 +29048,9 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
              var cs = getComputedStyle(m); \
              return { note: m.textContent.trim(), target: t.trim(), time: time, \
                       sandbox: !!(sb && sb.getBoundingClientRect().width > 0), \
-                      clipped: m.scrollWidth > m.clientWidth + 1, \
+                      clipped: !("
+        + WAIT_NOTE
+        + ")(m).whole, \
                       inside: mr.left >= hr.left - 1 && mr.right <= hr.right + 1, \
                       bg: cs.backgroundColor, weight: Number(cs.fontWeight) }; \
            }); \
@@ -29151,17 +29153,21 @@ fn scenario_a_call_that_waited_says_so(tab: &headless_chrome::Tab, surface: Surf
     }
 }
 
-/// Whether a wait note `m` is shown (a JS function of it): its words are drawn, whole inside its
-/// own box and inside its head. A note that gives way is not drawn, or its words fall outside its
-/// box.
-const WAIT_NOTE_SHOWN: &str = "function(m){ \
+/// How a wait note `m` is drawn (a JS function of it, #s1107's review): `visible` when any pixel
+/// of its words falls inside its box, which clips them; `whole` when all of them do, inside its
+/// head too. A note may be hidden or whole, never visible and cut.
+const WAIT_NOTE: &str = "function(m){ \
        var head = m.closest('.fold-h, .renderer-head'); \
        var r = document.createRange(); r.selectNodeContents(m); \
        var tr = r.getBoundingClientRect(), mr = m.getBoundingClientRect(); \
        var hr = head ? head.getBoundingClientRect() : mr; \
-       return tr.width > 0 && mr.width > 0 && tr.left >= mr.left - 1 && tr.right <= mr.right + 1 \
-         && tr.top >= mr.top - 1 && tr.bottom <= mr.bottom + 1 \
-         && tr.left >= hr.left - 1 && tr.right <= hr.right + 1; }";
+       var w = Math.min(tr.right, mr.right) - Math.max(tr.left, mr.left); \
+       var h = Math.min(tr.bottom, mr.bottom) - Math.max(tr.top, mr.top); \
+       var visible = getComputedStyle(m).display !== 'none' && tr.width > 0 && w > 0.5 && h > 0.5; \
+       var whole = tr.width > 0 && tr.left >= mr.left - 0.5 && tr.right <= mr.right + 0.5 \
+         && tr.top >= mr.top - 0.5 && tr.bottom <= mr.bottom + 0.5 \
+         && tr.left >= hr.left - 0.5 && tr.right <= hr.right + 0.5; \
+       return { visible: visible, whole: whole }; }";
 
 // ── scenario: a wait note gives way before the command (#s1107, the iPhone walk)
 
@@ -29169,10 +29175,13 @@ const WAIT_NOTE_SHOWN: &str = "function(m){ \
 /// the note, and upright its command got 0px ("Bash · outside the sandbox · waited 1.20s"), 70.6px
 /// without the note; sideways 28.5px against 110.3px. A call outside the sandbox usually asks, so it
 /// usually waits. The coordinator's ruling: at 620px or less the app shell's note goes with the
-/// state pill; wider, the note gives way whole before the command. Here a run of two calls with the
-/// same long command, both outside the sandbox, the same time, one waited 1.2 s: at every width the
-/// waiting call's command is exactly as wide as its twin's, and on a desktop, where the command and
-/// the note both fit, the note shows.
+/// state pill; wider, the note gives way whole before the command. Here a run of three pairs of
+/// twins, each pair the same call and the same time, one of the two waited 1.2 s: a Bash call
+/// outside the sandbox, one whose output reported a failure its exit code hid, and an Edit with its
+/// counts. At every width the waiting call's command is exactly as wide as its twin's, its note is
+/// whole or hidden, never cut (#s1107's review: a note that did not fit was drawn cut at its box's
+/// edge), and shows only beside a whole command; on a desktop, where all fit, every note shows. The
+/// heads are measured at the widths the review found notes cut at, then on a phone either way up.
 fn scenario_a_wait_note_gives_way_to_the_command(tab: &headless_chrome::Tab, surface: Surface) {
     jump_to_end(tab, surface);
     await_tail(tab, surface, "a fresh open to land at the tail");
@@ -29182,85 +29191,142 @@ fn scenario_a_wait_note_gives_way_to_the_command(tab: &headless_chrome::Tab, sur
         tab,
         "(function(){ \
            var hs = [...document.querySelectorAll('.fold-h, button.renderer-head')] \
-             .filter(function(h){ return /2 shell commands/i.test(h.textContent); }); \
+             .filter(function(h){ return /4 shell commands/i.test(h.textContent); }); \
            if (!hs.length) return false; hs[hs.length - 1].click(); return true; })()",
     );
     assert_eq!(
         opened,
         serde_json::json!(true),
-        "{surface:?}: the run of two commands"
+        "{surface:?}: the run of twins"
     );
-    let read = format!(
-        "(function(){{ \
-           var shown = {WAIT_NOTE_SHOWN}; \
-           var heads = [...document.querySelectorAll('.fold-h, .renderer-head')].filter(function(h){{ \
-             var t = h.querySelector('.tool-target, .renderer-target'); \
-             return t && t.textContent.trim() === '{SQUEEZED}'; }}); \
-           return JSON.stringify({{ w: innerWidth, heads: heads.map(function(h){{ \
-             var t = h.querySelector('.tool-target, .renderer-target'); \
-             var m = h.querySelector('.chip.wait, .renderer-change > .wait'); \
-             return {{ target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
-                      whole: t.scrollWidth <= t.clientWidth + 1, \
-                      note: m ? m.textContent.trim() : '', shown: !!m && shown(m), \
-                      sandbox: !!h.querySelector('.chip.sandbox, .renderer-change > .sandbox') }}; }}) }}); \
-         }})()"
-    );
+    // `width` (px) set on each twin's head first, and `full` its command shown whole (#129), when
+    // given; `null` reads the heads as the page lays them out.
+    let read = |width: Option<u32>, full: bool| -> serde_json::Value {
+        let js = format!(
+            "(function(){{ \
+               var note = {WAIT_NOTE}; \
+               var pairs = {{}}; \
+               {PAIRS:?}.forEach(function(needle){{ \
+                 var heads = [...document.querySelectorAll('.fold-h, .renderer-head')].filter(function(h){{ \
+                   var t = h.querySelector('.tool-target, .tool-path, .renderer-target'); \
+                   return t && t.textContent.indexOf(needle) >= 0; }}); \
+                 heads.forEach(function(h){{ \
+                   h.style.width = {w}; \
+                   var r = h.closest('.renderer'); \
+                   if (r) {{ if ({full}) r.setAttribute('data-target', 'full'); else r.removeAttribute('data-target'); }} \
+                 }}); \
+                 pairs[needle] = heads.map(function(h){{ \
+                   var t = h.querySelector('.tool-target, .tool-path, .renderer-target'); \
+                   var m = h.querySelector('.chip.wait, .renderer-change > .wait'); \
+                   var n = m ? note(m) : {{ visible: false, whole: false }}; \
+                   return {{ head: Math.round(h.getBoundingClientRect().width), \
+                            target: Math.round(t.getBoundingClientRect().width * 10) / 10, \
+                            whole: t.scrollWidth <= t.clientWidth + 1, \
+                            note: m ? m.textContent.trim() : '', visible: n.visible, noteWhole: n.whole, \
+                            sandbox: !!h.querySelector('.chip.sandbox, .renderer-change > .sandbox') }}; }}); \
+               }}); \
+               return JSON.stringify({{ w: innerWidth, pairs: pairs }}); \
+             }})()",
+            w = width.map_or("''".to_string(), |w| format!("'{w}px'")),
+        );
+        serde_json::from_str(eval(tab, &js).as_str().unwrap_or("null"))
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let check = |v: &serde_json::Value, at: &str| {
+        for needle in PAIRS {
+            let pair = &v["pairs"][needle];
+            let (waited, twin) = (&pair[0], &pair[1]);
+            assert_eq!(
+                waited["note"], "waited 1.20s",
+                "{surface:?} {at} {needle}: the first call waited: {v}"
+            );
+            assert_eq!(
+                twin["note"], "",
+                "{surface:?} {at} {needle}: its twin did not: {v}"
+            );
+            if needle == SQUEEZED {
+                assert!(
+                    waited["sandbox"] == true && twin["sandbox"] == true,
+                    "{surface:?} {at}: both outside the sandbox: {v}"
+                );
+            }
+            let (a, b) = (
+                waited["target"].as_f64().unwrap_or(-1.0),
+                twin["target"].as_f64().unwrap_or(-2.0),
+            );
+            assert!(
+                (a - b).abs() <= 0.5,
+                "{surface:?} {at} {needle}: the waiting call's command keeps the room its twin's has ({a} against {b}): {v}"
+            );
+            if waited["visible"] == true {
+                assert_eq!(
+                    waited["noteWhole"], true,
+                    "{surface:?} {at} {needle}: a note shows whole or not at all: {v}"
+                );
+                assert_eq!(
+                    waited["whole"], true,
+                    "{surface:?} {at} {needle}: a note shows only beside a whole command: {v}"
+                );
+            }
+            if twin["whole"] == false {
+                assert_eq!(
+                    waited["visible"], false,
+                    "{surface:?} {at} {needle}: the note gives way to a clipped command: {v}"
+                );
+            }
+        }
+    };
+    let arrived = |v: &serde_json::Value| {
+        PAIRS
+            .iter()
+            .all(|n| v["pairs"][n].as_array().is_some_and(|h| h.len() == 2))
+    };
     let poll = |what: &str, width: u64| {
         let mut last = serde_json::Value::Null;
         for _ in 0..40 {
-            last = serde_json::from_str(eval(tab, &read).as_str().unwrap_or("null"))
-                .unwrap_or(serde_json::Value::Null);
+            last = read(None, false);
             // The classic page, which sets no viewport of its own, lays a phone out wider than its
             // screen (466px at 390), so there it need only be near its screen's.
             let at = last["w"].as_u64().unwrap_or(0);
-            let arrived = if surface == Surface::Classic && width < 1600 {
+            let here = if surface == Surface::Classic && width < 1600 {
                 at >= width && at < width + 200
             } else {
                 at == width
             };
-            if arrived && last["heads"].as_array().is_some_and(|h| h.len() == 2) {
+            if here && arrived(&last) {
                 return last;
             }
             std::thread::sleep(Duration::from_millis(250));
         }
         panic!("{surface:?}: {what}: {last}");
     };
-    let check = |v: &serde_json::Value, at: &str| {
-        let (waited, twin) = (&v["heads"][0], &v["heads"][1]);
-        assert_eq!(
-            waited["note"], "waited 1.20s",
-            "{surface:?} {at}: the first call waited: {v}"
-        );
-        assert_eq!(twin["note"], "", "{surface:?} {at}: its twin did not: {v}");
-        assert!(
-            waited["sandbox"] == true && twin["sandbox"] == true,
-            "{surface:?} {at}: both outside the sandbox: {v}"
-        );
-        let (a, b) = (
-            waited["target"].as_f64().unwrap_or(-1.0),
-            twin["target"].as_f64().unwrap_or(-2.0),
-        );
-        assert!(
-            (a - b).abs() <= 0.5,
-            "{surface:?} {at}: the waiting call's command keeps the room its twin's has ({a} against {b}): {v}"
-        );
-        if waited["shown"] == true {
-            assert_eq!(
-                waited["whole"], true,
-                "{surface:?} {at}: a note shows only beside a whole command: {v}"
-            );
-        }
-    };
-    let desk = poll("the two heads at a desktop's width", 1600);
+    let desk = poll("the twins at a desktop's width", 1600);
     check(&desk, "at 1600px");
-    assert_eq!(
-        desk["heads"][1]["whole"], true,
-        "{surface:?}: the twin's command whole on a desktop (the case's premise): {desk}"
-    );
-    assert_eq!(
-        desk["heads"][0]["shown"], true,
-        "{surface:?}: on a desktop the note shows: {desk}"
-    );
+    for needle in PAIRS {
+        assert_eq!(
+            desk["pairs"][needle][1]["whole"], true,
+            "{surface:?} {needle}: the twin's command whole on a desktop (the case's premise): {desk}"
+        );
+        assert_eq!(
+            desk["pairs"][needle][0]["visible"], true,
+            "{surface:?} {needle}: on a desktop the note shows: {desk}"
+        );
+    }
+    // Narrower heads in a desktop's window (a pane open beside the session, the classic page in a
+    // narrow window): where the review found notes cut, and a command cut but not to nothing.
+    for width in [340u32, 420, 447, 520, 540, 560, 640] {
+        let v = read(Some(width), false);
+        assert!(arrived(&v), "{surface:?}: the twins at head {width}: {v}");
+        check(&v, &format!("at head {width}"));
+    }
+    // The app shell's command shown whole, with the badges on a line of their own under it.
+    if surface == Surface::AppShell {
+        for width in [309u32, 447] {
+            let v = read(Some(width), true);
+            check(&v, &format!("shown whole at head {width}"));
+        }
+    }
+    read(None, false);
     // A phone held sideways (#s702's 874x402), then upright.
     for (w, h, angle) in [(874u32, 402u32, Some(90)), (390, 844, None)] {
         harness::phone_turned(tab, w, h, angle);
@@ -29277,32 +29343,42 @@ fn scenario_a_wait_note_gives_way_to_the_command(tab: &headless_chrome::Tab, sur
             );
         }
         settle();
-        let v = poll("the two heads at a phone's width", u64::from(w));
+        let v = poll("the twins at a phone's width", u64::from(w));
         check(&v, &format!("at {w}x{h}"));
         // The app shell's sideways head (447px in the walk) and every upright one clip the command
         // even without a note; the classic page's sideways head holds it whole.
         if w == 390 || surface == Surface::AppShell {
             assert_eq!(
-                v["heads"][1]["whole"], false,
+                v["pairs"][SQUEEZED][1]["whole"], false,
                 "{surface:?} at {w}px: the twin's command clipped (the case's premise): {v}"
             );
         }
-        if v["heads"][1]["whole"] == false {
-            assert_eq!(
-                v["heads"][0]["shown"], false,
-                "{surface:?} at {w}px: the note gives way to a clipped command: {v}"
-            );
+        if w == 390 && surface == Surface::AppShell {
+            for needle in PAIRS {
+                assert_eq!(
+                    v["pairs"][needle][0]["visible"], false,
+                    "{surface:?} at 390px {needle}: no note where no time shows: {v}"
+                );
+            }
         }
     }
 }
 
-/// The long command [`squeeze_fixture`]'s two calls run: whole on a desktop beside the note,
-/// clipped on a phone either way up.
+/// The long command [`squeeze_fixture`]'s Bash twins outside the sandbox run: whole on a desktop
+/// beside the note, clipped on a phone either way up.
 const SQUEEZED: &str = "count-terns --colony skua-point";
+/// The command its twins whose output reported a failure the exit code hid run.
+const HIDDEN: &str = "count-eggs --colony skua-point | tail -3";
+/// The file its Edit twins change, +2 −1.
+const EDITED: &str = "skua-point.md";
+/// Each pair's needle, found in its heads' targets.
+const PAIRS: [&str; 3] = [SQUEEZED, HIDDEN, EDITED];
 
-/// Twelve turns in a session run with the Bash sandbox on, then a turn of two Bash calls with the
-/// same command, both outside the sandbox and both 3 s long (#s1107): the first's `call-started`
-/// 1.2 s after its call record and before it in the file, the second with none.
+/// Twelve turns in a session run with the Bash sandbox on, then a turn of three pairs of twins
+/// (#s1107), each pair the same call and both 3 s long, the first of the two with a `call-started`
+/// 1.2 s after its call record and before it in the file, the second with none: a Bash call outside
+/// the sandbox, a Bash call whose output reported a failure the exit code hid (`hiddenRunFailure`,
+/// #s827), and an Edit (+2 −1).
 fn squeeze_fixture(name: &str) -> Fixture {
     let base = base(name);
     let stores = Stores::new(&base);
@@ -29315,28 +29391,58 @@ fn squeeze_fixture(name: &str) -> Fixture {
                        "content": "## Bash command sandbox\n\nCommands run inside a sandbox that limits writes to the workspace."}
     }));
     transcript += &long_session(12, Shape::default());
-    transcript += &user_at("Count the colony twice.", &at(60_000));
-    for (id, called, start, result) in [
-        ("toolu_sq_waited", 58_000u64, Some(56_800u64), 55_000u64),
-        ("toolu_sq_twin", 50_000, None, 47_000),
+    transcript += &user_at("Count the colony twice.", &at(90_000));
+    let edit_path = format!("/r/colony/{EDITED}");
+    let mut ms = 88_000u64;
+    for (kind, waited) in [
+        ("sandbox", true),
+        ("sandbox", false),
+        ("hidden", true),
+        ("hidden", false),
+        ("edit", true),
+        ("edit", false),
     ] {
-        if let Some(ms) = start {
+        let id = format!("toolu_sq_{kind}_{}", if waited { "waited" } else { "twin" });
+        let (name, input, result, text) = match kind {
+            "sandbox" => (
+                "Bash",
+                serde_json::json!({"command": SQUEEZED, "dangerouslyDisableSandbox": true}),
+                serde_json::json!({"stdout": "42", "stderr": "", "interrupted": false}),
+                "42",
+            ),
+            "hidden" => (
+                "Bash",
+                serde_json::json!({"command": HIDDEN}),
+                serde_json::json!({"stdout": "error: 3 eggs missing", "stderr": "", "interrupted": false,
+                                   "isImage": false, "noOutputExpected": false, "hiddenRunFailure": "other"}),
+                "error: 3 eggs missing",
+            ),
+            _ => (
+                "Edit",
+                serde_json::json!({"file_path": edit_path, "old_string": "terns: 40", "new_string": "terns: 42\nskuas: 7"}),
+                serde_json::json!({"filePath": edit_path, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
+                                   "lines": ["-terns: 40", "+terns: 42", "+skuas: 7"]}]}),
+                "The file has been updated.",
+            ),
+        };
+        if waited {
             transcript += &line(serde_json::json!({
-                "type": "call-started", "sessionId": SID, "timestamp": at(ms), "toolUseId": id,
-                "name": "Bash", "input": {"command": SQUEEZED}, "promptUuid": "u-sq", "lastRowUuid": "u-sq"
+                "type": "call-started", "sessionId": SID, "timestamp": at(ms - 1_200), "toolUseId": id,
+                "name": name, "input": input, "promptUuid": "u-sq", "lastRowUuid": "u-sq"
             }));
         }
         transcript += &line(serde_json::json!({
-            "type": "assistant", "cwd": "/r", "timestamp": at(called), "version": "2.1.352",
+            "type": "assistant", "cwd": "/r", "timestamp": at(ms), "version": "2.1.352",
             "message": {"role": "assistant", "model": "claude-opus-5", "usage": {"input_tokens": 12, "output_tokens": 8},
-                        "content": [{"type": "tool_use", "id": id, "name": "Bash",
-                                     "input": {"command": SQUEEZED, "dangerouslyDisableSandbox": true}}]}
+                        "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}
         }));
         transcript += &line(serde_json::json!({
-            "type": "user", "cwd": "/r", "timestamp": at(result), "version": "2.1.352", "sandboxed": false,
-            "toolUseResult": {"stdout": "42", "stderr": "", "interrupted": false},
-            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "42"}]}
+            "type": "user", "cwd": "/r", "timestamp": at(ms - 3_000), "version": "2.1.352",
+            "sandboxed": kind != "sandbox",
+            "toolUseResult": result,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}
         }));
+        ms -= 6_000;
     }
     transcript += &assistant_at("Forty-two both times.", &at(40_000));
     let path = stores.claude_session(SID, &transcript);
