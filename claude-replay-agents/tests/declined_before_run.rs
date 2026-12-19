@@ -2,7 +2,8 @@
 //! that has to hold across a durable resume as well as a cold fold: a resume after the refusal's
 //! turn committed restores the Declined block from the cache's bytes rather than folding it again.
 //! #s949: so does a call the person stopped while it ran, which reads Cancelled, and (#s1114) one
-//! whose session ended under it, which reads Cancelled with its timing unknown.
+//! whose session ended under it, which reads Cancelled with its timing unknown, and (#s1125) a
+//! command the client killed while it shut down, which reads Cancelled with its timing known.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::{
     adapter::TranscriptAdapter,
@@ -266,5 +267,53 @@ fn a_call_whose_session_ended_under_it_is_cancelled_across_every_resume_point() 
     assert!(
         resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
         "the test must resume after the first ended call committed: {resumed:?}"
+    );
+}
+
+/// #s1125: a Bash command the client killed while it shut down (`toolResultForClaude` the one
+/// string of its shutdown note, the tail of the `is_error` result, Claude Code 2.1.352) reads
+/// Cancelled with its timing known from a cold fold and from every resume point, never Failed.
+#[test]
+fn a_command_killed_at_shutdown_is_cancelled_across_every_resume_point() {
+    let note = "\n\n\nThis command was cut off: it was killed while Claude Code was shutting down, so any exit code comes from the kill, not from the command. It will not be rerun automatically and may be half done. Check what it completed before you continue or rerun it. If it could have brought the machine down, for example by using too much memory, do the work another way.";
+    let text = format!("Exit code 137{note}");
+    let keys = json!({"toolResultForClaude": [note], "sandboxed": false});
+    let tur = format!("Error: {text}");
+    let [a1, a2] = refused("b1", 2, &text, &tur, keys.clone());
+    let [b1, b2] = refused("b2", 5, &text, &tur, keys);
+    let lines = vec![
+        prompt("run the suite", 1),
+        a1,
+        a2,
+        reply(3),
+        prompt("again", 4),
+        b1,
+        b2,
+        reply(6),
+    ];
+    let (expected, resumed) = fold_across_resumes(&lines);
+    let statuses: Vec<_> = calls(&expected).into_iter().map(|c| c.0).collect();
+    assert_eq!(
+        statuses,
+        [Some(ToolStatus::Cancelled), Some(ToolStatus::Cancelled)],
+        "{expected:#?}"
+    );
+    fn timing_unknown(blocks: &[Block], out: &mut Vec<bool>) {
+        for b in blocks {
+            match b {
+                Block::ToolUse { execution, .. } => {
+                    out.push(execution.is_some_and(|e| e.stop_timing_unknown))
+                }
+                Block::Thinking { tools, .. } => timing_unknown(tools, out),
+                _ => {}
+            }
+        }
+    }
+    let mut unknown = Vec::new();
+    timing_unknown(&expected, &mut unknown);
+    assert_eq!(unknown, [false, false], "{expected:#?}");
+    assert!(
+        resumed_after_first(&expected, &resumed, ToolStatus::Cancelled),
+        "the test must resume after the first killed call committed: {resumed:?}"
     );
 }

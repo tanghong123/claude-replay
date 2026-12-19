@@ -8437,6 +8437,20 @@ fn session_ended_under_call(v: &Value, results: usize) -> bool {
         && v.get("toolDenialKind").and_then(Value::as_str) == Some(INTERRUPTED)
 }
 
+/// #s1125 (Claude Code 2.1.352): the key on the record carrying a call's result that holds text
+/// the client sends the model beside that result. Measured with one value only, a list of one
+/// string, [`KILLED_AT_SHUTDOWN`] (see its row in `RECORD_KEYS_BY_TYPE`).
+const TOOL_RESULT_FOR_CLAUDE: &str = "toolResultForClaude";
+/// #s1125: the note Claude Code puts after the exit line of a command it killed while it shut
+/// down, three line breaks first, as `toolResultForClaude` holds it: the exit code is the kill's,
+/// and the command may be half done. The same words in the 2.1.351, 2.1.352 and 2.1.353 bundles.
+const KILLED_AT_SHUTDOWN: &str = "\n\n\nThis command was cut off: it was killed while Claude \
+    Code was shutting down, so any exit code comes from the kill, not from the command. It will \
+    not be rerun automatically and may be half done. Check what it completed before you continue \
+    or rerun it. If it could have brought the machine down, for example by using too much memory, \
+    do the work another way.";
+
+
 /// #s600: whether the record carrying a call's result says something stopped the call before it
 /// ran other than the person, by the client's own reading (Claude Code 2.1.328), and if so the
 /// reason to show. `toolDenialKind` "permission-rule", which the client words blocked-by-
@@ -21707,6 +21721,111 @@ mod tests {
         }
     }
 
+    /// #s1125 (Claude Code 2.1.352): a Bash command the client killed while it shut down
+    /// (`toolResultForClaude` the one string of its shutdown note, the tail of the call's
+    /// `is_error` result) reads Cancelled with its timing known, never Failed, keeping the
+    /// result's text. The same text without the key (as 2.1.347 wrote it), another string in the
+    /// key, or the key on a record of two results says nothing, and the call reads Failed by its
+    /// result as before. Both parse paths.
+    #[test]
+    fn a_command_killed_at_shutdown_reads_cancelled() {
+        let text = format!("Exit code 137{KILLED_AT_SHUTDOWN}");
+        let call = |ids: &[&str]| {
+            let uses: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({"type": "tool_use", "id": id, "name": "Bash",
+                        "input": {"command": "cargo test"}})
+                })
+                .collect();
+            serde_json::json!({"type": "assistant", "isSidechain": true,
+                "timestamp": "2026-12-19T17:30:00.000Z", "message": {"content": uses}})
+            .to_string()
+        };
+        let result = |ids: &[&str], keys: Value| {
+            let content: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({"type": "tool_result", "tool_use_id": id,
+                        "is_error": true, "content": text})
+                })
+                .collect();
+            let mut record = serde_json::json!({"type": "user", "isSidechain": true,
+                "toolUseResult": format!("Error: {text}"), "sandboxed": false,
+                "timestamp": "2026-12-19T17:34:55.000Z", "message": {"content": content}});
+            for (k, v) in keys.as_object().unwrap() {
+                record[k] = v.clone();
+            }
+            record.to_string()
+        };
+        let note = serde_json::json!({"toolResultForClaude": [KILLED_AT_SHUTDOWN]});
+        let jsonl = [
+            // The measured record.
+            call(&["k1"]),
+            result(&["k1"], note.clone()),
+            // 2.1.347's: the same text, no key.
+            call(&["k2"]),
+            result(&["k2"], serde_json::json!({})),
+            // Another string for the model.
+            call(&["k3"]),
+            result(
+                &["k3"],
+                serde_json::json!({"toolResultForClaude": ["\n\n\nCheck the build first."]}),
+            ),
+            // Two results in one record: the record's key names neither.
+            call(&["t1", "t2"]),
+            result(&["t1", "t2"], note),
+        ]
+        .join("\n");
+        let streamed = parse(&jsonl);
+        let reference = parse_main(jsonl.lines(), &mut Vec::new());
+        assert_eq!(streamed, reference, "the two parse paths agree");
+        const IDS: [&str; 5] = ["k1", "k2", "k3", "t1", "t2"];
+        let seen: Vec<(&str, Option<String>, Option<ToolExecution>)> = streamed
+            .into_iter()
+            .flat_map(|b| match b {
+                Block::Thinking { tools, .. } => tools,
+                other => vec![other],
+            })
+            .filter_map(|b| match b {
+                Block::ToolUse {
+                    output, execution, ..
+                } => Some((output, execution)),
+                _ => None,
+            })
+            .zip(IDS)
+            .map(|((output, execution), id)| (id, output, execution))
+            .collect();
+        assert_eq!(seen.len(), IDS.len(), "every call is drawn: {seen:?}");
+        let exec = |id: &str| {
+            seen.iter()
+                .find(|s| s.0 == id)
+                .and_then(|s| s.2)
+                .unwrap_or_else(|| panic!("{id} has an execution: {seen:?}"))
+        };
+        let e = exec("k1");
+        assert_eq!(
+            (e.status, e.stop_timing_unknown),
+            (Some(ToolStatus::Cancelled), false),
+            "k1, killed while the client shut down, is Cancelled with its timing known: {seen:?}"
+        );
+        assert!(
+            seen[0]
+                .1
+                .as_deref()
+                .is_some_and(|o| o.contains("killed while Claude Code was shutting down")),
+            "k1 keeps the client's words: {seen:?}"
+        );
+        for id in ["k2", "k3", "t1", "t2"] {
+            let e = exec(id);
+            assert_eq!(
+                (e.status, e.stop_timing_unknown),
+                (Some(ToolStatus::Failed), false),
+                "{id}: no key, another string, or two results says nothing: {seen:?}"
+            );
+        }
+    }
+
     /// #s949: `toolCallEnded` is known only for the words measured on 2.1.340 (two by #s949,
     /// `target_unavailable` by #s968), so another (the bundle names `left_for_move`) or a value of
     /// another type still reports under its row.
@@ -22101,6 +22220,96 @@ mod tests {
                 unknown_record_keys(&r, "system", &[]),
                 ["apiRefusalCyberVerification"],
                 "reports under the key's row: {r}"
+            );
+        }
+    }
+
+    /// #s1125 (Claude Code 2.1.352): `toolResultForClaude` is known only as measured: a list of
+    /// one string, the client's note for a command it killed while shutting down, which the one
+    /// `is_error` result's text (one string) ends with, on a record carrying `sandboxed` (a Bash
+    /// result). Another string, a longer list, a bare string, a note the text does not end with,
+    /// a result not marked `is_error`, two results, text in blocks or no `sandboxed` reports.
+    #[test]
+    fn client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note() {
+        let text = format!("Exit code 137{KILLED_AT_SHUTDOWN}");
+        let record = |for_claude: Value, content: Value, sandboxed: bool| {
+            let mut r = serde_json::json!({"type": "user", "version": "2.1.352",
+                "toolUseResult": format!("Error: {text}"), "toolResultForClaude": for_claude,
+                "sourceToolAssistantUUID": "a", "message": {"role": "user", "content": content}});
+            if sandboxed {
+                r["sandboxed"] = Value::Bool(false);
+            }
+            r
+        };
+        let one = |content: Value, is_error: bool| {
+            let mut result =
+                serde_json::json!({"type": "tool_result", "tool_use_id": "b1", "content": content});
+            if is_error {
+                result["is_error"] = Value::Bool(true);
+            }
+            Value::Array(vec![result])
+        };
+        let note = || serde_json::json!([KILLED_AT_SHUTDOWN]);
+        let measured = || one(Value::from(text.clone()), true);
+        let r = record(note(), measured(), true);
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "the measured shape is known: {r}"
+        );
+
+        let two = serde_json::json!([
+            {"type": "tool_result", "tool_use_id": "b1", "is_error": true, "content": text},
+            {"type": "tool_result", "tool_use_id": "b2", "is_error": true, "content": text}]);
+        let blocks = one(serde_json::json!([{"type": "text", "text": text}]), true);
+        for (what, r) in [
+            (
+                "another string",
+                record(
+                    serde_json::json!(["\n\n\nCheck the build first."]),
+                    measured(),
+                    true,
+                ),
+            ),
+            (
+                "the note twice",
+                record(
+                    serde_json::json!([KILLED_AT_SHUTDOWN, KILLED_AT_SHUTDOWN]),
+                    measured(),
+                    true,
+                ),
+            ),
+            (
+                "the note as a bare string",
+                record(Value::from(KILLED_AT_SHUTDOWN), measured(), true),
+            ),
+            (
+                "the note without its line breaks",
+                record(
+                    serde_json::json!([KILLED_AT_SHUTDOWN.trim_start()]),
+                    measured(),
+                    true,
+                ),
+            ),
+            (
+                "a note the text does not end with",
+                record(note(), one(Value::from("Exit code 137"), true), true),
+            ),
+            (
+                "a result not marked is_error",
+                record(note(), one(Value::from(text.clone()), false), true),
+            ),
+            ("two results", record(note(), two, true)),
+            ("text in blocks", record(note(), blocks, true)),
+            (
+                "no sandboxed, so not a Bash result",
+                record(note(), measured(), false),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                vec!["toolResultForClaude"],
+                "{what} reports: {r}"
             );
         }
     }
@@ -23064,9 +23273,10 @@ mod tests {
         // note's string content, a Grep result's one tool result), so no one synthetic record
         // holds them all. Each is known in its measured record by a case of its own:
         // `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`
-        // (#s1113) and `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
-        // (#s1115).
-        let own_cases = [HOOK_FEEDBACK, TOOL_RESULT_PARTS];
+        // (#s1113), `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
+        // (#s1115) and `client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`
+        // (#s1125, a Bash result's one string text).
+        let own_cases = [HOOK_FEEDBACK, TOOL_RESULT_PARTS, TOOL_RESULT_FOR_CLAUDE];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
             for k in RECORD_KEYS_COMMON
