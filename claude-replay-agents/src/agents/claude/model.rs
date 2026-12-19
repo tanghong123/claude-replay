@@ -22052,6 +22052,210 @@ mod tests {
         }
     }
 
+    /// #s1121 (Claude Code 2.1.352): `toolResultParts` on a framed Agent result is known only in
+    /// the shape measured on denali (9 web-fetch results, 2026-12-19): five parts, `note`,
+    /// `wording`, `report`, `other` and `wording` in that order, whose lengths add up, in UTF-16
+    /// units, to the one text block of the record's one result. There the parts tile the text the
+    /// model was sent: the tools-used line and the saved-files tail above the frame, the frame,
+    /// the indented report, a line break and the client's trailer; the card draws that report and
+    /// the tail it keeps. Another word, order, key, length, shape of text or tool still reports,
+    /// and so does an Agent result the card does not unframe.
+    #[test]
+    fn client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape()
+    {
+        const TAIL: &str =
+            "[Harness note, not part of the agent's report: WebFetch saved no files during this run.]";
+        const USED: &str = "<tools-used-before-summary>WebFetch</tools-used-before-summary>";
+        let note = format!("  {USED}\n  {TAIL}\n");
+        let frame = "[Subagent hand-back] The sub-agent's report follows, indented.\n";
+        let trailer = "agentId: a1 (use SendMessage with to: 'a1' to continue this agent)\n\
+            <usage>total_tokens: 12</usage>";
+        let agent = |report: &str| {
+            serde_json::json!({"status": "completed", "agentId": "a1", "agentType": "web-fetch",
+                "content": [{"type": "text", "text": report}, {"type": "text", "text": TAIL}],
+                "harnessNoteCount": 0, "harnessTailCount": 1,
+                "harnessSectionHash": "0123456789abcdef", "savedFilesNote": TAIL,
+                "toolsUsedLine": USED})
+        };
+        let units = |s: &str| i64::try_from(s.encode_utf16().count()).unwrap();
+        // The text the model was sent for `report`, and its five parts as the client wrote them.
+        let sent = |report: &str| {
+            let body = report
+                .lines()
+                .map(|l| format!("  {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text = format!("{note}{frame}{body}\n{trailer}");
+            let parts = vec![
+                ("note", units(&note)),
+                ("wording", units(frame)),
+                ("report", units(&body)),
+                ("other", 1),
+                ("wording", units(trailer)),
+            ];
+            (text, parts)
+        };
+        let record = |tur: Value, content: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": content}})
+        };
+        let blocks = |texts: &[&str]| {
+            let texts: Vec<Value> = texts
+                .iter()
+                .map(|t| serde_json::json!({"type": "text", "text": t}))
+                .collect();
+            serde_json::json!([{"type": "tool_result", "tool_use_id": "t1", "content": texts}])
+        };
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let report = "tern\n\nskua";
+        let (text, measured) = sent(report);
+        let wide = "tern 🐢";
+        let (wide_text, wide_parts) = sent(wide);
+        for (what, r) in [
+            (
+                "the measured shape",
+                record(agent(report), blocks(&[&text]), parts(&measured)),
+            ),
+            (
+                "a report outside the Basic Multilingual Plane, counted in UTF-16 units",
+                record(agent(wide), blocks(&[&wide_text]), parts(&wide_parts)),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let with = |i: usize, part: (&'static str, i64)| {
+            let mut p = measured.clone();
+            p[i] = part;
+            p
+        };
+        let report_len = measured[2].1;
+        let mut swapped = measured.clone();
+        swapped.swap(0, 1);
+        let mut four = measured.clone();
+        four.remove(3);
+        four[2].1 += 1;
+        let mut by_codepoints = wide_parts.clone();
+        by_codepoints[2].1 -= 1;
+        let total: i64 = measured.iter().map(|&(_, l)| l).sum();
+        let mut keyed = parts(&measured);
+        keyed[2]["start"] = serde_json::json!(0);
+        let (head, tail) = text.split_at(10);
+        let string = serde_json::json!([{"type": "tool_result", "tool_use_id": "t1",
+            "content": text.clone()}]);
+        let mut with_image = blocks(&[&text]);
+        with_image[0]["content"].as_array_mut().unwrap().push(
+            serde_json::json!({"type": "image", "source": {"type": "base64",
+                "media_type": "image/png", "data": ""}}),
+        );
+        let mut two = blocks(&[&text]);
+        let second = two[0].clone();
+        two.as_array_mut().unwrap().push(second);
+        let mut unframed = agent(report);
+        unframed
+            .as_object_mut()
+            .unwrap()
+            .remove("harnessSectionHash");
+        let bash = serde_json::json!({"stdout": text.clone(), "stderr": "", "interrupted": false,
+            "isImage": false});
+        for (what, r) in [
+            (
+                "another kind",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("summary", report_len))),
+                ),
+            ),
+            (
+                "another order",
+                record(agent(report), blocks(&[&text]), parts(&swapped)),
+            ),
+            (
+                "four parts",
+                record(agent(report), blocks(&[&text]), parts(&four)),
+            ),
+            (
+                "the Grep words",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&[("wording", total)]),
+                ),
+            ),
+            (
+                "lengths short of the text",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("report", report_len - 1))),
+                ),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("report", report_len + 1))),
+                ),
+            ),
+            (
+                "codepoints, not UTF-16 units",
+                record(agent(wide), blocks(&[&wide_text]), parts(&by_codepoints)),
+            ),
+            (
+                "a part of no length",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(3, ("other", 0))),
+                ),
+            ),
+            (
+                "another key in a part",
+                record(agent(report), blocks(&[&text]), keyed),
+            ),
+            (
+                "the text as a string",
+                record(agent(report), string, parts(&measured)),
+            ),
+            (
+                "the text in two blocks",
+                record(agent(report), blocks(&[head, tail]), parts(&measured)),
+            ),
+            (
+                "a block that is not text",
+                record(agent(report), with_image, parts(&measured)),
+            ),
+            ("two results", record(agent(report), two, parts(&measured))),
+            (
+                "an Agent result the card does not unframe",
+                record(unframed, blocks(&[&text]), parts(&measured)),
+            ),
+            (
+                "a Bash result",
+                record(bash, blocks(&[&text]), parts(&measured)),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
