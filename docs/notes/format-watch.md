@@ -54,7 +54,7 @@ ended before the call's result was recorded, so it reads Cancelled with its timi
 Failed; FOLD_VERSION 147), since the
 sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
 which the client's bundle names, and any other still report
-(`tool_call_ended_is_known_only_for_its_measured_words`). Three unread keys of Claude Code
+(`tool_call_ended_is_known_only_for_its_measured_words`). Four unread keys of Claude Code
 2.1.352 are known the same way, for the words or the shape measured:
 - the record key `toolResultWriteKind` while `create` or `update` and the same word as its Write
   result's own `type`, which it restates (#s1103);
@@ -67,10 +67,16 @@ which the client's bundle names, and any other still report
   `{event: "Stop", text_at}` with `text_at` the UTF-16 length of the heading the content opens
   with, on a `rowSource` "hook" record (`hook_feedback_as_measured`). Another event, offset, key
   or record reports. It is the cleanest signal for the open question of whether such a note is
-  drawn as a hook's, which is the owner's.
+  drawn as a hook's, which is the owner's;
+- the record key `apiRefusalCyberVerification` on a `model_refusal_fallback` notice (#s1120), only
+  as `{type: "inactive"}` with the refusal category `cyber` (`cyber_verification_as_measured`).
+  The client reads that value as an unknown status, not as no access. A tier, a reason, another
+  word, or the key on another subtype or category reports: an account with a real status raises
+  the question, which is the owner's, of whether the fallback note says so in our own words.
 
-The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`
-and `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`.
+The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
+`client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes` and
+`client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the

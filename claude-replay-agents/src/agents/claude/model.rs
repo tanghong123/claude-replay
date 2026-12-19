@@ -3073,6 +3073,20 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             "requestId",
             "apiRefusalCategory",
             "apiRefusalExplanation",
+            // #s1120 (client 2.1.352): on a `model_refusal_fallback` notice whose category is
+            // `cyber`, the account's Cyber Verification Program status for the original model, as
+            // the API returned it. Measured 2026-12-19 on denali: 2 records in one transcript, each
+            // exactly `{type: "inactive"}`; the box's 11 other fallback notices lack the key. The
+            // client's bundle documents the field as internal, reads type inactive with no reason
+            // as an unknown status rather than no access, and says a reader maps known values to
+            // its own words and never shows them raw. Unread, and known only in that shape
+            // (`cyber_verification_as_measured`): the notice is drawn from the record it rides
+            // on, and an unknown status adds nothing to it. REVISIT (1) when a value other than
+            // type inactive alone arrives (a tier, a reason, another word: an account with a real
+            // status), where a line in the fallback note saying so, in our own words, is a RENDER
+            // question for the owner, not decided here; (2) when the key arrives on another record
+            // type, subtype or category. Each still reports under this row until then.
+            API_REFUSAL_CYBER_VERIFICATION,
             "refusedUserMessageUuid",
             "fallbackModel",
             "trigger",
@@ -3166,8 +3180,23 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
                     == Some(w)
         }),
         HOOK_FEEDBACK => hook_feedback_as_measured(x, record),
+        API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         _ => true,
     }
+}
+
+/// A cyber refusal fallback notice's `apiRefusalCyberVerification` (#s1120).
+const API_REFUSAL_CYBER_VERIFICATION: &str = "apiRefusalCyberVerification";
+
+/// Whether an `apiRefusalCyberVerification` value is in the one shape measured (#s1120, Claude
+/// Code 2.1.352): exactly `{type: "inactive"}`, on a `model_refusal_fallback` record whose
+/// `apiRefusalCategory` is `cyber`. The client reads that value as an unknown status, so it says
+/// nothing the fallback notice does not.
+fn cyber_verification_as_measured(x: &Value, record: &Value) -> bool {
+    x.as_object()
+        .is_some_and(|o| o.len() == 1 && o.get("type").and_then(Value::as_str) == Some("inactive"))
+        && record.get("subtype").and_then(Value::as_str) == Some("model_refusal_fallback")
+        && record.get("apiRefusalCategory").and_then(Value::as_str) == Some("cyber")
 }
 
 /// The Stop hook feedback record's `hookFeedback` (#s1113).
