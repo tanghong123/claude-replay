@@ -2370,8 +2370,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // assumed, as the client documents for `hookFeedback`'s `text_at`, and a record that
             // counts otherwise reports. The card already draws that text, so the key restates its
             // layout. Unread. Known only in that shape (`tool_result_parts_as_measured`).
-            // REVISIT: (1) a kind word other than the eight; (2) another key in a part, or lengths
-            // that do not add up to the text; (3) the key on another tool's result (Bash, Read),
+            // REVISIT: (1) a kind word other than the nine (these eight and `past_end`, #s1122
+            // below); (2) another key in a part, or lengths that do not add up to the text;
+            // (3) the key on another tool's result (Bash, Read),
             // on a record of several results, or beside result text in blocks; (4) whether a card
             // should set the client's own wording apart from what the search found, which these
             // parts would let it do without reading the words: a RENDER question for the owner,
@@ -2389,6 +2390,15 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // where the report is. No character outside the Basic Multilingual Plane there
             // either. Unread; known only in that shape (`AGENT_RESULT_PARTS`), with the REVISIT
             // lines at `tool_result_parts_as_measured`.
+            // #s1122 (client 2.1.353): a ninth kind word on a Grep result, `past_end`. Measured on
+            // denali, 2026-12-19, by spans and lengths only: one record in 154 transcripts, a
+            // content search whose `appliedOffset` (150) was past its last hit (no hits, empty
+            // `content`), its one result text 74 units. Parts: past_end (25) at the start, with no
+            // digit or line break, then wording (36), wording (12, holding the offset) and wording
+            // (1), the first and last the same text as the like spans of a result with
+            // `appliedLimit` and `appliedOffset`. The Grep card drew that text exactly. So it is
+            // the client's own sentence for an offset past the end and carries nothing to draw:
+            // known as the other eight are (`TOOL_RESULT_PART_KINDS`). Seen once, in content mode.
             TOOL_RESULT_PARTS,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3237,7 +3247,10 @@ fn cyber_verification_as_measured(x: &Value, record: &Value) -> bool {
 const TOOL_RESULT_PARTS: &str = "toolResultParts";
 
 /// The words a part of `toolResultParts` on a Grep or Glob result was seen to carry as its
-/// `kind` (#s1115).
+/// `kind` (#s1115). `past_end` is from Claude Code 2.1.353 (#s1122): on denali's one Grep result
+/// whose `appliedOffset` was past its last hit (no hits, empty `content`), it opened the text, a
+/// sentence of the client's own with no digits, before the pagination wording; the card drew
+/// that text exactly, so it carries nothing to draw.
 const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "wording",
     "hits",
@@ -3247,6 +3260,7 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "counts",
     "limit",
     "files",
+    "past_end",
 ];
 
 /// The parts of a framed Agent result's text, in the one order measured (#s1121, Claude Code
@@ -3258,7 +3272,8 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
 /// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
 const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
 
-/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352): a list of one
+/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352 and 2.1.353,
+/// #s1122's `past_end`): a list of one
 /// or more objects of exactly `kind` and `length`, each length a whole number of 1 or more,
 /// adding up to the UTF-16 length of the record's one tool result's text, and either
 /// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
@@ -22091,7 +22106,7 @@ mod tests {
     }
 
     /// #s1115 (Claude Code 2.1.352): `toolResultParts` on a Grep or Glob result is known only in
-    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the eight words seen,
+    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the words seen,
     /// whose lengths add up to the result text's length in UTF-16 units, on a record holding one
     /// result. Another word, key, length, tool or record still reports.
     #[test]
@@ -22299,6 +22314,76 @@ mod tests {
             (
                 "text in blocks",
                 record(grep("content"), blocks, parts(&[("hits", 15)])),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
+    /// #s1122 (Claude Code 2.1.353): a Grep result whose offset is past its last hit opens with a
+    /// part of the kind `past_end`, the client's own sentence, before its pagination wording; it is
+    /// known as the other kinds are. The same word on another tool, or with lengths that do not add
+    /// up to the text, still reports.
+    #[test]
+    fn client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result() {
+        let record = |tur: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.353", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "g1", "content": "past the last hit\n\n[offset: 150]"}]}})
+        };
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let grep = serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+            "content": "", "numLines": 0, "totalLines": 0, "appliedOffset": 150});
+        let bash = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false});
+        let measured = [
+            ("past_end", 17),
+            ("wording", 3),
+            ("wording", 11),
+            ("wording", 1),
+        ];
+        let r = record(grep.clone(), parts(&measured));
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "an offset past the last hit is known: {r}"
+        );
+        for (what, r) in [
+            ("past_end on a Bash result", record(bash, parts(&measured))),
+            (
+                "lengths short of the text",
+                record(
+                    grep.clone(),
+                    parts(&[
+                        ("past_end", 16),
+                        ("wording", 3),
+                        ("wording", 11),
+                        ("wording", 1),
+                    ]),
+                ),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    grep,
+                    parts(&[
+                        ("past_end", 18),
+                        ("wording", 3),
+                        ("wording", 11),
+                        ("wording", 1),
+                    ]),
+                ),
             ),
         ] {
             assert_eq!(
