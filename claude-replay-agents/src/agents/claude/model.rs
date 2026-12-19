@@ -22197,6 +22197,76 @@ mod tests {
         }
     }
 
+    /// #s1122 (Claude Code 2.1.353): a Grep result whose offset is past its last hit opens with a
+    /// part of the kind `past_end`, the client's own sentence, before its pagination wording; it is
+    /// known as the other kinds are. The same word on another tool, or with lengths that do not add
+    /// up to the text, still reports.
+    #[test]
+    fn client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result() {
+        let record = |tur: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.353", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "g1", "content": "past the last hit\n\n[offset: 150]"}]}})
+        };
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let grep = serde_json::json!({"mode": "content", "numFiles": 0, "filenames": [],
+            "content": "", "numLines": 0, "totalLines": 0, "appliedOffset": 150});
+        let bash = serde_json::json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false});
+        let measured = [
+            ("past_end", 17),
+            ("wording", 3),
+            ("wording", 11),
+            ("wording", 1),
+        ];
+        let r = record(grep.clone(), parts(&measured));
+        assert_eq!(
+            unknown_record_keys(&r, "user", &[]),
+            Vec::<&str>::new(),
+            "an offset past the last hit is known: {r}"
+        );
+        for (what, r) in [
+            ("past_end on a Bash result", record(bash, parts(&measured))),
+            (
+                "lengths short of the text",
+                record(
+                    grep.clone(),
+                    parts(&[
+                        ("past_end", 16),
+                        ("wording", 3),
+                        ("wording", 11),
+                        ("wording", 1),
+                    ]),
+                ),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    grep,
+                    parts(&[
+                        ("past_end", 18),
+                        ("wording", 3),
+                        ("wording", 11),
+                        ("wording", 1),
+                    ]),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s1121 (Claude Code 2.1.352): `toolResultParts` on a framed Agent result is known only in
     /// the shape measured on denali (9 web-fetch results, 2026-12-19): five parts, `note`,
     /// `wording`, `report`, `other` and `wording` in that order, whose lengths add up, in UTF-16
