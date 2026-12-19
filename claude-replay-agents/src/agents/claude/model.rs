@@ -2403,9 +2403,10 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // #s1124 (client 2.1.352): `other` first on a Grep that stopped at its time limit.
             // Measured on hong-devserver, 2026-12-19, by kinds, lengths and true/false only: of the
             // 71 records in one session that carry the key, the only one opening with `other` and
-            // the only one whose `timedOut` is `true`, a count-mode Grep, its one result text a string of 2963 UTF-16 units (all in the Basic
-            // Multilingual Plane), and 12 parts adding up to it: other (168), counts (2750), then
-            // the wording, total_matches and total_files tail every measured count carries. The
+            // the only one whose `timedOut` is `true`, a count-mode Grep, its one result text a
+            // string of 2963 UTF-16 units (all in the Basic Multilingual Plane), and 12 parts
+            // adding up to it: other (168), counts (2750), then the wording, total_matches and
+            // total_files tail every measured count carries. The
             // text opens with the 2.1.352 client's constant notice that the search stopped before
             // it finished and its results are incomplete (166 units, the same in 2.1.350 to
             // 2.1.353), then a blank line: 168, so `other` is exactly that notice and `counts`

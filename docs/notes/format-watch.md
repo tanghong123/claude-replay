@@ -87,11 +87,12 @@ which the client's bundle names, and any other still report
   `harnessSectionHash`, and the frame at a line start of its text, as the card unframes it) it
   is known only as the five parts `note`, `wording`, `report`, `other`, `wording` in that order,
   adding up to the one text block of the result. On the 9 web-fetch results measured on denali,
-  by spans and lengths only, they tile the text the model was sent: the tools-used line and the saved-files tail above the frame, the frame,
-  the indented report, a line break and the client's `agentId:` trailer. The report part, its
-  indent taken off, was the copy's report block exactly, and each card drew exactly that report,
-  the rule and the saved-files tail it keeps (#s456, #s801). So the card and the parts agree on
-  where the report is, and the key carries nothing to draw. Another order, word, count of
+  by spans and lengths only, they tile the text the model was sent: the tools-used line and the
+  saved-files tail above the frame, the frame, the indented report, a line break and the
+  client's `agentId:` trailer. The report part, its indent taken off, was the copy's report block
+  exactly, and each card drew exactly that report, the rule and the saved-files tail it keeps
+  (#s456, #s801). So the card and the parts agree on where the report is, and the key carries
+  nothing to draw. Another order, word, count of
   blocks or result reports, and so does a result with no frame, whose whole text the card would
   draw;
 - the record key `apiRefusalCyberVerification` on a `model_refusal_fallback` notice (#s1120), only
