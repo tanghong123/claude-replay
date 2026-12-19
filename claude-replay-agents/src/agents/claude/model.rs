@@ -2376,6 +2376,19 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // should set the client's own wording apart from what the search found, which these
             // parts would let it do without reading the words: a RENDER question for the owner,
             // never decided here.
+            // #s1121 (client 2.1.352): the same key on the user record carrying a framed Agent
+            // result. Measured on denali, 2026-12-19, by lengths, spans and true/false only: 9
+            // web-fetch results in one main session (completed, harnessNoteCount 0,
+            // harnessTailCount 1), each result text one text block, always five parts in one
+            // order, note (546), wording (475), report (3232 to 18063), other (1) and wording
+            // (196, 198 once), adding up to that block's length. They tile it: the tools-used line
+            // and the saved-files tail above the frame, indented; the frame; the indented report,
+            // which without its indent is the copy's report block exactly; a line break; the
+            // client's `agentId:` trailer with its usage. Each card drew exactly that report, the
+            // rule and the saved-files tail (#s456, #s801), so the card and the parts agree on
+            // where the report is. No character outside the Basic Multilingual Plane there
+            // either. Unread; known only in that shape (`AGENT_RESULT_PARTS`), with the REVISIT
+            // lines at `tool_result_parts_as_measured`.
             TOOL_RESULT_PARTS,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3191,10 +3204,11 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
     }
 }
 
-/// The parts of a Grep or Glob result's text (#s1115).
+/// The parts of a Grep, Glob or framed Agent result's text (#s1115, #s1121).
 const TOOL_RESULT_PARTS: &str = "toolResultParts";
 
-/// The words a part of `toolResultParts` was seen to carry as its `kind` (#s1115).
+/// The words a part of `toolResultParts` on a Grep or Glob result was seen to carry as its
+/// `kind` (#s1115).
 const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "wording",
     "hits",
@@ -3206,21 +3220,42 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "files",
 ];
 
-/// Whether a `toolResultParts` value is in the shape measured (#s1115, Claude Code 2.1.352): a
-/// list of one or more objects of exactly `kind` and `length`, each kind a word
-/// `TOOL_RESULT_PART_KINDS` lists and each length a whole number of 1 or more, adding up to the
-/// UTF-16 length of the record's one tool result, a string, on a Grep result (its `mode`
-/// content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`).
+/// The parts of a framed Agent result's text, in the one order measured (#s1121, Claude Code
+/// 2.1.352; 9 web-fetch results on denali, 2026-12-19). They tile the text the model was sent:
+/// the `note` above the frame (the tools-used line and the saved-files tail, indented), the
+/// frame's `wording`, the indented `report`, an `other` of one line break, and the client's
+/// trailer as `wording` (the `agentId:` line and its `<usage>`). The report part, its indent
+/// taken off, was the copy's report block exactly, and the card draws that report and the tail
+/// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
+const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
+
+/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352): a list of one
+/// or more objects of exactly `kind` and `length`, each length a whole number of 1 or more,
+/// adding up to the UTF-16 length of the record's one tool result's text, and either
+/// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
+///   content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`)
+///   whose text is a string; or
+/// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
+///   (`agentId` and `harnessSectionHash`) whose text is one text block.
+///
+/// REVISIT (#s1121): (1) an Agent result whose text is more than one block, never met, reports:
+/// where the parts fall across blocks is unmeasured; (2) another order or count of parts, as a
+/// result with no tools-used line or no tail might carry, reports, and is measured against the
+/// card before it is known; (3) a SendMessage hand-back (`inlineHandback`) carrying the key,
+/// never met (the one beside the 9 carried none), reports.
 fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
     let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
         return false;
     };
+    let mut kinds = Vec::with_capacity(parts.len());
     let mut sum: u64 = 0;
     for part in parts {
         let Some(obj) = part.as_object().filter(|obj| obj.len() == 2) else {
             return false;
         };
-        let kind = obj.get("kind").and_then(Value::as_str);
+        let Some(kind) = obj.get("kind").and_then(Value::as_str) else {
+            return false;
+        };
         let Some(length) = obj
             .get("length")
             .and_then(Value::as_u64)
@@ -3228,12 +3263,32 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         else {
             return false;
         };
-        if !kind.is_some_and(|kind| TOOL_RESULT_PART_KINDS.contains(&kind)) {
-            return false;
-        }
+        kinds.push(kind);
         sum = sum.saturating_add(length);
     }
+    let Some(result) = (match record.pointer("/message/content").and_then(Value::as_array) {
+        Some(blocks) if blocks.len() == 1 => Some(&blocks[0])
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .and_then(|b| b.get("content")),
+        _ => None,
+    }) else {
+        return false;
+    };
     let tur = record.get("toolUseResult");
+    let adds_up = |text: &str| u64::try_from(text.encode_utf16().count()) == Ok(sum);
+    if tur.is_some_and(|t| t.get("agentId").is_some()) {
+        let framed = tur.is_some_and(|t| {
+            t.get("agentId").is_some_and(Value::is_string) && t.get("harnessSectionHash").is_some()
+        });
+        let text = match result.as_array().map(Vec::as_slice) {
+            Some([block]) => block
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|_| block.get("type").and_then(Value::as_str) == Some("text")),
+            _ => None,
+        };
+        return framed && kinds == AGENT_RESULT_PARTS && text.is_some_and(adds_up);
+    }
     let mode = tur.and_then(|t| t.get("mode"));
     let grep_or_glob = match mode {
         Some(mode) => mode
@@ -3243,14 +3298,11 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
             .and_then(|t| t.get("filenames"))
             .is_some_and(Value::is_array),
     };
-    let text = match record.pointer("/message/content").and_then(Value::as_array) {
-        Some(blocks) if blocks.len() == 1 => blocks[0]
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|_| blocks[0].get("type").and_then(Value::as_str) == Some("tool_result")),
-        _ => None,
-    };
-    grep_or_glob && text.is_some_and(|text| u64::try_from(text.encode_utf16().count()) == Ok(sum))
+    grep_or_glob
+        && kinds
+            .iter()
+            .all(|kind| TOOL_RESULT_PART_KINDS.contains(kind))
+        && result.as_str().is_some_and(adds_up)
 }
 
 /// The Stop hook feedback record's `hookFeedback` (#s1113).
