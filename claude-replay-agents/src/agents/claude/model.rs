@@ -2357,6 +2357,26 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // (an Edit, a Bash that edits a file, NotebookEdit), which the record alone cannot
             // name, so this is found by a look like this one, not by the sweep.
             "toolResultWriteKind",
+            // #s1115 (client 2.1.352): a list of `{kind, length}` on the user record carrying a
+            // Grep or Glob result, after `toolUseResult`. Measured on diablo, 2026-12-18, keys,
+            // value types, the kind words and lengths only: 36 records in one main session (24
+            // Grep content, 6 count, 1 files_with_matches, 5 Glob), 114 parts, each object of
+            // exactly those two keys, the length a whole number of 1 or more. The words: wording
+            // 62, hits 21, empty 8, total_files 6, total_matches 6, counts 4, limit 4, files 3.
+            // On all 36 the lengths add up to the length of the record's one result text, so the
+            // parts tile that text: the client's own words apart from the hits, counts and files
+            // it reports. That text holds no character outside the Basic Multilingual Plane, so
+            // whether the client counts UTF-16 units or codepoints is not measured; UTF-16 is
+            // assumed, as the client documents for `hookFeedback`'s `text_at`, and a record that
+            // counts otherwise reports. The card already draws that text, so the key restates its
+            // layout. Unread. Known only in that shape (`tool_result_parts_as_measured`).
+            // REVISIT: (1) a kind word other than the eight; (2) another key in a part, or lengths
+            // that do not add up to the text; (3) the key on another tool's result (Bash, Read),
+            // on a record of several results, or beside result text in blocks; (4) whether a card
+            // should set the client's own wording apart from what the search found, which these
+            // parts would let it do without reading the words: a RENDER question for the owner,
+            // never decided here.
+            TOOL_RESULT_PARTS,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
             // records on 2026-12-01 (2 in one session and one of its sub-agents, 11 in sub-agents
@@ -3166,8 +3186,71 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
                     == Some(w)
         }),
         HOOK_FEEDBACK => hook_feedback_as_measured(x, record),
+        TOOL_RESULT_PARTS => tool_result_parts_as_measured(x, record),
         _ => true,
     }
+}
+
+/// The parts of a Grep or Glob result's text (#s1115).
+const TOOL_RESULT_PARTS: &str = "toolResultParts";
+
+/// The words a part of `toolResultParts` was seen to carry as its `kind` (#s1115).
+const TOOL_RESULT_PART_KINDS: &[&str] = &[
+    "wording",
+    "hits",
+    "empty",
+    "total_files",
+    "total_matches",
+    "counts",
+    "limit",
+    "files",
+];
+
+/// Whether a `toolResultParts` value is in the shape measured (#s1115, Claude Code 2.1.352): a
+/// list of one or more objects of exactly `kind` and `length`, each kind a word
+/// `TOOL_RESULT_PART_KINDS` lists and each length a whole number of 1 or more, adding up to the
+/// UTF-16 length of the record's one tool result, a string, on a Grep result (its `mode`
+/// content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`).
+fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
+    let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
+        return false;
+    };
+    let mut sum: u64 = 0;
+    for part in parts {
+        let Some(obj) = part.as_object().filter(|obj| obj.len() == 2) else {
+            return false;
+        };
+        let kind = obj.get("kind").and_then(Value::as_str);
+        let Some(length) = obj
+            .get("length")
+            .and_then(Value::as_u64)
+            .filter(|&length| length >= 1)
+        else {
+            return false;
+        };
+        if !kind.is_some_and(|kind| TOOL_RESULT_PART_KINDS.contains(&kind)) {
+            return false;
+        }
+        sum = sum.saturating_add(length);
+    }
+    let tur = record.get("toolUseResult");
+    let mode = tur.and_then(|t| t.get("mode"));
+    let grep_or_glob = match mode {
+        Some(mode) => mode
+            .as_str()
+            .is_some_and(|m| ["content", "count", "files_with_matches"].contains(&m)),
+        None => tur
+            .and_then(|t| t.get("filenames"))
+            .is_some_and(Value::is_array),
+    };
+    let text = match record.pointer("/message/content").and_then(Value::as_array) {
+        Some(blocks) if blocks.len() == 1 => blocks[0]
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|_| blocks[0].get("type").and_then(Value::as_str) == Some("tool_result")),
+        _ => None,
+    };
+    grep_or_glob && text.is_some_and(|text| u64::try_from(text.encode_utf16().count()) == Ok(sum))
 }
 
 /// The Stop hook feedback record's `hookFeedback` (#s1113).
@@ -21750,6 +21833,225 @@ mod tests {
         }
     }
 
+    /// #s1115 (Claude Code 2.1.352): `toolResultParts` on a Grep or Glob result is known only in
+    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the eight words seen,
+    /// whose lengths add up to the result text's length in UTF-16 units, on a record holding one
+    /// result. Another word, key, length, tool or record still reports.
+    #[test]
+    fn client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape() {
+        let record = |tur: Value, content: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": content}})
+        };
+        let one = |text: &str| {
+            serde_json::json!([{"type": "tool_result", "tool_use_id": "g1",
+                "content": text}])
+        };
+        let grep = |mode: &str| {
+            serde_json::json!({"mode": mode, "numFiles": 1, "filenames": [],
+                "content": "src/a.rs:1:tern", "numLines": 1, "totalLines": 1})
+        };
+        let glob = serde_json::json!({"filenames": ["/w/a.rs"], "durationMs": 3, "numFiles": 1,
+            "truncated": false, "countIsComplete": true, "totalMatches": 1});
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let hits = "src/a.rs:1:tern";
+        let paged = "src/a.rs:1:tern\n\n[limit: 1]";
+        for (what, r) in [
+            (
+                "a content search",
+                record(grep("content"), one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "hits, the client's wording and its limit note",
+                record(
+                    grep("content"),
+                    one(paged),
+                    parts(&[("hits", 15), ("wording", 2), ("limit", 10)]),
+                ),
+            ),
+            (
+                "a count",
+                record(
+                    grep("count"),
+                    one("a.rs:3\n\nFound 3 total occurrences across 1 file."),
+                    parts(&[
+                        ("counts", 6),
+                        ("wording", 8),
+                        ("total_matches", 1),
+                        ("wording", 26),
+                        ("total_files", 1),
+                        ("wording", 6),
+                    ]),
+                ),
+            ),
+            (
+                "nothing found",
+                record(
+                    grep("content"),
+                    one("No matches found"),
+                    parts(&[("empty", 16)]),
+                ),
+            ),
+            (
+                "a file list",
+                record(
+                    grep("files_with_matches"),
+                    one("Found 1 file\nsrc/a.rs"),
+                    parts(&[("wording", 6), ("wording", 7), ("files", 8)]),
+                ),
+            ),
+            (
+                "a Glob",
+                record(glob.clone(), one("/w/a.rs"), parts(&[("files", 7)])),
+            ),
+            (
+                "a hit outside the Basic Multilingual Plane, counted in UTF-16 units",
+                record(
+                    grep("content"),
+                    one("src/a.rs:1:🐢"),
+                    parts(&[("hits", 13)]),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let bash = serde_json::json!({"stdout": hits, "stderr": "", "interrupted": false,
+            "isImage": false});
+        let two = serde_json::json!([
+            {"type": "tool_result", "tool_use_id": "g1", "content": hits},
+            {"type": "tool_result", "tool_use_id": "g2", "content": hits}]);
+        let blocks = serde_json::json!([{"type": "tool_result", "tool_use_id": "g1",
+            "content": [{"type": "text", "text": hits}]}]);
+        for (what, r) in [
+            (
+                "another kind",
+                record(grep("content"), one(hits), parts(&[("snippet", 15)])),
+            ),
+            (
+                "lengths short of the text",
+                record(grep("content"), one(hits), parts(&[("hits", 14)])),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    grep("content"),
+                    one(hits),
+                    parts(&[("hits", 15), ("wording", 1)]),
+                ),
+            ),
+            (
+                "codepoints, not UTF-16 units",
+                record(
+                    grep("content"),
+                    one("src/a.rs:1:🐢"),
+                    parts(&[("hits", 12)]),
+                ),
+            ),
+            (
+                "a negative length",
+                record(
+                    grep("content"),
+                    one(hits),
+                    parts(&[("hits", 16), ("wording", -1)]),
+                ),
+            ),
+            (
+                "a part of no length",
+                record(
+                    grep("content"),
+                    one(hits),
+                    parts(&[("hits", 15), ("wording", 0)]),
+                ),
+            ),
+            (
+                "a length as a string",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": "15"}]),
+                ),
+            ),
+            (
+                "another key in a part",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": 15, "start": 0}]),
+                ),
+            ),
+            (
+                "no parts",
+                record(grep("content"), one(hits), serde_json::json!([])),
+            ),
+            (
+                "an object, not a list",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!({"kind": "hits", "length": 15}),
+                ),
+            ),
+            (
+                "a Bash result",
+                record(bash, one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "a Grep mode not seen",
+                record(grep("lines"), one(hits), parts(&[("hits", 15)])),
+            ),
+            (
+                "a mode of null",
+                record(
+                    serde_json::json!({"mode": null, "filenames": []}),
+                    one(hits),
+                    parts(&[("hits", 15)]),
+                ),
+            ),
+            (
+                "no mode, and filenames not a list",
+                record(
+                    serde_json::json!({"filenames": null, "numFiles": 0}),
+                    one(hits),
+                    parts(&[("hits", 15)]),
+                ),
+            ),
+            (
+                "a length with a fraction",
+                record(
+                    grep("content"),
+                    one(hits),
+                    serde_json::json!([{"kind": "hits", "length": 15.0}]),
+                ),
+            ),
+            (
+                "two results",
+                record(grep("content"), two, parts(&[("hits", 15)])),
+            ),
+            (
+                "text in blocks",
+                record(grep("content"), blocks, parts(&[("hits", 15)])),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
@@ -22185,17 +22487,24 @@ mod tests {
     /// (`record_value_known`, #s949) holds one of them; its other words have a test of their own.
     #[test]
     fn every_census_key_is_known_on_its_own_record_type() {
+        // Keys known only beside neighbours their measured records do not share (a Stop hook
+        // note's string content, a Grep result's one tool result), so no one synthetic record
+        // holds them all. Each is known in its measured record by a case of its own:
+        // `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`
+        // (#s1113) and `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`
+        // (#s1115).
+        let own_cases = [HOOK_FEEDBACK, TOOL_RESULT_PARTS];
         for (ty, own) in RECORD_KEYS_BY_TYPE {
             let mut obj = serde_json::Map::new();
-            for k in RECORD_KEYS_COMMON.iter().chain(own.iter()) {
+            for k in RECORD_KEYS_COMMON
+                .iter()
+                .chain(own.iter())
+                .filter(|k| !own_cases.contains(k))
+            {
                 let value = match *k {
                     TOOL_CALL_ENDED => Value::from(STOPPED_DURING_RUN),
                     "toolResultWriteKind" => Value::from("create"),
                     "toolUseResult" => serde_json::json!({"type": "create"}),
-                    // #s1113: `hookFeedback` is known on the Stop hook feedback record only.
-                    HOOK_FEEDBACK => serde_json::json!({"event": "Stop", "text_at": 20}),
-                    "rowSource" => Value::from("hook"),
-                    "message" => serde_json::json!({"content": "Stop hook feedback:\nx"}),
                     _ => Value::Null,
                 };
                 obj.insert((*k).to_string(), value);
