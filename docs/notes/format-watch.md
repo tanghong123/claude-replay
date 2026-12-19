@@ -94,10 +94,11 @@ which the client's bundle names, and any other still report
 One unread key of Claude Code 2.1.353 is known the same way. On a completed web-fetch sub-agent's
 Agent result, the tool-result key `pageCounts` (#s1123) is known only as `{tried, missed}`, with
 `tried` a whole number of at least 1 and `missed` 0 (`page_counts_as_measured`). On the 7 results
-measured on denali, by counts only, `tried` was the number of distinct pages the sub-agent fetched,
-and `missed` was 0 in every one. The Agents pane draws each fetch, and the sibling counts are not
-drawn either. A page missed, another key or value, or another agent type or status reports. Whether
-a card should say that a page could not be read is the owner's question, once one is met.
+measured on denali, by counts and types only, `tried` was the number of distinct pages the
+sub-agent fetched, and `missed` was 0 in every one. The Agents pane draws each fetch, and the
+result's `toolStats` and `totalToolUseCount` are not drawn either. A page missed, another key or
+value, or another agent type or status reports. Whether a card should say that a page could not be
+read is the owner's question, once one is met.
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,

@@ -5420,7 +5420,9 @@ fn page_counts_as_measured(tur: &Value) -> bool {
             .and_then(Value::as_object)
             .is_some_and(|o| {
                 o.len() == 2
-                    && o.get("tried").and_then(Value::as_u64).is_some_and(|n| n >= 1)
+                    && o.get("tried")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|n| n >= 1)
                     && o.get("missed").and_then(Value::as_u64) == Some(0)
             })
 }
@@ -21825,13 +21827,15 @@ mod tests {
                 "on agent type {agent_type}, status {status}, it reports"
             );
         }
-        let mut no_type = web(measured);
-        no_type.as_object_mut().unwrap().remove("agentType");
-        assert_eq!(
-            unknown_tool_result_keys(&no_type),
-            vec!["pageCounts"],
-            "without an agent type it reports: {no_type}"
-        );
+        for missing in ["agentType", "status"] {
+            let mut r = web(measured.clone());
+            r.as_object_mut().unwrap().remove(missing);
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["pageCounts"],
+                "without {missing} it reports: {r}"
+            );
+        }
     }
 
     /// #s1103 (Claude Code 2.1.352): `toolResultWriteKind` on the record of a Write result is
