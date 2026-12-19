@@ -1717,24 +1717,51 @@ const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 /// #s993 draws it once he chooses), and the timestamps of the call and its result give the same
 /// time for every call. Keyed on the whole sentence, any whole numbers, `minute` or `minutes`, so
 /// any other wording under the type still reaches the sweep.
+///
+/// #s1127: two more forms of the same note, measured by shape on all four boxes, 2026-12-19
+/// (every `critical_system_reminder` there is the marker or one of these three):
+/// - Past an hour the duration is "N hours and N minutes" (one 2.1.345 sub-agent record on
+///   hong-devserver, numbers 3 and 5 after a 185-minute call). Hours alone were never seen and
+///   still report.
+/// - Clients 2.1.353 also write the note in other words (`TIME_GAP_PAST_OPENING`, then the
+///   duration, then " in the past."): 4 records on hong-devserver, in main sessions started by the
+///   SDK, each after one Bash result, the number the call's whole minutes (9, 9, 9, 5). The opening
+///   and the ending are in the 2.1.353 client's string table beside #s991's sentence, which
+///   2.1.353 still writes too (on denali and diablo).
+///
+/// Both read the same durations; #s993 already shows each call's time, so neither draws anything.
 fn is_time_gap_reminder(content: &str) -> bool {
-    // "<n> minute <rest>" or "<n> minutes <rest>", n one or more ASCII digits; either unit is taken
-    // with any number.
-    fn minutes(s: &str) -> Option<&str> {
+    if let Some(rest) = content.strip_prefix(TIME_GAP_PAST_OPENING) {
+        return time_gap_duration(rest) == Some(" in the past.");
+    }
+    time_gap_duration(content)
+        .and_then(|s| {
+            s.strip_prefix(" passed between your tool call and these results. The current time is ")
+        })
+        .and_then(time_gap_duration)
+        == Some(" later than when you made the call.")
+}
+
+/// #s1127: how clients 2.1.353 open the time-gap note in its other wording (`is_time_gap_reminder`).
+const TIME_GAP_PAST_OPENING: &str = "These results are from just now. Any time that you saw as \
+    current before you made the call is now ";
+
+/// The duration a time-gap note names (`is_time_gap_reminder`): "N minute(s)" (#s991), or
+/// "N hour(s) and N minute(s)" (#s1127), N one or more ASCII digits and either form of each unit
+/// taken with any number. Returns what follows it.
+fn time_gap_duration(s: &str) -> Option<&str> {
+    fn count<'a>(s: &'a str, unit: &str) -> Option<&'a str> {
         let digits = s.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 {
             return None;
         }
-        let rest = &s[digits..];
-        rest.strip_prefix(" minutes ")
-            .or_else(|| rest.strip_prefix(" minute "))
+        let rest = s[digits..].strip_prefix(' ')?.strip_prefix(unit)?;
+        Some(rest.strip_prefix('s').unwrap_or(rest))
     }
-    minutes(content)
-        .and_then(|s| {
-            s.strip_prefix("passed between your tool call and these results. The current time is ")
-        })
-        .and_then(minutes)
-        == Some("later than when you made the call.")
+    count(s, "hour")
+        .and_then(|rest| rest.strip_prefix(" and "))
+        .and_then(|rest| count(rest, "minute"))
+        .or_else(|| count(s, "minute"))
 }
 
 /// `attachment.type`s met in the corpus (census, 2026-09-20: 39). Most are bookkeeping —
