@@ -3236,7 +3236,9 @@ const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wor
 ///   content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`)
 ///   whose text is a string; or
 /// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
-///   (`agentId` and `harnessSectionHash`) whose text is one text block.
+///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
+///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
+///   would draw the whole text, the client's wording with it, so the parts would not agree.
 ///
 /// REVISIT (#s1121): (1) an Agent result whose text is more than one block, never met, reports:
 /// where the parts fall across blocks is unmeasured; (2) another order or count of parts, as a
@@ -3287,7 +3289,9 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
                 .filter(|_| block.get("type").and_then(Value::as_str) == Some("text")),
             _ => None,
         };
-        return framed && kinds == AGENT_RESULT_PARTS && text.is_some_and(adds_up);
+        return framed
+            && kinds == AGENT_RESULT_PARTS
+            && text.is_some_and(|text| adds_up(text) && handback_frame_at(text).is_some());
     }
     let mode = tur.and_then(|t| t.get("mode"));
     let grep_or_glob = match mode {

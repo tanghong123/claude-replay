@@ -73,16 +73,18 @@ which the client's bundle names, and any other still report
   text's UTF-16 length (`tool_result_parts_as_measured`). On all 36 records measured on diablo
   the parts tile that text: the client's own wording apart from the hits, counts and files it
   reports. Another word, key, length, tool or record reports. Whether a card sets the client's
-  wording apart is the owner's question. On a framed Agent result (#s1121, the card's
-  `agentId` and `harnessSectionHash`) it is known only as the five parts `note`, `wording`,
-  `report`, `other`, `wording` in that order, adding up to the one text block of the result.
+  wording apart is the owner's question. On a framed Agent result (#s1121: the result's
+  `agentId` and `harnessSectionHash`, and the frame at a line start of its text, as the card
+  unframes it) it is known only as the five parts `note`, `wording`, `report`, `other`,
+  `wording` in that order, adding up to the one text block of the result.
   On the 9 web-fetch results measured on denali, by spans and lengths only, they tile the text
   the model was sent: the tools-used line and the saved-files tail above the frame, the frame,
   the indented report, a line break and the client's `agentId:` trailer. The report part, its
   indent taken off, was the copy's report block exactly, and each card drew exactly that report,
   the rule and the saved-files tail it keeps (#s456, #s801). So the card and the parts agree on
   where the report is, and the key carries nothing to draw. Another order, word, count of
-  blocks or result reports.
+  blocks or result reports, and so does a result with no frame, whose whole text the card would
+  draw.
 
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
