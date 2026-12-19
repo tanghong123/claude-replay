@@ -2400,6 +2400,34 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // the client's own sentence for an offset past the end and carries nothing to draw:
             // known as the other eight are (`TOOL_RESULT_PART_KINDS`). Seen once, in content mode.
             TOOL_RESULT_PARTS,
+            // #s1125 (client 2.1.352): a list on the user record carrying a call's result, just
+            // after `toolUseResult`, holding text the client sends the model beside that result.
+            // Found by the daily review on hong-devserver, 2026-12-19; measured the same day over
+            // every Claude store on hong-devserver, denali, diablo and maunakea, by keys, value
+            // types and the client's constant words only: 5 records, all in one session, one in
+            // each of five sub-agents, written in one second as Claude Code shut down. Each holds
+            // the lone `is_error` result of a Bash call (`sandboxed` false), its text one string:
+            // an exit line ("Exit code 137" on all five), three line breaks and the client's note
+            // that it killed the command while shutting down (`KILLED_AT_SHUTDOWN`, the same
+            // words in the 2.1.351 to 2.1.353 bundles); `toolUseResult` is that text behind
+            // "Error: ". The key is a list of one string, the note with its three line breaks,
+            // the text's tail. No `toolCallEnded` and no `toolDenialKind` beside it. READ
+            // (`killed_at_shutdown`): Cancelled, never Failed, as a command the person stopped
+            // while it ran (#s949): its exit code is the kill's, and it may be half done. Its
+            // timing is known, since it ran until it was killed. Known only in that shape, by the
+            // same test, so another string reports and the call reads as before. The bundles
+            // hold the key's name in their string table only, so what else the client may write
+            // into it was not read. Five lines after each record, an `api-request-blob` (the
+            // sub-agent's next message as sent, after a resume on 2.1.353) holds the same exit
+            // line and note, then 61,432 bytes the same in all five (one hash), so no command's
+            // output; it is not drawn. REVISIT: (1) another string or a longer list: another
+            // note for the model, which may say what a card should; (2) the key on a record of
+            // several results, without `sandboxed` (on Bash results alone, over a week of four
+            // stores) or with result text in blocks; (3) the 7 records of 2.1.347 and 2.1.348 (6
+            // on hong-devserver, 1 on diablo, each a sub-agent's Bash result of the same text)
+            // that end with the same note and carry no key: they still read Failed, since only
+            // the result's text says it there, and a command's output could end with those words.
+            TOOL_RESULT_FOR_CLAUDE,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
             // records on 2026-12-01 (2 in one session and one of its sub-agents, 11 in sub-agents
@@ -3224,6 +3252,9 @@ fn record_value_known(k: &str, x: &Value, record: &Value) -> bool {
         }),
         HOOK_FEEDBACK => hook_feedback_as_measured(x, record),
         TOOL_RESULT_PARTS => tool_result_parts_as_measured(x, record),
+        // #s1125: only the client's note for a command it killed while shutting down, the one
+        // value measured and the one `killed_at_shutdown` reads.
+        TOOL_RESULT_FOR_CLAUDE => killed_at_shutdown(record),
         API_REFUSAL_CYBER_VERIFICATION => cyber_verification_as_measured(x, record),
         _ => true,
     }
@@ -7398,7 +7429,10 @@ fn decode_record(
                             // #s594: read before the text moves into the result.
                             let declined = declined_before_run(v, &txt, tool_results(arr));
                             let blocked = blocked_before_run(v, &txt, &tur, tool_results(arr));
-                            let stopped = stopped_during_run(v, tool_results(arr));
+                            // #s1125: a command the client killed while it shut down reads as
+                            // one the person stopped while it ran.
+                            let stopped =
+                                stopped_during_run(v, tool_results(arr)) || killed_at_shutdown(v);
                             let ended = session_ended_under_call(v, tool_results(arr));
                             msgs.push(Message::ToolResult {
                                 tool_use_id: tid.to_string(),
@@ -8450,6 +8484,35 @@ const KILLED_AT_SHUTDOWN: &str = "\n\n\nThis command was cut off: it was killed 
     or rerun it. If it could have brought the machine down, for example by using too much memory, \
     do the work another way.";
 
+/// #s1125: whether the record carrying a call's result says Claude Code killed the command while
+/// it shut down, by the client's own field: `toolResultForClaude` a list of exactly one string,
+/// [`KILLED_AT_SHUTDOWN`], on a record of one `is_error` result whose text (one string) ends with
+/// it, and which carries `sandboxed` (on Bash results alone, in every store measured). Such a
+/// command was stopped while it ran and may be half done, so it reads Cancelled, as one the person
+/// stopped does (#s949), never Failed, and its timing is known: it ran until it was killed. Read
+/// from the field, never from the result's text, which a command's own output could end with the
+/// same words. The census knows the key only when this holds (`record_value_known`), so another
+/// string, a longer list or the key on another record reports, and the call reads as before.
+fn killed_at_shutdown(v: &Value) -> bool {
+    let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut results = content
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"));
+    let (Some(result), None) = (results.next(), results.next()) else {
+        return false;
+    };
+    v.get(TOOL_RESULT_FOR_CLAUDE)
+        .and_then(Value::as_array)
+        .is_some_and(|l| matches!(l.as_slice(), [Value::String(s)] if s == KILLED_AT_SHUTDOWN))
+        && result.get("is_error").and_then(Value::as_bool) == Some(true)
+        && result
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.ends_with(KILLED_AT_SHUTDOWN))
+        && v.get("sandboxed").is_some_and(Value::is_boolean)
+}
 
 /// #s600: whether the record carrying a call's result says something stopped the call before it
 /// ran other than the person, by the client's own reading (Claude Code 2.1.328), and if so the
@@ -9525,10 +9588,14 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     {
                                         mark_blocked(&mut out[idx], reason.as_deref());
                                     }
-                                    // #s949 mirror: a call the person stopped while it ran, and
-                                    // #s1114's, one whose session ended under it.
+                                    // #s949 mirror: a call the person stopped while it ran,
+                                    // #s1114's, one whose session ended under it, and #s1125's,
+                                    // a command the client killed while it shut down.
                                     let ended = session_ended_under_call(&v, tool_results(arr));
-                                    if ended || stopped_during_run(&v, tool_results(arr)) {
+                                    if ended
+                                        || stopped_during_run(&v, tool_results(arr))
+                                        || killed_at_shutdown(&v)
+                                    {
                                         mark_stopped(&mut out[idx], ended);
                                     }
                                     // #s381 mirror: where the command ran.
