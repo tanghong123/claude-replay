@@ -16428,9 +16428,11 @@ mod tests {
     /// #s452: the 2.1.322 attachment `critical_system_reminder` carrying the marker measured
     /// (`CRITICAL_REMINDER_MARKER`) is known: neither drawn nor reported. #s991: so is the
     /// time-gap sentence clients 2.1.340 on write after a tool call's result, for `minutes` and for
-    /// `minute`: the session draws exactly what it draws without the record. The type is keyed on
-    /// those contents, so the same type carrying anything else (another content, the sentence in
-    /// hours) is still reported as new. Removing the arm, or making `is_time_gap_reminder` answer
+    /// `minute`: the session draws exactly what it draws without the record. #s1127: and so are the
+    /// sentence past an hour ("3 hours and 5 minutes", 2.1.345) and 2.1.353's wording ("... is now
+    /// 9 minutes in the past."). The type is keyed on those contents, so the same type carrying
+    /// anything else (another content, the sentence in hours alone) is still reported as new.
+    /// Removing the arm, or making `is_time_gap_reminder` answer
     /// false, turns the first half red; listing the type in `ATTACHMENT_TYPES_KNOWN`, or making
     /// `is_time_gap_reminder` answer true for every content, turns the second.
     ///
@@ -16471,6 +16473,16 @@ mod tests {
             (
                 "s-s991-minute",
                 "1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call.",
+            ),
+            // #s1127: the sentence past an hour, as a 2.1.345 sub-agent wrote it after a 185-minute
+            // call, and the wording 2.1.353 writes in its place.
+            (
+                "s-s1127-hours",
+                "3 hours and 5 minutes passed between your tool call and these results. The current time is 3 hours and 5 minutes later than when you made the call.",
+            ),
+            (
+                "s-s1127-past",
+                "These results are from just now. Any time that you saw as current before you made the call is now 9 minutes in the past.",
             ),
         ] {
             let with = format!("{:?}", parse(&time_gap_session(id, Some(note))));
@@ -16527,6 +16539,30 @@ mod tests {
         assert!(ok("5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call."));
         assert!(ok("16 minutes passed between your tool call and these results. The current time is 16 minutes later than when you made the call."));
         assert!(ok("1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call."));
+        // #s1127: past an hour, hours and minutes joined by "and" (2.1.345), and 2.1.353's wording,
+        // with the same durations.
+        assert!(ok("3 hours and 5 minutes passed between your tool call and these results. The current time is 3 hours and 5 minutes later than when you made the call."));
+        assert!(ok("1 hour and 1 minute passed between your tool call and these results. The current time is 1 hour and 1 minute later than when you made the call."));
+        let past = "These results are from just now. Any time that you saw as current before you made the call is now ";
+        assert!(ok(&format!("{past}9 minutes in the past.")));
+        assert!(ok(&format!("{past}1 minute in the past.")));
+        assert!(ok(&format!("{past}2 hours and 14 minutes in the past.")));
+        for not in [
+            format!("{past}in the past."),
+            format!("{past}9 minutes in the past. And more."),
+            format!("{past}9 minutes"),
+            format!("{past}9 seconds in the past."),
+            format!("{past}2 hours in the past."),
+            format!("{past}2 hours 14 minutes in the past."),
+            format!("{past}9 minutes later than when you made the call."),
+            format!("These results are from just now. {past}9 minutes in the past."),
+            "9 minutes in the past.".to_string(),
+            "3 hours 5 minutes passed between your tool call and these results. The current time is 3 hours 5 minutes later than when you made the call.".to_string(),
+            "3 hours and minutes passed between your tool call and these results. The current time is 3 hours and 5 minutes later than when you made the call.".to_string(),
+            "and 5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.".to_string(),
+        ] {
+            assert!(!ok(&not), "not a time-gap note: {not:?}");
+        }
         for not in [
             "",
             "minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
