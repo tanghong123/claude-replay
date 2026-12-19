@@ -4414,6 +4414,20 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
     // #s18: the list before a Qwenwork TodoWrite; see `newTodos`.
     "oldTodos",
     "originalFile",
+    // #s1123 (client 2.1.353; 7 Agent results in one main session on denali, measured
+    // 2026-12-19 by counts and types only): a completed web-fetch sub-agent's
+    // `{tried, missed}`, two whole numbers. In each, `tried` (5, 3, 3, 3, 3, 1, 1) is the number of
+    // distinct URLs the sub-agent's own transcript fetched with WebFetch, fewer than its
+    // `totalToolUseCount` where a page was fetched again, and `missed` is 0, with none of those
+    // fetches marked `is_error`. The 2.1.353 bundle holds the name only in its compiled identifier
+    // table, so the meaning is the name's and this count's. The sub-agent's transcript draws each
+    // fetch in the Agents pane, and the siblings `toolStats` and `totalToolUseCount` are known and
+    // not drawn, so it stays unread. Known only in that shape (`page_counts_as_measured`,
+    // `unknown_tool_result_keys`): any other value, key, agent type or status reports under its row.
+    // REVISIT: (1) `missed` above 0: whether the card should say a page could not be read is a
+    // RENDER question for the owner, after reading whether the report already says so; (2) another
+    // `agentType`, or a `status` other than completed; (3) another key inside it, or `tried` 0.
+    "pageCounts",
     "path",
     "paths",
     "persistent",
@@ -5369,15 +5383,18 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
             .any(|(name, shape)| *name == k && obj.keys().all(|key| shape.contains(&key.as_str())))
     };
     let unread_value = |k: &str| k == "hiddenRunFailure" && hidden_failure(tur).is_none();
-    // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it.
-    let unmet_value = |k: &str| {
-        k == "exitMeaning" && {
+    // #s1103, #s1113: `exitMeaning` is known only as the word for the phrase beside it; #s1123:
+    // `pageCounts` only as measured on a web-fetch sub-agent's completed result.
+    let unmet_value = |k: &str| match k {
+        "exitMeaning" => {
             let word = tur.get("exitMeaning").and_then(Value::as_str);
             let phrase = tur.get("returnCodeInterpretation").and_then(Value::as_str);
             !EXIT_MEANINGS
                 .iter()
                 .any(|&(w, p)| word == Some(w) && phrase == Some(p))
         }
+        PAGE_COUNTS => !page_counts_as_measured(tur),
+        _ => false,
     };
     obj.keys()
         .map(String::as_str)
@@ -5387,6 +5404,25 @@ fn unknown_tool_result_keys(tur: &Value) -> Vec<&str> {
                 && !in_shape(k)
         })
         .collect()
+}
+
+/// A web-fetch sub-agent result's `pageCounts` (#s1123).
+const PAGE_COUNTS: &str = "pageCounts";
+
+/// Whether an Agent result's `pageCounts` is in the shape measured (#s1123): exactly
+/// `{tried, missed}`, `tried` a whole number of at least 1 and `missed` 0, on a completed
+/// web-fetch sub-agent's result.
+fn page_counts_as_measured(tur: &Value) -> bool {
+    tur.get("agentType").and_then(Value::as_str) == Some("web-fetch")
+        && tur.get("status").and_then(Value::as_str) == Some("completed")
+        && tur
+            .get(PAGE_COUNTS)
+            .and_then(Value::as_object)
+            .is_some_and(|o| {
+                o.len() == 2
+                    && o.get("tried").and_then(Value::as_u64).is_some_and(|n| n >= 1)
+                    && o.get("missed").and_then(Value::as_u64) == Some(0)
+            })
 }
 
 /// What a Bash result's output reported that its exit code hid (#s827, `hiddenRunFailure`), when

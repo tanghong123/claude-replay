@@ -91,11 +91,20 @@ which the client's bundle names, and any other still report
   word, or the key on another subtype or category reports: an account with a real status raises
   the question, which is the owner's, of whether the fallback note says so in our own words.
 
+One unread key of Claude Code 2.1.353 is known the same way. On a completed web-fetch sub-agent's
+Agent result, the tool-result key `pageCounts` (#s1123) is known only as `{tried, missed}`, with
+`tried` a whole number of at least 1 and `missed` 0 (`page_counts_as_measured`). On the 7 results
+measured on denali, by counts only, `tried` was the number of distinct pages the sub-agent fetched,
+and `missed` was 0 in every one. The Agents pane draws each fetch, and the sibling counts are not
+drawn either. A page missed, another key or value, or another agent type or status reports. Whether
+a card should say that a page could not be read is the owner's question, once one is met.
+
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
-`client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape` and
-`client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback`. Keys known only
+`client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape`,
+`client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback` and
+`client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result`. Keys known only
 beside neighbours that no one synthetic record can hold are left out of
 `every_census_key_is_known_on_its_own_record_type`, each covered by its own case.
 
