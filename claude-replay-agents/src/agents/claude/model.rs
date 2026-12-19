@@ -22130,8 +22130,9 @@ mod tests {
                 "toolsUsedLine": USED})
         };
         let units = |s: &str| i64::try_from(s.encode_utf16().count()).unwrap();
-        // The text the model was sent for `report`, and its five parts as the client wrote them.
-        let sent = |report: &str| {
+        // The text the model was sent for `report` under `frame`, and its five parts as the client
+        // wrote them.
+        let sent_under = |frame: &str, report: &str| {
             let body = report
                 .lines()
                 .map(|l| format!("  {l}"))
@@ -22147,6 +22148,7 @@ mod tests {
             ];
             (text, parts)
         };
+        let sent = |report: &str| sent_under(frame, report);
         let record = |tur: Value, content: Value, parts: Value| {
             serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
                 "toolResultParts": parts, "sourceToolAssistantUUID": "a",
@@ -22200,26 +22202,42 @@ mod tests {
         four[2].1 += 1;
         let mut by_codepoints = wide_parts.clone();
         by_codepoints[2].1 -= 1;
+        // A part of no length, the report one longer, so the lengths still add up.
+        let mut zero = measured.clone();
+        zero[3].1 = 0;
+        zero[2].1 += 1;
         let total: i64 = measured.iter().map(|&(_, l)| l).sum();
         let mut keyed = parts(&measured);
         keyed[2]["start"] = serde_json::json!(0);
         let (head, tail) = text.split_at(10);
         let string = serde_json::json!([{"type": "tool_result", "tool_use_id": "t1",
-            "content": text.clone()}]);
+            "content": text}]);
         let mut with_image = blocks(&[&text]);
         with_image[0]["content"].as_array_mut().unwrap().push(
             serde_json::json!({"type": "image", "source": {"type": "base64",
                 "media_type": "image/png", "data": ""}}),
         );
+        let mut not_text = blocks(&[&text]);
+        not_text[0]["content"][0]["type"] = serde_json::json!("document");
         let mut two = blocks(&[&text]);
         let second = two[0].clone();
         two.as_array_mut().unwrap().push(second);
-        let mut unframed = agent(report);
-        unframed
+        let mut unhashed = agent(report);
+        unhashed
             .as_object_mut()
             .unwrap()
             .remove("harnessSectionHash");
-        let bash = serde_json::json!({"stdout": text.clone(), "stderr": "", "interrupted": false,
+        let mut numbered = agent(report);
+        numbered["agentId"] = serde_json::json!(7);
+        // The same five parts, adding up, where the card finds no frame to unframe: the wording
+        // is not the frame, or the frame is indented as a report would quote it.
+        let (no_frame, no_frame_parts) =
+            sent_under("The sub-agent's report follows, indented.\n", report);
+        let (quoted, quoted_parts) = sent_under(
+            "  [Subagent hand-back] The sub-agent's report follows.\n",
+            report,
+        );
+        let bash = serde_json::json!({"stdout": text, "stderr": "", "interrupted": false,
             "isImage": false});
         for (what, r) in [
             (
@@ -22268,11 +22286,7 @@ mod tests {
             ),
             (
                 "a part of no length",
-                record(
-                    agent(report),
-                    blocks(&[&text]),
-                    parts(&with(3, ("other", 0))),
-                ),
+                record(agent(report), blocks(&[&text]), parts(&zero)),
             ),
             (
                 "another key in a part",
@@ -22280,25 +22294,38 @@ mod tests {
             ),
             (
                 "the text as a string",
-                record(agent(report), string, parts(&measured)),
+                record(agent(report), string.clone(), parts(&measured)),
             ),
             (
                 "the text in two blocks",
                 record(agent(report), blocks(&[head, tail]), parts(&measured)),
             ),
             (
-                "a block that is not text",
+                "a block that is not text beside it",
                 record(agent(report), with_image, parts(&measured)),
+            ),
+            (
+                "its one block not text",
+                record(agent(report), not_text, parts(&measured)),
             ),
             ("two results", record(agent(report), two, parts(&measured))),
             (
-                "an Agent result the card does not unframe",
-                record(unframed, blocks(&[&text]), parts(&measured)),
+                "an Agent result without the harness hash the card unframes by",
+                record(unhashed, blocks(&[&text]), parts(&measured)),
             ),
             (
-                "a Bash result",
-                record(bash, blocks(&[&text]), parts(&measured)),
+                "an agent id that is not a string",
+                record(numbered, blocks(&[&text]), parts(&measured)),
             ),
+            (
+                "no frame",
+                record(agent(report), blocks(&[&no_frame]), parts(&no_frame_parts)),
+            ),
+            (
+                "the frame indented, not at a line start",
+                record(agent(report), blocks(&[&quoted]), parts(&quoted_parts)),
+            ),
+            ("a Bash result", record(bash, string, parts(&measured))),
         ] {
             assert_eq!(
                 unknown_record_keys(&r, "user", &[]),
