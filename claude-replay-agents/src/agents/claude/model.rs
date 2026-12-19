@@ -21750,6 +21750,66 @@ mod tests {
         }
     }
 
+    /// #s1120 (Claude Code 2.1.352): `apiRefusalCyberVerification` is known only in the shape
+    /// measured, `{type: "inactive"}` on a `model_refusal_fallback` record whose refusal category
+    /// is `cyber`, which the client reads as an unknown status. A tier or a reason, another word,
+    /// another shape, or the key on another subtype or category still reports under its row.
+    #[test]
+    fn client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback() {
+        let notice = |subtype: &str, category: Option<&str>, verification: Value| {
+            let mut r = serde_json::json!({"type": "system", "subtype": subtype,
+                "level": "warning", "content": "", "isMeta": false, "version": "2.1.352",
+                "sessionId": "s-1120", "timestamp": "2026-12-19T01:00:00.000Z",
+                "uuid": "n1", "parentUuid": "a1",
+                "originalModel": "claude-opus-5-5", "fallbackModel": "claude-opus-4-8",
+                "requestId": "req_1120", "apiRefusalExplanation": "This request was flagged.",
+                "apiRefusalCyberVerification": verification, "retractedMessageUuids": ["a1"]});
+            if let Some(category) = category {
+                r["apiRefusalCategory"] = serde_json::json!(category);
+            }
+            r
+        };
+        let inactive = serde_json::json!({"type": "inactive"});
+        let measured = notice("model_refusal_fallback", Some("cyber"), inactive.clone());
+        assert_eq!(
+            unknown_record_keys(&measured, "system", &[]),
+            Vec::<&str>::new(),
+            "the measured shape is known: {measured}"
+        );
+        for verification in [
+            serde_json::json!({"type": "inactive", "reason": "not_enrolled"}),
+            serde_json::json!({"type": "inactive", "tier": "basic"}),
+            serde_json::json!({"type": "active", "tier": "basic"}),
+            serde_json::json!({"type": "active"}),
+            serde_json::json!({"type": "Inactive"}),
+            serde_json::json!({"type": true}),
+            serde_json::json!({}),
+            serde_json::json!("inactive"),
+            serde_json::json!([{"type": "inactive"}]),
+            Value::Null,
+        ] {
+            let r = notice("model_refusal_fallback", Some("cyber"), verification);
+            assert_eq!(
+                unknown_record_keys(&r, "system", &[]),
+                ["apiRefusalCyberVerification"],
+                "reports under the key's row: {r}"
+            );
+        }
+        for (subtype, category) in [
+            ("model_refusal_no_fallback", Some("cyber")),
+            ("model_refusal_fallback", Some("reasoning_extraction")),
+            ("model_refusal_fallback", Some("Cyber")),
+            ("model_refusal_fallback", None),
+        ] {
+            let r = notice(subtype, category, inactive.clone());
+            assert_eq!(
+                unknown_record_keys(&r, "system", &[]),
+                ["apiRefusalCyberVerification"],
+                "reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s968 (Claude Code 2.1.340): a call that named a tool the session does not have
     /// (`toolCallEnded` "target_unavailable", the result the client's "No such tool available"
     /// error) reads Failed with that error, by both parse paths, and its record is known to the
