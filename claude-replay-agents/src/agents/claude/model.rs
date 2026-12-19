@@ -3237,7 +3237,10 @@ fn cyber_verification_as_measured(x: &Value, record: &Value) -> bool {
 const TOOL_RESULT_PARTS: &str = "toolResultParts";
 
 /// The words a part of `toolResultParts` on a Grep or Glob result was seen to carry as its
-/// `kind` (#s1115).
+/// `kind` (#s1115). `past_end` is from Claude Code 2.1.353 (#s1122): on denali's one Grep result
+/// whose `appliedOffset` was past its last hit (no hits, empty `content`), it opened the text, a
+/// sentence of the client's own with no digits, before the pagination wording; the card drew
+/// that text exactly, so it carries nothing to draw.
 const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "wording",
     "hits",
@@ -3247,6 +3250,7 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "counts",
     "limit",
     "files",
+    "past_end",
 ];
 
 /// The parts of a framed Agent result's text, in the one order measured (#s1121, Claude Code
@@ -21979,7 +21983,7 @@ mod tests {
     }
 
     /// #s1115 (Claude Code 2.1.352): `toolResultParts` on a Grep or Glob result is known only in
-    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the eight words seen,
+    /// the shape measured: a list of exactly `{kind, length}`, `kind` among the words seen,
     /// whose lengths add up to the result text's length in UTF-16 units, on a record holding one
     /// result. Another word, key, length, tool or record still reports.
     #[test]
