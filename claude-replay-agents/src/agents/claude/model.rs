@@ -22285,6 +22285,11 @@ mod tests {
                     HOOK_FEEDBACK => serde_json::json!({"event": "Stop", "text_at": 20}),
                     "rowSource" => Value::from("hook"),
                     "message" => serde_json::json!({"content": "Stop hook feedback:\nx"}),
+                    // #s1120: `apiRefusalCyberVerification` is known on a cyber refusal fallback
+                    // only.
+                    API_REFUSAL_CYBER_VERIFICATION => serde_json::json!({"type": "inactive"}),
+                    "subtype" => Value::from("model_refusal_fallback"),
+                    "apiRefusalCategory" => Value::from("cyber"),
                     _ => Value::Null,
                 };
                 obj.insert((*k).to_string(), value);
