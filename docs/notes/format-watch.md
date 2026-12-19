@@ -75,10 +75,10 @@ which the client's bundle names, and any other still report
   reports. The ninth, `past_end` (#s1122, Claude Code 2.1.353), opened denali's one Grep result
   whose offset was past its last hit: the client's own sentence, before the pagination wording,
   in a text the card drew exactly. Another word, key, length, tool or record reports. Whether a
-  card sets the client's wording apart is the owner's question. On a framed Agent result (#s1121: the result's
-  `agentId` and `harnessSectionHash`, and the frame at a line start of its text, as the card
-  unframes it) it is known only as the five parts `note`, `wording`, `report`, `other`,
-  `wording` in that order, adding up to the one text block of the result.
+  card sets the client's wording apart is the owner's question. On a framed Agent result
+  (#s1121: the result's `agentId` and `harnessSectionHash`, and the frame at a line start of its
+  text, as the card unframes it) it is known only as the five parts `note`, `wording`, `report`,
+  `other`, `wording` in that order, adding up to the one text block of the result.
   On the 9 web-fetch results measured on denali, by spans and lengths only, they tile the text
   the model was sent: the tools-used line and the saved-files tail above the frame, the frame,
   the indented report, a line break and the client's `agentId:` trailer. The report part, its

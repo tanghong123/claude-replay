@@ -2370,8 +2370,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // assumed, as the client documents for `hookFeedback`'s `text_at`, and a record that
             // counts otherwise reports. The card already draws that text, so the key restates its
             // layout. Unread. Known only in that shape (`tool_result_parts_as_measured`).
-            // REVISIT: (1) a kind word other than the eight; (2) another key in a part, or lengths
-            // that do not add up to the text; (3) the key on another tool's result (Bash, Read),
+            // REVISIT: (1) a kind word other than the nine (these eight and `past_end`, #s1122
+            // below); (2) another key in a part, or lengths that do not add up to the text;
+            // (3) the key on another tool's result (Bash, Read),
             // on a record of several results, or beside result text in blocks; (4) whether a card
             // should set the client's own wording apart from what the search found, which these
             // parts would let it do without reading the words: a RENDER question for the owner,
@@ -2389,6 +2390,15 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // where the report is. No character outside the Basic Multilingual Plane there
             // either. Unread; known only in that shape (`AGENT_RESULT_PARTS`), with the REVISIT
             // lines at `tool_result_parts_as_measured`.
+            // #s1122 (client 2.1.353): a ninth kind word on a Grep result, `past_end`. Measured on
+            // denali, 2026-12-19, by spans and lengths only: one record in 154 transcripts, a
+            // content search whose `appliedOffset` (150) was past its last hit (no hits, empty
+            // `content`), its one result text 74 units. Parts: past_end (25) at the start, with no
+            // digit or line break, then wording (36), wording (12, holding the offset) and wording
+            // (1), the first and last the same text as the like spans of a result with
+            // `appliedLimit` and `appliedOffset`. The Grep card drew that text exactly. So it is
+            // the client's own sentence for an offset past the end and carries nothing to draw:
+            // known as the other eight are (`TOOL_RESULT_PART_KINDS`). Seen once, in content mode.
             TOOL_RESULT_PARTS,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3262,7 +3272,8 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
 /// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
 const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
 
-/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352): a list of one
+/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352 and 2.1.353,
+/// #s1122's `past_end`): a list of one
 /// or more objects of exactly `kind` and `length`, each length a whole number of 1 or more,
 /// adding up to the UTF-16 length of the record's one tool result's text, and either
 /// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
