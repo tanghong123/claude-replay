@@ -69,14 +69,16 @@ which the client's bundle names, and any other still report
   or record reports. It is the cleanest signal for the open question of whether such a note is
   drawn as a hook's, which is the owner's;
 - the record key `toolResultParts` on a Grep or Glob result (#s1115), only as a list of
-  `{kind, length}` whose kinds are the eight words seen and whose lengths add up to the result
+  `{kind, length}` whose kinds are the nine words seen and whose lengths add up to the result
   text's UTF-16 length (`tool_result_parts_as_measured`). On all 36 records measured on diablo
   the parts tile that text: the client's own wording apart from the hits, counts and files it
-  reports. Another word, key, length, tool or record reports. Whether a card sets the client's
-  wording apart is the owner's question. On a framed Agent result (#s1121: the result's
-  `agentId` and `harnessSectionHash`, and the frame at a line start of its text, as the card
-  unframes it) it is known only as the five parts `note`, `wording`, `report`, `other`,
-  `wording` in that order, adding up to the one text block of the result.
+  reports. The ninth, `past_end` (#s1122, Claude Code 2.1.353), opened denali's one Grep result
+  whose offset was past its last hit: the client's own sentence, before the pagination wording,
+  in a text the card drew exactly. Another word, key, length, tool or record reports. Whether a
+  card sets the client's wording apart is the owner's question. On a framed Agent result
+  (#s1121: the result's `agentId` and `harnessSectionHash`, and the frame at a line start of its
+  text, as the card unframes it) it is known only as the five parts `note`, `wording`, `report`,
+  `other`, `wording` in that order, adding up to the one text block of the result.
   On the 9 web-fetch results measured on denali, by spans and lengths only, they tile the text
   the model was sent: the tools-used line and the saved-files tail above the frame, the frame,
   the indented report, a line break and the client's `agentId:` trailer. The report part, its
@@ -94,6 +96,7 @@ which the client's bundle names, and any other still report
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
+`client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result`,
 `client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape` and
 `client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback`. Keys known only
 beside neighbours that no one synthetic record can hold are left out of
