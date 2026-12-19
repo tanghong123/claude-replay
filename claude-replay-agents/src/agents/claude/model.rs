@@ -2376,6 +2376,19 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // should set the client's own wording apart from what the search found, which these
             // parts would let it do without reading the words: a RENDER question for the owner,
             // never decided here.
+            // #s1121 (client 2.1.352): the same key on the user record carrying a framed Agent
+            // result. Measured on denali, 2026-12-19, by lengths, spans and true/false only: 9
+            // web-fetch results in one main session (completed, harnessNoteCount 0,
+            // harnessTailCount 1), each result text one text block, always five parts in one
+            // order, note (546), wording (475), report (3232 to 18063), other (1) and wording
+            // (196, 198 once), adding up to that block's length. They tile it: the tools-used line
+            // and the saved-files tail above the frame, indented; the frame; the indented report,
+            // which without its indent is the copy's report block exactly; a line break; the
+            // client's `agentId:` trailer with its usage. Each card drew exactly that report, the
+            // rule and the saved-files tail (#s456, #s801), so the card and the parts agree on
+            // where the report is. No character outside the Basic Multilingual Plane there
+            // either. Unread; known only in that shape (`AGENT_RESULT_PARTS`), with the REVISIT
+            // lines at `tool_result_parts_as_measured`.
             TOOL_RESULT_PARTS,
             // #s799 (client 2.1.333): an object `{kind, …}` on a user record carrying a failed or
             // refused tool result: what the client offers as a fix. Measured on hong-devserver: 13
@@ -3220,10 +3233,11 @@ fn cyber_verification_as_measured(x: &Value, record: &Value) -> bool {
         && record.get("apiRefusalCategory").and_then(Value::as_str) == Some("cyber")
 }
 
-/// The parts of a Grep or Glob result's text (#s1115).
+/// The parts of a Grep, Glob or framed Agent result's text (#s1115, #s1121).
 const TOOL_RESULT_PARTS: &str = "toolResultParts";
 
-/// The words a part of `toolResultParts` was seen to carry as its `kind` (#s1115).
+/// The words a part of `toolResultParts` on a Grep or Glob result was seen to carry as its
+/// `kind` (#s1115).
 const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "wording",
     "hits",
@@ -3235,21 +3249,44 @@ const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "files",
 ];
 
-/// Whether a `toolResultParts` value is in the shape measured (#s1115, Claude Code 2.1.352): a
-/// list of one or more objects of exactly `kind` and `length`, each kind a word
-/// `TOOL_RESULT_PART_KINDS` lists and each length a whole number of 1 or more, adding up to the
-/// UTF-16 length of the record's one tool result, a string, on a Grep result (its `mode`
-/// content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`).
+/// The parts of a framed Agent result's text, in the one order measured (#s1121, Claude Code
+/// 2.1.352; 9 web-fetch results on denali, 2026-12-19). They tile the text the model was sent:
+/// the `note` above the frame (the tools-used line and the saved-files tail, indented), the
+/// frame's `wording`, the indented `report`, an `other` of one line break, and the client's
+/// trailer as `wording` (the `agentId:` line and its `<usage>`). The report part, its indent
+/// taken off, was the copy's report block exactly, and the card draws that report and the tail
+/// it keeps after a rule (#s456, #s801), so the parts and the card agree on where the report is.
+const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wording"];
+
+/// Whether a `toolResultParts` value is in a shape measured (Claude Code 2.1.352): a list of one
+/// or more objects of exactly `kind` and `length`, each length a whole number of 1 or more,
+/// adding up to the UTF-16 length of the record's one tool result's text, and either
+/// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
+///   content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`)
+///   whose text is a string; or
+/// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
+///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
+///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
+///   would draw the whole text, the client's wording with it, so the parts would not agree.
+///
+/// REVISIT (#s1121): (1) an Agent result whose text is more than one block, never met, reports:
+/// where the parts fall across blocks is unmeasured; (2) another order or count of parts, as a
+/// result with no tools-used line or no tail might carry, reports, and is measured against the
+/// card before it is known; (3) a SendMessage hand-back (`inlineHandback`) carrying the key,
+/// never met (the one beside the 9 carried none), reports.
 fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
     let Some(parts) = x.as_array().filter(|parts| !parts.is_empty()) else {
         return false;
     };
+    let mut kinds = Vec::with_capacity(parts.len());
     let mut sum: u64 = 0;
     for part in parts {
         let Some(obj) = part.as_object().filter(|obj| obj.len() == 2) else {
             return false;
         };
-        let kind = obj.get("kind").and_then(Value::as_str);
+        let Some(kind) = obj.get("kind").and_then(Value::as_str) else {
+            return false;
+        };
         let Some(length) = obj
             .get("length")
             .and_then(Value::as_u64)
@@ -3257,12 +3294,34 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
         else {
             return false;
         };
-        if !kind.is_some_and(|kind| TOOL_RESULT_PART_KINDS.contains(&kind)) {
-            return false;
-        }
+        kinds.push(kind);
         sum = sum.saturating_add(length);
     }
+    let Some(result) = (match record.pointer("/message/content").and_then(Value::as_array) {
+        Some(blocks) if blocks.len() == 1 => Some(&blocks[0])
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .and_then(|b| b.get("content")),
+        _ => None,
+    }) else {
+        return false;
+    };
     let tur = record.get("toolUseResult");
+    let adds_up = |text: &str| u64::try_from(text.encode_utf16().count()) == Ok(sum);
+    if tur.is_some_and(|t| t.get("agentId").is_some()) {
+        let framed = tur.is_some_and(|t| {
+            t.get("agentId").is_some_and(Value::is_string) && t.get("harnessSectionHash").is_some()
+        });
+        let text = match result.as_array().map(Vec::as_slice) {
+            Some([block]) => block
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|_| block.get("type").and_then(Value::as_str) == Some("text")),
+            _ => None,
+        };
+        return framed
+            && kinds == AGENT_RESULT_PARTS
+            && text.is_some_and(|text| adds_up(text) && handback_frame_at(text).is_some());
+    }
     let mode = tur.and_then(|t| t.get("mode"));
     let grep_or_glob = match mode {
         Some(mode) => mode
@@ -3272,14 +3331,11 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
             .and_then(|t| t.get("filenames"))
             .is_some_and(Value::is_array),
     };
-    let text = match record.pointer("/message/content").and_then(Value::as_array) {
-        Some(blocks) if blocks.len() == 1 => blocks[0]
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|_| blocks[0].get("type").and_then(Value::as_str) == Some("tool_result")),
-        _ => None,
-    };
-    grep_or_glob && text.is_some_and(|text| u64::try_from(text.encode_utf16().count()) == Ok(sum))
+    grep_or_glob
+        && kinds
+            .iter()
+            .all(|kind| TOOL_RESULT_PART_KINDS.contains(kind))
+        && result.as_str().is_some_and(adds_up)
 }
 
 /// The Stop hook feedback record's `hookFeedback` (#s1113).
@@ -22132,6 +22188,237 @@ mod tests {
                 "text in blocks",
                 record(grep("content"), blocks, parts(&[("hits", 15)])),
             ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
+    /// #s1121 (Claude Code 2.1.352): `toolResultParts` on a framed Agent result is known only in
+    /// the shape measured on denali (9 web-fetch results, 2026-12-19): five parts, `note`,
+    /// `wording`, `report`, `other` and `wording` in that order, whose lengths add up, in UTF-16
+    /// units, to the one text block of the record's one result. There the parts tile the text the
+    /// model was sent: the tools-used line and the saved-files tail above the frame, the frame,
+    /// the indented report, a line break and the client's trailer; the card draws that report and
+    /// the tail it keeps. Another word, order, key, length, shape of text or tool still reports,
+    /// and so does an Agent result the card does not unframe.
+    #[test]
+    fn client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape()
+    {
+        const TAIL: &str =
+            "[Harness note, not part of the agent's report: WebFetch saved no files during this run.]";
+        const USED: &str = "<tools-used-before-summary>WebFetch</tools-used-before-summary>";
+        let note = format!("  {USED}\n  {TAIL}\n");
+        let frame = "[Subagent hand-back] The sub-agent's report follows, indented.\n";
+        let trailer = "agentId: a1 (use SendMessage with to: 'a1' to continue this agent)\n\
+            <usage>total_tokens: 12</usage>";
+        let agent = |report: &str| {
+            serde_json::json!({"status": "completed", "agentId": "a1", "agentType": "web-fetch",
+                "content": [{"type": "text", "text": report}, {"type": "text", "text": TAIL}],
+                "harnessNoteCount": 0, "harnessTailCount": 1,
+                "harnessSectionHash": "0123456789abcdef", "savedFilesNote": TAIL,
+                "toolsUsedLine": USED})
+        };
+        let units = |s: &str| i64::try_from(s.encode_utf16().count()).unwrap();
+        // The text the model was sent for `report` under `frame`, and its five parts as the client
+        // wrote them.
+        let sent_under = |frame: &str, report: &str| {
+            let body = report
+                .lines()
+                .map(|l| format!("  {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text = format!("{note}{frame}{body}\n{trailer}");
+            let parts = vec![
+                ("note", units(&note)),
+                ("wording", units(frame)),
+                ("report", units(&body)),
+                ("other", 1),
+                ("wording", units(trailer)),
+            ];
+            (text, parts)
+        };
+        let sent = |report: &str| sent_under(frame, report);
+        let record = |tur: Value, content: Value, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": content}})
+        };
+        let blocks = |texts: &[&str]| {
+            let texts: Vec<Value> = texts
+                .iter()
+                .map(|t| serde_json::json!({"type": "text", "text": t}))
+                .collect();
+            serde_json::json!([{"type": "tool_result", "tool_use_id": "t1", "content": texts}])
+        };
+        let parts = |list: &[(&str, i64)]| {
+            Value::Array(
+                list.iter()
+                    .map(|(kind, length)| serde_json::json!({"kind": kind, "length": length}))
+                    .collect(),
+            )
+        };
+        let report = "tern\n\nskua";
+        let (text, measured) = sent(report);
+        let wide = "tern 🐢";
+        let (wide_text, wide_parts) = sent(wide);
+        for (what, r) in [
+            (
+                "the measured shape",
+                record(agent(report), blocks(&[&text]), parts(&measured)),
+            ),
+            (
+                "a report outside the Basic Multilingual Plane, counted in UTF-16 units",
+                record(agent(wide), blocks(&[&wide_text]), parts(&wide_parts)),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let with = |i: usize, part: (&'static str, i64)| {
+            let mut p = measured.clone();
+            p[i] = part;
+            p
+        };
+        let report_len = measured[2].1;
+        let mut swapped = measured.clone();
+        swapped.swap(0, 1);
+        let mut four = measured.clone();
+        four.remove(3);
+        four[2].1 += 1;
+        let mut by_codepoints = wide_parts.clone();
+        by_codepoints[2].1 -= 1;
+        // A part of no length, the report one longer, so the lengths still add up.
+        let mut zero = measured.clone();
+        zero[3].1 = 0;
+        zero[2].1 += 1;
+        let total: i64 = measured.iter().map(|&(_, l)| l).sum();
+        let mut keyed = parts(&measured);
+        keyed[2]["start"] = serde_json::json!(0);
+        let (head, tail) = text.split_at(10);
+        let string = serde_json::json!([{"type": "tool_result", "tool_use_id": "t1",
+            "content": text}]);
+        let mut with_image = blocks(&[&text]);
+        with_image[0]["content"].as_array_mut().unwrap().push(
+            serde_json::json!({"type": "image", "source": {"type": "base64",
+                "media_type": "image/png", "data": ""}}),
+        );
+        let mut not_text = blocks(&[&text]);
+        not_text[0]["content"][0]["type"] = serde_json::json!("document");
+        let mut two = blocks(&[&text]);
+        let second = two[0].clone();
+        two.as_array_mut().unwrap().push(second);
+        let mut unhashed = agent(report);
+        unhashed
+            .as_object_mut()
+            .unwrap()
+            .remove("harnessSectionHash");
+        let mut numbered = agent(report);
+        numbered["agentId"] = serde_json::json!(7);
+        // The same five parts, adding up, where the card finds no frame to unframe: the wording
+        // is not the frame, or the frame is indented as a report would quote it.
+        let (no_frame, no_frame_parts) =
+            sent_under("The sub-agent's report follows, indented.\n", report);
+        let (quoted, quoted_parts) = sent_under(
+            "  [Subagent hand-back] The sub-agent's report follows.\n",
+            report,
+        );
+        let bash = serde_json::json!({"stdout": text, "stderr": "", "interrupted": false,
+            "isImage": false});
+        for (what, r) in [
+            (
+                "another kind",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("summary", report_len))),
+                ),
+            ),
+            (
+                "another order",
+                record(agent(report), blocks(&[&text]), parts(&swapped)),
+            ),
+            (
+                "four parts",
+                record(agent(report), blocks(&[&text]), parts(&four)),
+            ),
+            (
+                "the Grep words",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&[("wording", total)]),
+                ),
+            ),
+            (
+                "lengths short of the text",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("report", report_len - 1))),
+                ),
+            ),
+            (
+                "lengths past the text",
+                record(
+                    agent(report),
+                    blocks(&[&text]),
+                    parts(&with(2, ("report", report_len + 1))),
+                ),
+            ),
+            (
+                "codepoints, not UTF-16 units",
+                record(agent(wide), blocks(&[&wide_text]), parts(&by_codepoints)),
+            ),
+            (
+                "a part of no length",
+                record(agent(report), blocks(&[&text]), parts(&zero)),
+            ),
+            (
+                "another key in a part",
+                record(agent(report), blocks(&[&text]), keyed),
+            ),
+            (
+                "the text as a string",
+                record(agent(report), string.clone(), parts(&measured)),
+            ),
+            (
+                "the text in two blocks",
+                record(agent(report), blocks(&[head, tail]), parts(&measured)),
+            ),
+            (
+                "a block that is not text beside it",
+                record(agent(report), with_image, parts(&measured)),
+            ),
+            (
+                "its one block not text",
+                record(agent(report), not_text, parts(&measured)),
+            ),
+            ("two results", record(agent(report), two, parts(&measured))),
+            (
+                "an Agent result without the harness hash the card unframes by",
+                record(unhashed, blocks(&[&text]), parts(&measured)),
+            ),
+            (
+                "an agent id that is not a string",
+                record(numbered, blocks(&[&text]), parts(&measured)),
+            ),
+            (
+                "no frame",
+                record(agent(report), blocks(&[&no_frame]), parts(&no_frame_parts)),
+            ),
+            (
+                "the frame indented, not at a line start",
+                record(agent(report), blocks(&[&quoted]), parts(&quoted_parts)),
+            ),
+            ("a Bash result", record(bash, string, parts(&measured))),
         ] {
             assert_eq!(
                 unknown_record_keys(&r, "user", &[]),
