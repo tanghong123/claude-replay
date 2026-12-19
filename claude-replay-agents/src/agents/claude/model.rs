@@ -2401,9 +2401,9 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // the client's own sentence for an offset past the end and carries nothing to draw:
             // known as the other eight are (`TOOL_RESULT_PART_KINDS`). Seen once, in content mode.
             // #s1124 (client 2.1.352): `other` first on a Grep that stopped at its time limit.
-            // Measured on hong-devserver, 2026-12-19, by kinds, lengths and true/false only: 1 of
-            // 71 records carrying the key in one session, a count-mode Grep whose `timedOut` is
-            // `true`, its one result text a string of 2963 UTF-16 units (all in the Basic
+            // Measured on hong-devserver, 2026-12-19, by kinds, lengths and true/false only: of the
+            // 71 records in one session that carry the key, the only one opening with `other` and
+            // the only one whose `timedOut` is `true`, a count-mode Grep, its one result text a string of 2963 UTF-16 units (all in the Basic
             // Multilingual Plane), and 12 parts adding up to it: other (168), counts (2750), then
             // the wording, total_matches and total_files tail every measured count carries. The
             // text opens with the 2.1.352 client's constant notice that the search stopped before
@@ -3300,7 +3300,7 @@ const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wor
 /// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
 ///   content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`)
 ///   whose text is a string, except that (#s1124) a Grep whose `timedOut` is `true` opens with
-///   one part `other` before them, and must; or
+///   one part `other` before one or more of them, and must; or
 /// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
 ///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
 ///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
@@ -3370,11 +3370,12 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
             .is_some_and(Value::is_array),
     };
     // #s1124: a Grep that stopped at its time limit opens its text with the client's notice,
-    // whose part is `other`; the rest are the words a finished search carries.
+    // whose part is `other`; the rest are the words a finished search carries, at least one, as
+    // measured (a text of the notice alone never was).
     let timed_out = tur.and_then(|t| t.get("timedOut")).and_then(Value::as_bool) == Some(true);
     let rest = if grep && timed_out {
         match kinds.split_first() {
-            Some((&"other", rest)) => rest,
+            Some((&"other", rest)) if !rest.is_empty() => rest,
             _ => return false,
         }
     } else {
@@ -4629,8 +4630,8 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
 /// Claude Code 2.1.352 (#s1124, hong-devserver, 2026-12-19, count mode), opened its text the same
 /// way, and from that client on the record's `toolResultParts` marks the notice as its first part,
 /// `other`. A timed-out Grep whose parts do not open with `other`, as one without the notice
-/// would not (derived, never met), reports under that key, so where the client writes the parts
-/// the sweep can find (1) below. REVISIT if (1) a
+/// would not (derived, never met), reports under that key, so on clients that write the parts the
+/// sweep finds case (1) below. REVISIT if (1) a
 /// Grep with `timedOut: true` comes whose text does not say the search stopped, where the card
 /// would show partial counts as whole (a RENDER question for the owner); (2) the key turns up on a
 /// Glob or any other tool's result (`GLOB_SHAPE` would need its own look); (3) it arrives `false`,
@@ -22367,7 +22368,7 @@ mod tests {
     /// opens its text with the client's notice, and its parts with one `other` for that notice,
     /// then the words a finished search carries. `other` is known there and only there: without
     /// `timedOut: true`, after the first part, or on a Glob it reports, and so does a timed-out
-    /// Grep whose parts do not open with it.
+    /// Grep whose parts do not open with it or are it alone.
     #[test]
     fn client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep() {
         // The text the parts tile, piece by piece; the notice is a stand-in, not the client's.
@@ -22484,6 +22485,14 @@ mod tests {
             (
                 "a timed-out Grep whose parts do not open with other",
                 record(grep("count", stopped()), text(unflagged), parts(unflagged)),
+            ),
+            (
+                "a timed-out Grep whose one part is other",
+                record(
+                    grep("count", stopped()),
+                    text(&count_pieces[..1]),
+                    parts(&count_pieces[..1]),
+                ),
             ),
             (
                 "a timed-out Grep whose lengths do not add up",
