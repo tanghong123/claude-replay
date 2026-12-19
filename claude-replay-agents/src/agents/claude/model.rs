@@ -22324,6 +22324,145 @@ mod tests {
         }
     }
 
+    /// #s1124 (Claude Code 2.1.352): a Grep that stopped at its time limit (`timedOut: true`)
+    /// opens its text with the client's notice, and its parts with one `other` for that notice,
+    /// then the words a finished search carries. `other` is known there and only there: without
+    /// `timedOut: true`, after the first part, or on a Glob it reports, and so does a timed-out
+    /// Grep whose parts do not open with it.
+    #[test]
+    fn client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep() {
+        // The text the parts tile, piece by piece; the notice is a stand-in, not the client's.
+        let count_pieces: &[(&str, &str)] = &[
+            ("other", "stopped early.\n\n"),
+            ("counts", "a.rs:3\nb.rs:1"),
+            ("wording", "\n\nFound "),
+            ("total_matches", "4"),
+            ("wording", " total occurrences across "),
+            ("total_files", "2"),
+            ("wording", " files."),
+        ];
+        let content_pieces: &[(&str, &str)] =
+            &[("other", "stopped early.\n\n"), ("hits", "a.rs:1:tern")];
+        let parts = |pieces: &[(&str, &str)]| {
+            Value::Array(
+                pieces
+                    .iter()
+                    .map(|(kind, text)| {
+                        serde_json::json!({"kind": kind, "length": text.encode_utf16().count()})
+                    })
+                    .collect(),
+            )
+        };
+        let text = |pieces: &[(&str, &str)]| pieces.iter().map(|(_, t)| *t).collect::<String>();
+        let record = |tur: Value, text: String, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "g1", "content": text}]}})
+        };
+        let grep = |mode: &str, timed_out: Option<Value>| {
+            let mut tur = serde_json::json!({"mode": mode, "numFiles": 2, "filenames": [],
+                "content": "a.rs:3\nb.rs:1", "numMatches": 4});
+            if let Some(timed_out) = timed_out {
+                tur["timedOut"] = timed_out;
+            }
+            tur
+        };
+        let stopped = || Some(Value::Bool(true));
+        for (what, r) in [
+            (
+                "a timed-out count opening with other",
+                record(
+                    grep("count", stopped()),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "a timed-out content search opening with other",
+                record(
+                    grep("content", stopped()),
+                    text(content_pieces),
+                    parts(content_pieces),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let mut other_second = count_pieces.to_vec();
+        other_second.swap(0, 1);
+        let mut other_twice = count_pieces.to_vec();
+        other_twice[2].0 = "other";
+        let unflagged = &count_pieces[1..];
+        let glob = serde_json::json!({"filenames": ["/w/a.rs"], "durationMs": 3, "numFiles": 1,
+            "truncated": false, "timedOut": true});
+        for (what, r) in [
+            (
+                "other on a Grep without timedOut",
+                record(grep("count", None), text(count_pieces), parts(count_pieces)),
+            ),
+            (
+                "other on a Grep whose timedOut is false",
+                record(
+                    grep("count", Some(Value::Bool(false))),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "other on a Grep whose timedOut is a string",
+                record(
+                    grep("count", Some(Value::from("true"))),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "other after the first part",
+                record(
+                    grep("count", stopped()),
+                    text(&other_second),
+                    parts(&other_second),
+                ),
+            ),
+            (
+                "other first and again later",
+                record(
+                    grep("count", stopped()),
+                    text(&other_twice),
+                    parts(&other_twice),
+                ),
+            ),
+            (
+                "other on a Glob",
+                record(glob, text(content_pieces), parts(content_pieces)),
+            ),
+            (
+                "a timed-out Grep whose parts do not open with other",
+                record(grep("count", stopped()), text(unflagged), parts(unflagged)),
+            ),
+            (
+                "a timed-out Grep whose lengths do not add up",
+                record(
+                    grep("count", stopped()),
+                    text(count_pieces) + "!",
+                    parts(count_pieces),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
     /// #s1122 (Claude Code 2.1.353): a Grep result whose offset is past its last hit opens with a
     /// part of the kind `past_end`, the client's own sentence, before its pagination wording; it is
     /// known as the other kinds are. The same word on another tool, or with lengths that do not add
