@@ -21726,6 +21726,78 @@ mod tests {
         }
     }
 
+    /// #s1123 (Claude Code 2.1.353): a web-fetch sub-agent's completed Agent result carries
+    /// `pageCounts`, known only in the shape measured: exactly `{tried, missed}`, `tried` a whole
+    /// number of at least 1 and `missed` 0, beside `agentType` "web-fetch" and `status`
+    /// "completed". A page missed, another key or value, or another agent type or status still
+    /// reports under the key's row.
+    #[test]
+    fn client_2_1_353_page_counts_are_known_only_as_measured_on_a_web_fetch_result() {
+        let result = |agent_type: Value, status: &str, counts: Value| {
+            serde_json::json!({"status": status, "prompt": "p", "agentId": "a1",
+                "agentType": agent_type, "content": [{"type": "text", "text": "report"}],
+                "totalDurationMs": 9000, "totalTokens": 900, "totalToolUseCount": 4,
+                "toolsUsed": ["WebFetch"], "canContinueAgent": true, "pageCounts": counts})
+        };
+        let web = |counts: Value| result(serde_json::json!("web-fetch"), "completed", counts);
+        for tried in [1, 3, 5] {
+            let r = web(serde_json::json!({"tried": tried, "missed": 0}));
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                Vec::<&str>::new(),
+                "the measured shape is known: {r}"
+            );
+        }
+        for counts in [
+            serde_json::json!({"tried": 3, "missed": 1}),
+            serde_json::json!({"tried": 3, "missed": 3}),
+            serde_json::json!({"tried": 0, "missed": 0}),
+            serde_json::json!({"tried": -1, "missed": 0}),
+            serde_json::json!({"tried": 1.5, "missed": 0}),
+            serde_json::json!({"tried": "3", "missed": 0}),
+            serde_json::json!({"tried": 3, "missed": null}),
+            serde_json::json!({"tried": 3, "missed": false}),
+            serde_json::json!({"tried": 3}),
+            serde_json::json!({"missed": 0}),
+            serde_json::json!({"tried": 3, "missed": 0, "skipped": 0}),
+            serde_json::json!({}),
+            serde_json::json!(3),
+            serde_json::json!([3, 0]),
+            serde_json::json!("3/0"),
+            Value::Null,
+        ] {
+            let r = web(counts.clone());
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["pageCounts"],
+                "{counts} reports under the key's row"
+            );
+        }
+        let measured = serde_json::json!({"tried": 3, "missed": 0});
+        for (agent_type, status) in [
+            (serde_json::json!("Explore"), "completed"),
+            (serde_json::json!("general-purpose"), "completed"),
+            (serde_json::json!("Web-fetch"), "completed"),
+            (Value::Null, "completed"),
+            (serde_json::json!("web-fetch"), "failed"),
+            (serde_json::json!("web-fetch"), "async_launched"),
+        ] {
+            let r = result(agent_type.clone(), status, measured.clone());
+            assert_eq!(
+                unknown_tool_result_keys(&r),
+                vec!["pageCounts"],
+                "on agent type {agent_type}, status {status}, it reports"
+            );
+        }
+        let mut no_type = web(measured);
+        no_type.as_object_mut().unwrap().remove("agentType");
+        assert_eq!(
+            unknown_tool_result_keys(&no_type),
+            vec!["pageCounts"],
+            "without an agent type it reports: {no_type}"
+        );
+    }
+
     /// #s1103 (Claude Code 2.1.352): `toolResultWriteKind` on the record of a Write result is
     /// known while "create" or "update" and the same word as the result's own `type`, and a Bash
     /// result's `exitMeaning` while "no_match" beside `returnCodeInterpretation`, the words
