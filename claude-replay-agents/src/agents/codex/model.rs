@@ -1213,6 +1213,7 @@ fn codex_build_tool(id: &str, raw_name: &str, input: &Value, cwd: &str) -> Block
         background_output: None,
         saved_copy: None,
         resumes: None,
+        own_file: None,
     }
 }
 
@@ -1225,6 +1226,8 @@ pub(crate) const CODEX_SHAPING: Shaping = Shaping {
     finish_turns: codex_finish,
     // A Codex call carries the duration its rollout records (`execution.duration`).
     time_call: None,
+    // Its patch tool's added files are #s1139.
+    file_call: None,
 };
 
 /// **Layer 1 — Codex tokenize.** Map Codex's `response_item` line shapes to the canonical
@@ -2091,6 +2094,7 @@ fn parse_lines<S: AsRef<str>>(
                             background_output: None,
                             saved_copy: None,
                             resumes: None,
+                            own_file: None,
                         });
                         let index = out.len() - 1;
                         if !call_id.is_empty() {
@@ -2586,6 +2590,7 @@ fn apply_output(block: &mut Block, output: String) {
                     background_output: None,
                     saved_copy: None,
                     resumes: None,
+                    own_file: None,
                 };
             }
         }

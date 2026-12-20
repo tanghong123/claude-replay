@@ -4257,6 +4257,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             Block::UserText("second question".into()),
             Block::AssistantText("done".into()),
@@ -4373,6 +4374,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let blocks = vec![
             Block::UserText("first".into()),
@@ -4531,6 +4533,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5229,6 +5232,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5328,6 +5332,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 
@@ -5360,6 +5365,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[
@@ -5415,6 +5421,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[edit(Some(2)), edit(Some(1))],
@@ -6426,6 +6433,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let prose = format!(
             "The user answered: \"Exit code?\"=\"exit 2\" notes: check the installer, \
@@ -6527,6 +6535,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["interaction"].clone()
         };
@@ -6632,6 +6641,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         assert_eq!(out[0]["head"]["interaction"]["kind"], "request_user_input");
@@ -6670,6 +6680,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(std::slice::from_ref(&bash), &FoldPolicy::none(), None);
         let note = out[0]["body"]
@@ -6738,6 +6749,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(
             &[bash(Some("/w/tool-results/b1.txt")), bash(None)],
@@ -6814,6 +6826,7 @@ mod tests {
             background_output: background.map(String::from),
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(&[bash(Some(path)), bash(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6885,6 +6898,7 @@ mod tests {
             background_output: None,
             saved_copy: copy.map(String::from),
             resumes: None,
+            own_file: None,
         };
         let out = stream_from(&[read(Some(path)), read(None)], &FoldPolicy::none(), None);
         let body = out[0]["body"].as_array().unwrap();
@@ -6952,6 +6966,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let run = Block::Thinking {
             text: String::new(),
@@ -7038,6 +7053,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             _ => unreachable!(),
         };
@@ -7138,6 +7154,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             _ => unreachable!(),
         };
@@ -7373,6 +7390,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let diff = out[0]["body"]
@@ -7648,6 +7666,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[block], &FoldPolicy::none());
         let num = out[0]["body"]
@@ -7714,6 +7733,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             };
             stream(&[block], &FoldPolicy::none())[0]["head"]["chips"].clone()
         };
@@ -7852,6 +7872,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             bash("ls -la", "out"),
         ];
@@ -7980,6 +8001,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }];
         let out = stream(&blocks, &FoldPolicy::none());
         assert_eq!(
@@ -8012,6 +8034,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }];
         assert_eq!(
             stream(&odd, &FoldPolicy::none())[0]["head"]["path"],
@@ -8042,6 +8065,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[
@@ -8085,6 +8109,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[msg(
@@ -8146,6 +8171,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(
             &[send(&[
@@ -8213,6 +8239,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let stamps = |b: Block| -> Vec<(String, String)> {
             let out = stream(&[b], &FoldPolicy::none());
@@ -8268,6 +8295,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let out = stream(&[read], &FoldPolicy::none());
         let fsig = out[0]["head"]["fsig"].as_str().unwrap_or("");
@@ -8277,6 +8305,62 @@ mod tests {
             "/films/tour.mp4",
             Some(fsig)
         ));
+    }
+
+    /// #s1138 (Hong's choice on #s1137): a call naming a file the session created itself carries
+    /// a `Handed` stamp for it, as a sent file does, so `/file` serves it wherever it lives. Only
+    /// the path the fold marked: a call whose own file is another path, and one with none, keep the
+    /// `File` stamp the render policy gives a mention.
+    #[test]
+    fn a_file_the_session_created_is_stamped_as_handed() {
+        let call = |name: &str, target: &str, cwd: &str, own: Option<&str>| Block::ToolUse {
+            name: name.into(),
+            target: target.into(),
+            diffs: vec![],
+            output: None,
+            patch: None,
+            read_lines: None,
+            cwd: cwd.into(),
+            execution: None,
+            published: None,
+            asked: None,
+            delivered: Vec::new(),
+            sent: None,
+            sent_to: None,
+            saved_output: None,
+            background_output: None,
+            saved_copy: None,
+            resumes: None,
+            own_file: own.map(String::from),
+        };
+        let stamp = |b: Block| -> (String, String) {
+            let out = stream(&[b], &FoldPolicy::none());
+            let head = &out[0]["head"];
+            (
+                head["path"].as_str().unwrap_or("").to_string(),
+                head["fsig"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let notes = "/cache/agent/notes.md";
+        for b in [
+            call("Write", notes, "", Some(notes)),
+            call("Edit", "notes.md", "/cache/agent", Some(notes)),
+            call("Read", notes, "/w", Some(notes)),
+        ] {
+            let (path, fsig) = stamp(b);
+            assert_eq!(path, notes);
+            assert!(sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+            assert!(!sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
+        }
+        for b in [
+            call("Edit", notes, "", None),
+            call("Edit", notes, "", Some("/cache/agent/other.md")),
+        ] {
+            let (path, fsig) = stamp(b);
+            assert_eq!(path, notes);
+            assert!(sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
+            assert!(!sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+        }
     }
 
     #[test]
@@ -8300,6 +8384,7 @@ mod tests {
                 background_output: None,
                 saved_copy: None,
                 resumes: None,
+                own_file: None,
             },
             bash("ls -la", "out"),
         ];
@@ -8336,6 +8421,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         // reveal = false (the `--dump-html` shape): the header still names the file
         // but carries no absolute `path` for the browser to link/reveal.

@@ -8143,6 +8143,7 @@ pub(crate) fn claude_build_tool(id: &str, name: &str, input: &Value, cwd: &str) 
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         }
     }
 }
@@ -8898,6 +8899,7 @@ pub(crate) const CLAUDE_SHAPING: Shaping = Shaping {
     keep_orphan: claude_keep_orphan,
     finish_turns: claude_finish,
     time_call: Some(time_call),
+    file_call: None,
 };
 
 /// Claude's shaping for the Qoder CLI and the QoderWork family, which write Claude's format: their
@@ -9163,6 +9165,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                 background_output: None,
                                 saved_copy: None,
                                 resumes: None,
+                                own_file: None,
                             });
                         }
                         Some("advisor_tool_result") => {
@@ -9273,6 +9276,7 @@ pub(crate) fn parse_main<S: AsRef<str>>(
                                     background_output: None,
                                     saved_copy: None,
                                     resumes: None,
+                                    own_file: None,
                                 });
                             }
                             let idx = out.len() - 1;

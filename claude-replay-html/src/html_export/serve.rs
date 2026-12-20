@@ -9899,6 +9899,15 @@ mod tests {
             Ok(beyond.join("secret").canonicalize().unwrap()),
             "the allowlist does not withhold a handed one (#374)"
         );
+        // #s1138: a handed path that is now a LINK serves nothing. No ceiling stands behind a
+        // handed stamp, so a file the session created and something later replaced with a link
+        // would otherwise serve whatever the link reaches (a key beside it, here).
+        std::os::unix::fs::symlink(beyond.join("secret"), beyond.join("swapped.md")).unwrap();
+        assert_eq!(
+            decide(&beyond.join("swapped.md"), Cap::Handed, &allow),
+            Err(Unservable::NotAFile),
+            "a handed path that is a link"
+        );
         // Gone and not-a-file are their own answers, whatever the ceiling.
         assert_eq!(
             decide(&worktree.join("gone.rs"), Cap::File, &allow),

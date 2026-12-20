@@ -1119,6 +1119,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -1191,6 +1192,7 @@ mod tests {
             background_output: None,
             saved_copy: None,
             resumes: None,
+            own_file: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);
@@ -1224,6 +1226,7 @@ mod tests {
             background_output: Some("/private/tmp/claude-502/-w/s1/tasks/b1.output".into()),
             saved_copy: Some("/private/tmp/claude-502/-w/s1/scratchpad/c1/page.html".into()),
             resumes: None,
+            own_file: None,
         };
         let mut o = Map::new();
         block_fields(&b, &mut o);

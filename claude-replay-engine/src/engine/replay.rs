@@ -43,11 +43,12 @@ pub fn parse_path_timed_for(
 /// [`TranscriptAdapter`](crate::adapter) hooks, returned by its `shaping()`. Each agent
 /// supplies a `&'static` const (`CLAUDE_SHAPING` / `CODEX_SHAPING`); the `Replayer` fold takes
 /// it by reference on every parse (batch and live). Everything else
-/// in this module is agent-agnostic; these **five** fn-pointer hooks (each documented on its
+/// in this module is agent-agnostic; these **six** fn-pointer hooks (each documented on its
 /// field below) are the only points Claude and Codex differ: `build_tool` (shape a `tool_use`
 /// into a block), `join_result` (attach its result), `keep_orphan` (keep a resultless
-/// result?), `finish_turns` (final turn shaping), and the optional `time_call` (record a call's
-/// time from its record's and its result's timestamps, #s993).
+/// result?), `finish_turns` (final turn shaping), the optional `time_call` (record a call's
+/// time from its record's and its result's timestamps, #s993), and the optional `file_call`
+/// (the file a call names, and whether it creates it whole, #s1138).
 pub struct Shaping {
     /// Build the block for a `tool_use` from its raw fields (`id`, `name`, `input`, `cwd`).
     /// This is the block-model lift's L2 hook (M14): the tokenizer emits raw
@@ -72,7 +73,17 @@ pub struct Shaping {
     /// two lines' times, and the hook records it. `None` for a format whose calls carry a time of
     /// their own (Codex) or whose timestamps were not chosen to be read so (#s994 chose Claude's).
     pub time_call: Option<fn(&mut Block, ToolDuration)>,
+    /// The file a call names, absolute, and whether the call CREATES it whole (#s1138), read
+    /// from its raw fields (`name`, `input`, `cwd`): Claude's `Write` creates; its `Edit`,
+    /// `MultiEdit`, `NotebookEdit` and `Read` name a file without creating it. The fold keeps the
+    /// files the session created and marks every call naming one
+    /// ([`Block::ToolUse`]`::own_file`). `None` for a format whose calls are not read so yet.
+    pub file_call: Option<FileCall>,
 }
+
+/// [`Shaping::file_call`]'s hook: from a call's `name`, `input` and `cwd`, the file it names
+/// (absolute) and whether it creates that file whole.
+pub type FileCall = fn(&str, &Value, &str) -> Option<(String, bool)>;
 
 /// A call's time from its record's timestamp to its result record's (#s993), in whole
 /// milliseconds (two epoch times near 1.8e9 differ in their last float bits). `None` when either
