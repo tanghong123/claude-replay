@@ -19,7 +19,7 @@ import { RESULT_MARK, resultBodyHtml } from "../../claude-replay-html/src/html/s
 import { isInteraction, interactionCard, interactionHtml } from "../../claude-replay-html/src/html/shared/interaction.js";
 import { splitQuery, querySpans, zeroCounts, countRecord, countLabel, writePrefix, prefixOf, CLASS_ORDER, MIN_NEEDLE, toolMatches, recordHasTool, toolLetters, resolveTools, RESERVED_TOOLS } from "../../claude-replay-html/src/html/shared/search.js";
 import { chainWalk, toolTree } from "../../claude-replay-html/src/html/shared/filter.js";
-import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, documentFrame } from "../../claude-replay-html/src/html/shared/virtual-window.js";
+import { prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, traceWanted, inputMovesView, pinchAfter, VirtualWindow, documentFrame, wheelKeepsWrites } from "../../claude-replay-html/src/html/shared/virtual-window.js";
 import { taskGlyph, taskStatus as cardStatus, taskStamp, taskDates, taskChips, taskRowMeta, taskSections, taskCardHtml, TASK_NO_TITLE, TASK_NO_DETAILS } from "../../claude-replay-html/src/html/shared/task-card.js";
 import { displayName, toolHead, stateLabel, nextHeadStep, headStepState, headStepOf } from "../../claude-monitor/src/codex-ui/shared/tool-head.js";
 import { DEFAULT_READING, READING_KEY, SIZE_MIN, clampSize, loadReading, parseReading, readingVars } from "../../claude-replay-html/src/html/shared/reading.js";
@@ -4203,7 +4203,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(engine, /this\.wrote = \{ from, to, last: from \};\n\s*this\.recentWrites = \[\];\n\s*this\.echoAfterInput = null;/, "a smooth write ends the echo kept after the reader's input (#s524)");
   assert.match(engine, /this\.latestHeard = false;\n(?:\s*\/\/.*\n)*\s*this\.echoAfterInput = null;/, "…and so does an instant one: it starts the writes `echoOf` knows again");
   assert.match(engine, /if \(this\.echoesAfterInput\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), afterInput: true \}\);\n\s*return;\n\s*\}\n(?:\s*\/\/.*\n)*\s*if \(this\.clampEcho\(top, event && event\.timeStamp \? event\.timeStamp : performance\.now\(\)\)\) \{\n\s*this\.trace\("scroll:echo", \{ top: Math\.round\(top\), clamp: true \}\);\n\s*return;\n\s*\}\n\s*this\.echoAfterInput = null;\n\s*this\.topSeen = top;/, "an echo after the reader's input is skipped as `echoOf`'s is, and so is the offset from before a clamp the engine took as its own (#s1013); any other event ends it (#s524)");
-  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const ceiling = furthest != null && before != null \? Math\.max\(furthest, before\) : before;\n\s*const glided = !user && !this\.following && !this\.pinching && this\.glides && this\.touchGlide && before != null && seen != null && top > seen \+ 0\.5 && top >= ceiling - 0\.5;\n\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user \|\| glided, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), a reader not following acquires only the furthest end, never by a pinch (#s989), and by their own glide's move down there (#s1089)");
+  assert.match(engine, /const up = before != null && top < before - 0\.5 && !spring && !this\.pinching;\n(?:\s*\/\/.*\n)*\s*const reach = this\.following \|\| !this\.frame\.maxTop \? gap : this\.frame\.maxTop\(\) - top;\n(?:\s*\/\/.*\n)*\s*const ceiling = furthest != null && before != null \? Math\.max\(furthest, before\) : before;\n\s*const glided = !user && !this\.following && !this\.pinching && this\.gliding\(\) && before != null && seen != null && top > seen \+ 0\.5 && top >= ceiling - 0\.5;\n\s*const verdict = this\.following && spring \? "none" : !this\.following && this\.pinching \? "none" : classifyScroll\(this\.following, user \|\| glided, reach, this\.slacks\.acquire, this\.slacks\.hold, this\.slacks\.heal, up\);/, "a move up the reader makes is told apart from the rest, the rubber band's spring-back included (#s524), a follower keeps following through a spring-back whatever the gap (#s631), a reader not following acquires only the furthest end, never by a pinch (#s989), and by their own glide's move down there (#s1089)");
   assert.equal((engine.match(/this\.echoAfterInput = null;\n\s*this\.springEnd = this\.springPeak = null;/g) || []).length, 2, "a write of the engine's, smooth or instant, ends a spring-back's old end (#s524)");
 
   assert.match(vp, /slacks: \{ acquire: ACQUIRE_SLACK, hold: HOLD_SLACK, heal: HOLD_SLACK \},/, "both pages now acquire at the true end and hold through a nudge (#127)");
@@ -4966,7 +4966,41 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(src, /inputOwnsPosition\(\) \{\s*\n\s*return this\.dragging \|\| performance\.now\(\) - this\.lastUserInput < this\.userIntentMs;/, "a held thumb and a travelling fling own the position");
   // #s947: so does a touch glide, on a page that asked the engine for one, as both pages do since
   // #s984; the glide's still test asks the input half alone, or it would wait on itself.
-  assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| \(this\.glides && this\.touchGlide\);/, "…and a touch glide where the page asked for it");
+  assert.match(src, /readerOwnsPosition\(\) \{\n(?:    \/\/.*\n)*    return this\.inputOwnsPosition\(\) \|\| this\.gliding\(\);/, "…and a glide where the page asked for it");
+  // #s1131: a glide is a finger's, or a wheel's where its writes are lost, on a page that asked.
+  {
+    const glide = fields => VirtualWindow.prototype.gliding.call(Object.assign({ glides: true, touchGlide: false, wheelGlide: false }, fields));
+    assert.equal(glide({ touchGlide: true }), true, "a finger's glide is a glide");
+    assert.equal(glide({ wheelGlide: true }), true, "…and so is a wheel's in WebKit (#s1131)");
+    assert.equal(glide({}), false, "…and neither is none");
+    assert.equal(glide({ glides: false, touchGlide: true, wheelGlide: true }), false, "…on a page that asked for no glide, none is");
+    for (const call of ["return this.gliding();", "if (this.gliding()) return true;", "if (this.gliding()) return;", "&& this.gliding() &&"]) {
+      assert.ok(src.includes(call), `every reader of the glide asks gliding(): ${call}`);
+    }
+    assert.doesNotMatch(src, /this\.glides && this\.touchGlide/, "…and none asks about the finger's alone");
+    // WebKit loses a write under a wheel; Chrome (and what is taken as it) keeps it.
+    const ua = {
+      chrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+      edge: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0",
+      android: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Mobile Safari/537.36",
+      firefox: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15.7; rv:150.0) Gecko/20100101 Firefox/150.0",
+      safari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      webView: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+      ipad: "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+      chromeOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/152.0.0.0 Mobile/15E148 Safari/604.1",
+      firefoxOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/150.0 Mobile/15E148 Safari/605.1.15",
+      edgeOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 EdgiOS/152.0.0.0 Mobile/15E148 Safari/605.1.15",
+      // The browser suite's own: every Chrome case leans on this one keeping its writes.
+      headless: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+    };
+    for (const name of ["chrome", "edge", "android", "firefox", "headless"]) assert.equal(wheelKeepsWrites(ua[name]), true, `${name} keeps a write under a wheel`);
+    for (const name of ["safari", "webView", "ipad", "chromeOnIos", "firefoxOnIos", "edgeOnIos"]) assert.equal(wheelKeepsWrites(ua[name]), false, `${name} is WebKit's and loses it (#s1131)`);
+    assert.equal(wheelKeepsWrites(undefined), true, "…and with no user agent to read, the engine writes as it always has");
+    // A wheel on what the frame scrolls starts the glide only where its writes are lost, and its
+    // end settles the debt and runs what waited for rest, as a finger's does.
+    assert.match(src, /this\.wheelGlides = this\.glides && !wheelKeepsWrites\(/, "the wheel glides only on a page that asked for glides, in WebKit");
+    assert.match(src, /this\.frame\.on\("wheel", event => \{\n      this\.touchGlide = false;\n      if \(!this\.wheelGlides \|\| this\.wheelGlide \|\| !this\.glidesFrom\(event\.target\)\) return;\n      this\.wheelGlide = true;\n      this\.whenStill\(\(\) => \{ this\.wheelGlide = false; this\.settleDebt\(\); this\.rest\(\); \}\);/, "…where it begins on what the frame scrolls, and ends as a finger's glide does");
+  }
   assert.match(src, /readerMoving\(\) \{\n    return this\.touching > 0 \|\| this\.inputOwnsPosition\(\) \|\|/, "…while the glide's own still test asks only the input");
   // #s984: the app shell asks the engine for its glide, a finger counting only where it landed in
   // the transcript: its own copy counted every finger on the glass, so a thumb resting on the
@@ -4977,9 +5011,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
     // A session gone mid-glide takes its heading with it (`glideEdge`, #s961), which only the
     // glide's own end forgets (`settleDebt`): kept, the next session's first glide measured its first
     // heading from the old session's offset (#s984, from the review of #s978).
-    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
+    const gone = { stillTimer: 0, stillWaiters: [() => {}], touchGlide: true, wheelGlide: true, padDebt: 12, glideEdge: { far: 900, heading: 1 } };
     Viewport.prototype.cancelStill.call(gone);
-    assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.padDebt, gone.glideEdge], [0, false, 0, null], "a session gone mid-glide leaves no waiter, no glide, no debt and no heading behind");
+    assert.deepEqual([gone.stillWaiters.length, gone.touchGlide, gone.wheelGlide, gone.padDebt, gone.glideEdge], [0, false, false, 0, null], "a session gone mid-glide, a finger's or a wheel's (#s1131), leaves no waiter, no glide, no debt and no heading behind");
   }
   // #s955: on the classic page the frame is the window, which hears a finger on the turn list, the
   // task panel's list, a menu or the image view too, each of which takes the pan for itself: only a
@@ -5880,6 +5914,9 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(shell, /describeAt\(index\) \{\n\s*const unit = this\.units\[index\];/, "the shell describes a unit by its type, turn and record range");
   assert.match(shell, /return \{ kind: unit\.type, turn: unit\.turn == null \? null : unit\.turn, from: unit\.from, to: unit\.to, kinds \};/, "…with the kinds of the records it spans");
   assert.match(shell, /page: "app",\n\s*version: backend\(\)\.version,/, "the shell names itself and its version in the export");
+  assert.match(shell, /^  exportHistory\(\) \{\n    const \{ format, page, version, \.\.\.rest \} = super\.exportHistory\(\);\n    return \{ format, page, version, pageVersion: this\.pageVersion, \.\.\.rest \};\n  \}$/m, "…and the page's own release beside the server's (#s1135)");
+  assert.match(shell, /^    this\.pageVersion = actions\.pageVersion \|\| null;$/m, "…as the view gave it");
+  assert.match(viewSrc, /^  pageVersion: options\.version \|\| null,$/m, "…from its host's version");
   assert.match(viewSrc, /note: \(kind, target\) => viewport\.noteAction\(kind, target\),/, "what a component knows reaches the history through `note`");
   assert.match(components, /state\.processFolds\.set\(key, !process\.classList\.contains\("closed"\)\);\n\s*actions\.note\?\.\("fold", \{ key, open: process\.classList\.contains\("closed"\) \}\);/, "a process fold names itself");
   assert.match(components, /state\.folds\.set\(id, !next\.open\);\n\s*actions\.note\?\.\("fold", \{ key: id, open: next\.open \}\);/, "…and so does a renderer head");
@@ -7011,7 +7048,7 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
   assert.match(mountSource, /^const showFor = controls => Object\.fromEntries\(Object\.entries\(options\.show \|\| \{\}\)\.filter\(\(\[name\]\) => controls\.includes\(name\)\)\);$/m, "show is split by the controls each part declares");
   assert.match(mountSource, /^listHandle = mountSessionList\([\s\S]*?^  show: showFor\(LIST_CONTROLS\),$/m, "the list gets its own");
   const viewCall = /^viewHandle = mountSessionView\(viewRoot\.element\(\), \{\n([\s\S]*?)\n\}\);/m.exec(mountSource)[1];
-  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,", "  linkFor: linkOn(viewMachine),"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
+  for (const line of ["  show: showFor(VIEW_CONTROLS),", "  reviewSheet: options.reviewSheet ?? undefined,", "  frame: options.frame ?? undefined,", "  linkFor: linkOn(viewMachine),", "  version: options.version ?? undefined,"]) assert.ok(viewCall.split("\n").includes(line), `the view gets ${line.trim()}`);
   // #s772: the link on a machine with an address is that machine's page for the session, by its own id.
   const linkOnSource = /^const addresses = [^\n]*\n[\s\S]*?^const linkOn = (machine => \{[\s\S]*?^\};)$/m.exec(mountSource);
   assert.ok(linkOnSource, "the mount builds each machine's link");

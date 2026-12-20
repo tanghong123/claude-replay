@@ -162,7 +162,8 @@ missing), and the guide (`kit/embedding-guide.md`) says it for a host. The kit o
 owner ruled a host may change and what mounting needs: an option it withholds (`VIEW_WITHHELD`,
 `LIST_WITHHELD`, `DETACHED_WITHHELD` and `HANDLE_WITHHELD` in `kit.rs`: the frame, the app's own
 chrome, `keyboard`'s `"page"` mode, a tab's `assets` and `frame` (#s817), the handle's `local`
-(#s816), each the native app's) is offered only once the owner rules on it.
+(#s816), the view's `version`, which `mountApp` passes on for the viewport history (#s1135), each the
+native app's) is offered only once the owner rules on it.
 
 `claude-monitor/tests/ui_contract.mjs` holds the frontend contract that only JS can answer.
 It runs from `cargo test` (via `tests/ui_contract.rs`, which SKIPS when node is missing) and as

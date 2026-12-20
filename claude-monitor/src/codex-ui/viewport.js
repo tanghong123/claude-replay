@@ -130,6 +130,9 @@ export class Viewport extends VirtualWindow {
     this.inner = inner;
     this.state = state;
     this.actions = actions;
+    // The release the page's own code is (#s1135), as the view's host gave it: the export names it
+    // beside the server's `version`.
+    this.pageVersion = actions.pageVersion || null;
     this.units = [];
     this.top = top;
     this.window = mounted;
@@ -173,6 +176,7 @@ export class Viewport extends VirtualWindow {
     // forgets (`settleDebt`): kept, the next session's first glide took it as its own and measured
     // its first heading from the old session's offset (#s984, from the review of #s978).
     this.touchGlide = false;
+    this.wheelGlide = false;
     this.padDebt = 0;
     this.glideEdge = null;
   }
@@ -203,6 +207,14 @@ export class Viewport extends VirtualWindow {
     const kinds = [];
     for (let i = unit.from; i <= unit.to; i++) kinds.push(records[i] ? (records[i].kind === "assistant" && records[i].phase === "commentary" ? "commentary" : records[i].kind) : null);
     return { kind: unit.type, turn: unit.turn == null ? null : unit.turn, from: unit.from, to: unit.to, kinds };
+  }
+  /** The engine's export (design/viewport-history.md §4), with the release the page's own code is,
+   *  `pageVersion`, beside the server's `version` (#s1135). In the native app the page is the app's
+   *  kit and its server handles carry no version, so an export from there named neither. The classic
+   *  page's `version` is its own, so only this shell names a second one. */
+  exportHistory() {
+    const { format, page, version, ...rest } = super.exportHistory();
+    return { format, page, version, pageVersion: this.pageVersion, ...rest };
   }
   // Where the measured heights live — per session, in `state` — and nothing else: the engine
   // learns from every measure before it hands the height over.
