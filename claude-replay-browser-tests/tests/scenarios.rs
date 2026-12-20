@@ -19427,15 +19427,16 @@ fn webkit_wheel_up(
 }
 
 /// #s1131, the owner's export from the app (WebKit), "scrolling up a session feels sluggish": over
-/// each long wheel up the reader went about three quarters as far as the wheel, stepped back 24 to
-/// 176px each time a unit mounted above them came in under its estimate, and the window's first unit
-/// was let go and mounted again around each step. WebKit sets the offset from its own scrolling
-/// thread at the wheel's next step, so the engine's write that held the reader's content across the
-/// mount was lost. In WebKit the engine absorbs that correction into the top pad as it does a touch
-/// glide's (#372), and settles the debt with one write once the view is still. Here, under WebKit's
-/// name and with WebKit's lost writes stood in for, a wheel goes 4,000px up through answers that
-/// each come in far from their estimate: every frame, what the reader sees moves by the wheel's own
-/// step, and the settle at rest moves nothing.
+/// each long wheel up the reader went about three quarters as far as the wheel, and stepped back by
+/// about the shortfall (55 to 176px) each time a unit mounted above them came in under its
+/// estimate, and the window's first unit was let go and mounted again around each step. WebKit
+/// sets the offset from its own scrolling thread at the wheel's next step, so the engine's write
+/// that held the reader's content across the mount was lost. In WebKit the engine absorbs that
+/// correction into the top pad as it does a touch glide's (#372), and settles the debt with one
+/// write once the view is still. Here, under WebKit's name and with WebKit's lost writes stood in
+/// for, a wheel goes 4,000px up through answers that each come in far from their estimate: every
+/// frame, what the reader sees moves by the wheel's own step, every frame measures, the moves add
+/// up to the wheel's, and the settle at rest moves nothing.
 fn scenario_a_wheel_up_in_webkit_follows_the_wheel(tab: &headless_chrome::Tab, surface: Surface) {
     const STEPS: usize = 400;
     const DY: f64 = 10.0;
@@ -19499,6 +19500,24 @@ fn scenario_a_wheel_up_in_webkit_follows_the_wheel(tab: &headless_chrome::Tab, s
         "{surface:?}: every frame of a wheel up in WebKit moves what the reader sees by the wheel's \
          step ({DY}px), though each answer mounted above comes in far from its estimate; frames off \
          it (frame, move): {off:?}"
+    );
+    // A frame with no unit mounted on both of its reads measures nothing, and a remount of the whole
+    // window would hide in it: every frame measures, and the moves add up to the wheel's own.
+    let blind: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        blind.is_empty(),
+        "{surface:?}: every frame of the wheel had a unit mounted across it to measure by; frames \
+         with none: {blind:?}"
+    );
+    assert!(
+        (moved - STEPS as f64 * DY).abs() <= 2.0 * DY,
+        "{surface:?}: what the reader sees went as far as the wheel ({moved:.0}px of {}px)",
+        STEPS as f64 * DY
     );
     assert!(
         settle_move.is_some_and(|m| m.abs() <= 1.0),

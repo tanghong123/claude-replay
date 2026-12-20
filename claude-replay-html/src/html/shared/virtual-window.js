@@ -672,11 +672,13 @@ class VirtualWindow {
    *  honours a write in Chrome: it ends the glide. In WebKit a wheel's scroll loses a write as a
    *  finger's does (#s1131, `wheelKeepsWrites`), so there a wheel on what the frame scrolls begins a
    *  glide of its own (`wheelGlide`), absorbed and settled the same way; on an iPad's trackpad its
-   *  momentum carries on with no wheel event behind it, as a fling does. Every touch's end is heard at the window and on the element
-   *  it began on, since one the page redraws under the finger is out of the page and its `touchend`
-   *  reaches neither (#s431). Listeners go through the frame, so on the classic page they are the
-   *  window's, and a finger moving a box that takes the pan for itself (its turn list, a menu, the
-   *  image view) would start a glide too: the corrections would go into the pad while the document
+   *  momentum carries on with no wheel event behind it, as a fling does. A key does not end a wheel's
+   *  glide: WebKit may scroll a key's move on the same thread, and the glide ends at rest anyway.
+   *  Every touch's end is heard at the window and on the element it began on, since one the page
+   *  redraws under the finger is out of the page and its `touchend` reaches neither (#s431).
+   *  Listeners go through the frame, so on the classic page they are the window's, and a finger
+   *  moving a box that takes the pan for itself (its turn list, a menu, the image view) would start
+   *  a glide too: the corrections would go into the pad while the document
    *  stood, and the tail and the estimates would wait for the lift. So a move starts a glide only
    *  where the page's test of its target says the pan moves what the frame scrolls (`glidesFrom`,
    *  #s955), and only such fingers are counted (`touching`, #s960): a finger resting on the turn
@@ -1432,9 +1434,10 @@ class VirtualWindow {
    *  placement on the tail (#165) and the sums taking a moved estimate (#194). A correction does
    *  not — the engine has written under the wheel on every scroll batch since #180, and trackpad
    *  momentum is delivered as wheel events, so the walk and the growing-tail scenarios (#194) are
-   *  the evidence that a placement mid-fling neither stutters nor dies. In Chrome: in WebKit the
-   *  wheel's write is lost, and the correction is absorbed as a glide's is (#s1131). What #132 step
-   *  3's deferral protected was a STALE position, and `P` carries its own offset now (see `place`). */
+   *  the evidence that a placement mid-fling neither stutters nor dies. That holds in Chrome. In
+   *  WebKit the write made under a wheel is lost, so there the correction is absorbed as a glide's
+   *  is (#s1131). What #132 step 3's deferral protected was a STALE position, and `P` carries its
+   *  own offset now (see `place`). */
   readerOwnsPosition() {
     // #372, on a page with the glide (#s947): a glide is the reader moving the view, though no input
     // stands behind it (a fling, an iPad trackpad's momentum, #s1131), so what waits for them to rest

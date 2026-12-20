@@ -4988,9 +4988,13 @@ assert.match(appSource, /const first = requested \|\| \[\.\.\.indexState\.rows\.
       webView: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
       ipad: "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
       chromeOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/152.0.0.0 Mobile/15E148 Safari/604.1",
+      firefoxOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/150.0 Mobile/15E148 Safari/605.1.15",
+      edgeOnIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 EdgiOS/152.0.0.0 Mobile/15E148 Safari/605.1.15",
+      // The browser suite's own: every Chrome case leans on this one keeping its writes.
+      headless: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
     };
-    for (const name of ["chrome", "edge", "android", "firefox"]) assert.equal(wheelKeepsWrites(ua[name]), true, `${name} keeps a write under a wheel`);
-    for (const name of ["safari", "webView", "ipad", "chromeOnIos"]) assert.equal(wheelKeepsWrites(ua[name]), false, `${name} is WebKit's and loses it (#s1131)`);
+    for (const name of ["chrome", "edge", "android", "firefox", "headless"]) assert.equal(wheelKeepsWrites(ua[name]), true, `${name} keeps a write under a wheel`);
+    for (const name of ["safari", "webView", "ipad", "chromeOnIos", "firefoxOnIos", "edgeOnIos"]) assert.equal(wheelKeepsWrites(ua[name]), false, `${name} is WebKit's and loses it (#s1131)`);
     assert.equal(wheelKeepsWrites(undefined), true, "…and with no user agent to read, the engine writes as it always has");
     // A wheel on what the frame scrolls starts the glide only where its writes are lost, and its
     // end settles the debt and runs what waited for rest, as a finger's does.
