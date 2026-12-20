@@ -321,6 +321,20 @@ const GLIDE_STILL_READ_MS = 50;
  *  record arrived), and a heading taken from that let the window's last unit go. */
 const GLIDE_TURN_PX = 24;
 
+/** #s1131: does a write of the offset made under a wheel's scroll stick in the browser this user
+ *  agent names? Not in WebKit's (Safari, the app's web view, every browser on iOS): it scrolls a
+ *  trackpad's wheel on a thread of its own and sets the offset from there at its next step, so the
+ *  engine's correction for a unit mounted above the reader is lost and what they read jumps by it.
+ *  The owner's export from the app read it on every one of 15 mounts in two long wheels up: each fresh
+ *  unit came in 55 to 176px under its estimate, the engine wrote the offset up by that, and two
+ *  updates later the browser reported the offset the wheel alone had reached. Chrome keeps the write
+ *  (#180 and #194 measured it, and the browser suite runs there); Firefox is not measured and is taken
+ *  as Chrome. */
+function wheelKeepsWrites(userAgent) {
+  const agent = String(userAgent || "");
+  return !(/AppleWebKit\//.test(agent) && !/(Chrome|Chromium|Edg|OPR)\//.test(agent));
+}
+
 /** Rule 7, the #103 hysteresis as the owner's #s542 amends it: what a scroll means. A scroll with
  *  the reader's input behind it DECIDES following. Acquiring the pin needs the true end
  *  (`acquire`), and so does keeping it through a move UP the reader made (`up`: "A scroll up I make
@@ -642,6 +656,9 @@ class VirtualWindow {
     // such fingers are counted, where a touch's `touches` lists every finger on the glass.
     this.glides = !!touchGlide;
     this.glidesFrom = typeof touchGlide === "function" ? touchGlide : () => true;
+    // #s1131: where a write under a wheel is lost (`wheelKeepsWrites`), a wheel glides as a finger
+    // does, on a page that asks for glides.
+    this.wheelGlides = this.glides && !wheelKeepsWrites(globalThis.navigator && globalThis.navigator.userAgent);
     if (this.glides) this.listenForGlides();
   }
 
@@ -652,7 +669,10 @@ class VirtualWindow {
    *  glides on after the lift, so a write in either is lost: on the classic page, the harness's pan
    *  model moved the page by a whole measure in 6 of 60 slow drags (#s946). A tap is no glide (#s25:
    *  the glide begins at `touchmove`). A wheel or a key is the desktop's own input, whose momentum
-   *  honours a write: it ends the glide. Every touch's end is heard at the window and on the element
+   *  honours a write in Chrome: it ends the glide. In WebKit a wheel's scroll loses a write as a
+   *  finger's does (#s1131, `wheelKeepsWrites`), so there a wheel on what the frame scrolls begins a
+   *  glide of its own (`wheelGlide`), absorbed and settled the same way; on an iPad's trackpad its
+   *  momentum carries on with no wheel event behind it, as a fling does. Every touch's end is heard at the window and on the element
    *  it began on, since one the page redraws under the finger is out of the page and its `touchend`
    *  reaches neither (#s431). Listeners go through the frame, so on the classic page they are the
    *  window's, and a finger moving a box that takes the pan for itself (its turn list, a menu, the
@@ -669,6 +689,7 @@ class VirtualWindow {
     this.stillWaiters = [];
     this.stillTimer = 0;
     this.touchGlide = false;
+    this.wheelGlide = false;
     let pans = new Map();
     const touchEnded = event => {
       const now = new Map();
@@ -699,8 +720,19 @@ class VirtualWindow {
       // whatever waited for the reader to rest runs, the estimates first (#194).
       this.whenStill(() => { this.touchGlide = false; this.settleDebt(); this.rest(); });
     }, { passive: true, capture: true });
-    this.frame.on("wheel", () => { this.touchGlide = false; }, { passive: true, capture: true });
+    this.frame.on("wheel", event => {
+      this.touchGlide = false;
+      if (!this.wheelGlides || this.wheelGlide || !this.glidesFrom(event.target)) return;
+      this.wheelGlide = true;
+      this.whenStill(() => { this.wheelGlide = false; this.settleDebt(); this.rest(); });
+    }, { passive: true, capture: true });
     addEventListener("keydown", () => { this.touchGlide = false; }, { capture: true });
+  }
+
+  /** Is a glide under way (#s947): a finger's (`touchGlide`), or a wheel's where its writes are lost
+   *  (`wheelGlide`, #s1131)? Only on a page that asked for glides. */
+  gliding() {
+    return this.glides && (this.touchGlide || this.wheelGlide);
   }
 
   /** #340: is the view moving under the reader: a finger down, their input within the intent
@@ -1391,7 +1423,7 @@ class VirtualWindow {
     if (position.seen == null || this.dragging) return true;
     // #s886, the glide (#s947): a move across a relayout made while a glide carries on is the
     // reader's, though their last touch came before `P` was read.
-    if (this.glides && this.touchGlide) return true;
+    if (this.gliding()) return true;
     return this.lastMoveInput >= position.seen || performance.now() - this.lastMoveInput < this.userIntentMs;
   }
 
@@ -1400,12 +1432,14 @@ class VirtualWindow {
    *  placement on the tail (#165) and the sums taking a moved estimate (#194). A correction does
    *  not — the engine has written under the wheel on every scroll batch since #180, and trackpad
    *  momentum is delivered as wheel events, so the walk and the growing-tail scenarios (#194) are
-   *  the evidence that a placement mid-fling neither stutters nor dies. What #132 step 3's deferral
-   *  protected was a STALE position, and `P` carries its own offset now (see `place`). */
+   *  the evidence that a placement mid-fling neither stutters nor dies. In Chrome: in WebKit the
+   *  wheel's write is lost, and the correction is absorbed as a glide's is (#s1131). What #132 step
+   *  3's deferral protected was a STALE position, and `P` carries its own offset now (see `place`). */
   readerOwnsPosition() {
-    // #372, on a page with the glide (#s947): a touch glide is the reader moving the view, though
-    // no input stands behind it, so what waits for them to rest waits for it too.
-    return this.inputOwnsPosition() || (this.glides && this.touchGlide);
+    // #372, on a page with the glide (#s947): a glide is the reader moving the view, though no input
+    // stands behind it (a fling, an iPad trackpad's momentum, #s1131), so what waits for them to rest
+    // waits for it too.
+    return this.inputOwnsPosition() || this.gliding();
   }
 
   /** The input half of `readerOwnsPosition`: a thumb held, or within `userIntentMs` of a wheel or
@@ -1416,9 +1450,10 @@ class VirtualWindow {
 
   /** #372: is the view gliding under a finger right now, so that a scroll write would not stick?
    *  The page knows; the engine writes as it always has unless told otherwise. On a page that asked
-   *  for the engine's touch glide (#s947), the engine knows. */
+   *  for the engine's touch glide (#s947), the engine knows, and in WebKit a wheel glides too
+   *  (#s1131, `wheelKeepsWrites`). */
   absorbCorrections() {
-    return this.glides && this.touchGlide;
+    return this.gliding();
   }
 
   /** #372: give back what `place` absorbed during a glide — the pad grows by the debt again and the
@@ -1730,9 +1765,9 @@ class VirtualWindow {
   }
 
   armRest() {
-    // The rest timer re-arms from the last input, which a glide has none of: during a touch glide
-    // (#s947) it would spin. `whenStill` runs `rest` when the glide ends instead.
-    if (this.glides && this.touchGlide) return;
+    // The rest timer re-arms from the last input, which a glide has none of: during a glide (#s947,
+    // a wheel's in WebKit, #s1131) it would spin. `whenStill` runs `rest` when the glide ends instead.
+    if (this.gliding()) return;
     clearTimeout(this.restTimer);
     const wait = Math.max(0, this.userIntentMs - (performance.now() - this.lastUserInput)) + 1;
     this.restTimer = setTimeout(() => this.rest(), wait);
@@ -2807,7 +2842,10 @@ class VirtualWindow {
       version: this.version,
       exported: new Date().toISOString(),
       elapsed: Math.round(performance.now()),
-      frame: { clientHeight: Math.round(this.frame.clientHeight()), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs },
+      // `wheelGlides` (#s1131): the browser loses a write under a wheel, and the engine absorbs it.
+      // The page names no browser (`version` is the server's, and the app's own pages have none), so
+      // this says which of the two paths a wheel took.
+      frame: { clientHeight: Math.round(this.frame.clientHeight()), overscan: this.overscan, slacks: this.slacks, userIntentMs: this.userIntentMs, floors: this.floors, historyMs: this.historyMs, wheelGlides: !!this.wheelGlides },
       session: { count: this.count, items, records: spans ? records : null },
       actions: this.history.actions.slice(),
       states: this.history.states.slice(),
@@ -3107,7 +3145,7 @@ class VirtualWindow {
     // and down from the event before. That is #s1004's clamp, and it takes nothing. In iOS's order
     // the transaction's read is the next event's offset, so a glide's frames still count.
     const ceiling = furthest != null && before != null ? Math.max(furthest, before) : before;
-    const glided = !user && !this.following && !this.pinching && this.glides && this.touchGlide && before != null && seen != null && top > seen + 0.5 && top >= ceiling - 0.5;
+    const glided = !user && !this.following && !this.pinching && this.gliding() && before != null && seen != null && top > seen + 0.5 && top >= ceiling - 0.5;
     const verdict = this.following && spring ? "none" : !this.following && this.pinching ? "none" : classifyScroll(this.following, user || glided, reach, this.slacks.acquire, this.slacks.hold, this.slacks.heal, up);
     this.trace("scroll", { user, up, spring, pinch: this.pinching, verdict, gap: Math.round(gap), reach: Math.round(reach), lag: Math.round(at - this.lastInputStamp), glide: glided });
     if (verdict === "follow" || verdict === "unfollow") {
@@ -3525,4 +3563,4 @@ function mountEverythingRequested(search) {
   }
 }
 
-export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView, pinchAfter };
+export { GLIDE_STILL_MS, GLIDE_STILL_READ_MS, mountEverythingRequested, prefixSums, indexAt, rangeForScroll, rangeAround, clampRange, padHeights, heightChanged, HeightGuess, correction, firstVisible, classifyScroll, itemHeight, VirtualWindow, elementFrame, documentFrame, traceWanted, inputMovesView, pinchAfter, wheelKeepsWrites };

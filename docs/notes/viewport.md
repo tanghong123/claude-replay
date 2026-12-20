@@ -121,6 +121,22 @@ alternates answers of narrow and of wide letters; and the open's first window is
 estimates (`ESTIMATES`), so it measures some fifty units above the end, more than 60 slow drags pass,
 so the case lands halfway up first (through `harness::wheel_scroll`: a bare scroll write is the
 renderer's own, and the follow mode pins the tail again).
+**In WebKit a wheel glides too** (#s1131). The owner's export from the app ("scrolling up feels
+sluggish") read it: over two long wheels up, each of 15 units mounted above the reader came in 55 to
+176px under its estimate, the engine wrote the offset up by that, and two updates later the browser
+reported the offset the wheel alone had reached. So the reader stepped back by each correction, about
+a quarter of the wheel, and the anchor's step back let the window's first unit go to be mounted again.
+WebKit (Safari, the app's web view, every browser on iOS) scrolls a trackpad's wheel on a thread of
+its own, as iOS pans a finger, and Chrome keeps the write (#180, #194; every Chrome case is green on
+it, a compositor-driven `Input.synthesizeScrollGesture` included). Where the user agent is WebKit's
+(`wheelKeepsWrites`), a wheel on what the frame scrolls starts a glide of its own (`wheelGlide`): its
+corrections are absorbed and settled at rest, and the leading edge is kept, as for a finger.
+`gliding()` is the one test for either glide. The export says which path ran (`frame.wheelGlides`):
+the page names no browser, and the app's pages name no version. A headless Chrome cannot lose the
+write, so `…_a_wheel_up_in_webkit_follows_the_wheel` (both pages, `scenarios.rs`) loads the page
+under WebKit's user agent and stands the lost write in: each frame sets the offset to the wheel's own
+last one less its step, whatever the engine wrote since. That proves the stand-in; the fix is the
+app's to confirm, with a fresh export.
 **A follower's scroll to the top with no input is healed, iOS's status-bar tap on the classic page
 included; each page has a control to the top instead** (#s967; the owner kept the heal and asked
 for the control, decision s969). The follow rule (framework §1.6, #103 as #s542 amends it) heals a

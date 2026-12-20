@@ -1248,7 +1248,7 @@ function updateRecords(update, older = false) {
   const join = held => !held ? update : older ? merged(update, held) : merged(held, update);
   if (touchHolds()) { touchRecords = join(touchRecords); noteTouchHeld(); return; }
   if (touchRecords) { update = join(touchRecords); touchRecords = null; }
-  if (!heldRecords && !(update.prepended && (viewport.readerMoving() || viewport.touchGlide))) { applyRecords(update); return; }
+  if (!heldRecords && !(update.prepended && (viewport.readerMoving() || viewport.gliding()))) { applyRecords(update); return; }
   const first = !heldRecords;
   heldRecords = merged(heldRecords, update);
   // Back through the touch's hold: a still view can come between a tap's lift and its click.
@@ -1445,7 +1445,7 @@ function fillMustWait({ from, to }) {
   if (b < viewport.lo || a >= viewport.hi) return false;
   // Any fill that would redraw a mounted unit waits while the view moves: the engine's position can
   // be a scroll batch old there, so "below the reader" is not known well enough to let one in.
-  return viewport.dragging || viewport.touchGlide || viewport.readerMoving();
+  return viewport.dragging || viewport.gliding() || viewport.readerMoving();
 }
 /** One piece in its own units; false when the session starts over instead. */
 function applyFill(fill) {

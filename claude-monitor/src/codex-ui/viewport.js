@@ -173,6 +173,7 @@ export class Viewport extends VirtualWindow {
     // forgets (`settleDebt`): kept, the next session's first glide took it as its own and measured
     // its first heading from the old session's offset (#s984, from the review of #s978).
     this.touchGlide = false;
+    this.wheelGlide = false;
     this.padDebt = 0;
     this.glideEdge = null;
   }
