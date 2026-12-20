@@ -2,9 +2,10 @@
 //! created whole with its own `Write` is handed over as a file it sent is, wherever it lives, and
 //! so is every later call naming it in the same transcript. The fold marks each such call
 //! (`ToolUse::own_file`). Nothing else counts: a file named before the session created it, a
-//! `Write` that failed or that the person declined, a file the session only edited, one a shell
-//! command wrote. That has to hold for a cold fold and for a durable resume taken at any point,
-//! the created files carried across the resume as the meta stream carries them.
+//! `Write` that failed, that the person declined, that overwrote a file or whose result does not
+//! say it created one, a file the session only edited, one a shell command wrote. That has to
+//! hold for a cold fold and for a durable resume taken at any point, the created files carried
+//! across the resume as the meta stream carries them.
 use claude_replay_agents::ClaudeAdapter;
 use claude_replay_engine::model::Block;
 use claude_replay_engine::{adapter::TranscriptAdapter, SessionAccumulator};
@@ -47,6 +48,22 @@ fn ok(id: &str, text: &str, tur: Value, s: u32) -> String {
 fn failed(id: &str, text: &str, s: u32) -> String {
     json!({"type": "user", "cwd": CWD, "timestamp": at(s), "toolUseResult": format!("Error: {text}"),
            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text, "is_error": true}]}})
+    .to_string()
+}
+
+/// One marked as an error whose result object still says `create`: no client was seen writing
+/// it, but the error mark alone must refuse it (#s1142 D1).
+fn erred_create(id: &str, path: &str, s: u32) -> String {
+    json!({"type": "user", "cwd": CWD, "timestamp": at(s),
+           "toolUseResult": {"type": "create", "filePath": path, "content": "x", "structuredPatch": []},
+           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "failed", "is_error": true}]}})
+    .to_string()
+}
+
+/// One with no result object at all.
+fn bare(id: &str, text: &str, s: u32) -> String {
+    json!({"type": "user", "cwd": CWD, "timestamp": at(s),
+           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
     .to_string()
 }
 
@@ -192,6 +209,41 @@ fn session() -> Vec<String> {
     // Writing its own file again keeps it the session's.
     l.extend(overwrite("w5", NOTES, 43));
     l.push(reply(45));
+    // #s1142 D1, D2: a Write marked as an error whose result still says `create`, one whose
+    // result names no type, and one with no result object: none of them created its file.
+    l.push(prompt("and the rest", 50));
+    l.extend([
+        call(
+            "w6",
+            "Write",
+            json!({"file_path": "/w/x/err.md", "content": "x"}),
+            51,
+        ),
+        erred_create("w6", "/w/x/err.md", 52),
+        call(
+            "w7",
+            "Write",
+            json!({"file_path": "/w/x/untyped.md", "content": "x"}),
+            53,
+        ),
+        ok(
+            "w7",
+            "File created successfully at: /w/x/untyped.md",
+            json!({"filePath": "/w/x/untyped.md", "content": "x"}),
+            54,
+        ),
+        call(
+            "w8",
+            "Write",
+            json!({"file_path": "/w/x/bare.md", "content": "x"}),
+            55,
+        ),
+        bare("w8", "File created successfully at: /w/x/bare.md", 56),
+    ]);
+    l.extend(edit("e6", "/w/x/err.md", 57));
+    l.extend(edit("e7", "/w/x/untyped.md", 59));
+    l.extend(edit("e8", "/w/x/bare.md", 61));
+    l.push(reply(63));
     l
 }
 
@@ -211,6 +263,12 @@ const EXPECTED: &[(&str, Option<&str>)] = &[
     ("NotebookEdit", None),
     ("Edit", Some(NOTES)),
     ("Write", Some(NOTES)),
+    ("Write", None),
+    ("Write", None),
+    ("Write", None),
+    ("Edit", None),
+    ("Edit", None),
+    ("Edit", None),
 ];
 
 /// Every file call in the blocks, in order, wherever a span folded it.
@@ -338,4 +396,25 @@ fn a_cached_call_from_before_the_field_is_not_the_sessions() {
     assert!(call.remove("own_file").is_some(), "{call:?}");
     let old: Block = serde_json::from_value(v).unwrap();
     assert!(matches!(old, Block::ToolUse { own_file: None, .. }));
+}
+
+/// #s1142 D3: the QoderWork family writes Claude's format, but whether its clients' `Write`
+/// results say `create` as Claude Code's do was never measured, so the same session folded as
+/// theirs hands nothing over. The calls are all there; none is marked.
+#[test]
+fn the_qoderwork_family_marks_nothing() {
+    let adapter: &'static dyn TranscriptAdapter = &claude_replay_agents::QoderWorkAdapter;
+    let mut acc = SessionAccumulator::new(adapter);
+    let mut offset = 0;
+    for line in session() {
+        acc.advance_at(offset, &line);
+        offset += line.len() as u64 + 1;
+    }
+    let mut got = Vec::new();
+    calls(&acc.fold().0, &mut got);
+    let want: Vec<(String, Option<String>)> = EXPECTED
+        .iter()
+        .map(|&(n, _)| (n.to_string(), None))
+        .collect();
+    assert_eq!(got, want);
 }

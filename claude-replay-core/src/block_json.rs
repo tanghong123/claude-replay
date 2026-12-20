@@ -1134,6 +1134,15 @@ mod tests {
             v.get("sent").is_none(),
             "only a message sent carries `sent`"
         );
+        // #s1138: a call naming a file the session created is the pages' stamp only: the stream
+        // writes it as it writes any call.
+        let mut own = b.clone();
+        if let Block::ToolUse { own_file, .. } = &mut own {
+            *own_file = Some("/w/notes.md".into());
+        }
+        let mut with_own = Map::new();
+        block_fields(&own, &mut with_own);
+        assert_eq!(Value::Object(with_own), v, "the stream carries no own_file");
         // #s600: the word for a call a hook or a permission rule stopped before it ran.
         let mut blocked = b.clone();
         if let Block::ToolUse {
