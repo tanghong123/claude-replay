@@ -181,7 +181,10 @@ fn render_flavor(fold: &FoldPolicy) -> u64 {
     // nothing was drawn, so every record of such a session is rendered again.
     // v41: #s1107 — a call that waited a second or more before it ran wears a `wait` chip
     // ("waited 1.60s") after its time, so every record holding one is rendered again.
-    const RECORD_SCHEMA: u16 = 41;
+    // v43: #s1138 — a call naming a file the session created itself offers it with a `Handed`
+    // stamp, where it carried the render policy's, so every record naming one is rendered again.
+    // (42 is #s1132's, landing first.)
+    const RECORD_SCHEMA: u16 = 43;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     RECORD_SCHEMA.hash(&mut h);
     fold.folded_kinds().hash(&mut h);
@@ -623,6 +626,16 @@ impl SessionService {
                 removed_worktree(want).map_or(Unservable::Gone, Unservable::WorktreeRemoved)
             })?;
         if !real.is_file() {
+            return Err(Unservable::NotAFile);
+        }
+        // #s1138: no ceiling stands behind a handed stamp, so a handed path must still be the
+        // file it was, never a link: one put in its place would serve whatever it reaches. A
+        // `File` stamp needs no such rule, since the ceiling asks where the link leads.
+        if handed
+            && want
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        {
             return Err(Unservable::NotAFile);
         }
         if handed {

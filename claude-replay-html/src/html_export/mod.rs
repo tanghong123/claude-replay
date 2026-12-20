@@ -1894,6 +1894,7 @@ impl Emitter<'_> {
                 saved_output,
                 background_output,
                 saved_copy,
+                own_file,
                 ..
             } => {
                 o.insert("id".into(), json!(self.block_id()));
@@ -1996,6 +1997,9 @@ impl Emitter<'_> {
                             )
                         );
                     if let Some(abs) = resolve_abs(base, target) {
+                        // #s1138 (Hong's choice on #s1137): a file the session created itself is
+                        // handed over too, its first content already in the transcript whole.
+                        let handed = handed || own_file.as_deref() == Some(abs.as_str());
                         head.extend(offered_path(&abs, handed));
                     }
                     // #275: a send that delivered SEVERAL files offers every one of them. The

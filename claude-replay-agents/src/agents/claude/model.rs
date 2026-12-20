@@ -8899,8 +8899,30 @@ pub(crate) const CLAUDE_SHAPING: Shaping = Shaping {
     keep_orphan: claude_keep_orphan,
     finish_turns: claude_finish,
     time_call: Some(time_call),
-    file_call: None,
+    file_call: Some(file_call),
 };
+
+/// #s1138 (Hong's choice on #s1137): the file a Claude call names, absolute, and whether the call
+/// creates it whole. `Write` does: its input holds the whole file, so the transcript shows all of
+/// it. `Edit`, `MultiEdit`, `NotebookEdit` and `Read` name a file without creating it. A relative
+/// path (the client asks for an absolute one) is read against the call's cwd.
+fn file_call(name: &str, input: &Value, cwd: &str) -> Option<(String, bool)> {
+    let (key, creates) = match name {
+        "Write" => ("file_path", true),
+        "Edit" | "MultiEdit" | "Read" => ("file_path", false),
+        "NotebookEdit" => ("notebook_path", false),
+        _ => return None,
+    };
+    let path = input.get(key)?.as_str().filter(|p| !p.is_empty())?;
+    let abs = if path.starts_with('/') {
+        path.to_string()
+    } else if cwd.starts_with('/') {
+        format!("{}/{path}", cwd.trim_end_matches('/'))
+    } else {
+        return None;
+    };
+    Some((abs, creates))
+}
 
 /// Claude's shaping for the Qoder CLI and the QoderWork family, which write Claude's format: their
 /// calls are not timed from their timestamps (#s993), since the owner's choice (#s994) named

@@ -89,6 +89,29 @@ And `/file` no longer refuses a file over its 8 MB viewer cap: it STREAMS it fro
 (`HttpResponse::stream`), never shown — except that a client the mask policy covers is refused one
 that reads as text (its first 64 KB decode as UTF-8), since a stream cannot be masked.
 
+**A file the session created itself is handed over too** (#s1138, Hong's choice on #s1137: "Open
+files the session created itself", after he asked on #s1133 for "a general mechanism" for what
+agents write under `~/.cache`). A call naming a file the same transcript created whole carries it
+(`ToolUse::own_file`), and its head offers it with a `Cap::Handed` stamp, so `/file` serves it
+wherever it lives. Created whole means a Claude `Write` whose result was no error: its input holds
+the whole file, so nothing opens whose first content the transcript has not shown. Every later
+call naming that path in the transcript carries it (an `Edit`, a `Read`); a call naming it before
+the `Write`, a failed or declined `Write`, a file the session only edited and one a shell command
+wrote carry nothing. The adapter says which calls name a file and which create one
+(`Shaping::file_call`; Codex's patch tool is #s1139), the fold keeps the created paths and the meta
+stream carries the committed ones (`created_files`), and `FOLD_VERSION` 149 and `RECORD_SCHEMA` 43
+made the caches again. A path named in prose opens from the best offer a head made for it
+(`openReference`), so the heads are the one place it is stamped. Measured before it on denali, in
+the de-aries session behind #s1132 (with its 80 sub-agents): 1,277 file heads named a `~/.cache`
+file outside its worktrees that the same transcript had created, against 152 that another
+transcript of the session had and 167 that none had. A rule across a session's transcripts would
+be a task of its own. Since no ceiling stands behind a handed stamp, `/file` serves a handed path
+only while it is not a link (#s1138): a link put where a created or sent file was would otherwise
+serve whatever it reaches. A `File` stamp needs no such rule, since the ceiling asks where the
+link leads. The cases are `claude-replay-agents/tests/own_files.rs` (cold, resumed at every point,
+the full parse, a cache from before the field), `a_file_the_session_created_is_stamped_as_handed`,
+and the link in `a_mentioned_file_is_served_under_the_allowlist_ceiling`.
+
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file
 a prompt names after an `@` and for each file it reads back into context after a compaction,
