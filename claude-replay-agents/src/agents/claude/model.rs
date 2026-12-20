@@ -2371,7 +2371,8 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // counts otherwise reports. The card already draws that text, so the key restates its
             // layout. Unread. Known only in that shape (`tool_result_parts_as_measured`).
             // REVISIT: (1) a kind word other than the nine (these eight and `past_end`, #s1122
-            // below); (2) another key in a part, or lengths that do not add up to the text;
+            // below), or `other` anywhere but where #s1124 below measured it; (2) another key in
+            // a part, or lengths that do not add up to the text;
             // (3) the key on another tool's result (Bash, Read),
             // on a record of several results, or beside result text in blocks; (4) whether a card
             // should set the client's own wording apart from what the search found, which these
@@ -2399,6 +2400,22 @@ const RECORD_KEYS_BY_TYPE: &[(&str, &[&str])] = &[
             // `appliedLimit` and `appliedOffset`. The Grep card drew that text exactly. So it is
             // the client's own sentence for an offset past the end and carries nothing to draw:
             // known as the other eight are (`TOOL_RESULT_PART_KINDS`). Seen once, in content mode.
+            // #s1124 (client 2.1.352): `other` first on a Grep that stopped at its time limit.
+            // Measured on hong-devserver, 2026-12-19, by kinds, lengths and true/false only: of the
+            // 71 records in one session that carry the key, the only one opening with `other` and
+            // the only one whose `timedOut` is `true`, a count-mode Grep, its one result text a
+            // string of 2963 UTF-16 units (all in the Basic Multilingual Plane), and 12 parts
+            // adding up to it: other (168), counts (2750), then the wording, total_matches and
+            // total_files tail every measured count carries. The
+            // text opens with the 2.1.352 client's constant notice that the search stopped before
+            // it finished and its results are incomplete (166 units, the same in 2.1.350 to
+            // 2.1.353), then a blank line: 168, so `other` is exactly that notice and `counts`
+            // begins at the first count line, every line of its span a count. The card draws that
+            // text, notice first (#s367 ruled nothing more is drawn for it), so the part only marks
+            // where the notice is: IGNORE. `other` is the client's catch-all word, so it is known
+            // only as the first part of a Grep (content, count or files_with_matches) whose
+            // `timedOut` is `true`, and such a Grep must open with it; `other` elsewhere, on a Grep
+            // without `timedOut: true`, or on a Glob still reports.
             TOOL_RESULT_PARTS,
             // #s1125 (client 2.1.352): a list on the user record carrying a call's result, just
             // after `toolUseResult`, holding text the client sends the model beside that result.
@@ -3282,6 +3299,11 @@ const TOOL_RESULT_PARTS: &str = "toolResultParts";
 /// whose `appliedOffset` was past its last hit (no hits, empty `content`), it opened the text, a
 /// sentence of the client's own with no digits, before the pagination wording; the card drew
 /// that text exactly, so it carries nothing to draw.
+///
+/// `other` is not listed: it is the client's catch-all word, so it is known only where measured.
+/// On a Grep result it is the first part of a search that stopped at its time limit (#s1124,
+/// `tool_result_parts_as_measured`), and on a framed Agent result one place in
+/// `AGENT_RESULT_PARTS`.
 const TOOL_RESULT_PART_KINDS: &[&str] = &[
     "wording",
     "hits",
@@ -3309,7 +3331,8 @@ const AGENT_RESULT_PARTS: &[&str] = &["note", "wording", "report", "other", "wor
 /// adding up to the UTF-16 length of the record's one tool result's text, and either
 /// - (#s1115) each kind a word `TOOL_RESULT_PART_KINDS` lists, on a Grep result (its `mode`
 ///   content, count or files_with_matches) or a Glob result (a list of `filenames` and no `mode`)
-///   whose text is a string; or
+///   whose text is a string, except that (#s1124) a Grep whose `timedOut` is `true` opens with
+///   one part `other` before one or more of them, and must; or
 /// - (#s1121) the kinds `AGENT_RESULT_PARTS` in that order, on an Agent result the card unframes
 ///   (a string `agentId`, `harnessSectionHash`, and the frame at a line start of the text, as
 ///   `unframe_agent_report` reads it) whose text is one text block. Without the frame the card
@@ -3369,16 +3392,29 @@ fn tool_result_parts_as_measured(x: &Value, record: &Value) -> bool {
             && text.is_some_and(|text| adds_up(text) && handback_frame_at(text).is_some());
     }
     let mode = tur.and_then(|t| t.get("mode"));
+    let grep = mode
+        .and_then(Value::as_str)
+        .is_some_and(|m| ["content", "count", "files_with_matches"].contains(&m));
     let grep_or_glob = match mode {
-        Some(mode) => mode
-            .as_str()
-            .is_some_and(|m| ["content", "count", "files_with_matches"].contains(&m)),
+        Some(_) => grep,
         None => tur
             .and_then(|t| t.get("filenames"))
             .is_some_and(Value::is_array),
     };
+    // #s1124: a Grep that stopped at its time limit opens its text with the client's notice,
+    // whose part is `other`; the rest are the words a finished search carries, at least one, as
+    // measured (a text of the notice alone never was).
+    let timed_out = tur.and_then(|t| t.get("timedOut")).and_then(Value::as_bool) == Some(true);
+    let rest = if grep && timed_out {
+        match kinds.split_first() {
+            Some((&"other", rest)) if !rest.is_empty() => rest,
+            _ => return false,
+        }
+    } else {
+        &kinds[..]
+    };
     grep_or_glob
-        && kinds
+        && rest
             .iter()
             .all(|kind| TOOL_RESULT_PART_KINDS.contains(kind))
         && result.as_str().is_some_and(adds_up)
@@ -4622,7 +4658,12 @@ const TOOL_RESULT_KNOWN_IGNORED: &[&str] = &[
 /// results, both count mode with a head_limit of 1, in one session written 2026-11-05, `true` in
 /// both and the only tool results in the store that carried it. Nothing more is drawn for it: the
 /// result text the card shows already opens with the client's notice that the search stopped
-/// before it finished and its results are incomplete, then states the counts. REVISIT if (1) a
+/// before it finished and its results are incomplete, then states the counts. A third, on
+/// Claude Code 2.1.352 (#s1124, hong-devserver, 2026-12-19, count mode), opened its text the same
+/// way, and from that client on the record's `toolResultParts` marks the notice as its first part,
+/// `other`. A timed-out Grep whose parts do not open with `other`, as one without the notice
+/// would not (derived, never met), reports under that key, so on clients that write the parts the
+/// sweep finds case (1) below. REVISIT if (1) a
 /// Grep with `timedOut: true` comes whose text does not say the search stopped, where the card
 /// would show partial counts as whole (a RENDER question for the owner); (2) the key turns up on a
 /// Glob or any other tool's result (`GLOB_SHAPE` would need its own look); (3) it arrives `false`,
@@ -22590,6 +22631,153 @@ mod tests {
             (
                 "text in blocks",
                 record(grep("content"), blocks, parts(&[("hits", 15)])),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                ["toolResultParts"],
+                "{what} reports under the key's row: {r}"
+            );
+        }
+    }
+
+    /// #s1124 (Claude Code 2.1.352): a Grep that stopped at its time limit (`timedOut: true`)
+    /// opens its text with the client's notice, and its parts with one `other` for that notice,
+    /// then the words a finished search carries. `other` is known there and only there: without
+    /// `timedOut: true`, after the first part, or on a Glob it reports, and so does a timed-out
+    /// Grep whose parts do not open with it or are it alone.
+    #[test]
+    fn client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep() {
+        // The text the parts tile, piece by piece; the notice is a stand-in, not the client's.
+        let count_pieces: &[(&str, &str)] = &[
+            ("other", "stopped early.\n\n"),
+            ("counts", "a.rs:3\nb.rs:1"),
+            ("wording", "\n\nFound "),
+            ("total_matches", "4"),
+            ("wording", " total occurrences across "),
+            ("total_files", "2"),
+            ("wording", " files."),
+        ];
+        let content_pieces: &[(&str, &str)] =
+            &[("other", "stopped early.\n\n"), ("hits", "a.rs:1:tern")];
+        let parts = |pieces: &[(&str, &str)]| {
+            Value::Array(
+                pieces
+                    .iter()
+                    .map(|(kind, text)| {
+                        serde_json::json!({"kind": kind, "length": text.encode_utf16().count()})
+                    })
+                    .collect(),
+            )
+        };
+        let text = |pieces: &[(&str, &str)]| pieces.iter().map(|(_, t)| *t).collect::<String>();
+        let record = |tur: Value, text: String, parts: Value| {
+            serde_json::json!({"type": "user", "version": "2.1.352", "toolUseResult": tur,
+                "toolResultParts": parts, "sourceToolAssistantUUID": "a",
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "g1", "content": text}]}})
+        };
+        let grep = |mode: &str, timed_out: Option<Value>| {
+            let mut tur = serde_json::json!({"mode": mode, "numFiles": 2, "filenames": [],
+                "content": "a.rs:3\nb.rs:1", "numMatches": 4});
+            if let Some(timed_out) = timed_out {
+                tur["timedOut"] = timed_out;
+            }
+            tur
+        };
+        let stopped = || Some(Value::Bool(true));
+        for (what, r) in [
+            (
+                "a timed-out count opening with other",
+                record(
+                    grep("count", stopped()),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "a timed-out content search opening with other",
+                record(
+                    grep("content", stopped()),
+                    text(content_pieces),
+                    parts(content_pieces),
+                ),
+            ),
+        ] {
+            assert_eq!(
+                unknown_record_keys(&r, "user", &[]),
+                Vec::<&str>::new(),
+                "{what} is known: {r}"
+            );
+        }
+
+        let mut other_second = count_pieces.to_vec();
+        other_second.swap(0, 1);
+        let mut other_twice = count_pieces.to_vec();
+        other_twice[2].0 = "other";
+        let unflagged = &count_pieces[1..];
+        let glob = serde_json::json!({"filenames": ["/w/a.rs"], "durationMs": 3, "numFiles": 1,
+            "truncated": false, "timedOut": true});
+        for (what, r) in [
+            (
+                "other on a Grep without timedOut",
+                record(grep("count", None), text(count_pieces), parts(count_pieces)),
+            ),
+            (
+                "other on a Grep whose timedOut is false",
+                record(
+                    grep("count", Some(Value::Bool(false))),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "other on a Grep whose timedOut is a string",
+                record(
+                    grep("count", Some(Value::from("true"))),
+                    text(count_pieces),
+                    parts(count_pieces),
+                ),
+            ),
+            (
+                "other after the first part",
+                record(
+                    grep("count", stopped()),
+                    text(&other_second),
+                    parts(&other_second),
+                ),
+            ),
+            (
+                "other first and again later",
+                record(
+                    grep("count", stopped()),
+                    text(&other_twice),
+                    parts(&other_twice),
+                ),
+            ),
+            (
+                "other on a Glob",
+                record(glob, text(content_pieces), parts(content_pieces)),
+            ),
+            (
+                "a timed-out Grep whose parts do not open with other",
+                record(grep("count", stopped()), text(unflagged), parts(unflagged)),
+            ),
+            (
+                "a timed-out Grep whose one part is other",
+                record(
+                    grep("count", stopped()),
+                    text(&count_pieces[..1]),
+                    parts(&count_pieces[..1]),
+                ),
+            ),
+            (
+                "a timed-out Grep whose lengths do not add up",
+                record(
+                    grep("count", stopped()),
+                    text(count_pieces) + "!",
+                    parts(count_pieces),
+                ),
             ),
         ] {
             assert_eq!(

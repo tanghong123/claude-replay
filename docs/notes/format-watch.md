@@ -83,17 +83,25 @@ it, and a command's own output could end with those words. Five unread keys of C
   the parts tile that text: the client's own wording apart from the hits, counts and files it
   reports. The ninth, `past_end` (#s1122, Claude Code 2.1.353), opened denali's one Grep result
   whose offset was past its last hit: the client's own sentence, before the pagination wording,
-  in a text the card drew exactly. Another word, key, length, tool or record reports. Whether a
-  card sets the client's wording apart is the owner's question. On a framed Agent result
-  (#s1121: the result's `agentId` and `harnessSectionHash`, and the frame at a line start of its
-  text, as the card unframes it) it is known only as the five parts `note`, `wording`, `report`,
-  `other`, `wording` in that order, adding up to the one text block of the result.
-  On the 9 web-fetch results measured on denali, by spans and lengths only, they tile the text
-  the model was sent: the tools-used line and the saved-files tail above the frame, the frame,
-  the indented report, a line break and the client's `agentId:` trailer. The report part, its
-  indent taken off, was the copy's report block exactly, and each card drew exactly that report,
-  the rule and the saved-files tail it keeps (#s456, #s801). So the card and the parts agree on
-  where the report is, and the key carries nothing to draw. Another order, word, count of
+  in a text the card drew exactly. A Grep that stopped at its time limit (`timedOut: true`)
+  opens with one more word, `other` (#s1124, Claude Code 2.1.352): on hong-devserver's one such
+  record, a count, it is the client's notice that the search stopped and its results are
+  incomplete, with the blank line after it (168 UTF-16 units, the notice's 166 in the client's
+  bundle plus two line breaks), then the counts. The card draws that notice with the text (#s367),
+  so the part only marks where it is. `other` is the client's catch-all word, so it is known only
+  there: the first part of a timed-out Grep, which must open with it and go on with at least one
+  more. `other` elsewhere, on a Grep without `timedOut: true` or on a Glob, reports. Another
+  word, key, length, tool or record reports. Whether a card sets the client's wording apart is
+  the owner's question. On a framed Agent result (#s1121: the result's `agentId` and
+  `harnessSectionHash`, and the frame at a line start of its text, as the card unframes it) it
+  is known only as the five parts `note`, `wording`, `report`, `other`, `wording` in that order,
+  adding up to the one text block of the result. On the 9 web-fetch results measured on denali,
+  by spans and lengths only, they tile the text the model was sent: the tools-used line and the
+  saved-files tail above the frame, the frame, the indented report, a line break and the
+  client's `agentId:` trailer. The report part, its indent taken off, was the copy's report block
+  exactly, and each card drew exactly that report, the rule and the saved-files tail it keeps
+  (#s456, #s801). So the card and the parts agree on where the report is, and the key carries
+  nothing to draw. Another order, word, count of
   blocks or result reports, and so does a result with no frame, whose whole text the card would
   draw;
 - the record key `apiRefusalCyberVerification` on a `model_refusal_fallback` notice (#s1120), only
@@ -114,6 +122,7 @@ read is the owner's question, once one is met.
 The cases: `client_2_1_352_write_kind_and_exit_meaning_are_known_only_for_their_measured_words`,
 `client_2_1_352_files_differ_and_hook_feedback_are_known_only_in_their_measured_shapes`,
 `client_2_1_352_tool_result_parts_are_known_only_in_their_measured_shape`,
+`client_2_1_352_tool_result_parts_other_opens_a_timed_out_grep`,
 `client_2_1_353_tool_result_parts_past_end_is_known_on_a_grep_result`,
 `client_2_1_352_tool_result_parts_on_an_agent_result_are_known_only_in_their_measured_shape`,
 `client_2_1_352_cyber_verification_is_known_only_as_inactive_on_a_cyber_fallback` and
