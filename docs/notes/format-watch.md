@@ -128,13 +128,15 @@ only when its content is the marker #s452 measured or the client's time-gap note
 can mean new content under a type already known. The note has two wordings: #s991's
 "N minutes passed between your tool call and these results. The current time is N minutes later
 than when you made the call." (2.1.340 on), and 2.1.353's "These results are from just now. Any
-time that you saw as current before you made the call is now N minutes in the past." Each takes
-"N minute(s)" or, past an hour, "N hour(s) and N minute(s)" (#s1127). Measured by shape on all
-four boxes, 2026-12-19: every content under the type was the marker or one of those, and 2.1.353
-writes both wordings. Hours alone, another unit or another wording still reports. #s993 shows
-each call's time from its timestamps, so the note draws nothing: census only, FOLD_VERSION
-unmoved. The cases: `a_critical_system_reminder_attachment_is_known` and
-`the_time_gap_sentence_is_matched_whole`.
+time that you saw as current before you made the call is now N minutes in the past." Both take
+"N minute(s)". Past an hour #s991's takes "N hour(s) and N minute(s)" (one 2.1.345 record,
+#s1127). That 2.1.353's wording does the same is inferred, never seen: none of its records ran
+past an hour, so the matcher takes that form in both wordings by assumption. Measured by shape on
+all four boxes, 2026-12-19: every content under the type was the marker or one of those, and
+2.1.353 writes both wordings. Hours alone, another unit, a unit without its number or another
+wording still reports. #s993 shows each call's time from its timestamps, so the note draws
+nothing: census only, FOLD_VERSION unmoved. The cases:
+`a_critical_system_reminder_attachment_is_known` and `the_time_gap_sentence_is_matched_whole`.
 
 **An agent report's wording is watched too** (#s917, Hong's choice on #s919, `text.envelope`
 named `agent_report_summary`). Claude Code gives the status `completed` to a report saying the

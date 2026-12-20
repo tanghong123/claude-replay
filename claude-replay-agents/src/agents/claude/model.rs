@@ -1720,7 +1720,7 @@ const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 ///
 /// #s1127: two more forms of the same note, measured by shape on all four boxes, 2026-12-19
 /// (every `critical_system_reminder` there is the marker or one of these three):
-/// - Past an hour the duration is "N hours and N minutes" (one 2.1.345 sub-agent record on
+/// - Past an hour #s991's sentence names "N hours and N minutes" (one 2.1.345 sub-agent record on
 ///   hong-devserver, numbers 3 and 5 after a 185-minute call). Hours alone were never seen and
 ///   still report.
 /// - Clients 2.1.353 also write the note in other words (`TIME_GAP_PAST_OPENING`, then the
@@ -1729,7 +1729,11 @@ const CRITICAL_REMINDER_MARKER: &str = "<artifact-content-authored-by-others/>";
 ///   and the ending are in the 2.1.353 client's string table beside #s991's sentence, which
 ///   2.1.353 still writes too (on denali and diablo).
 ///
-/// Both read the same durations; #s993 already shows each call's time, so neither draws anything.
+/// The hours form was seen only in #s991's sentence. The 2.1.353 wording is taken with it too, by
+/// inference and unseen: none of its 4 records ran past an hour, and a client that writes both
+/// wordings is assumed to name one duration the same way in each. A 2.1.353 note past an hour in
+/// any other form still reports. #s993 already shows each call's time, so neither wording draws
+/// anything.
 fn is_time_gap_reminder(content: &str) -> bool {
     if let Some(rest) = content.strip_prefix(TIME_GAP_PAST_OPENING) {
         return time_gap_duration(rest) == Some(" in the past.");
@@ -1747,8 +1751,8 @@ const TIME_GAP_PAST_OPENING: &str = "These results are from just now. Any time t
     current before you made the call is now ";
 
 /// The duration a time-gap note names (`is_time_gap_reminder`): "N minute(s)" (#s991), or
-/// "N hour(s) and N minute(s)" (#s1127), N one or more ASCII digits and either form of each unit
-/// taken with any number. Returns what follows it.
+/// "N hour(s) and N minute(s)" (#s1127: seen in #s991's wording, inferred in 2.1.353's), N one or
+/// more ASCII digits and either form of each unit taken with any number. Returns what follows it.
 fn time_gap_duration(s: &str) -> Option<&str> {
     fn count<'a>(s: &'a str, unit: &str) -> Option<&'a str> {
         let digits = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -16502,7 +16506,7 @@ mod tests {
                 "1 minute passed between your tool call and these results. The current time is 1 minute later than when you made the call.",
             ),
             // #s1127: the sentence past an hour, as a 2.1.345 sub-agent wrote it after a 185-minute
-            // call, and the wording 2.1.353 writes in its place.
+            // call, and the other wording 2.1.353 writes beside it.
             (
                 "s-s1127-hours",
                 "3 hours and 5 minutes passed between your tool call and these results. The current time is 3 hours and 5 minutes later than when you made the call.",
@@ -16573,9 +16577,15 @@ mod tests {
         let past = "These results are from just now. Any time that you saw as current before you made the call is now ";
         assert!(ok(&format!("{past}9 minutes in the past.")));
         assert!(ok(&format!("{past}1 minute in the past.")));
+        // The hours form in 2.1.353's wording is inferred, never seen: taken as #s991's sentence
+        // takes it (`is_time_gap_reminder`).
         assert!(ok(&format!("{past}2 hours and 14 minutes in the past.")));
         for not in [
             format!("{past}in the past."),
+            // A unit needs a number, and takes one plural "s" at most.
+            format!("{past} minutes in the past."),
+            format!("{past}5 minutess in the past."),
+            format!("{past}2 hours and  minutes in the past."),
             format!("{past}9 minutes in the past. And more."),
             format!("{past}9 minutes"),
             format!("{past}9 seconds in the past."),
@@ -16593,6 +16603,10 @@ mod tests {
         for not in [
             "",
             "minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            " minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 minutes passed between your tool call and these results. The current time is  minutes later than when you made the call.",
+            "5 minutess passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
+            "5 minutes passed between your tool call and these results. The current time is 5 minutess later than when you made the call.",
             "5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call. And more.",
             "5 minutes passed between your tool call and these results.",
             "-5 minutes passed between your tool call and these results. The current time is 5 minutes later than when you made the call.",
