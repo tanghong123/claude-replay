@@ -2998,6 +2998,18 @@ esac
             (now.code, now.body.as_slice()),
             ("200 OK", b"# Two\n".as_slice())
         );
+        // A sent file's stamp (#374) and a created one's (#s1138) read it as a file stamp does.
+        let root = f.repo.display().to_string();
+        let abs = format!("{root}/docs/doc.md");
+        for (cap, given) in [(Cap::Handed, "sent"), (Cap::Created, "created")] {
+            let s = sig::sign(cap, &abs).unwrap();
+            let q = format!("root={}&path={}&cap={s}", enc(&root), enc("docs/doc.md"));
+            assert_eq!(
+                call(&f, &held, "text", &req("GET", &q, b"", true)).code,
+                "200 OK",
+                "a {given} file's stamp"
+            );
+        }
         let then = format!("{q}&rev={}", f.first);
         let old = call(&f, &held, "text", &req("GET", &then, b"", true));
         assert_eq!(
