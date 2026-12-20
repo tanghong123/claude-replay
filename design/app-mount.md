@@ -272,7 +272,9 @@ by the kit from a second entry (his yes on #s9, above); `machines` and the merge
 no option. Each is withheld, as above, so no host is offered more than today. So are three options
 that carry what the web app already has, adding nothing a host is not offered: `backend`, the
 monitor page's own server; `version`, the brand the page's body carries today; and `show`, passed on
-to the controls the view and the list already let any host turn off.
+to the controls the view and the list already let any host turn off. The mount passes its `version`
+on to the view, as an option of the view's that is withheld too (#s1135), so a saved viewport history
+names the page's own release beside its server's, which the app's handles do not carry.
 
 **Decided by Hong:**
 - **Writes** (agent-monitor-app #s14): with the mount, as above.

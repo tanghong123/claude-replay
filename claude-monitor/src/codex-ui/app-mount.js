@@ -76,7 +76,8 @@ let appMounted = false;
  *    itself, `{ mdrev, mdrevVersion, mermaid }`, passed to the view as it is (the view's doc comment
  *    says each); `machines` requires it, since no one machine's bundle may serve every machine. The
  *    mount names the runtime in the page's head where the page names none.
- *  - `version`: the release the brand names (`v<version>`), "dev" without one.
+ *  - `version`: the release the brand names (`v<version>`), "dev" without one. The view is given it
+ *    too, and a saved viewport history names it as the page's own (#s1135).
  *
  *  The native app's own (stage 4, #s596, design/app-mount.md, "Kept for the native app"), each
  *  optional:
@@ -1084,6 +1085,8 @@ viewHandle = mountSessionView(viewRoot.element(), {
   frame: options.frame ?? undefined,
   // #s772: Copy link copies the machine's own page for the record, where the app gave its address.
   linkFor: linkOn(viewMachine),
+  // #s1135: the page's own release, which a saved viewport history names beside the machine's.
+  version: options.version ?? undefined,
   grid: app,
   keyboard: "page",
   write: { on: writeOn, confirm: confirmWrite },

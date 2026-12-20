@@ -121,11 +121,17 @@ One control on both pages — the classic topbar beside the theme button, the sh
 `window.__viewportHistory.export()`. The file:
 
 ```
-{ format: "viewport-history/1", page: "classic" | "app", version, exported: <ISO>, elapsed: <ms>,
-  frame: { clientHeight, overscan, slacks, userIntentMs, floors, historyMs },
+{ format: "viewport-history/1", page: "classic" | "app", version, pageVersion (app only),
+  exported: <ISO>, elapsed: <ms>,
+  frame: { clientHeight, overscan, slacks, userIntentMs, floors, historyMs, wheelGlides },
   session: { count, items: [[kind, height | null, turn | null, from, to], …], records: [kind, …] | null },
   actions: [...], states: [...], deltas: [...], violations: [...] }
 ```
+
+`version` is the server's release, or null where it names none (the native app's server handles do
+not). The app shell also names `pageVersion`, the release its own code is (#s1135): the kit's in the
+native app, the page's on the monitor's, where the two are one. The classic page's `version` is its
+own, and it names no other.
 
 `items` is one row per ENGINE index — the item's kind in the page's vocabulary, its measured height
 or null, its turn, and the record range it covers; `records` lists the record-level kinds when some
