@@ -93,22 +93,27 @@ that reads as text (its first 64 KB decode as UTF-8), since a stream cannot be m
 files the session created itself", after he asked on #s1133 for "a general mechanism" for what
 agents write under `~/.cache`). A call naming a file the same transcript created whole carries it
 (`ToolUse::own_file`), and its head offers it with a `Cap::Handed` stamp, so `/file` serves it
-wherever it lives. Created whole means a Claude `Write` whose result was no error: its input holds
-the whole file, so nothing opens whose first content the transcript has not shown. Every later
-call naming that path in the transcript carries it (an `Edit`, a `Read`); a call naming it before
-the `Write`, a failed or declined `Write`, a file the session only edited and one a shell command
-wrote carry nothing. The adapter says which calls name a file and which create one
-(`Shaping::file_call`; Codex's patch tool is #s1139), the fold keeps the created paths and the meta
-stream carries the committed ones (`created_files`), and `FOLD_VERSION` 149 and `RECORD_SCHEMA` 43
-made the caches again. A path named in prose opens from the best offer a head made for it
+wherever it lives. Created whole means a Claude `Write` whose result was no error and says
+`create` (`toolUseResult.type`): its input holds the whole file, so nothing opens whose first
+content the transcript has not shown. A `Write` whose result says `update` overwrote a file already
+there, "a file someone else made" in the option he chose, and counts for nothing, though its whole
+new content is in the transcript too. Every later call naming a created path in the transcript
+carries it (an `Edit`, a `Read`, another `Write`); a call naming it before the `Write`, a failed or
+declined `Write`, a file the session only edited and one a shell command wrote carry nothing. The
+adapter says which calls name a file, which may create one and what their result says when they
+did (`Shaping::file_call`; Codex's patch tool is #s1139). The Qoder family, which writes Claude's
+format, is left out (`QODER_SHAPING`): its stores were not measured. The fold keeps the created
+paths and the meta stream carries the committed ones (`created_files`), and `FOLD_VERSION` 149 and
+`RECORD_SCHEMA` 43 made the caches again. A path named in prose opens from the best offer a head made for it
 (`openReference`), so the heads are the one place it is stamped. Measured before it on denali, in
 the de-aries session behind #s1132 (with its 80 sub-agents): 1,277 file heads named a `~/.cache`
-file outside its worktrees that the same transcript had created, against 152 that another
-transcript of the session had and 167 that none had. A rule across a session's transcripts would
-be a task of its own. Since no ceiling stands behind a handed stamp, `/file` serves a handed path
-only while it is not a link (#s1138): a link put where a created or sent file was would otherwise
-serve whatever it reaches. A `File` stamp needs no such rule, since the ceiling asks where the
-link leads. The cases are `claude-replay-agents/tests/own_files.rs` (cold, resumed at every point,
+file outside its worktrees that the same transcript had written with a `Write` that went through
+(`create` and `update` alike, so an upper bound), against 152 that another transcript of the
+session had and 167 that none had. A rule across a session's transcripts would be a task of its
+own. Since no ceiling stands behind a handed stamp, a handed path that is now a link loses it
+(#s1138) and `/file` serves it as a mention, under the ceiling, which asks where the link leads: a
+link put where a created or sent file was would otherwise serve whatever it reaches. A handed link
+into a listed folder still opens. The cases are `claude-replay-agents/tests/own_files.rs` (cold, resumed at every point,
 the full parse, a cache from before the field), `a_file_the_session_created_is_stamped_as_handed`,
 and the link in `a_mentioned_file_is_served_under_the_allowlist_ceiling`.
 

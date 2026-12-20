@@ -628,16 +628,14 @@ impl SessionService {
         if !real.is_file() {
             return Err(Unservable::NotAFile);
         }
-        // #s1138: no ceiling stands behind a handed stamp, so a handed path must still be the
-        // file it was, never a link: one put in its place would serve whatever it reaches. A
-        // `File` stamp needs no such rule, since the ceiling asks where the link leads.
-        if handed
-            && want
+        // #s1138: no ceiling stands behind a handed stamp, so a handed path that is now a link
+        // loses it and is served as a mention is, under the ceiling, which asks where the link
+        // leads: one put where a created or sent file was would otherwise serve whatever it
+        // reaches. A handed link into a listed folder still serves.
+        let handed = handed
+            && !want
                 .symlink_metadata()
-                .is_ok_and(|m| m.file_type().is_symlink())
-        {
-            return Err(Unservable::NotAFile);
-        }
+                .is_ok_and(|m| m.file_type().is_symlink());
         if handed {
             return match policy {
                 Policy::Never => Err(Unservable::Refused(Refusal::Never)),
@@ -9912,14 +9910,27 @@ mod tests {
             Ok(beyond.join("secret").canonicalize().unwrap()),
             "the allowlist does not withhold a handed one (#374)"
         );
-        // #s1138: a handed path that is now a LINK serves nothing. No ceiling stands behind a
-        // handed stamp, so a file the session created and something later replaced with a link
-        // would otherwise serve whatever the link reaches (a key beside it, here).
+        // #s1138: a handed path that is now a LINK loses its stamp's privilege and is served as a
+        // mention is. No ceiling stands behind a handed stamp, so a file the session created and
+        // something later replaced with a link would otherwise serve whatever the link reaches
+        // (a key beside it, here). A handed link into a listed folder still serves, so a sent
+        // `AGENTS.md` linked to a `CLAUDE.md` beside it keeps opening.
         std::os::unix::fs::symlink(beyond.join("secret"), beyond.join("swapped.md")).unwrap();
         assert_eq!(
             decide(&beyond.join("swapped.md"), Cap::Handed, &allow),
-            Err(Unservable::NotAFile),
-            "a handed path that is a link"
+            Err(Unservable::Refused(Refusal::Allowlist)),
+            "a handed link out of every listed folder"
+        );
+        std::os::unix::fs::symlink(&tests_rs, beyond.join("linked.rs")).unwrap();
+        assert_eq!(
+            decide(&beyond.join("linked.rs"), Cap::Handed, &allow),
+            Ok(tests_rs.canonicalize().unwrap()),
+            "a handed link into a listed folder"
+        );
+        assert_eq!(
+            decide(&beyond.join("linked.rs"), Cap::Handed, &Policy::Never),
+            Err(Unservable::Refused(Refusal::Never)),
+            "and never still withholds it"
         );
         // Gone and not-a-file are their own answers, whatever the ceiling.
         assert_eq!(

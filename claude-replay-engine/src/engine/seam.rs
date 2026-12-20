@@ -53,7 +53,7 @@ pub use crate::engine::elide::{
 pub use crate::engine::message::{InboxPeer, Message, NoteKind, QueueOpKind};
 pub use crate::engine::path::relativize;
 pub use crate::engine::reader::{bounded_lines, ElisionCounts, LineSource, TornTail};
-pub use crate::engine::replay::Shaping;
+pub use crate::engine::replay::{CreatedBy, FileCall, Shaping};
 // The frozen whole-file reference vocabulary the adapter crates' equivalence gates
 // drive. `#[doc(hidden)]` rather than cfg(test): a cfg(test) item is invisible to a
 // DOWNSTREAM crate's tests, and these must cross the engine/agents boundary (#87).

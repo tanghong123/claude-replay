@@ -67,6 +67,24 @@ fn write(id: &str, path: &str, s: u32) -> [String; 2] {
     ]
 }
 
+/// A `Write` over a file that was already there: Claude Code's result says `update`.
+fn overwrite(id: &str, path: &str, s: u32) -> [String; 2] {
+    [
+        call(
+            id,
+            "Write",
+            json!({"file_path": path, "content": "# W\n"}),
+            s,
+        ),
+        ok(
+            id,
+            &format!("The file {path} has been updated successfully."),
+            json!({"type": "update", "filePath": path, "content": "# W\n", "structuredPatch": [], "originalFile": "# old\n"}),
+            s + 1,
+        ),
+    ]
+}
+
 fn edit(id: &str, path: &str, s: u32) -> [String; 2] {
     [
         call(
@@ -134,7 +152,11 @@ fn session() -> Vec<String> {
         ),
     ]);
     l.extend(read("r1", "/w/x/sh.md", 18));
-    l.push(reply(20));
+    // A Write over a file someone else made (Hong's option, "a file someone else made does not
+    // count"): its whole new content is in the transcript, its first content never was.
+    l.extend(overwrite("w4", "/w/x/old.md", 20));
+    l.extend(edit("e5", "/w/x/old.md", 22));
+    l.push(reply(24));
     // The next turn: the file stays the session's once its turn is committed.
     l.push(prompt("again", 30));
     l.extend(read("r2", NOTES, 31));
@@ -167,7 +189,9 @@ fn session() -> Vec<String> {
     l.push(reply(38));
     l.push(prompt("once more", 40));
     l.extend(edit("e4", NOTES, 41));
-    l.push(reply(43));
+    // Writing its own file again keeps it the session's.
+    l.extend(overwrite("w5", NOTES, 43));
+    l.push(reply(45));
     l
 }
 
@@ -180,10 +204,13 @@ const EXPECTED: &[(&str, Option<&str>)] = &[
     ("Edit", None),
     ("Edit", None),
     ("Read", None),
+    ("Write", None),
+    ("Edit", None),
     ("Read", Some(NOTES)),
     ("MultiEdit", Some(NOTES)),
     ("NotebookEdit", None),
     ("Edit", Some(NOTES)),
+    ("Write", Some(NOTES)),
 ];
 
 /// Every file call in the blocks, in order, wherever a span folded it.

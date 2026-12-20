@@ -73,17 +73,22 @@ pub struct Shaping {
     /// two lines' times, and the hook records it. `None` for a format whose calls carry a time of
     /// their own (Codex) or whose timestamps were not chosen to be read so (#s994 chose Claude's).
     pub time_call: Option<fn(&mut Block, ToolDuration)>,
-    /// The file a call names, absolute, and whether the call CREATES it whole (#s1138), read
-    /// from its raw fields (`name`, `input`, `cwd`): Claude's `Write` creates; its `Edit`,
-    /// `MultiEdit`, `NotebookEdit` and `Read` name a file without creating it. The fold keeps the
-    /// files the session created and marks every call naming one
+    /// The file a call names, absolute, and whether the call may CREATE it whole (#s1138), read
+    /// from its raw fields (`name`, `input`, `cwd`): Claude's `Write` may, and did when its result
+    /// says `create` (an `update` overwrote a file already there, which the session did not
+    /// create); its `Edit`, `MultiEdit`, `NotebookEdit` and `Read` name a file without creating
+    /// it. The fold keeps the files the session created and marks every call naming one
     /// ([`Block::ToolUse`]`::own_file`). `None` for a format whose calls are not read so yet.
     pub file_call: Option<FileCall>,
 }
 
 /// [`Shaping::file_call`]'s hook: from a call's `name`, `input` and `cwd`, the file it names
-/// (absolute) and whether it creates that file whole.
-pub type FileCall = fn(&str, &Value, &str) -> Option<(String, bool)>;
+/// (absolute) and, for a call that may create it whole, the test its result (the source's
+/// result record, as `join_result` gets it) passes when it did.
+pub type FileCall = fn(&str, &Value, &str) -> Option<(String, Option<CreatedBy>)>;
+
+/// The test a creating call's result passes when the call created its file (#s1138).
+pub type CreatedBy = fn(&Value) -> bool;
 
 /// A call's time from its record's timestamp to its result record's (#s993), in whole
 /// milliseconds (two epoch times near 1.8e9 differ in their last float bits). `None` when either
@@ -238,9 +243,10 @@ pub struct Replayer<'a> {
     /// call naming one carries it (`ToolUse::own_file`). Persisted through the meta stream
     /// (`MetaRecord::created_files`) so a resumed fold knows the committed ones.
     created: std::collections::BTreeSet<String>,
-    /// The creating calls whose results have not joined yet, by tool id -> the path they create.
-    /// Never persisted: a resume starts at a turn's head, and a call's result joins in its turn.
-    creating: HashMap<String, String>,
+    /// The creating calls whose results have not joined yet, by tool id -> the path they create
+    /// and the test their result passes when they did. Never persisted: a resume starts at a
+    /// turn's head, and a call's result joins in its turn.
+    creating: HashMap<String, (String, CreatedBy)>,
     /// The replies the safety classifier stopped in this fold (#s378) and nothing has named yet:
     /// message id -> the category the client recorded. A note naming one of them folds to its
     /// `SafetyStop` mark, and so does the client's API-error record naming one (#s470). Carried
@@ -595,8 +601,8 @@ impl<'a> Replayer<'a> {
                                 *own_file = Some(path.clone());
                             }
                         }
-                        if creates && !id.is_empty() {
-                            self.creating.insert(id.clone(), path);
+                        if let Some(test) = creates.filter(|_| !id.is_empty()) {
+                            self.creating.insert(id.clone(), (path, test));
                         }
                     }
                     // #s355: a message to another session names its recipient by the name that
@@ -649,9 +655,10 @@ impl<'a> Replayer<'a> {
                     let text = &crate::engine::ansi::strip_ansi(text).into_owned();
                     if let Some(rel) = self.tool_slot.get(tool_use_id).map(|&i| i - self.base) {
                         join_result(&mut self.out[rel], text, tur, *is_error);
-                        // #s1138: a creating call whose result is no error created its file.
-                        if let Some(path) = self.creating.remove(tool_use_id) {
-                            if created_whole(&self.out[rel], *is_error) {
+                        // #s1138: a creating call whose result is no error, and says it created
+                        // the file, created it.
+                        if let Some((path, test)) = self.creating.remove(tool_use_id) {
+                            if created_whole(&self.out[rel], *is_error) && test(tur) {
                                 self.created.insert(path.clone());
                                 if let Block::ToolUse { own_file, .. } = &mut self.out[rel] {
                                     *own_file = Some(path);
