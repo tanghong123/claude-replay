@@ -306,11 +306,15 @@ fn decide(policy: &Policy, path: &str) -> bool {
 /// (`~/.cache/de-aries/wt/<task>`, each a checkout of `~/code/aries-build`) writes documents in
 /// them, and the same repository's files showed from one folder and not from the other.
 fn listed(dirs: &[PathBuf], real: &Path) -> bool {
-    dirs.iter().any(|d| real.starts_with(d)) || in_listed_worktree(dirs, real, home().as_deref())
+    dirs.iter().any(|d| real.starts_with(d))
+        || home().is_some_and(|h| in_listed_worktree(dirs, real, &h))
 }
 
 /// The home folder, resolved, for [`in_listed_worktree`]'s guard. Read once, as the policy is:
-/// every offered path outside the list asks it.
+/// every offered path outside the list asks it. With no home folder known (`$HOME` unset, or
+/// naming no folder) the worktree rule lets nothing in (#s1143): it cannot tell whether a
+/// worktree holds the keys and logins kept there. Kept so until the monitor restarts, which
+/// errs the same way.
 fn home() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(h) = TEST_HOME.with(|t| t.borrow().clone()) {
@@ -323,8 +327,9 @@ fn home() -> Option<PathBuf> {
         .clone()
 }
 
-/// `$HOME` as the folder it names: a home reached by a link, or written with a trailing `/`, is
-/// compared as that folder, so the guard cannot be stepped around by how `$HOME` is spelled.
+/// `$HOME` as the folder it names: a home reached by a link is compared as the folder the link
+/// reaches, so the guard cannot be stepped around by a link. (A trailing `/` needs no resolving:
+/// `Path::starts_with` compares whole components, so `/u/me/` is `/u/me` to it either way.)
 fn resolved_home(h: std::ffi::OsString) -> Option<PathBuf> {
     PathBuf::from(h).canonicalize().ok()
 }
@@ -338,13 +343,23 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Runs `f` with `home` as the home folder [`home`] reads, then gives the thread its own back. A
+/// case that opens a worktree gives it a scratch home, so it never turns on the runner's `$HOME`.
+#[cfg(test)]
+pub(crate) fn with_home<T>(home: impl Into<std::ffi::OsString>, f: impl FnOnce() -> T) -> T {
+    TEST_HOME.with(|t| *t.borrow_mut() = Some(home.into()));
+    let out = f();
+    TEST_HOME.with(|t| *t.borrow_mut() = None);
+    out
+}
+
 /// Whether one of `real`'s folders is a git worktree, vouched for by git, of a repository under
 /// one of `dirs`. Only the worktree's own folder and what it holds are let in, never the folder
 /// around it. A worktree that holds the home folder never counts, so a checkout made at `~` or
 /// above it cannot open the keys and logins kept there.
-fn in_listed_worktree(dirs: &[PathBuf], real: &Path, home: Option<&Path>) -> bool {
+fn in_listed_worktree(dirs: &[PathBuf], real: &Path, home: &Path) -> bool {
     real.ancestors()
-        .filter(|w| home.is_none_or(|h| !h.starts_with(w)))
+        .filter(|w| !home.starts_with(w))
         .filter_map(worktree_repository)
         .any(|repo| dirs.iter().any(|d| repo.starts_with(d)))
 }
@@ -760,22 +775,25 @@ mod tests {
         std::fs::write(dir.join("cache/agent/notes.md"), "beside it\n").unwrap();
         let allow = Policy::Allow(vec![listed]);
         let doc = wt.join("docs/plan.md");
-
-        assert!(decide(&allow, &shown(&doc)), "drawn with a file stamp");
-        assert!(matches!(ceiling(&allow, &doc), Ceiling::Inside), "served");
-        assert!(
-            decide(&allow, &shown(&wt.join("docs/gone.md"))),
-            "a file gone from it is judged where it was (#s24)"
-        );
-        // Only the worktree: the folder that holds it is no checkout of anything.
-        let beside = dir.join("cache/agent/notes.md");
-        assert!(!decide(&allow, &shown(&beside)));
-        assert!(matches!(ceiling(&allow, &beside), Ceiling::Outside));
-        // Only a listed repository's worktree: a list naming another folder opens nothing here.
-        let other = Policy::Allow(vec![dir.join("elsewhere")]);
-        assert!(!decide(&other, &shown(&doc)));
-        assert!(matches!(ceiling(&other, &doc), Ceiling::Outside));
-        assert!(!decide(&Policy::Never, &shown(&doc)), "never means never");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        with_home(home, || {
+            assert!(decide(&allow, &shown(&doc)), "drawn with a file stamp");
+            assert!(matches!(ceiling(&allow, &doc), Ceiling::Inside), "served");
+            assert!(
+                decide(&allow, &shown(&wt.join("docs/gone.md"))),
+                "a file gone from it is judged where it was (#s24)"
+            );
+            // Only the worktree: the folder that holds it is no checkout of anything.
+            let beside = dir.join("cache/agent/notes.md");
+            assert!(!decide(&allow, &shown(&beside)));
+            assert!(matches!(ceiling(&allow, &beside), Ceiling::Outside));
+            // Only a listed repository's worktree: a list naming another folder opens nothing.
+            let other = Policy::Allow(vec![dir.join("elsewhere")]);
+            assert!(!decide(&other, &shown(&doc)));
+            assert!(matches!(ceiling(&other, &doc), Ceiling::Outside));
+            assert!(!decide(&Policy::Never, &shown(&doc)), "never means never");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -804,7 +822,11 @@ mod tests {
             std::fs::create_dir_all(&listed).unwrap();
             listed.clone()
         }]);
-        let opens = |p: &Path| decide(&allow, &shown(p));
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let opens = |p: &Path| with_home(&home, || decide(&allow, &shown(p)));
+        let outside =
+            |p: &Path| with_home(&home, || matches!(ceiling(&allow, p), Ceiling::Outside));
 
         let rel = listed.join("rel/.git/worktrees/w");
         record(
@@ -876,10 +898,7 @@ mod tests {
         std::os::unix::fs::symlink(abs_wt.join(".git"), keys.join(".git")).unwrap();
         std::fs::write(keys.join("id_test"), "not a key\n").unwrap();
         assert!(!opens(&keys.join("id_test")), "a linked .git");
-        assert!(matches!(
-            ceiling(&allow, &keys.join("id_test")),
-            Ceiling::Outside
-        ));
+        assert!(outside(&keys.join("id_test")));
         // The same through a relative link at the worktree's own depth, where the relative
         // `gitdir` it reads resolves to the same record.
         let sibling = dir.join("cache/sibling");
@@ -890,24 +909,15 @@ mod tests {
             !opens(&sibling.join("id_test")),
             "a linked .git beside a worktree recorded relative"
         );
-        assert!(matches!(
-            ceiling(&allow, &sibling.join("id_test")),
-            Ceiling::Outside
-        ));
+        assert!(outside(&sibling.join("id_test")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Runs `f` with `home` as the home folder [`home`] reads, then gives the thread its own back.
-    fn with_home<T>(home: impl Into<std::ffi::OsString>, f: impl FnOnce() -> T) -> T {
-        TEST_HOME.with(|t| *t.borrow_mut() = Some(home.into()));
-        let out = f();
-        TEST_HOME.with(|t| *t.borrow_mut() = None);
-        out
-    }
-
     /// The home guard is the one pages and routes ask (#s1132 review, S1 and S2): `decide` and
-    /// `ceiling` read the home folder resolved, so a home reached by a link, or written with a
-    /// trailing `/`, still stops a worktree that holds it.
+    /// `ceiling` read the home folder resolved, so a home reached by a link still stops a
+    /// worktree that holds it; only resolving `$HOME` catches that one. A home written with a
+    /// trailing `/` is held too, though `Path::starts_with` would hold it unresolved (#s1143).
+    /// With no home folder known, no worktree opens, and the listed folders still do (#s1143).
     #[test]
     fn the_home_guard_holds_where_pages_and_routes_ask() {
         let dir = scratch("home-routes");
@@ -917,29 +927,58 @@ mod tests {
         std::fs::create_dir_all(wt.join("me")).unwrap();
         std::fs::create_dir_all(dir.join("other")).unwrap();
         std::os::unix::fs::symlink(&wt, dir.join("linked-home")).unwrap();
+        std::fs::write(dir.join("code/plain.md"), "# Plain\n").unwrap();
         let allow = Policy::Allow(vec![dir.join("code")]);
-        let doc = wt.join("a.md");
-        let judged = |home: PathBuf| {
+        let judged = |home: PathBuf, doc: &Path| {
             with_home(home, || {
                 (
-                    decide(&allow, &shown(&doc)),
-                    matches!(ceiling(&allow, &doc), Ceiling::Inside),
+                    decide(&allow, &shown(doc)),
+                    matches!(ceiling(&allow, doc), Ceiling::Inside),
                 )
             })
         };
-        assert_eq!(judged(dir.join("other")), (true, true), "home beside it");
-        assert_eq!(judged(wt.join("me")), (false, false), "holding home");
+        let doc = wt.join("a.md");
         assert_eq!(
-            judged(dir.join("linked-home")),
+            judged(dir.join("other"), &doc),
+            (true, true),
+            "home beside it"
+        );
+        assert_eq!(judged(wt.join("me"), &doc), (false, false), "holding home");
+        assert_eq!(
+            judged(dir.join("linked-home"), &doc),
             (false, false),
             "home reached by a link"
         );
         assert_eq!(
-            judged(PathBuf::from(format!("{}/", shown(&wt.join("me"))))),
+            judged(PathBuf::from(format!("{}/", shown(&wt.join("me")))), &doc),
             (false, false),
             "home written with a trailing /"
         );
+        let nowhere = dir.join("no/such/home");
+        assert_eq!(
+            judged(nowhere.clone(), &doc),
+            (false, false),
+            "no home folder known: no worktree opens"
+        );
+        assert_eq!(
+            judged(nowhere, &dir.join("code/plain.md")),
+            (true, true),
+            "no home folder known: a listed folder still opens"
+        );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The home folder a case reads when it gives none is the process's own `$HOME`, resolved
+    /// (#s1143): every other case gives a scratch one, so this is the one that holds `home` to
+    /// reading it. Read-only: it never sets `$HOME`, which every case shares.
+    #[test]
+    fn the_home_folder_is_the_processs_own_resolved() {
+        let own = std::env::var_os("HOME").and_then(resolved_home);
+        assert!(
+            own.is_some(),
+            "cargo test runs with a HOME that names a folder"
+        );
+        assert_eq!(home(), own);
     }
 
     /// A worktree that holds the home folder opens nothing, so a checkout of a listed repository
@@ -953,15 +992,14 @@ mod tests {
         record(&wt, &shown(&entry), &entry, &shown(&wt.join(".git")));
         let dirs = vec![dir.join("code")];
         let doc = wt.join("a.md");
-        assert!(in_listed_worktree(&dirs, &doc, None));
         assert!(
-            in_listed_worktree(&dirs, &doc, Some(&dir.join("me"))),
+            in_listed_worktree(&dirs, &doc, &dir.join("me")),
             "beside home"
         );
-        assert!(in_listed_worktree(&dirs, &doc, Some(&dir)), "inside home");
-        assert!(!in_listed_worktree(&dirs, &doc, Some(&wt)), "home itself");
+        assert!(in_listed_worktree(&dirs, &doc, &dir), "inside home");
+        assert!(!in_listed_worktree(&dirs, &doc, &wt), "home itself");
         assert!(
-            !in_listed_worktree(&dirs, &doc, Some(&wt.join("me"))),
+            !in_listed_worktree(&dirs, &doc, &wt.join("me")),
             "holding home"
         );
         let _ = std::fs::remove_dir_all(&dir);

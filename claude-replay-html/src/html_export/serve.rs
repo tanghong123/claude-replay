@@ -9832,7 +9832,7 @@ mod tests {
     /// ceiling; under `never` nothing is read, handed or not. And each refusal says which.
     #[test]
     fn a_mentioned_file_is_served_under_the_allowlist_ceiling() {
-        use crate::html_export::sig::{sign, Cap, Policy};
+        use crate::html_export::sig::{sign, with_home, Cap, Policy};
         let dir = std::env::temp_dir().join(format!("cr-file-ceiling-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (repo, worktree, beyond, store) = (
@@ -9896,12 +9896,19 @@ mod tests {
         std::fs::write(entry.join("commondir"), "../..\n").unwrap();
         std::fs::write(kept.join("plan.md"), "# Plan\n").unwrap();
         std::fs::write(dir.join("cache/wt/notes.md"), "beside\n").unwrap();
+        // A scratch home, so the worktree rule never turns on the runner's `$HOME` (#s1143).
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
         assert_eq!(
-            decide(&kept.join("plan.md"), Cap::File, &allow),
+            with_home(&home, || decide(&kept.join("plan.md"), Cap::File, &allow)),
             Ok(kept.join("plan.md").canonicalize().unwrap())
         );
         assert_eq!(
-            decide(&dir.join("cache/wt/notes.md"), Cap::File, &allow),
+            with_home(&home, || decide(
+                &dir.join("cache/wt/notes.md"),
+                Cap::File,
+                &allow
+            )),
             Err(Unservable::Refused(Refusal::Allowlist))
         );
         // Outside the ceiling: refused, naming the allowlist — even with a stamp minted under a

@@ -34,7 +34,10 @@ allowlist when one of its folders is a worktree git vouches for, of a repository
 `worktrees/`, and that entry's `gitdir` names the `.git` file back. Only the worktree's own folder
 counts, never the folder around it. A hand-written `.git` file, a submodule's and a main checkout
 count for nothing, and a worktree that holds the home folder never counts (`$HOME` resolved, so a
-linked home holds too). A `.git` that is a link to a real worktree's counts for nothing either
+linked home holds too). With no home folder known (`$HOME` unset, or naming no folder) no
+worktree counts at all, and the listed folders still open (#s1143): the guard fails closed. Each
+case that opens a worktree gives `sig::with_home` a scratch home; one case alone reads the
+process's own. A `.git` that is a link to a real worktree's counts for nothing either
 (review #s1136): read through, a link in `~/.ssh` borrowed the worktree's record and opened the
 keys beside it. The stamp when a page is drawn and `/file`'s ceiling both ask it, and
 `RECORD_SCHEMA` 42 drew the cached pages again.
