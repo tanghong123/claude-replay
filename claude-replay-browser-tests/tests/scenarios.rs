@@ -19281,6 +19281,254 @@ fn app_shell_holds_through_growth_above_the_reader_during_a_fling() {
     scenario_growth_above_the_reader_during_a_fling_holds(&page.tab, Surface::AppShell, &fx);
 }
 
+// ── scenario: a wheel up in WebKit follows the wheel (#s1131) ─────────────────────────────────
+
+/// The user agent of the app's web view on a Mac, which WebKit's own Safari shares but for its
+/// last word: the engine reads it to know a write under a wheel is lost there (`wheelKeepsWrites`).
+const WEBKIT_UA: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+
+/// #s1131: a session whose answers come in off their estimates, both ways, as on the owner's
+/// device. A headless Chrome measures ordinary prose exactly as the estimate the page learns from its
+/// characters predicts (`a_phone_slow_drag_into_estimated_units_moves_the_page_by_the_finger_alone`
+/// says so, measured), so the answers above the last few alternate between words of narrow letters,
+/// which wrap later than expected (shorter), and of wide ones (taller), one to three paragraphs each.
+/// Each one mounted above a reader going up moves the sums, and the engine moves the offset by the
+/// difference to hold what they read.
+fn uneven_answers_fixture(name: &str, turns: u32) -> Fixture {
+    let base = base(name);
+    let stores = Stores::new(&base);
+    let prose = |word: &str, n: usize| {
+        (0..n)
+            .map(|_| vec![word; 40].join(" "))
+            .collect::<Vec<_>>()
+            .join("\\n\\n")
+    };
+    let mut transcript = String::new();
+    for i in 0..turns {
+        transcript += &harness::user(&format!("question {i}: and then?"), i * 2);
+        let n = 1 + i as usize % 3;
+        let body = match i {
+            k if k + 8 >= turns => prose("answer", n),
+            k if k % 2 == 0 => prose("illil", n),
+            _ => prose("MWMWM", n),
+        };
+        transcript += &harness::assistant(&body, i * 2 + 1);
+    }
+    let path = stores.claude_session(SID, &transcript);
+    Fixture { base, path, turns }
+}
+
+/// The page again under [`WEBKIT_UA`], at its end: Chrome with WebKit's name, whose engine takes a
+/// wheel as a glide. The open the case made first is plain Chrome's, which must not.
+fn reopen_as_webkit(tab: &headless_chrome::Tab, surface: Surface) {
+    let plain = probe(tab, "window.__viewportHistory.export().frame.wheelGlides");
+    assert_ne!(
+        plain,
+        serde_json::json!(true),
+        "{surface:?}: Chrome keeps a write under a wheel, and its wheel glides nowhere"
+    );
+    tab.call_method(
+        headless_chrome::protocol::cdp::Emulation::SetUserAgentOverride {
+            user_agent: WEBKIT_UA.to_string(),
+            accept_language: None,
+            platform: None,
+            user_agent_metadata: None,
+        },
+    )
+    .expect("WebKit's user agent");
+    tab.reload(false, None).expect("the page reloads");
+    let (ready, what) = match surface {
+        Surface::Classic => (
+            "document.querySelectorAll('#stream .blk').length >= 3 && document.body.scrollHeight > window.innerHeight * 3",
+            "document.querySelectorAll('#stream [data-turn]').length",
+        ),
+        Surface::AppShell => (
+            "document.querySelector('.virtual-window') && document.querySelector('.virtual-window').children.length >= 3 && document.querySelector('.transcript').scrollHeight > document.querySelector('.transcript').clientHeight * 3",
+            "document.querySelector('.virtual-window') ? document.querySelector('.virtual-window').children.length : 'no window'",
+        ),
+    };
+    until(
+        tab,
+        &format!(
+            "!!window.__viewportHistory && navigator.userAgent.indexOf('Chrome/') < 0 && ({ready})"
+        ),
+        "the page to load again under WebKit's name",
+        Duration::from_secs(30),
+        what,
+    );
+    jump_to_end(tab, surface);
+    await_tail(tab, surface, "the reloaded page to land at the tail");
+    settle();
+}
+
+/// WebKit's wheel, stood in for: `STEPS` frames, each a wheel event on what is under the middle of
+/// the transcript and the offset set to the wheel's own last one less `DY`, whatever the engine wrote
+/// since. That is what WebKit's scrolling thread does with a write made under its wheel (#s1131, the
+/// owner's export from the app). Each frame's row is the content's own move on screen, the median
+/// move of the units mounted on both frames, which is `DY` while what the reader sees follows the
+/// wheel. The result is left as JSON in `window.__s1131`.
+fn webkit_wheel_up(
+    tab: &headless_chrome::Tab,
+    surface: Surface,
+    steps: usize,
+    dy: f64,
+) -> Vec<Option<f64>> {
+    let classic = matches!(surface, Surface::Classic);
+    let s = surface.scroller();
+    let units = match surface {
+        Surface::Classic => "#stream [data-unit-key]",
+        Surface::AppShell => ".virtual-window > [data-unit-key]",
+    };
+    let started = eval(
+        tab,
+        &format!(
+            r#"(function () {{
+        var classic = {classic}, s = {s};
+        var vpTop = function () {{ return classic ? 0 : s.getBoundingClientRect().top; }};
+        var box = classic ? document.getElementById('stream').getBoundingClientRect() : s.getBoundingClientRect();
+        var x = box.left + box.width / 2, y = classic ? window.innerHeight / 2 : box.top + box.height / 2;
+        var tops = function () {{ var m = {{}}, t = vpTop(); for (var c of document.querySelectorAll('{units}')) m[c.dataset.unitKey] = c.getBoundingClientRect().top - t; return m; }};
+        var frame = function () {{ return new Promise(function (r) {{ requestAnimationFrame(function () {{ r(); }}); }}); }};
+        window.__s1131 = null;
+        (async function () {{
+            var rows = [], prev = tops(), mine = s.scrollTop;
+            for (var i = 0; i < {steps}; i++) {{
+                var under = document.elementFromPoint(x, y) || s;
+                under.dispatchEvent(new WheelEvent('wheel', {{ deltaY: -{dy}, bubbles: true }}));
+                mine = Math.max(0, mine - {dy});
+                s.scrollTop = mine;
+                await frame();
+                var now = tops(), moves = [];
+                for (var k in now) if (k in prev) moves.push(now[k] - prev[k]);
+                moves.sort(function (a, b) {{ return a - b; }});
+                rows.push(moves.length ? moves[moves.length >> 1] : null);
+                prev = now;
+            }}
+            window.__s1131 = JSON.stringify(rows);
+        }})();
+        return 'started';
+    }})()"#
+        ),
+    );
+    assert_eq!(
+        started.as_str(),
+        Some("started"),
+        "{surface:?}: the wheel started"
+    );
+    until(
+        tab,
+        "typeof window.__s1131 === 'string'",
+        "the wheel's frames to run",
+        Duration::from_secs(120),
+        "window.__s1131",
+    );
+    serde_json::from_str(eval(tab, "window.__s1131").as_str().unwrap_or("[]")).unwrap_or_default()
+}
+
+/// #s1131, the owner's export from the app (WebKit), "scrolling up a session feels sluggish": over
+/// each long wheel up the reader went about three quarters as far as the wheel, stepped back 24 to
+/// 176px each time a unit mounted above them came in under its estimate, and the window's first unit
+/// was let go and mounted again around each step. WebKit sets the offset from its own scrolling
+/// thread at the wheel's next step, so the engine's write that held the reader's content across the
+/// mount was lost. In WebKit the engine absorbs that correction into the top pad as it does a touch
+/// glide's (#372), and settles the debt with one write once the view is still. Here, under WebKit's
+/// name and with WebKit's lost writes stood in for, a wheel goes 4,000px up through answers that
+/// each come in far from their estimate: every frame, what the reader sees moves by the wheel's own
+/// step, and the settle at rest moves nothing.
+fn scenario_a_wheel_up_in_webkit_follows_the_wheel(tab: &headless_chrome::Tab, surface: Surface) {
+    const STEPS: usize = 400;
+    const DY: f64 = 10.0;
+    reopen_as_webkit(tab, surface);
+    // The open's first window is sized by the seed estimates, so it measures some fifty units above
+    // the end (the slow-drag case measured it): landed halfway up, the window is sized by the learned
+    // means, and the wheel meets units never measured within its first screens.
+    let s = surface.scroller();
+    let end = eval(tab, &format!("{s}.scrollTop")).as_f64().unwrap_or(0.0);
+    harness::wheel_scroll(tab, s, &format!("s.scrollTop = {}", (end / 2.0).round()));
+    std::thread::sleep(Duration::from_millis(2000));
+    let landed = eval(tab, &format!("{s}.scrollTop")).as_f64().unwrap_or(0.0);
+    assert!(
+        landed < end * 0.75,
+        "{surface:?}: the reader landed halfway up before the wheel ({landed} of {end})"
+    );
+    let rows = webkit_wheel_up(tab, surface, STEPS, DY);
+    assert_eq!(
+        rows.len(),
+        STEPS,
+        "{surface:?}: every frame of the wheel ran"
+    );
+    // What the reader sees after the wheel, against what they see once the view is still and the
+    // debt is settled (the still test's quiet, the intent window, and room for the settle).
+    let units = match surface {
+        Surface::Classic => "#stream [data-unit-key]",
+        Surface::AppShell => ".virtual-window > [data-unit-key]",
+    };
+    let s = surface.scroller();
+    let read = format!("(function () {{ var s = {s}; var t = {} ; var m = {{}}; for (var c of document.querySelectorAll('{units}')) m[c.dataset.unitKey] = c.getBoundingClientRect().top - t; return m; }})()", if matches!(surface, Surface::Classic) { "0".to_string() } else { format!("{s}.getBoundingClientRect().top") });
+    let before = probe(tab, &read);
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = probe(tab, &read);
+    let mut settled: Vec<f64> = before
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some(after.get(k)?.as_f64()? - v.as_f64()?))
+        .collect();
+    settled.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let settle_move = settled.get(settled.len() / 2).copied();
+    let off: Vec<(usize, i64)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            m.filter(|m| (m - DY).abs() > 1.5)
+                .map(|m| (i, m.round() as i64))
+        })
+        .collect();
+    let moved: f64 = rows.iter().flatten().sum();
+    let states = probe(
+        tab,
+        "window.__viewportHistory.states.map(function (s) { return s.cause; }).filter(function (c) { return c === 'settle'; }).length",
+    );
+    eprintln!(
+        "{surface:?}: {STEPS} frames of {DY}px up, the content moved {moved:.0}px; {} frames off the wheel {off:?}; the settle moved {settle_move:?}; settles {states}",
+        off.len()
+    );
+    assert!(
+        off.is_empty(),
+        "{surface:?}: every frame of a wheel up in WebKit moves what the reader sees by the wheel's \
+         step ({DY}px), though each answer mounted above comes in far from its estimate; frames off \
+         it (frame, move): {off:?}"
+    );
+    assert!(
+        settle_move.is_some_and(|m| m.abs() <= 1.0),
+        "{surface:?}: the settle once the view is still moves nothing the reader sees: {settle_move:?}"
+    );
+    assert!(
+        states.as_u64().is_some_and(|n| n >= 1),
+        "{surface:?}: the wheel's corrections were absorbed and settled at rest, or this case tests \
+         nothing: {states}"
+    );
+}
+
+#[test]
+#[ignore = "needs a local Chrome"]
+fn classic_page_a_wheel_up_in_webkit_follows_the_wheel() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-webkit-wheel-classic", 120);
+    let page = open(Surface::Classic, &fx, 0);
+    scenario_a_wheel_up_in_webkit_follows_the_wheel(&page.tab, Surface::Classic);
+}
+
+#[test]
+#[ignore = "needs a local Chrome and a built agent-monitor"]
+fn app_shell_a_wheel_up_in_webkit_follows_the_wheel() {
+    let _serial = serial();
+    let fx = uneven_answers_fixture("scenario-webkit-wheel-app", 120);
+    let page = open(Surface::AppShell, &fx, 4131);
+    scenario_a_wheel_up_in_webkit_follows_the_wheel(&page.tab, Surface::AppShell);
+}
+
 // ── scenario: a downward touch glide keeps its last unit (#s978) ─────────────────────────────
 
 /// A finger on the transcript that the case moves by hand (`window.__s978`): `down` lands it
