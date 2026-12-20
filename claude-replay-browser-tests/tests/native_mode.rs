@@ -16,11 +16,16 @@ fn wait(tab: &headless_chrome::Tab, condition: &str) {
         "document.body.innerText.slice(-2400)",
     );
 }
+/// Click `selector` once it is there and enabled, both read in the evaluation that clicks it.
+/// A disabled button ignores `click()` without a word, so a click sent while the page still holds
+/// a control off did nothing and the case waited out its bound (#s1144): Stop hides as soon as the
+/// turn's end arrives over the event stream, while the interrupt's own answer may still be on its
+/// way, and until it lands every control painted from `canControl()` (Cancel on a queued message)
+/// stays disabled.
 fn click(tab: &headless_chrome::Tab, selector: &str) {
-    wait(tab, &format!("!!document.querySelector({selector:?})"));
-    eval(
+    wait(
         tab,
-        &format!("document.querySelector({selector:?}).click(); true"),
+        &format!("(() => {{ const e = document.querySelector({selector:?}); if (!e || e.disabled) return false; e.click(); return true; }})()"),
     );
 }
 fn tap(tab: &headless_chrome::Tab, selector: &str) {
