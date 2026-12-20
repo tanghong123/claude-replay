@@ -625,4 +625,158 @@ mod tests {
         assert_eq!(from_hex("short"), None);
         assert_eq!(from_hex(&"z".repeat(64)), None, "not hex");
     }
+
+    /// A scratch folder of the test's own, canonical: macOS reaches its temp folder by a link.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cr-sig-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false", "-c", "credential.helper="])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn shown(p: &Path) -> String {
+        p.display().to_string()
+    }
+
+    /// #s1132, Hong's choice on #s1134. An agent keeps git worktrees outside the listed folders
+    /// (`~/.cache/de-aries/wt/<task>`, each a checkout of `~/code/aries-build`), and a document it
+    /// wrote there showed only in Finder. A file in a worktree opens when the worktree's
+    /// repository is under the list, wherever the worktree sits: stamped when the page is drawn,
+    /// and served when it is asked for. The worktree here is made by git, so the layout is git's.
+    #[test]
+    fn a_worktree_of_a_listed_repository_opens_wherever_it_sits() {
+        let dir = scratch("worktree");
+        let (listed, repo) = (dir.join("code"), dir.join("code/aries"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let wt = dir.join("cache/agent/wt/s1");
+        git(&repo, &["worktree", "add", "-q", "--detach", &shown(&wt)]);
+        std::fs::create_dir_all(wt.join("docs")).unwrap();
+        std::fs::write(wt.join("docs/plan.md"), "# Plan\n").unwrap();
+        std::fs::write(dir.join("cache/agent/notes.md"), "beside it\n").unwrap();
+        let allow = Policy::Allow(vec![listed]);
+        let doc = wt.join("docs/plan.md");
+
+        assert!(decide(&allow, &shown(&doc)), "drawn with a file stamp");
+        assert!(matches!(ceiling(&allow, &doc), Ceiling::Inside), "served");
+        assert!(
+            decide(&allow, &shown(&wt.join("docs/gone.md"))),
+            "a file gone from it is judged where it was (#s24)"
+        );
+        // Only the worktree: the folder that holds it is no checkout of anything.
+        let beside = dir.join("cache/agent/notes.md");
+        assert!(!decide(&allow, &shown(&beside)));
+        assert!(matches!(ceiling(&allow, &beside), Ceiling::Outside));
+        // Only a listed repository's worktree: a list naming another folder opens nothing here.
+        let other = Policy::Allow(vec![dir.join("elsewhere")]);
+        assert!(!decide(&other, &shown(&doc)));
+        assert!(matches!(ceiling(&other, &doc), Ceiling::Outside));
+        assert!(!decide(&Policy::Never, &shown(&doc)), "never means never");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A worktree as git records it, written by hand: the worktree's `.git` file names the
+    /// repository's record of it, and that record names the `.git` file back.
+    fn record(wt: &Path, dotgit: &str, entry: &Path, back: &str) {
+        std::fs::create_dir_all(wt).unwrap();
+        std::fs::create_dir_all(entry).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {dotgit}\n")).unwrap();
+        std::fs::write(entry.join("gitdir"), format!("{back}\n")).unwrap();
+        std::fs::write(entry.join("commondir"), "../..\n").unwrap();
+        std::fs::write(wt.join("a.md"), "# A\n").unwrap();
+    }
+
+    /// Only what git vouches for opens. The repository's record of a worktree
+    /// (`.git/worktrees/<name>/gitdir`) must name the very folder whose `.git` file points at it,
+    /// so a `.git` file written anywhere else naming a listed repository opens nothing, nor does
+    /// one naming the repository's git folder itself, or a submodule's. Paths git writes relative
+    /// (`worktree.useRelativePaths`, git 2.48) count as absolute ones do, and so does a worktree of
+    /// a bare repository, which is its own repository folder.
+    #[test]
+    fn a_worktree_opens_only_where_git_vouches_for_it() {
+        let dir = scratch("vouch");
+        let listed = dir.join("code");
+        let allow = Policy::Allow(vec![{
+            std::fs::create_dir_all(&listed).unwrap();
+            listed.clone()
+        }]);
+        let opens = |p: &Path| decide(&allow, &shown(p));
+
+        let rel = listed.join("rel/.git/worktrees/w");
+        record(
+            &dir.join("cache/rel-wt"),
+            "../../code/rel/.git/worktrees/w",
+            &rel,
+            "../../../../../cache/rel-wt/.git",
+        );
+        assert!(opens(&dir.join("cache/rel-wt/a.md")), "recorded relative");
+
+        let bare = listed.join("bare.git/worktrees/b");
+        let bare_wt = dir.join("cache/bare-wt");
+        record(
+            &bare_wt,
+            &shown(&bare),
+            &bare,
+            &shown(&bare_wt.join(".git")),
+        );
+        assert!(opens(&bare_wt.join("a.md")), "a bare repository's worktree");
+
+        // A `.git` file naming the record of ANOTHER worktree: the record names rel-wt, not this.
+        let forged = dir.join("cache/forged");
+        std::fs::create_dir_all(&forged).unwrap();
+        std::fs::write(forged.join(".git"), format!("gitdir: {}\n", shown(&rel))).unwrap();
+        std::fs::write(forged.join("a.md"), "# A\n").unwrap();
+        assert!(
+            !opens(&forged.join("a.md")),
+            "a .git file the record does not name"
+        );
+
+        // One naming the repository's git folder itself: no worktree record at all.
+        let plain = dir.join("cache/plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(
+            plain.join(".git"),
+            format!("gitdir: {}\n", shown(&listed.join("rel/.git"))),
+        )
+        .unwrap();
+        std::fs::write(plain.join("a.md"), "# A\n").unwrap();
+        assert!(!opens(&plain.join("a.md")), "the git folder itself");
+
+        // A git folder outside the repository's `worktrees/` (a submodule's) is no worktree
+        // record, even with a `gitdir` file naming this folder back.
+        let module = listed.join("rel/.git/modules/m");
+        let sub = dir.join("cache/sub");
+        record(&sub, &shown(&module), &module, &shown(&sub.join(".git")));
+        assert!(!opens(&sub.join("a.md")), "a submodule's git folder");
+
+        // A worktree of a repository the list does not name.
+        let other = dir.join("elsewhere/x/.git/worktrees/o");
+        let other_wt = dir.join("cache/other-wt");
+        record(
+            &other_wt,
+            &shown(&other),
+            &other,
+            &shown(&other_wt.join(".git")),
+        );
+        assert!(!opens(&other_wt.join("a.md")), "an unlisted repository");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

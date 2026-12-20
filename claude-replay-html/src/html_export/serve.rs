@@ -9879,6 +9879,28 @@ mod tests {
             decide(&tests_rs, Cap::File, &Policy::Offered),
             Err(Unservable::Refused(Refusal::NoSession))
         );
+        // #s1132: a worktree of the listed repository, kept outside the list as an agent keeps
+        // `~/.cache/<agent>/wt/<task>`, is served; the folder beside it is not.
+        let (entry, kept) = (repo.join(".git/worktrees/s1"), dir.join("cache/wt/s1"));
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join(".git"), format!("gitdir: {}\n", entry.display())).unwrap();
+        std::fs::write(
+            entry.join("gitdir"),
+            format!("{}\n", kept.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(entry.join("commondir"), "../..\n").unwrap();
+        std::fs::write(kept.join("plan.md"), "# Plan\n").unwrap();
+        std::fs::write(dir.join("cache/wt/notes.md"), "beside\n").unwrap();
+        assert_eq!(
+            decide(&kept.join("plan.md"), Cap::File, &allow),
+            Ok(kept.join("plan.md").canonicalize().unwrap())
+        );
+        assert_eq!(
+            decide(&dir.join("cache/wt/notes.md"), Cap::File, &allow),
+            Err(Unservable::Refused(Refusal::Allowlist))
+        );
         // Outside the ceiling: refused, naming the allowlist — even with a stamp minted under a
         // wider policy, which is what re-asking the ceiling at serve time is for.
         assert_eq!(
