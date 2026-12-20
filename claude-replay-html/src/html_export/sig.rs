@@ -378,6 +378,12 @@ pub(crate) enum Cap {
     /// is the intent the render allowlist and containment stand in for when a transcript merely
     /// MENTIONS a path. Minted by [`may_hand`]'s rule, so `never` still mints nothing.
     Handed,
+    /// Serve the bytes of a file the session CREATED whole with its own `Write`, and of every
+    /// later call naming it (#s1138, Hong's choice on #s1137). Handed over as a sent file is, by
+    /// [`may_hand`]'s rule, but its own capability so the route can tell the two apart: a created
+    /// path that is now a link is served as a mention is, under the ceiling, while a sent or
+    /// attached file keeps [`Cap::Handed`]'s rule as it stood.
+    Created,
 }
 
 impl Cap {
@@ -396,6 +402,7 @@ impl Cap {
             // stamped as handed between the two releases; none was ever seen, but the domain
             // moves again so that no release has to have been skipped for that to hold.
             Cap::Handed => "handed3",
+            Cap::Created => "created1",
         }
     }
 }
@@ -609,6 +616,19 @@ mod tests {
             hands(&Policy::Allow(vec![])),
             "an allowlist, even an empty one, does not withhold a handed file"
         );
+        // #s1138: a created file's stamp is its own too, neither handed nor file.
+        let created = sign(Cap::Created, p).expect("a key");
+        assert!(verify(Cap::Created, p, Some(&created)));
+        assert!(
+            !verify(Cap::Handed, p, Some(&created)),
+            "a created stamp is not handed"
+        );
+        assert!(!verify(Cap::File, p, Some(&created)), "…nor a file stamp");
+        assert!(
+            !verify(Cap::Created, p, Some(&handed)),
+            "nor a handed one its"
+        );
+        assert!(!verify(Cap::Created, p, Some(&file)), "nor a file one its");
     }
 
     /// Hex is the wire form; it must round-trip a key exactly, and refuse anything else.

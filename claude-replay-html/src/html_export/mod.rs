@@ -1274,30 +1274,53 @@ fn hunks_by_file(hunks: &[crate::model::Hunk]) -> Vec<&[crate::model::Hunk]> {
 /// A file the transcript HANDED to the reader (`handed`, #374) carries a `Cap::Handed` stamp in
 /// `fsig` instead: the page asks `/file` for it the same way, and the route serves it wherever it
 /// lives, since sending it to the reader is the intent the allowlist and containment stand in for.
-fn offered_path(abs: &str, handed: bool) -> Map<String, Value> {
+/// A file the session created itself (#s1138) carries a `Cap::Created` stamp, served the same way.
+fn offered_path(abs: &str, given: Given) -> Map<String, Value> {
     let mut offer = Map::new();
     if let Some(s) = sig::sign(sig::Cap::Reveal, abs) {
         offer.insert("sig".into(), json!(s));
     }
-    if let Some(s) = file_stamp(abs, handed) {
+    if let Some(s) = file_stamp(abs, given) {
         offer.insert("fsig".into(), json!(s));
     }
     offer.insert("path".into(), json!(abs));
     offer
 }
 
-/// The stamp that lets a page read `abs`'s bytes, if any: `Cap::Handed` for a file the
-/// transcript handed to the reader (every policy but `never`), else `Cap::File` where the
-/// render policy allows it.
-fn file_stamp(abs: &str, handed: bool) -> Option<String> {
-    if handed {
-        return sig::may_hand()
-            .then(|| sig::sign(sig::Cap::Handed, abs))
-            .flatten();
+/// How a transcript came by a file it offers, which decides its bytes stamp.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Given {
+    /// Only named: a `Cap::File` stamp, where the render policy allows it.
+    Mentioned,
+    /// Sent to the reader, or attached by them (#374): `Cap::Handed`.
+    Handed,
+    /// Created whole by the session's own `Write` (#s1138): `Cap::Created`.
+    Created,
+}
+
+impl Given {
+    fn handed(handed: bool) -> Self {
+        if handed {
+            Given::Handed
+        } else {
+            Given::Mentioned
+        }
     }
-    sig::may_render(abs)
-        .then(|| sig::sign(sig::Cap::File, abs))
-        .flatten()
+}
+
+/// The stamp that lets a page read `abs`'s bytes, if any: `Cap::Handed` or `Cap::Created` for a
+/// file handed over (every policy but `never`), else `Cap::File` where the render policy allows it.
+fn file_stamp(abs: &str, given: Given) -> Option<String> {
+    let cap = match given {
+        Given::Mentioned => {
+            return sig::may_render(abs)
+                .then(|| sig::sign(sig::Cap::File, abs))
+                .flatten()
+        }
+        Given::Handed => sig::Cap::Handed,
+        Given::Created => sig::Cap::Created,
+    };
+    sig::may_hand().then(|| sig::sign(cap, abs)).flatten()
 }
 
 fn resolve_abs(cwd: &str, target: &str) -> Option<String> {
@@ -1678,7 +1701,7 @@ impl Emitter<'_> {
                         let handed = self
                             .transcript
                             .is_some_and(|t| crate::adapter(t.agent()).hands_over(a));
-                        if let Some(s) = file_stamp(p, handed) {
+                        if let Some(s) = file_stamp(p, Given::handed(handed)) {
                             head.insert("att_fsig".into(), json!(s));
                         }
                         head.insert("att_path".into(), json!(p));
@@ -1999,8 +2022,14 @@ impl Emitter<'_> {
                     if let Some(abs) = resolve_abs(base, target) {
                         // #s1138 (Hong's choice on #s1137): a file the session created itself is
                         // handed over too, its first content already in the transcript whole.
-                        let handed = handed || own_file.as_deref() == Some(abs.as_str());
-                        head.extend(offered_path(&abs, handed));
+                        let given = if handed {
+                            Given::Handed
+                        } else if own_file.as_deref() == Some(abs.as_str()) {
+                            Given::Created
+                        } else {
+                            Given::Mentioned
+                        };
+                        head.extend(offered_path(&abs, given));
                     }
                     // #275: a send that delivered SEVERAL files offers every one of them. The
                     // header can name only the first — the rest were a "+2" with nothing behind
@@ -2009,7 +2038,7 @@ impl Emitter<'_> {
                         let files: Vec<Value> = delivered
                             .iter()
                             .filter_map(|p| resolve_abs(base, p))
-                            .map(|abs| Value::Object(offered_path(&abs, handed)))
+                            .map(|abs| Value::Object(offered_path(&abs, Given::handed(handed))))
                             .collect();
                         head.insert("files".into(), json!(files));
                     }
@@ -2256,7 +2285,7 @@ impl Emitter<'_> {
                             // output still names the path, for a page that offers nothing.
                             if let Some(path) = saved_output.as_deref().filter(|_| self.reveal) {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2271,7 +2300,7 @@ impl Emitter<'_> {
                             if let Some(path) = background_output.as_deref().filter(|_| self.reveal)
                             {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2288,7 +2317,7 @@ impl Emitter<'_> {
                             // monitor's.
                             if let Some(path) = saved_copy.as_deref().filter(|_| self.reveal) {
                                 let name = path.rsplit('/').next().unwrap_or(path);
-                                let mut offer = offered_path(path, false);
+                                let mut offer = offered_path(path, Given::Mentioned);
                                 offer.insert("name".into(), json!(name));
                                 body.push(json!({
                                     "p": "note",
@@ -2343,7 +2372,7 @@ impl Emitter<'_> {
                                         cwd.as_str()
                                     };
                                     if let Some(abs) = resolve_abs(at, file) {
-                                        let mut offer = offered_path(&abs, false);
+                                        let mut offer = offered_path(&abs, Given::Mentioned);
                                         offer.insert(
                                             "name".into(),
                                             json!(file.rsplit('/').next().unwrap_or(file)),
@@ -8312,11 +8341,11 @@ mod tests {
     }
 
     /// #s1138 (Hong's choice on #s1137): a call naming a file the session created itself carries
-    /// a `Handed` stamp for it, as a sent file does, so `/file` serves it wherever it lives. Only
-    /// the path the fold marked: a call whose own file is another path, and one with none, keep the
-    /// `File` stamp the render policy gives a mention.
+    /// a `Created` stamp for it, handed over as a sent file's `Handed` one is, so `/file` serves it
+    /// wherever it lives. Only the path the fold marked: a call whose own file is another path, and
+    /// one with none, keep the `File` stamp the render policy gives a mention.
     #[test]
-    fn a_file_the_session_created_is_stamped_as_handed() {
+    fn a_file_the_session_created_is_stamped_as_created() {
         let call = |name: &str, target: &str, cwd: &str, own: Option<&str>| Block::ToolUse {
             name: name.into(),
             target: target.into(),
@@ -8353,7 +8382,8 @@ mod tests {
         ] {
             let (path, fsig) = stamp(b);
             assert_eq!(path, notes);
-            assert!(sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+            assert!(sig::verify(sig::Cap::Created, notes, Some(&fsig)), "{path}");
+            assert!(!sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
             assert!(!sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
         }
         for b in [
@@ -8363,8 +8393,23 @@ mod tests {
             let (path, fsig) = stamp(b);
             assert_eq!(path, notes);
             assert!(sig::verify(sig::Cap::File, notes, Some(&fsig)), "{path}");
-            assert!(!sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+            assert!(
+                !sig::verify(sig::Cap::Created, notes, Some(&fsig)),
+                "{path}"
+            );
         }
+        // A file sent with SendUserFile keeps its `Handed` stamp, whatever the fold marked.
+        let mut sent = call("SendUserFile", notes, "", None);
+        if let Block::ToolUse { delivered, .. } = &mut sent {
+            delivered.push(notes.into());
+        }
+        let (path, fsig) = stamp(sent);
+        assert_eq!(path, notes);
+        assert!(sig::verify(sig::Cap::Handed, notes, Some(&fsig)), "{path}");
+        assert!(
+            !sig::verify(sig::Cap::Created, notes, Some(&fsig)),
+            "{path}"
+        );
     }
 
     #[test]

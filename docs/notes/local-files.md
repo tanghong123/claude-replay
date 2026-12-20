@@ -92,14 +92,15 @@ that reads as text (its first 64 KB decode as UTF-8), since a stream cannot be m
 **A file the session created itself is handed over too** (#s1138, Hong's choice on #s1137: "Open
 files the session created itself", after he asked on #s1133 for "a general mechanism" for what
 agents write under `~/.cache`). A call naming a file the same transcript created whole carries it
-(`ToolUse::own_file`), and its head offers it with a `Cap::Handed` stamp, so `/file` serves it
-wherever it lives. Created whole means a Claude `Write` whose result was no error and says
+(`ToolUse::own_file`), and its head offers it with a stamp of its own, `Cap::Created`, which
+`/file` and mdrev's routes serve as a handed one, wherever the file lives. Created whole means a Claude `Write` whose result was no error and says
 `create` (`toolUseResult.type`): its input holds the whole file, so nothing opens whose first
 content the transcript has not shown. A `Write` whose result says `update` overwrote a file already
 there, "a file someone else made" in the option he chose, and counts for nothing, though its whole
 new content is in the transcript too. Every later call naming a created path in the transcript
 carries it (an `Edit`, a `Read`, another `Write`); a call naming it before the `Write`, a failed or
-declined `Write`, a file the session only edited and one a shell command wrote carry nothing. The
+declined `Write`, one whose result does not say `create` (or is marked an error though it does), a
+file the session only edited and one a shell command wrote carry nothing. The
 adapter says which calls name a file, which may create one and what their result says when they
 did (`Shaping::file_call`; Codex's patch tool is #s1139). The Qoder family, which writes Claude's
 format, is left out (`QODER_SHAPING`): its stores were not measured. The fold keeps the created
@@ -110,12 +111,19 @@ the de-aries session behind #s1132 (with its 80 sub-agents): 1,277 file heads na
 file outside its worktrees that the same transcript had written with a `Write` that went through
 (`create` and `update` alike, so an upper bound), against 152 that another transcript of the
 session had and 167 that none had. A rule across a session's transcripts would be a task of its
-own. Since no ceiling stands behind a handed stamp, a handed path that is now a link loses it
-(#s1138) and `/file` serves it as a mention, under the ceiling, which asks where the link leads: a
-link put where a created or sent file was would otherwise serve whatever it reaches. A handed link
-into a listed folder still opens. The cases are `claude-replay-agents/tests/own_files.rs` (cold, resumed at every point,
-the full parse, a cache from before the field), `a_file_the_session_created_is_stamped_as_handed`,
-and the link in `a_mentioned_file_is_served_under_the_allowlist_ceiling`.
+own. Since no ceiling stands behind a created file's stamp, a created path that is now a link (or
+a moved repository's copy of it that is one) loses it, and `/file` serves it as a mention, under
+the ceiling, which asks where the link leads: a link put where the session's file was would
+otherwise serve whatever it reaches. A link into a listed folder still opens. Only the last
+component is asked: a folder above the file that became a link, or a hard link put at the path,
+still serves as handed. That is why the stamp is its own: a file sent with `SendUserFile` or
+attached to a prompt keeps `Cap::Handed`'s rule as it stood, a link among them served wherever it
+leads (review #s1142 found the guard reaching them when it was keyed on `Cap::Handed`, beyond what
+#s1137 decided). The cases are `claude-replay-agents/tests/own_files.rs` (cold, resumed at every
+point, the full parse, a cache from before the field, the QoderWork family marking nothing),
+`a_file_the_session_created_is_stamped_as_created`, the links in
+`a_mentioned_file_is_served_under_the_allowlist_ceiling` and the moved copy in
+`remap_reveal_follows_a_moved_repo_to_its_live_location`.
 
 **Which Claude file the person gave is read from the fold, not the record** (#s836, #s838): Claude
 Code writes the same `file` attachment record, with the same keys (measured on 2.1.336), for a file

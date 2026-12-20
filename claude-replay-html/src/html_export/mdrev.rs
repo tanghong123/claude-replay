@@ -733,10 +733,13 @@ fn doc(live: &SessionService, req: &Request, root: &str) -> Result<Doc, HttpResp
     })
 }
 
-/// Whether `cap` is this server's stamp for reading `abs`: a file stamp, or a handed one (#374).
-/// The stamp alone, for a route that refuses an unoffered path before it looks at the disk.
+/// Whether `cap` is this server's stamp for reading `abs`: a file stamp, a handed one (#374), or
+/// a created one (#s1138). The stamp alone, for a route that refuses an unoffered path before it
+/// looks at the disk.
 fn offered(abs: &str, cap: Option<&str>) -> bool {
-    sig::verify(Cap::File, abs, cap) || sig::verify(Cap::Handed, abs, cap)
+    sig::verify(Cap::File, abs, cap)
+        || sig::verify(Cap::Handed, abs, cap)
+        || sig::verify(Cap::Created, abs, cap)
 }
 
 /// A path the contract may name inside a collection: relative, and every segment a plain name.
@@ -2898,6 +2901,14 @@ esac
             call(&f, &held, "open", &req("GET", &unstamped, b"", true)).code,
             "404 Not Found"
         );
+        // A sent file's stamp (#374) and a created one's (#s1138) open it as a file stamp does.
+        for cap in [Cap::Handed, Cap::Created] {
+            let q = format!("path={}&sig={}", enc(&abs), sig::sign(cap, &abs).unwrap());
+            assert_eq!(
+                call(&f, &held, "open", &req("GET", &q, b"", true)).code,
+                "200 OK"
+            );
+        }
         // #s13: any text file opens, as mdrev's source code; an image or a binary does not.
         let txt = format!("{}/docs/notes.txt", f.repo.display());
         let q = format!("path={}&sig={}", enc(&txt), stamp(&txt));
