@@ -336,8 +336,8 @@ fn the_web_app_mounts_from_the_kits_second_entry_with_its_own_server_and_version
             "!!document.querySelector('#sessionList .tree-row.session[data-session=\"{SID}\"]')"
         ),
     );
-    // #s1135: a viewport history saved here names the page's own release, the mount's version, beside
-    // its server's, which this server's handle (as the native app's) does not name.
+    // #s1135: a viewport history saved here names the page's own release, the mount's version,
+    // beside its server's, which this server's handle (as the native app's) does not name.
     let history = harness::probe(
         &tab,
         "(function () { var out = window.__viewportHistory.export(); return { page: out.page, version: out.version, pageVersion: 'pageVersion' in out ? out.pageVersion : 'absent' }; })()",

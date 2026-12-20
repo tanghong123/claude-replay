@@ -132,14 +132,15 @@ it, a compositor-driven `Input.synthesizeScrollGesture` included). Where the use
 (`wheelKeepsWrites`), a wheel on what the frame scrolls starts a glide of its own (`wheelGlide`): its
 corrections are absorbed and settled at rest, and the leading edge is kept, as for a finger.
 `gliding()` is the one test for either glide. The export says which path ran (`frame.wheelGlides`):
-the page names no browser. Its `version` is the server's, which the native app's handles do not carry,
-so the app shell's export also names the release the page's own code is, `pageVersion` (#s1135): the
-kit's in the native app, the page's on the monitor's, from `mountApp`'s `version` through the view's
-withheld option of that name. A headless Chrome cannot lose the
+the page names no browser. Its `version` is the server's, which the native app's handles do not
+carry, so the app shell's export also names the release the page's own code is, `pageVersion`
+(#s1135): the kit's in the native app, the page's on the monitor's, from `mountApp`'s `version`
+through the view's withheld option of that name. A detached tab (`mountDetached`) passes none, so
+its `pageVersion` is null; its `version` is still the server's. A headless Chrome cannot lose the
 write, so `…_a_wheel_up_in_webkit_follows_the_wheel` (both pages, `scenarios.rs`) loads the page
-under WebKit's user agent and stands the lost write in: each frame sets the offset to the wheel's own
-last one less its step, whatever the engine wrote since. That proves the stand-in; the fix is the
-app's to confirm, with a fresh export.
+under WebKit's user agent and stands the lost write in: each frame sets the offset to the wheel's
+own last one less its step, whatever the engine wrote since. That proves the stand-in; the fix is
+the app's to confirm, with a fresh export.
 **A follower's scroll to the top with no input is healed, iOS's status-bar tap on the classic page
 included; each page has a control to the top instead** (#s967; the owner kept the heal and asked
 for the control, decision s969). The follow rule (framework §1.6, #103 as #s542 amends it) heals a
