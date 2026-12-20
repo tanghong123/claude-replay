@@ -54,7 +54,16 @@ ended before the call's result was recorded, so it reads Cancelled with its timi
 Failed; FOLD_VERSION 147), since the
 sweep reports keys, not values, and another word would otherwise pass in silence: `left_for_move`,
 which the client's bundle names, and any other still report
-(`tool_call_ended_is_known_only_for_its_measured_words`). Five unread keys of Claude Code
+(`tool_call_ended_is_known_only_for_its_measured_words`). `toolResultForClaude` (#s1125, Claude
+Code 2.1.352) is known, and read, only as a list of one string: the client's note for a command it
+killed while shutting down (`KILLED_AT_SHUTDOWN`), which the lone `is_error` result's text ends
+with, on a record carrying `sandboxed` (a Bash result). Such a command reads Cancelled, its timing
+known, never Failed (`killed_at_shutdown`; FOLD_VERSION 148). Another string, list, tool or record
+reports and reads as before
+(`client_2_1_352_tool_result_for_claude_is_known_only_as_the_shutdown_note`,
+`a_command_killed_at_shutdown_reads_cancelled`). Clients 2.1.347 and 2.1.348 wrote the same note as
+the result's tail without the key. Those calls still read Failed: there only the result's text says
+it, and a command's own output could end with those words. Five unread keys of Claude Code
 2.1.352 are known the same way, for the words or the shape measured:
 - the record key `toolResultWriteKind` while `create` or `update` and the same word as its Write
   result's own `type`, which it restates (#s1103);

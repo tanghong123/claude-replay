@@ -696,7 +696,11 @@ pub const COMPACT_AFTER: usize = 256;
 /// (`toolCallEnded` "end_unknown" beside `toolDenialKind` "interrupted", 2.1.352) reads Cancelled
 /// with its timing unknown (`ToolExecution::stop_timing_unknown`) where it read Failed. A v146 fold
 /// holds it Failed, so it is folded again.
-pub const FOLD_VERSION: u16 = 147;
+///
+/// v148: #s1125 — a Claude Code Bash command the client killed while it shut down
+/// (`toolResultForClaude` the one string of its shutdown note, 2.1.352) reads Cancelled, its timing
+/// known, where it read Failed. A v147 fold holds it Failed, so it is folded again.
+pub const FOLD_VERSION: u16 = 148;
 
 impl Versions {
     /// This build's versions for a presentation whose output has no render parameters (the TUI).
